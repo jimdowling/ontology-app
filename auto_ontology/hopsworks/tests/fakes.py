@@ -290,6 +290,9 @@ class FakeRecord:
     def created_mounts(self) -> set[tuple[str, int]]:
         return {key for key, mount in self.mounts.items() if mount["created"]}
 
+    def recorded_mounts(self) -> set[tuple[str, int]]:
+        return set(self.mounts)
+
     def catalog(self, name: str, data_source: str, created: bool) -> None:
         stored = self.catalogs.get(name, {})
         self.catalogs[name] = {

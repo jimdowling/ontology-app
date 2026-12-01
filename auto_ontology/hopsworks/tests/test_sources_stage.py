@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pandas as pd
@@ -285,6 +286,62 @@ def test_a_mount_the_system_found_is_read_as_it_is() -> None:
     assert outcomes[0].groups[0].name == "legacy_customers"
     assert not [call for call in store.calls if call[0] != "create_catalog"]
     assert record.mounts[("legacy_customers", 1)]["created"] is False
+
+
+def _mount_of_customers(name: str, group_id: int, columns: Any) -> Any:
+    found = cached_group(name, columns=columns, key=("customer_id",), group_id=group_id)
+    return found.__class__(
+        **{
+            **found.__dict__,
+            "kind": EXTERNAL,
+            "data_source": "sales_mysql",
+            "database": "ontmount",
+            "table": "sales_customers",
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("recorded", "read"),
+    [((), "sales_customers"), (("customers_copy",), "customers_copy")],
+)
+def test_of_several_mounts_of_a_table_the_recorded_then_the_one_named_after_it_is_read(
+    recorded: tuple[str, ...], read: str
+) -> None:
+    store = _store()
+    full = (("customer_id", "bigint"), ("name", "varchar(100)"))
+    store.add(_mount_of_customers("customers_part", 1, full[:1]))
+    store.add(_mount_of_customers("sales_customers", 3, full))
+    store.add(_mount_of_customers("customers_copy", 2, full))
+    record = FakeRecord()
+    for name in recorded:
+        record.mount(name, 1, 2, "sales_mysql", "ontmount.sales_customers", False)
+    outcomes, failed = _stage(store, _trino(), record=record).run(
+        [DataSourceEntry("sales_mysql", ("sales_customers",))]
+    )
+    assert failed == []
+    assert [group.name for group in outcomes[0].groups] == [read]
+
+
+def test_the_systems_own_tables_are_never_a_sources_tables() -> None:
+    store = _store()
+    store.data_sources["sales_mysql"]["ontmount"] += [
+        TableListing("ontmount", None, "app_sales_p3__messages"),
+        TableListing("ontmount", None, "sales_r9_customer_ab12_entity_alias_1"),
+    ]
+    stage = _stage(
+        store,
+        _trino(),
+        own_tables=re.compile(
+            r"^(?:[a-z0-9_]*_entity_(?:alias|vectors)_1$|app_sales_p3__)"
+        ),
+    )
+    assert [t.table for t in stage.tables(DataSourceEntry("sales_mysql", None))] == [
+        "sales_orders",
+        "sales_customers",
+    ]
+    with pytest.raises(SourceStopped, match="fits 0 tables"):
+        stage.tables(DataSourceEntry("sales_mysql", ("app_sales_p3__messages",)))
 
 
 def test_a_new_catalog_is_waited_for_until_a_statement_on_it_answers() -> None:

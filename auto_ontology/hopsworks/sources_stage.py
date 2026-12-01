@@ -40,6 +40,7 @@ read (:mod:`auto_ontology.hopsworks.feature_groups`).
 from __future__ import annotations
 
 import logging
+import os
 import re
 import time
 from collections.abc import Callable, Sequence
@@ -72,6 +73,7 @@ from auto_ontology.hopsworks.mount import (
     _feature_names,
     cut,
     feature_group_name,
+    valid_name,
 )
 from auto_ontology.utils.sql_identifiers import quoted_identifier
 
@@ -118,6 +120,8 @@ class Statements(Protocol):
 
 class Record(Protocol):
     def created_mounts(self) -> set[tuple[str, int]]: ...
+
+    def recorded_mounts(self) -> set[tuple[str, int]]: ...
 
     def catalog(self, name: str, data_source: str, created: bool) -> None: ...
 
@@ -167,6 +171,11 @@ class SourcesStage:
     trino: Statements
     record: Record
     describe: bool = False
+    #: The tables no source may select: the system's own operational tables
+    #: and the online tables of every system's entity feature groups, which
+    #: share the project's online database with the data
+    #: (:func:`auto_ontology.hopsworks.launch.own_tables`).
+    own_tables: re.Pattern[str] | None = None
     wait_seconds: float = CATALOG_WAIT_SECONDS
     poll_seconds: float = CATALOG_POLL_SECONDS
     sleep: Callable[[float], None] = time.sleep
@@ -228,10 +237,9 @@ class SourcesStage:
         :class:`SourceStopped` when the source cannot be ingested now."""
         catalog = self.catalog(entry.data_source)
         tables = self.tables(entry)
-        mounts = {
-            (mount.group or mount.database, mount.table): mount
-            for mount in self.store.mounts_of(entry.data_source)
-        }
+        mounts = _chosen_mounts(
+            self.store.mounts_of(entry.data_source), self.record.recorded_mounts()
+        )
         created = self.record.created_mounts()
         keys = self.declared_keys(catalog, tables)
         outcome = SourceOutcome(entry.schema, record_of(entry))
@@ -364,6 +372,7 @@ class SourcesStage:
             table
             for database in databases
             for table in self.store.tables(entry.data_source, database)
+            if self.own_tables is None or not self.own_tables.match(table.table)
         ]
         if entry.tables is None:
             return listed
@@ -617,6 +626,34 @@ class SourcesStage:
     # endregion
 
 
+def _chosen_mounts(
+    mounts: Sequence[FeatureGroupInfo], recorded: set[tuple[str, int]]
+) -> dict[tuple[str | None, str | None], FeatureGroupInfo]:
+    """The mount each table is read through, by ``(schema, table)``. Of
+    several feature groups over one table: the one ``system.yaml`` records,
+    else the one named after the table, else the oldest; never whichever the
+    listing gives last, which can be a mount of some of its columns."""
+    chosen: dict[tuple[str | None, str | None], FeatureGroupInfo] = {}
+
+    def rank(mount: FeatureGroupInfo) -> tuple[bool, bool, int]:
+        return (
+            (mount.name, mount.version) not in recorded,
+            mount.name != valid_name(mount.table or ""),
+            mount.id,
+        )
+
+    for mount in mounts:
+        key = (mount.group or mount.database, mount.table)
+        held = chosen.get(key)
+        if held is not None:
+            logger.warning(
+                "%s is mounted as %s and %s", mount.table, held.name, mount.name
+            )
+        if held is None or rank(mount) < rank(held):
+            chosen[key] = mount
+    return chosen
+
+
 def _keys(rows: pd.DataFrame) -> list[_Key]:
     """Declared keys from the pass-through's rows, a composite one as one."""
     grouped: dict[tuple[Any, ...], list[tuple[int, str, str | None]]] = {}
@@ -813,9 +850,11 @@ def configured_stage() -> SourcesStage:
     from auto_ontology.hopsworks.trino_reader import TrinoReader, trino_connection
 
     store = configured_feature_store()
+    own = os.environ.get("ONTOLOGY_OWN_TABLES")
     return SourcesStage(
         store=store,
         trino=TrinoReader(store.name, (), trino_connection()),
         record=configured_record(),
         describe=load().describe_tables,
+        own_tables=re.compile(own) if own else None,
     )

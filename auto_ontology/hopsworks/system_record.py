@@ -65,6 +65,14 @@ class SystemRecord:
             if mount.get("created")
         }
 
+    def recorded_mounts(self) -> set[tuple[str, int]]:
+        """``(feature group, version)`` of every mount the system recorded,
+        created or found."""
+        return {
+            (str(mount["feature_group"]), int(mount["version"]))
+            for mount in self._block().get("mounts") or ()
+        }
+
     def catalog(self, name: str, data_source: str, created: bool) -> None:
         self._keep(
             "catalogs",
