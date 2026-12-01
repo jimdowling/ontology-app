@@ -212,6 +212,48 @@ def test_a_draft_that_filters_by_a_personal_key_is_refused() -> None:
     assert not [c for c in fake.calls if c[0] == "validate"]
 
 
+def test_a_ratio_of_a_metric_over_itself_is_refused_and_repaired_into_a_share() -> None:
+    """A ratio's filter applies to numerator and denominator alike, so the
+    share of delivered orders drafted as order_count over order_count where
+    delivered is 1."""
+    fake, _ = wwi_system()
+    delivered = "{{ Dimension('order__status') }} = 'Delivered'"
+    over_itself = _drafting(
+        name="delivered_order_share",
+        label="Delivered order share",
+        type="ratio",
+        semantic_model=None,
+        agg=None,
+        expr=None,
+        numerator="order_count",
+        denominator="order_count",
+        filter=delivered,
+    )
+    share = _drafting(
+        name="delivered_order_share",
+        label="Delivered order share",
+        semantic_model="sales_orders",
+        agg="average",
+        expr="CASE WHEN status = 'Delivered' THEN 1 ELSE 0 END",
+    )
+    ask = FakeAsk([over_itself, share])
+
+    answer = result(
+        events(
+            chat(fake, ask, draft_turn=_no_wait),
+            "What share of orders were delivered?",
+            asker=ASKER,
+        )
+    )
+
+    assert "order_count over itself is 1" in ask.prompt(1)
+    assert answer["draft"]["words"] == (
+        "Delivered order share (delivered_order_share): the average of CASE WHEN "
+        "status = 'Delivered' THEN 1 ELSE 0 END over sales_orders."
+    )
+    assert len([c for c in fake.calls if c[0] == "validate"]) == 1
+
+
 def test_a_draft_the_layer_refuses_is_repaired_with_its_issue() -> None:
     def check(files: Any) -> list[FakeIssue]:
         text = files.get(PATH, "")

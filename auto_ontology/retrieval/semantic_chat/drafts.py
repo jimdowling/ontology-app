@@ -196,7 +196,16 @@ def refusal(
             return f"it filters or times by {name}, which reads personal data"
     if draft.type == "ratio":
         missing = [m for m in (draft.numerator, draft.denominator) if m not in metrics]
-        return f"a ratio of metrics the project lacks: {missing}" if missing else None
+        if missing:
+            return f"a ratio of metrics the project lacks: {missing}"
+        if draft.numerator == draft.denominator:
+            return (
+                f"a ratio of {draft.numerator} over itself is 1 whatever its filter, "
+                "since a ratio's filter applies to numerator and denominator alike; "
+                "a share of a subset is a simple metric, the average of a CASE WHEN "
+                "expression that is 1 for the subset and 0 otherwise"
+            )
+        return None
     if draft.type == "derived":
         missing = [m for m in draft.metrics if m not in metrics]
         if missing or not draft.metrics or not draft.expr:
