@@ -126,6 +126,14 @@
     "list_users_and_groups": "() -> 'dict[str, Any]'",
     "update_group": "(*, group_id: 'str', updates: 'dict[str, Any]', user_ids: 'list[str] | None') -> 'dict[str, Any] | None'"
   },
+  "metrics": {
+    "MirrorWrite": "class(object)",
+    "MirroredMetric": "class(object)",
+    "fetch_metrics": "() -> 'list[dict[str, Any]]'",
+    "fetch_semantic_tables": "(database_name: 'str') -> 'list[dict[str, Any]]'",
+    "replace_semantic_mirror": "(*, build_id: 'int', digest: 'str', semantic_models: 'Mapping[int, str]', dimensions: 'Mapping[tuple[int, str], str]', metrics: 'Sequence[MirroredMetric]') -> 'MirrorWrite'",
+    "semantic_mirror_state": "() -> 'dict[str, Any]'"
+  },
   "migrations": {
     "AppTablesDDL": "class(object)",
     "DDL": "class(Protocol)",

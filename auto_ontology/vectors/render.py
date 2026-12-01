@@ -25,6 +25,8 @@ a search. Where an object has several links of a kind, the choice is fixed:
                    name among the databases its statements read, else the
                    database of its semantic-layer query
   PqlAnalysis      no database: retrieved for PQL generation, unscoped
+  Metric           database: the first by name among the databases of the
+                   tables it reads; its tables and columns by name
 
 The text templates are those of the builders the renderers replaced. A change
 of a kind's text or metadata bumps its renderer's version, which changes every
@@ -64,6 +66,7 @@ COLUMN = graph_schema.COLUMN
 SQL_ATTRIBUTE = graph_schema.SQL_ATTRIBUTE
 CUSTOM_ANALYSIS = graph_schema.CUSTOM_ANALYSIS
 PQL_ANALYSIS = graph_schema.PQL_ANALYSIS
+METRIC = graph_schema.METRIC
 
 #: Every kind that has vectors, in the order a full pass renders them.
 KINDS = (
@@ -74,6 +77,7 @@ KINDS = (
     SQL_ATTRIBUTE,
     CUSTOM_ANALYSIS,
     PQL_ANALYSIS,
+    METRIC,
 )
 
 #: Opens the sample values in a ColumnAttribute's text.
@@ -92,6 +96,7 @@ MEMBER_OF = graph_schema.MEMBER_OF
 PROPERTY_OF = graph_schema.PROPERTY_OF
 REPRESENTS = graph_schema.REPRESENTS
 SEMANTIC_FK = graph_schema.SEMANTIC_FK
+READS = graph_schema.READS
 #: A statement to a table it reads.
 SQL_READS = "SQL"
 
@@ -625,6 +630,61 @@ def _pql_analyses(ids: Collection[str] | None) -> list[Row]:
 
 
 # ---------------------------------------------------------------------------
+# Metrics, mirrored from the semantic layer's served build (plan D41)
+# ---------------------------------------------------------------------------
+
+
+def _metrics(ids: Collection[str] | None) -> list[Row]:
+    match, parameters = _match("m", METRIC, ids)
+    metrics = cypher.read(
+        f"{match}RETURN m.id AS id, m.name AS name, m.label AS label,\n"
+        "  m.description AS description\n"
+        "ORDER BY id",
+        **parameters,
+    )
+    present = _present()
+    tables = _by_id(
+        _read(
+            present,
+            [READS],
+            f"{match}MATCH (m)-[:{READS}]->(x:Table)\n{_PARENTS}"
+            "RETURN m.id AS id, x.name AS name, d.name AS database_name",
+            **parameters,
+        )
+    )
+    columns = _by_id(
+        _read(
+            present,
+            [READS],
+            f"{match}MATCH (m)-[:{READS}]->(c:Column)\n"
+            "RETURN m.id AS id, c.name AS name",
+            **parameters,
+        )
+    )
+    rows: list[Row] = []
+    for metric in metrics:
+        name = metric["name"]
+        read = tables.get(metric["id"], [])
+        text = f"Metric: {metric['label'] or name} ({name})."
+        if _non_blank(metric["description"]):
+            text += f" {metric['description'].strip()}"
+        if read:
+            text += f" Reads {', '.join(sorted({t['name'] for t in read}))}"
+            named = sorted({c["name"] for c in columns.get(metric["id"], [])})
+            text += f": {', '.join(named)}." if named else "."
+        path = f"semantic:metric:{name}"
+        fields: Row = {
+            "label": METRIC,
+            "name": name,
+            "database_name": min((t["database_name"] for t in read), default=None),
+            "source_path": path,
+            "id": metric["id"],
+        }
+        rows.append(_row(text, path, fields))
+    return rows
+
+
+# ---------------------------------------------------------------------------
 # All kinds
 # ---------------------------------------------------------------------------
 
@@ -650,6 +710,7 @@ RENDERERS: dict[str, Renderer] = {
         Renderer(SQL_ATTRIBUTE, SEMANTIC, 1, _sql_attributes),
         Renderer(CUSTOM_ANALYSIS, SEMANTIC, 1, _custom_analyses),
         Renderer(PQL_ANALYSIS, SEMANTIC, 1, _pql_analyses),
+        Renderer(METRIC, SEMANTIC, 1, _metrics),
     )
 }
 

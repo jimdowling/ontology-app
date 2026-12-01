@@ -308,6 +308,40 @@ def test_entity_column_answers_are_not_kept_when_their_publication_fails(
     ]
 
 
+def test_the_mirror_of_the_served_build_is_a_generation_of_its_own(
+    local_store: JobStore,
+    started: list[object],
+    compiling: list[object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Plan D41: the mirror writes one generation, and none when the build's
+    artifact is the one it mirrors already."""
+    wrote = [True, False]
+
+    def publish(names: list[str], suggester: object) -> str:
+        mark("suggestions")
+        return "the system's semantic project"
+
+    def mirror(project: str) -> bool:
+        if wrote[0]:
+            mark("mirror")
+        return wrote.pop(0)
+
+    monkeypatch.setattr(compile_job, "publish_compiled", publish)
+    monkeypatch.setattr(compile_job, "mirror_served", mirror)
+
+    compile_job.main([])
+    assert generations(local_store)[-2:] == [
+        ["retail", "rules", "sales", "suggestions"],
+        ["mirror", "retail", "rules", "sales", "suggestions"],
+    ]
+    mirrored = head_generation(local_store)
+
+    compile_job.main([])
+    assert generations(local_store)[-1][-1] == "suggestions"
+    assert head_generation(local_store) == mirrored + 4
+
+
 # reset
 
 

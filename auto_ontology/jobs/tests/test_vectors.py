@@ -122,7 +122,7 @@ def test_a_job_publishes_the_vectors_built_for_the_graph_right_after_it(
     published = _vectors_of(with_vectors)
     assert published["graph"] == _graph_head(with_vectors).id
     assert set(published["vectors"]) >= {shop["Order"], shop["orders"], shop["churn"]}
-    assert len(published["vectors"]) == 17
+    assert len(published["vectors"]) == 18
     assert history.head(VECTORS_STORE).generation == 2
 
 
@@ -156,15 +156,15 @@ def test_a_discard_drops_the_vectors_written_since_the_last_publication(
         support.node("Term", name="Gone", description="Never published.")
         bound_vectors.reconcile()
         vectors = context.vectors()
-        assert len(vectors.store.fingerprints()) == 18
+        assert len(vectors.store.fingerprints()) == 19
 
         run.discard("a failed source")
 
-        assert len(context.vectors().store.fingerprints()) == 17
+        assert len(context.vectors().store.fingerprints()) == 18
         run.publish("what is left")
 
     assert shop["Order"] in _vectors_of(with_vectors)["vectors"]
-    assert len(_vectors_of(with_vectors)["vectors"]) == 17
+    assert len(_vectors_of(with_vectors)["vectors"]) == 18
 
 
 def test_a_writer_reconciles_vectors_built_for_another_generation(
@@ -215,7 +215,7 @@ def test_a_failed_embedding_publishes_the_rest_without_naming_the_graph(
 
     published = _vectors_of(with_vectors)
     assert published["graph"] == before != _graph_head(with_vectors).id
-    assert len(published["vectors"]) == 17
+    assert len(published["vectors"]) == 18
 
 
 def _term(name: str) -> str:

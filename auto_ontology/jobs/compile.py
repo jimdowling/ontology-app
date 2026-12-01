@@ -12,10 +12,13 @@ compiled databases that name entities
 pass is recorded in ``semantic_compilation_history`` as it goes: its stage, and
 the tables done of the database compiling. A pass is skipped
 while semantic compilation is switched off in Settings, unless ``--force``.
-After the pass, every database that compiled is published to the Hopsworks
-semantic layer (:func:`auto_ontology.hopsworks.semantic_publish.publish_compiled`)
-with the questions the ontology suggests for it as saved queries, which logs
-what it did and never changes the job's outcome. Then the pass's outcome is
+After the pass, the system's semantic project is generated from the graph
+and published to the Hopsworks semantic layer
+(:func:`auto_ontology.hopsworks.semantic_publish.publish_compiled`, plan D40)
+with the questions the ontology suggests as saved queries, and the graph
+mirrors the build it serves
+(:func:`auto_ontology.hopsworks.semantic_publish.mirror_served`, plan D41);
+both log what they did and never change the job's outcome. Then the pass's outcome is
 recorded, the empty descriptions of the compiled feature groups and their
 features are filled from the graph
 (:func:`auto_ontology.hopsworks.descriptions.write_back`), and the entities of
@@ -24,15 +27,16 @@ the certified entity columns are resolved
 outcome either. The exit code is non-zero when any database failed.
 
 The job publishes the graph (:mod:`.runtime`) after each database that
-compiled, after the vectors, tagging and entity columns, and after the
-suggested questions; a database that fails is discarded, and the recorded
-outcome names the last generation published.
+compiled, after the vectors, tagging and entity columns, after the suggested
+questions, and after the mirror when it wrote anything; a database that
+fails is discarded, and the recorded outcome names the last generation
+published.
 
-``--publish-only`` compiles nothing and suggests nothing: it publishes every
-database that has suggested questions again, with the ones members have not
+``--publish-only`` compiles nothing and suggests nothing: it publishes the
+semantic project again with the suggested questions members have not
 rejected, which is how a certify or a reject in the app reaches the semantic
-layer. It runs whether or not compilation is switched off, and writes nothing
-to the graph.
+layer. It runs whether or not compilation is switched off, and publishes
+nothing to the graph.
 """
 
 from __future__ import annotations
@@ -44,7 +48,7 @@ from dataclasses import dataclass, field
 
 from auto_ontology.dal.custom_analyses import list_suggestions
 from auto_ontology.hopsworks.descriptions import write_back
-from auto_ontology.hopsworks.semantic_publish import publish_compiled
+from auto_ontology.hopsworks.semantic_publish import mirror_served, publish_compiled
 from auto_ontology.hopsworks.semantic_suggest import Suggester
 from auto_ontology.ingestion_service.config import is_semantic_compilation_enabled
 from auto_ontology.ingestion_service.history import (
@@ -201,9 +205,11 @@ def main(argv: list[str]) -> int:
         else:
             result = compile_pass(run)
             try:
-                publish_compiled(result.compiled, suggester=Suggester())
+                project = publish_compiled(result.compiled, suggester=Suggester())
                 if result.compiled:
                     run.publish("the suggested questions")
+                if project is not None and mirror_served(project):
+                    run.publish("the mirror of the served build")
             except BaseException:
                 record_run_finish(result.run_id, RUN_FAILED)
                 raise

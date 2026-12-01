@@ -2,10 +2,11 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""What the sources stage records in the system's ``system.yaml`` (plan D49).
+"""What the jobs record in the system's ``system.yaml`` (plan D49).
 
 Under ``sources``, each Trino catalog and each mounted feature group the
-system uses, with whether the system created it or found it::
+system uses, with whether the system created it or found it; under
+``semantic_project``, the system's semantic project by its id and root::
 
     sources:
       catalogs:
@@ -13,9 +14,12 @@ system uses, with whether the system created it or found it::
       mounts:
         - {feature_group: sales_orders, version: 1, id: 1043,
            data_source: sales_mysql, table: ontmount.sales_orders, created: true}
+    semantic_project:
+      {id: 2052, name: sales_ontology, root: Resources/ontology/sales/semantic,
+       created: true}
 
-Teardown deletes only what was created, and the stage extends only the mounts
-it created. The file is changed as every writer of it changes it
+Teardown deletes only what was created, and finds the semantic project by its
+id; the stage extends only the mounts it created. The file is changed as every writer of it changes it
 (``hopsworks.cli.system_doc``): under its directory's write lock, read, changed,
 written to a temporary file and renamed only while it is still the version
 read. A system whose ``system.yaml`` is not where ``ontology.yaml`` is, as
@@ -40,6 +44,7 @@ import yaml
 logger = logging.getLogger(__name__)
 
 FILE = "system.yaml"
+SEMANTIC_PROJECT = "semantic_project"
 _WRITE_LOCK = ".system.yaml.lock"
 _STALE_WRITE_LOCK = 30.0
 _ATTEMPTS = 5
@@ -89,21 +94,55 @@ class SystemRecord:
             ("feature_group", "version"),
         )
 
-    def _block(self) -> dict[str, Any]:
+    def semantic_project(self) -> dict[str, Any] | None:
+        """The recorded semantic project: ``id``, ``name``, ``root`` and
+        ``created``; ``None`` before one is recorded."""
+        found = self._document().get(SEMANTIC_PROJECT)
+        return dict(found) if isinstance(found, dict) else None
+
+    def record_semantic_project(
+        self, project_id: int, name: str, root: str, created: bool
+    ) -> None:
+        """Record the system's semantic project; one recorded as created
+        stays created."""
+        if not self._exists():
+            return
+
+        def change(doc: dict[str, Any]) -> None:
+            before = doc.get(SEMANTIC_PROJECT) or {}
+            doc[SEMANTIC_PROJECT] = {
+                "id": project_id,
+                "name": name,
+                "root": root,
+                "created": created
+                or (bool(before.get("created")) and before.get("id") == project_id),
+            }
+
+        _update(self._path, change)
+
+    def _document(self) -> dict[str, Any]:
         text = _text(self._path)
-        doc = (yaml.safe_load(text) if text else None) or {}
-        return doc.get("sources") or {}
+        return (yaml.safe_load(text) if text else None) or {}
+
+    def _block(self) -> dict[str, Any]:
+        return self._document().get("sources") or {}
+
+    def _exists(self) -> bool:
+        if self._path.is_file():
+            return True
+        if not self._warned:
+            logger.warning(
+                "%s does not exist; the catalogs, mounts and semantic project are not "
+                "recorded",
+                self._path,
+            )
+            self._warned = True
+        return False
 
     def _keep(self, kind: str, entry: dict[str, Any], key: tuple[str, ...]) -> None:
         """Add ``entry`` to the ``kind`` list, or update the one with its
         ``key``; one that says ``created`` stays created."""
-        if not self._path.is_file():
-            if not self._warned:
-                logger.warning(
-                    "%s does not exist; the catalogs and mounts are not recorded",
-                    self._path,
-                )
-                self._warned = True
+        if not self._exists():
             return
 
         def change(doc: dict[str, Any]) -> None:

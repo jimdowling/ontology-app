@@ -21,6 +21,10 @@ schema, and then serves them from a candidate of its own
 (:class:`~auto_ontology.vectors.serving.VectorsService`), which its chat
 workers search over a local socket
 (:class:`~auto_ontology.vectors.remote.VectorsServer`).
+
+Once a minute it looks at the build the semantic layer serves, and the graph
+mirrors one it has not seen (:class:`~auto_ontology.hopsworks.semantic_mirror.SemanticWatch`,
+plan D41).
 """
 
 from __future__ import annotations
@@ -31,6 +35,8 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+from auto_ontology.hopsworks.semantic_mirror import SemanticWatch
+from auto_ontology.hopsworks.semantic_project import Project
 from auto_ontology.store import context, graph_schema, history, project_copy
 from auto_ontology.store.allowlist import ALLOWLIST
 from auto_ontology.store.lease import PIPELINE_LEASE
@@ -186,6 +192,17 @@ def start(app: FastAPI) -> None:
     follower.start()
     app.state.project_copy = follower
     sweep_pending_removals(service)
+    watch = SemanticWatch(
+        _semantic_project, lambda: context.writing(service, vectors=vectors)
+    )
+    watch.start()
+    app.state.semantic_watch = watch
+
+
+def _semantic_project() -> Project | None:
+    from auto_ontology.hopsworks.semantic_publish import system_project
+
+    return system_project()
 
 
 def sweep_pending_removals(service: GraphService) -> None:
@@ -215,6 +232,9 @@ def sweep_pending_removals(service: GraphService) -> None:
 def stop(app: FastAPI) -> None:
     """Stop ``app``'s vectors, publishing what they hold unpublished, and its
     graph service, once the project's copy of what it serves is built."""
+    watch = getattr(app.state, "semantic_watch", None)
+    if watch is not None:
+        watch.stop()
     follower = getattr(app.state, "project_copy", None)
     if follower is not None:
         follower.stop()

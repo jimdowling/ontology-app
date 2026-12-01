@@ -164,6 +164,15 @@ def test_analyses(shop: dict[str, str]) -> None:
     }
 
 
+def test_metrics_name_what_they_read(shop: dict[str, str]) -> None:
+    assert _rendered(shop, render.METRIC) == {
+        "order_count": (
+            "Metric: Orders (order_count). Distinct orders. Reads orders: id.",
+            {"database_name": "shop", "label": "Metric", "name": "order_count"},
+        )
+    }
+
+
 def test_the_objects_of_a_database_and_what_an_edit_reaches(
     shop: dict[str, str],
 ) -> None:

@@ -292,6 +292,8 @@ _CATALOG_MODELS = (
             Property("feature_group_version", encode=_integer),
             Property("feature_group_id", encode=_integer),
             Property("feature_store"),
+            # The semantic model over it in the served build (plan D41).
+            Property("semantic_model"),
         ),
         # The case-insensitive lookups by table name read an index on this.
         derived={"name_lower": ("name", str.lower)},
@@ -324,6 +326,9 @@ _CATALOG_MODELS = (
             # the column's name is its feature's, which the semantic layer
             # addresses (plan D33).
             Property("source_column", encode=_text(512)),
+            # The group-by over it in the served build, such as
+            # ``order__status`` (plan D41).
+            Property("dimension"),
         ),
     ),
     NodeModel(
@@ -893,6 +898,59 @@ encode_names_proposer = _text(255)
 encode_names_reason = _text(500)
 # endregion
 
+# region metrics
+# ---------------------------------------------------------------------------
+# Metrics group: the served build of the system's semantic project, mirrored
+# by reference (plan D41, ``auto_ontology.dal.metrics``)
+#
+#   (:Metric)-[:READS]->(:Table)     each semantic model a metric reads
+#   (:Metric)-[:READS]->(:Column)    each column it reads
+#
+# ``Table.semantic_model`` and ``Column.dimension`` are the catalog's. A Metric
+# owns nothing; its READS go with it or with what it reads. What was mirrored
+# last is on the Ontology node, ``semantic_digest`` and ``semantic_build``.
+# ---------------------------------------------------------------------------
+
+METRIC = "Metric"
+READS = "READS"
+#: Where a metric's definition is: the generated file, a drafted one, or a
+#: file a person wrote.
+METRIC_ORIGINS = ("generated", "drafted", "authored")
+SEMANTIC_DIGEST = "semantic_digest"
+SEMANTIC_BUILD = "semantic_build"
+
+_METRICS_MODELS = (
+    NodeModel(
+        METRIC,
+        (
+            _ID,
+            Property("name"),
+            Property("label"),
+            Property("description"),
+            # simple, ratio, derived, cumulative or conversion.
+            Property("type"),
+            Property("origin", encode=_one_of(METRIC_ORIGINS)),
+            Property("build_id", encode=_integer),
+            # Changes when the definition does, which asks for a new
+            # certification of the metric (plan Q21).
+            Property("fingerprint"),
+        ),
+        key=("name",),
+    ),
+)
+
+_METRICS_STEPS = (
+    Step(
+        "metrics-1",
+        (
+            _unique("metric_id", METRIC, "id"),
+            _node_key("metric_key", METRIC, "name"),
+            _index("table_semantic_model", TABLE, "semantic_model"),
+        ),
+    ),
+)
+# endregion
+
 # region sources
 # ---------------------------------------------------------------------------
 # Whether the store ever had a source, on the Ontology node: every write that
@@ -940,6 +998,7 @@ MODELS: dict[str, NodeModel] = {
         *_GOVERNANCE_MODELS,
         *_TERMS_MODELS,
         *_ANALYSES_MODELS,
+        *_METRICS_MODELS,
     )
 }
 
@@ -961,6 +1020,7 @@ STEPS: tuple[Step, ...] = (
     *_ANALYSES_STEPS,
     *_INTERCHANGE_STEPS,
     *_SOURCES_STEPS,
+    *_METRICS_STEPS,
 )
 
 

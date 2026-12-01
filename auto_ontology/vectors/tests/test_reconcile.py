@@ -31,8 +31,9 @@ from auto_ontology.vectors.tests.support import SPACE, FakeEmbedder, LocalStore
 
 #: Objects of :func:`support.seed_shop` with a document: three Terms, three
 #: ColumnAttributes, two Tables, five Columns, a SqlAttribute, two
-#: CustomAnalyses (the rejected suggestion has none) and a PqlAnalysis.
-DOCUMENTS = 17
+#: CustomAnalyses (the rejected suggestion has none), a PqlAnalysis and a
+#: Metric.
+DOCUMENTS = 18
 
 
 def test_a_first_pass_embeds_everything_and_a_second_nothing(
@@ -46,7 +47,7 @@ def test_a_first_pass_embeds_everything_and_a_second_nothing(
 
     assert first == Reconciled(DOCUMENTS, 0, DOCUMENTS, 0, 0, emptied=True)
     assert second == Reconciled(DOCUMENTS, DOCUMENTS, 0, 0, 0)
-    assert [len(call) for call in embed.calls] == [5, 5, 5, 2]
+    assert [len(call) for call in embed.calls] == [5, 5, 5, 3]
     assert {thread.name for thread in embed.threads} == {"MainThread"}
 
 

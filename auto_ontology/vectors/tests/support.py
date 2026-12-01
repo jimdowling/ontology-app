@@ -153,7 +153,8 @@ def seed_shop() -> dict[str, str]:
     ``Customer id`` attribute; a Term ``Orphan`` no table represents; a
     SqlAttribute of ``Order`` reading ``orders``; a CustomAnalysis reading
     ``customers``, a certified suggestion with a semantic-layer query only,
-    and a rejected one; a PqlAnalysis.
+    and a rejected one; a PqlAnalysis; a Metric ``order_count`` reading
+    ``orders.id``.
     """
     ids = {"shop": node("Database", name="shop"), "crm": node("Database", name="crm")}
     ids["public"] = node("Schema", database_id=ids["shop"], name="public")
@@ -278,4 +279,18 @@ def seed_shop() -> dict[str, str]:
         description="Customers without an order in 30 days.",
         pql="PREDICT ...",
     )
+    ids["order_count"] = cypher.merge_node(
+        graph_schema.node("Metric"),
+        {
+            "name": "order_count",
+            "label": "Orders",
+            "description": "Distinct orders.",
+            "type": "simple",
+            "origin": "generated",
+            "build_id": 7,
+            "fingerprint": "f1",
+        },
+    )
+    link("READS", ("Metric", ids["order_count"]), ("Table", ids["orders"]))
+    link("READS", ("Metric", ids["order_count"]), ("Column", ids["orders.id"]))
     return ids

@@ -51,6 +51,7 @@ class Source(StrEnum):
     QUERY_HISTORY = "query_history"
     RULE = "rule"
     ENTITY_RESOLUTION = "entity_resolution"
+    SEMANTIC_LAYER = "semantic_layer"
 
 
 #: The five property names, reserved on every node and relationship.

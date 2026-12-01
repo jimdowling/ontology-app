@@ -8506,7 +8506,7 @@
     },
     "/api/custom-analyses/{analysis_id}/run": {
       "post": {
-        "description": "Run a suggested or certified question's saved query in the semantic\nlayer and return its rows, :data:`MAX_ROWS` at most, with ``sources``:\nthe question, the semantic project, saved query and serving build, the\nontology generation, and when it ran. The app runs no SQL of its own and\nasks no model for these rows, so the record lists neither.\n\n404 when the analysis is not a suggestion or its database has no\nsemantic project, 409 when it was rejected, 502 when the semantic layer\nrefuses or fails the query.",
+        "description": "Run a suggested or certified question's saved query in the semantic\nlayer and return its rows, :data:`MAX_ROWS` at most, with ``sources``:\nthe question, the semantic project, saved query and serving build, the\nontology generation, and when it ran. The app runs no SQL of its own and\nasks no model for these rows, so the record lists neither.\n\n404 when the analysis is not a suggestion or the system has no semantic\nproject yet, 409 when it was rejected, 502 when the semantic layer\nrefuses or fails the query.",
         "operationId": "run_suggestion_api_custom_analyses__analysis_id__run_post",
         "parameters": [
           {

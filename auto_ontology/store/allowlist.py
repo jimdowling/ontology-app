@@ -174,12 +174,14 @@ WITHHELD_PROPERTIES: MappingProxyType[str, MappingProxyType[str, str]] = (
                     "feature_group_version": _NO_ROUTE,
                     "feature_group_id": _NO_ROUTE,
                     "feature_store": _NO_ROUTE,
+                    "semantic_model": _NO_ROUTE,
                 },
                 "Column": {
                     "table_id": "the CONTAINS relationship carries it",
                     "sample_values": "redacted from a reader on every route",
                     "distinct_values": "read only by compile, and holds values",
                     "source_column": _NO_ROUTE,
+                    "dimension": _NO_ROUTE,
                     "format": _NO_ROUTE,
                     "is_unique": _NO_ROUTE,
                     "distinct_ratio": _NO_ROUTE,
@@ -237,6 +239,10 @@ WITHHELD_LABELS: MappingProxyType[str, str] = MappingProxyType(
         "Group": "no route reads groups",
         "Account": "group members: no route reads groups",
         "TermFamily": "read only by compile",
+        "Metric": (
+            "no route returns it to a reader yet; the semantic layer serves the "
+            "same definitions to every member"
+        ),
         "Zone": (
             "zones are off on Hopsworks, and without ZONE_OF a zone says "
             "nothing a reader could use"
@@ -252,6 +258,7 @@ WITHHELD_RELATIONSHIPS: MappingProxyType[str, str] = MappingProxyType(
         "APPLIES": "which tags a rule applies needs tag:manage",
         "HAS_MEMBER": "no route reads groups",
         "MEMBER_OF": "term families are read only by compile",
+        "READS": "what a metric reads: no route returns metrics to a reader yet",
         "NAMES": (
             "its state is a relationship property, which the copy does not "
             "hold, so a rejected link would read as a certified one"

@@ -27,6 +27,7 @@ from auto_ontology.server.custom_analyses import router as module
 
 KEY = "app-secret"
 SYSTEM = "sales-ontology"
+SEMANTIC_PROJECT = "sales_ontology"
 
 
 def _signed(username: str) -> dict[str, str]:
@@ -121,7 +122,13 @@ def projects(monkeypatch: pytest.MonkeyPatch) -> dict[str, Project]:
     monkeypatch.setattr(
         client, "login", lambda: SimpleNamespace(get_semantic_layer_api=lambda: layer)
     )
-    monkeypatch.setattr(config, "load", lambda: SimpleNamespace(name=SYSTEM))
+    monkeypatch.setattr(
+        config,
+        "load",
+        lambda: SimpleNamespace(
+            name=SYSTEM, semantic_project=SimpleNamespace(name=SEMANTIC_PROJECT)
+        ),
+    )
     return found
 
 
@@ -265,11 +272,9 @@ def test_only_a_suggestion_is_certified(
 def test_running_one_returns_its_saved_querys_rows(
     client: TestClient, database: str, projects: dict[str, Project], monkeypatch
 ) -> None:
-    from auto_ontology.hopsworks.semantic_bridge import project_name
-
     monkeypatch.setattr(module, "MAX_ROWS", 2)
     row = _suggest(database)
-    name = project_name(f"{SYSTEM}_{database}")
+    name = SEMANTIC_PROJECT
     project = projects[name] = Project(
         [{"country": "SE", "total_revenue": 3}, {"country": "DE", "total_revenue": 2}]
         + [{"country": "FR", "total_revenue": 1}]
@@ -307,10 +312,8 @@ def test_running_one_returns_its_saved_querys_rows(
 def test_a_run_whose_build_cannot_be_read_still_names_its_project(
     client: TestClient, database: str, projects: dict[str, Project]
 ) -> None:
-    from auto_ontology.hopsworks.semantic_bridge import project_name
-
     row = _suggest(database)
-    name = project_name(f"{SYSTEM}_{database}")
+    name = SEMANTIC_PROJECT
     projects[name] = Project([{"country": "SE", "total_revenue": 3}], build=None)
 
     response = client.post(
@@ -328,14 +331,12 @@ def test_a_run_whose_build_cannot_be_read_still_names_its_project(
 def test_running_one_fails_plainly(
     client: TestClient, database: str, projects: dict[str, Project]
 ) -> None:
-    from auto_ontology.hopsworks.semantic_bridge import project_name
-
     row = _suggest(database)
     url = f"/api/custom-analyses/{row['id']}/run"
 
     assert client.post(url, headers=_signed(SCIENTIST)).status_code == 404
 
-    projects[project_name(f"{SYSTEM}_{database}")] = Project(RuntimeError("Trino down"))
+    projects[SEMANTIC_PROJECT] = Project(RuntimeError("Trino down"))
     failed = client.post(url, headers=_signed(SCIENTIST))
     assert failed.status_code == 502
     assert "Trino down" in failed.json()["detail"]
