@@ -51,6 +51,7 @@ from auto_ontology.dal.metrics import (
 from auto_ontology.hopsworks.semantic_generate import GENERATED
 from auto_ontology.hopsworks.semantic_project import Project, status_of
 from auto_ontology.store import context, graph_schema, provenance
+from auto_ontology.store.errors import LeaseHeldError
 from auto_ontology.store.provenance import Source
 
 logger = logging.getLogger(__name__)
@@ -479,7 +480,9 @@ class SemanticWatch:
     :data:`WATCH_SECONDS`: when it is not the one it saw last, the graph
     mirrors it in one write of ``write``. A project that has only the empty
     build it was created with (:func:`awaits_first_build`) is logged once,
-    at info level.
+    at info level, and so is a build that appears while a job holds the
+    ontology's writer: the compile that published it mirrors it itself, and
+    the next look finds it mirrored.
 
     ``open_project`` gives the system's semantic project, ``None`` before it
     exists; ``write`` binds a write of the app's graph for its block.
@@ -516,6 +519,11 @@ class SemanticWatch:
             with self._write():
                 report = mirror(self._project, build)
             self._seen = build
+        except LeaseHeldError as held:
+            logger.info(
+                "Semantic layer: build %s waits for the writer: %s", build, held
+            )
+            return []
         except Exception as error:
             if self._project is not None and awaits_first_build(self._project, error):
                 if not self._awaiting:
