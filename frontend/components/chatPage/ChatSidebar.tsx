@@ -4,8 +4,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { Permission } from '@/enums/auth';
-import { useMe } from '@/hooks/useMe';
 import type { Conversation } from '@/types/chat';
 import { Button, SelectButton } from '@/common/Button';
 import { EmptyState } from '@/common/EmptyState';
@@ -36,14 +34,12 @@ function ConversationItem({
 	onSelect,
 	onRename,
 	onDelete,
-	canDelete,
 }: {
 	conv: Conversation;
 	isActive: boolean;
 	onSelect: () => void;
 	onRename: (title: string) => void;
 	onDelete: () => void;
-	canDelete: boolean;
 }) {
 	const [editing, setEditing] = useState(false);
 	const [confirmDelete, setConfirmDelete] = useState(false);
@@ -114,18 +110,12 @@ function ConversationItem({
 							setEditing(true);
 						},
 					},
-					// Delete stays with admins. An editor who can save a chat still
-					// lacks conversation:delete, and the request would fail silently.
-					...(canDelete
-						? [
-								{
-									label: 'Delete',
-									icon: <Icon name={IconName.Trash} className="h-3.5 w-3.5" />,
-									onClick: () => setConfirmDelete(true),
-									danger: true,
-								} satisfies PopoverMenuItem,
-							]
-						: []),
+					{
+						label: 'Delete',
+						icon: <Icon name={IconName.Trash} className="h-3.5 w-3.5" />,
+						onClick: () => setConfirmDelete(true),
+						danger: true,
+					} satisfies PopoverMenuItem,
 				]}
 				trigger={({ toggle }) => (
 					<Button
@@ -141,18 +131,16 @@ function ConversationItem({
 				)}
 			/>
 
-			{canDelete ? (
-				<ConfirmModal
-					open={confirmDelete}
-					title="Delete Conversation"
-					message="Are you sure you want to delete this conversation? This action cannot be undone."
-					onConfirm={() => {
-						setConfirmDelete(false);
-						onDelete();
-					}}
-					onCancel={() => setConfirmDelete(false)}
-				/>
-			) : null}
+			<ConfirmModal
+				open={confirmDelete}
+				title="Delete Conversation"
+				message="Are you sure you want to delete this conversation? This action cannot be undone."
+				onConfirm={() => {
+					setConfirmDelete(false);
+					onDelete();
+				}}
+				onCancel={() => setConfirmDelete(false)}
+			/>
 		</li>
 	);
 }
@@ -168,9 +156,6 @@ export const ChatSidebar = ({
 	onToggle,
 	sidebarLoading = false,
 }: ChatSidebarProps) => {
-	const { can } = useMe();
-	const canDelete = can(Permission.ConversationDelete);
-
 	return (
 		<>
 			{/* Mobile toggle */}
@@ -245,7 +230,6 @@ export const ChatSidebar = ({
 									onSelect={() => onSelect(conv.id)}
 									onRename={(title) => onRename(conv.id, title)}
 									onDelete={() => onDelete(conv.id)}
-									canDelete={canDelete}
 								/>
 							))}
 						</ul>

@@ -327,12 +327,17 @@ class SemanticChat:
         asked = plan.messages(turn.offer)
         reason = None
         reply = None
+        # Why the last drafted metric was refused: a repair that then gives
+        # neither a query nor a draft ends the question with it.
+        refused_draft: str | None = None
         for attempt in range(REPAIRS + 1):
             reply = self.ask(asked, plan.SemanticPlan)
             if reply is None:
                 raise _Stop("The model gave no answer to the question.")
             if reply.kind not in plan.KINDS:
                 reason = f"{reply.kind!r} is not one of {', '.join(plan.KINDS)}"
+            elif refused_draft is not None and _gives_up(reply):
+                break
             elif reply.kind == plan.INFORMATION:
                 yield _step(PLAN, "end", "answered from the ontology")
                 yield self._result(turn, reply, response=reply.answer or "")
@@ -351,16 +356,24 @@ class SemanticChat:
                 )
                 return
             elif reply.kind == plan.NO_METRIC:
-                outcome = self._draft(question, turn, reply)
+                if reply.draft is None:
+                    yield _step(PLAN, "end", "no metric fits")
+                    yield self._result(
+                        turn,
+                        reply,
+                        response=(
+                            "No metric of the semantic project measures this, and "
+                            "none could be drafted from the semantic models shown."
+                        ),
+                    )
+                    return
+                outcome = self._draft(question, turn, reply, reply.draft)
                 if isinstance(outcome, dict):
                     yield _step(PLAN, "end", "no metric fits: a metric is drafted")
                     yield outcome
                     return
-                reason = outcome
-                if reply.draft is None:
-                    yield _step(PLAN, "end", "no metric fits")
-                    yield self._result(turn, reply, response=reason)
-                    return
+                refused_draft = outcome
+                reason = _draft_refused(outcome)
             else:
                 request = plan.request_of(reply)
                 if request.apply_group_by is False and request.limit is None:
@@ -380,16 +393,22 @@ class SemanticChat:
             if attempt < REPAIRS:
                 logger.info("Semantic chat repair %d: %s", attempt + 1, reason)
                 asked = plan.repair(asked, reply, reason or "")
-        yield _step(PLAN, "end", f"refused after {REPAIRS} repairs: {reason}")
-        yield self._result(
-            turn,
-            reply,
-            kind="refused",
-            response=(
-                "I could not write a query the semantic layer accepts for this "
-                f"question: {reason}"
-            ),
+        unqueried = (
+            "I could not write a query the semantic layer accepts for this question: "
+            f"{reason}"
         )
+        if refused_draft is None:
+            yield _step(PLAN, "end", f"refused after {REPAIRS} repairs: {reason}")
+            response = unqueried
+        else:
+            yield _step(PLAN, "end", _draft_refused(refused_draft))
+            response = (
+                "No metric could be drafted for this question: "
+                f"{refused_draft.rstrip(' .')}."
+            )
+            if reason != _draft_refused(refused_draft):
+                response = f"{unqueried.rstrip(' .')}. {response}"
+        yield self._result(turn, reply, kind="refused", response=response)
 
     def _refused(self, turn: _Turn, request: QueryRequest) -> str | None:
         group_bys = dict(turn.offer.group_bys)
@@ -544,17 +563,17 @@ class SemanticChat:
     # -- a drafted metric ----------------------------------------------------
 
     def _draft(
-        self, question: Question, turn: _Turn, reply: plan.SemanticPlan
+        self,
+        question: Question,
+        turn: _Turn,
+        reply: plan.SemanticPlan,
+        draft: plan.DraftMetric,
     ) -> dict[str, Any] | str:
-        """The result event that offers the draft, or why it is refused."""
-        draft = reply.draft
-        if draft is None:
-            return (
-                "No metric of the semantic project measures this, and none could be "
-                "drafted from the semantic models shown."
-            )
+        """The result event that offers ``draft``, the draft of ``reply``, or
+        why it is refused, worded to end a sentence to the asker: of personal
+        data it names the column, never a value."""
         if question.asker is None:
-            return "No metric measures this; a metric is drafted only for a signed-in member."
+            return "a metric is drafted only for a signed-in member"
         request = plan.request_of(reply)
         waiting = self.drafted()
         if draft.name in waiting:
@@ -585,7 +604,7 @@ class SemanticChat:
             computed=computed,
         )
         if refused is not None:
-            return f"the drafted metric is refused: {refused}"
+            return refused
         from auto_ontology.store.errors import LeaseHeldError
 
         text = drafts.render(draft)
@@ -598,10 +617,10 @@ class SemanticChat:
             raise
         except Exception as error:
             logger.warning("The draft could not be validated", exc_info=True)
-            return f"the semantic layer could not check the drafted metric: {error}"
+            return f"the semantic layer could not check it: {error}"
         refused = drafts.layer_refusal(checked, draft.name)
         if refused is not None:
-            return f"the semantic layer refuses the drafted metric: {refused}"
+            return f"the semantic layer refuses it: {refused}"
         stored = self.store_draft(
             asker=question.asker,
             conversation_id=question.conversation_id,
@@ -647,6 +666,18 @@ class SemanticChat:
         build = project.serving_build()
         record = self.record(project, build, plan.METRIC_QUERY, request, planned)
         return self.answer_of(None, request, project.execute(request), record)
+
+
+def _gives_up(reply: plan.SemanticPlan) -> bool:
+    """Whether ``reply`` answers with neither a query nor a draft."""
+    return reply.kind in (plan.INFORMATION, plan.NO_DIMENSION) or (
+        reply.kind == plan.NO_METRIC and reply.draft is None
+    )
+
+
+def _draft_refused(why: str) -> str:
+    """The repair's reason for a draft refused because ``why``."""
+    return f"the drafted metric is refused: {why}"
 
 
 def draft_view(row: Mapping[str, Any]) -> dict[str, Any]:

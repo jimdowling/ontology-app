@@ -57,12 +57,13 @@ def _not_found() -> HTTPException:
 def confirmer(request: Request) -> Confirmer:
     """The confirmation of the app's system: its semantic project as the
     app's login, the question answered as chat answers it, and the served
-    build mirrored in a write of the app's graph."""
+    build mirrored in a write of the app's graph stamped as the app's own,
+    so that who asked for the metric stays out of the graph (plan D41)."""
     from auto_ontology.hopsworks.semantic_mirror import mirror
     from auto_ontology.hopsworks.semantic_publish import system_project
 
     def mirrored(project: Any, build: int) -> None:
-        with graph_binding.writing(request):
+        with graph_binding.writing(request, as_app=True):
             mirror(project, build)
 
     chat = SemanticChat(open_project=system_project, write=None)

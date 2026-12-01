@@ -38,6 +38,9 @@ EXTRA: dict[str, list[str]] = {
     "POST /api/custom-analyses/{}/run": ["chat:use"],
     "POST /api/custom-analyses/{}/certify": ["analysis:manage"],
     "POST /api/custom-analyses/{}/reject": ["analysis:manage"],
+    # A member deletes their own conversations; the route lets a holder of
+    # conversation:delete delete anyone's.
+    "DELETE /api/conversations/{}": ["conversation:write"],
     # Chat drafts a metric for its asker, who alone reads and confirms it.
     "GET /api/metric-drafts/{}": ["chat:use"],
     "POST /api/metric-drafts/{}/confirm": ["chat:use"],

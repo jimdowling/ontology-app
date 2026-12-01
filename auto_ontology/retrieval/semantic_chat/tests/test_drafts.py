@@ -386,6 +386,104 @@ def test_one_draft_at_a_time_a_second_is_told_to_ask_again() -> None:
     assert "another drafted metric is being checked or added" in answer["response"]
 
 
+def _refused_then(first: Any, *then: Any, pii: Any = (), question: str) -> Any:
+    """The answer when the app refuses ``first`` and the model replies
+    ``then`` to the repairs; and what the model was asked."""
+    fake, _ = wwi_system(pii=pii)
+    ask = FakeAsk([first, *then])
+    answer = result(events(chat(fake, ask, draft_turn=_no_wait), question, asker=ASKER))
+    assert not [c for c in fake.calls if c[0] == "validate"]
+    return answer, ask
+
+
+def test_a_draft_refused_for_personal_data_says_so_when_the_repair_gives_up() -> None:
+    """The P4a cluster run: after the app refused a draft over customer
+    names, the repair answered from the ontology, and why no metric was
+    drafted appeared only in the log."""
+    answer, _ = _refused_then(
+        _drafting(
+            name="named_customers",
+            semantic_model="sales_customers",
+            agg="count_distinct",
+            expr="name",
+        ),
+        reply("information", answer="Customer names cannot be counted here."),
+        pii=[("sales_customers", "name")],
+        question="How many distinct customer names are there?",
+    )
+
+    assert answer["semantic_query"]["kind"] == "refused"
+    assert answer["response"] == (
+        "No metric could be drafted for this question: it reads "
+        "sales_customers.name, which is tagged PII; only the distinct count of a "
+        "table's own key may read one."
+    )
+
+
+def test_a_draft_refused_for_its_aggregation_says_so_when_the_repair_gives_up() -> None:
+    answer, ask = _refused_then(
+        _drafting(
+            name="median_line_quantity",
+            semantic_model="sales_order_lines",
+            agg="median",
+            expr="quantity",
+        ),
+        reply("no_metric_fits", explanation="No metric gives a median."),
+        question="What is the median quantity on an order line?",
+    )
+
+    why = (
+        "a drafted metric aggregates with sum, count, count_distinct, min, max or "
+        "average, not 'median'"
+    )
+    assert why in ask.prompt(1)
+    assert answer["semantic_query"]["kind"] == "refused"
+    assert answer["semantic_query"]["explanation"] == "No metric gives a median."
+    assert answer["response"] == f"No metric could be drafted for this question: {why}."
+
+
+def test_a_draft_refused_as_a_served_metric_says_so_when_the_repair_gives_up() -> None:
+    answer, _ = _refused_then(
+        _drafting(
+            name="total_revenue",
+            semantic_model="sales_order_lines",
+            expr="quantity*unit_price",
+            filter=DELIVERED,
+        ),
+        reply("no_dimension", missing="the status of an order"),
+        question="What was the total revenue of delivered orders?",
+    )
+
+    assert answer["semantic_query"]["kind"] == "refused"
+    assert answer["semantic_query"]["missing"] == "the status of an order"
+    assert answer["response"] == (
+        "No metric could be drafted for this question: the listed metric "
+        "total_line_amount computes this already: query it, with the question's "
+        "filters, instead of drafting one."
+    )
+
+
+def test_a_refused_draft_and_then_refused_queries_are_both_said() -> None:
+    answer, _ = _refused_then(
+        _drafting(
+            name="total_revenue",
+            semantic_model="sales_order_lines",
+            expr="quantity*unit_price",
+        ),
+        *[reply(metrics=["revenue_total"]) for _ in range(REPAIRS)],
+        question="What was the total revenue of delivered orders?",
+    )
+
+    assert answer["semantic_query"]["kind"] == "refused"
+    assert answer["response"] == (
+        "I could not write a query the semantic layer accepts for this question: "
+        "the semantic project has no metric revenue_total. No metric could be "
+        "drafted for this question: the listed metric total_line_amount computes "
+        "this already: query it, with the question's filters, instead of drafting "
+        "one."
+    )
+
+
 # ---------------------------------------------------------------------------
 # The confirmation
 # ---------------------------------------------------------------------------

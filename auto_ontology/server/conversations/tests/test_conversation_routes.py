@@ -36,6 +36,8 @@ pytestmark = [
 
 KEY = "app-secret"
 OWNER, OTHER = "owner_member", "other_member"
+ADMIN, READER = "admin_member", "reader_member"
+ROLES = {OWNER: "editor", OTHER: "editor", ADMIN: "admin", READER: "reader"}
 
 CONVERSATION_FIELDS = ["id", "user_id", "title", "created_at", "updated_at"]
 MESSAGE_FIELDS = [
@@ -69,7 +71,7 @@ def _signed(username: str) -> dict[str, str]:
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setenv(identity.KEY_ENV, KEY)
     monkeypatch.delenv("ONTOLOGY_DEV_USER", raising=False)
-    monkeypatch.setattr(identity.member_roles, "role", lambda _user: "admin")
+    monkeypatch.setattr(identity.member_roles, "role", ROLES.__getitem__)
     app = FastAPI(dependencies=[Depends(authz.authorize)])
     app.add_middleware(authz.IdentityMiddleware)
     app.include_router(conversations.router, prefix="/api")
@@ -125,6 +127,31 @@ def test_a_conversation_is_created_listed_renamed_and_deleted(
     assert client.delete(path, headers=_signed(OWNER)).status_code == 404
     remaining = client.get("/api/conversations", headers=_signed(OWNER)).json()
     assert [row["id"] for row in remaining] == [untitled["id"]]
+
+
+def test_a_member_deletes_their_own_conversations_and_an_admin_anyone_s(
+    client: TestClient,
+) -> None:
+    first, second = _create(client, "Revenue"), _create(client, "Margin")
+    path = f"/api/conversations/{first['id']}"
+
+    assert client.delete(path, headers=_signed(OTHER)).status_code == 404
+    assert client.delete(path, headers=_signed(READER)).status_code == 403
+    assert client.get(path, headers=_signed(OWNER)).status_code == 200
+    assert client.delete(path, headers=_signed(OWNER)).status_code == 204
+    assert client.get(path, headers=_signed(OWNER)).status_code == 404
+
+    theirs = f"/api/conversations/{second['id']}"
+    deleted = client.delete(theirs, headers=_signed(ADMIN))
+    assert (deleted.status_code, deleted.content) == (204, b"")
+    assert client.get(theirs, headers=_signed(OWNER)).status_code == 404
+    listed = client.get("/api/conversations", headers=_signed(OWNER)).json()
+    assert not {first["id"], second["id"]} & {row["id"] for row in listed}
+    unknown = f"/api/conversations/{uuid.uuid4()}"
+    assert client.delete(unknown, headers=_signed(ADMIN)).status_code == 404
+    assert authz.route_permissions()["DELETE /api/conversations/{}"] == {
+        "conversation:write"
+    }
 
 
 def test_messages_are_appended_and_read_back_oldest_first(client: TestClient) -> None:

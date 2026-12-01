@@ -18,7 +18,10 @@ the entity phase have run as before, is answered in these steps:
    query, a listing, "no metric fits" with a drafted metric, "no dimension
    or join for this", or an answer about the ontology itself.
 4. The names are checked and the query planned with ``sql()``; a refusal
-   is given back to the model for at most three repairs.
+   is given back to the model for at most three repairs. A drafted metric
+   the app or the layer refuses is repaired too; when the repair gives
+   neither a query nor a draft, the answer is ``refused`` and says why no
+   metric could be drafted.
 5. ``execute()`` as the app's login; the rows, the planned SQL, the build
    and whether the result was cut or came from a cache or an export are the
    gateway's own answer.

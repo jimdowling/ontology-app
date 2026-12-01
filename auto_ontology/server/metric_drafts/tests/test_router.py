@@ -4,8 +4,9 @@
 
 """The draft routes (plan D43): only the asker reads and confirms a draft,
 a confirmation names the hash chat showed, can be repeated, answers the
-question and adds the answer to the conversation it was asked in; and both
-routes are in the route tables."""
+question and adds the answer to the conversation it was asked in, and its
+mirror of the served build names no member (plan D41); and both routes are
+in the route tables."""
 
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ from fastapi.testclient import TestClient
 
 from auto_ontology.dal import schema as s
 from auto_ontology.dal.metric_drafts import insert_draft
-from auto_ontology.hopsworks import identity
+from auto_ontology.hopsworks import identity, semantic_publish
 from auto_ontology.hopsworks.semantic_project import Project
 from auto_ontology.retrieval.semantic_chat import drafts
 from auto_ontology.retrieval.semantic_chat.drafts import Confirmer
@@ -39,7 +40,8 @@ from auto_ontology.server import authz, graph_binding
 from auto_ontology.server.chat.conversation_dal import create_conversation
 from auto_ontology.server.conversations import router as conversations
 from auto_ontology.server.metric_drafts import router as drafts_router
-from auto_ontology.store import lease
+from auto_ontology.store import context, cypher, lease
+from auto_ontology.store.testing import AppGraph
 
 KEY = "app-secret"
 ASKER, OTHER = "scientist", "other_scientist"
@@ -86,8 +88,9 @@ def system(monkeypatch: pytest.MonkeyPatch) -> Any:
     return fake
 
 
-@pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+def _client(
+    monkeypatch: pytest.MonkeyPatch, graph: AppGraph | None = None
+) -> TestClient:
     monkeypatch.setenv(identity.KEY_ENV, KEY)
     monkeypatch.delenv("ONTOLOGY_DEV_USER", raising=False)
     monkeypatch.setattr(
@@ -97,9 +100,18 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     )
     app = FastAPI(dependencies=[Depends(authz.authorize)])
     app.add_middleware(authz.IdentityMiddleware)
+    if graph is not None:
+        graph_binding.install(
+            app, graph.service, lease_name=graph.lease_name, holder="app"
+        )
     app.include_router(drafts_router.router, prefix="/api")
     app.include_router(conversations.router, prefix="/api")
     return TestClient(app)
+
+
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    return _client(monkeypatch)
 
 
 def _stored(conversation_id: str | None = None) -> dict[str, Any]:
@@ -177,6 +189,43 @@ def test_a_confirmation_answers_and_adds_the_answer_to_the_conversation(
         )
         == 2
     ), "a repeated confirmation adds nothing"
+
+
+def test_the_mirror_after_a_confirmation_is_the_app_s_write_not_the_asker_s(
+    app_graph: AppGraph, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The drafted metric, what it reads and whatever else the mirror of the
+    new build changes are stamped by the write's operation, as the app's
+    semantic watch stamps them, so the asker's name never reaches the graph."""
+    with app_graph.seed():
+        fake, _ = wwi_system()
+    fake.rows = lambda request: [{"stock_value": 1234.5}]
+    monkeypatch.setattr(semantic_publish, "system_project", lambda: Project(fake))
+    client = _client(monkeypatch, app_graph)
+    before = app_graph.service.head.generation
+
+    response = _confirm(client, _stored())
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["draft"]["state"] == "completed"
+    assert app_graph.service.head.generation == before + 1
+    with context.reading(app_graph.service):
+        [metric] = cypher.read(
+            "MATCH (m:Metric) WHERE m.name = 'stock_value' RETURN properties(m) AS p"
+        )
+        reads = cypher.read(
+            "MATCH (m:Metric)-[r:READS]->() WHERE m.name = 'stock_value'\n"
+            "RETURN properties(r) AS p"
+        )
+        stamped = {row["by"] for row in cypher.read("MATCH (n) RETURN n.by AS by")} | {
+            row["by"] for row in cypher.read("MATCH ()-[r]->() RETURN r.by AS by")
+        }
+    assert metric["p"]["origin"] == "drafted"
+    assert len(reads) == 3
+    for found in [metric["p"], *(row["p"] for row in reads)]:
+        assert (found["src"], found["src_ref"]) == ("semantic_layer", "build 101")
+        assert found["by"] == found["gen"], "stamped by the write's operation"
+    assert ASKER not in stamped
 
 
 def test_a_confirmation_of_another_hash_or_member_is_refused(

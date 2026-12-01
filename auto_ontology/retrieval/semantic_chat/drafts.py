@@ -177,7 +177,9 @@ def refusal(
 ) -> str | None:
     """Why ``draft`` cannot be offered, before the layer is asked: its
     shape, its name, what it reads, or a served metric that computes it
-    already. ``tables`` are the semantic models it may read
+    already. Worded for the model's repair and for the asker alike: of
+    personal data it names the column, never a value. ``tables`` are the
+    semantic models it may read
     (:func:`~auto_ontology.dal.metrics.fetch_semantic_context`), ``metrics``
     the served build's, ``personal`` the group-bys over personal data,
     ``computed`` the served simple metrics by
@@ -215,7 +217,10 @@ def refusal(
             return f"a derived metric of metrics the project lacks: {missing}"
         return None
     if draft.agg not in AGGREGATIONS:
-        return f"{draft.agg!r} is not one of {', '.join(AGGREGATIONS)}"
+        return (
+            f"a drafted metric aggregates with {', '.join(AGGREGATIONS[:-1])} or "
+            f"{AGGREGATIONS[-1]}, not {draft.agg!r}"
+        )
     table = next(
         (t for t in tables if t.get("semantic_model") == draft.semantic_model), None
     )

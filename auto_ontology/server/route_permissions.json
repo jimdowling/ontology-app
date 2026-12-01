@@ -3,7 +3,7 @@
     "acronym:delete"
   ],
   "DELETE /api/conversations/{}": [
-    "conversation:delete"
+    "conversation:write"
   ],
   "DELETE /api/custom-analyses/{}": [
     "analysis:manage"
