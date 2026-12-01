@@ -14,7 +14,6 @@ import time
 import weakref
 from typing import Iterator, Type, TypeVar
 
-import requests as _requests
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
@@ -184,18 +183,6 @@ def _is_retryable(e: Exception) -> bool:
     )
 
 
-class _TimeoutSession(_requests.Session):
-    """requests.Session that enforces a default timeout on every request."""
-
-    def __init__(self, timeout: float = LLM_INVOKE_TIMEOUT_S, **kwargs):
-        super().__init__(**kwargs)
-        self._default_timeout = timeout
-
-    def request(self, method, url, **kwargs):
-        kwargs.setdefault("timeout", self._default_timeout)
-        return super().request(method, url, **kwargs)
-
-
 T = TypeVar("T", bound=BaseModel)
 
 # Main (reasoning) model triplet. Each field falls back to DEFAULT_MODELS_<field>
@@ -217,57 +204,36 @@ def _build_client(
     model: str,
     api_key: str,
     base_url: str,
-    temperature: float,
     max_tokens: int,
     role: str = "REASONING",
 ) -> BaseChatModel:
-    """Build a chat client for the given model/endpoint.
+    """Build a ``ChatOpenAI`` client for the model at an OpenAI-compatible endpoint.
 
-    OpenAI-compatible endpoints go through ``ChatOpenAI``, which supports
-    structured output: models with an ``openai/``, ``azure/`` or ``aws/``
-    prefix, and any role whose ``<ROLE>_PROVIDER`` is ``openai`` -- which is how
-    a Hopsworks vLLM deployment, addressed by its bare deployment name, is
-    configured. ``<ROLE>_HEADERS`` (a JSON object) adds request headers, and
+    ``<ROLE>_HEADERS`` (a JSON object) adds request headers, and
     ``<ROLE>_THINKING=false`` turns a reasoning model's thinking off for that
-    role. Everything else uses ``ChatNVIDIA``.
+    role.
     """
-    if (
-        model.startswith(("openai/", "azure/", "aws/"))
-        or resolve(role, "PROVIDER") == "openai"
-    ):
-        from langchain_openai import ChatOpenAI
+    from langchain_openai import ChatOpenAI
 
-        headers = json.loads(resolve(role, "HEADERS") or "{}")
-        extra_body = (
-            {"chat_template_kwargs": {"enable_thinking": False}}
-            if resolve(role, "THINKING") == "false"
-            else None
-        )
-        return ChatOpenAI(
-            model=model,
-            api_key=api_key,
-            base_url=base_url,
-            # temperature omitted: gpt-5.x/o-series reject any explicit value and
-            # only allow the server default (1). Unset => langchain sends no
-            # temperature field, so the provider default applies.
-            max_tokens=max_tokens,
-            timeout=LLM_INVOKE_TIMEOUT_S,
-            max_retries=0,
-            default_headers=headers or None,
-            extra_body=extra_body,
-        )
-
-    from langchain_nvidia_ai_endpoints import ChatNVIDIA
-
-    client = ChatNVIDIA(
+    headers = json.loads(resolve(role, "HEADERS") or "{}")
+    extra_body = (
+        {"chat_template_kwargs": {"enable_thinking": False}}
+        if resolve(role, "THINKING") == "false"
+        else None
+    )
+    return ChatOpenAI(
         model=model,
         api_key=api_key,
         base_url=base_url,
-        temperature=temperature,
+        # temperature omitted: gpt-5.x/o-series reject any explicit value and
+        # only allow the server default (1). Unset => langchain sends no
+        # temperature field, so the provider default applies.
         max_tokens=max_tokens,
+        timeout=LLM_INVOKE_TIMEOUT_S,
+        max_retries=0,
+        default_headers=headers or None,
+        extra_body=extra_body,
     )
-    client._client.get_session_fn = lambda: _TimeoutSession(LLM_INVOKE_TIMEOUT_S)
-    return client
 
 
 def get_llm_client(
@@ -282,6 +248,8 @@ def get_llm_client(
     ----------
     model : str | None
         Override the default ``REASONING_MODEL`` env var for this client.
+    temperature : float
+        Not sent; the provider's default applies (see :func:`_build_client`).
     """
     if not _API_KEY:
         raise EnvironmentError("REASONING_API_KEY is not set")
@@ -290,7 +258,6 @@ def get_llm_client(
         model=model or _MODEL_NAME,
         api_key=_API_KEY,
         base_url=_BASE_URL,
-        temperature=temperature,
         max_tokens=max_tokens,
     )
 
@@ -311,6 +278,8 @@ def get_non_reasoning_llm_client(
     ----------
     model : str | None
         Override the default ``NON_REASONING_MODEL`` env var for this client.
+    temperature : float
+        Not sent; the provider's default applies (see :func:`_build_client`).
     """
     if not _NON_REASONING_API_KEY:
         raise EnvironmentError("NON_REASONING_API_KEY is not set")
@@ -319,7 +288,6 @@ def get_non_reasoning_llm_client(
         model=model or _NON_REASONING_MODEL_NAME,
         api_key=_NON_REASONING_API_KEY,
         base_url=_NON_REASONING_BASE_URL,
-        temperature=temperature,
         max_tokens=max_tokens,
         role="NON_REASONING",
     )
@@ -530,17 +498,6 @@ def _safe_invoke_text(llm: BaseChatModel, prompt: str) -> str:
                 response = llm.invoke(messages)
             content = getattr(response, "content", response)
             return content if isinstance(content, str) else str(content)
-        except _requests.exceptions.ReadTimeout:
-            logger.error(
-                "LLM invoke timed out after %ds on attempt %d/%d",
-                LLM_INVOKE_TIMEOUT_S,
-                attempt + 1,
-                RETRY_MAX_ATTEMPTS,
-            )
-            if attempt < RETRY_MAX_ATTEMPTS - 1:
-                time.sleep(2 ** (attempt + 1) + random.uniform(0, 1))
-                continue
-            raise
         except Exception as e:
             is_retryable = _is_retryable(e)
             if is_retryable and attempt < RETRY_MAX_ATTEMPTS - 1:
@@ -621,19 +578,6 @@ def safe_invoke_with_structured_output(
             model_llm = llm.with_structured_output(schema, **structured_kwargs)
             with _inflight_guard():
                 result = model_llm.invoke(_system_messages_first(llm, current_messages))
-        except _requests.exceptions.ReadTimeout:
-            logger.error(
-                "LLM invoke timed out after %ds on attempt %d/%d for %s",
-                LLM_INVOKE_TIMEOUT_S,
-                attempt + 1,
-                RETRY_MAX_ATTEMPTS,
-                schema_name,
-            )
-            if attempt < RETRY_MAX_ATTEMPTS - 1:
-                wait = 2 ** (attempt + 1) + random.uniform(0, 1)
-                time.sleep(wait)
-                continue
-            raise
         except ValidationError as e:
             if attempt < RETRY_MAX_ATTEMPTS - 1:
                 if attempt == 0:

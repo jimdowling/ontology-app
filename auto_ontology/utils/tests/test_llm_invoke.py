@@ -11,7 +11,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
 from auto_ontology.utils import llm_invoke
@@ -509,3 +509,75 @@ def test_missing_reasoning_client_keeps_the_original_failure(monkeypatch: Any) -
     monkeypatch.setattr(llm_invoke, "get_llm_client", unavailable)
 
     assert llm_invoke.invoke_with_structured_output(primary, [], _Schema) is None
+
+
+def test_every_role_gets_an_openai_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bare deployment name, with no provider prefix, still gets ``ChatOpenAI``."""
+    from langchain_openai import ChatOpenAI
+
+    monkeypatch.setenv("NON_REASONING_HEADERS", '{"Authorization": "ApiKey k"}')
+    monkeypatch.setenv("NON_REASONING_THINKING", "false")
+
+    client = llm_invoke._build_client(
+        model="qwen3",
+        api_key="k",
+        base_url="http://serving.example/v1",
+        max_tokens=64,
+        role="NON_REASONING",
+    )
+
+    assert isinstance(client, ChatOpenAI)
+    assert client.model_name == "qwen3"
+    assert client.max_retries == 0
+    assert client.request_timeout == llm_invoke.LLM_INVOKE_TIMEOUT_S
+    assert client.default_headers == {"Authorization": "ApiKey k"}
+    assert client.extra_body == {"chat_template_kwargs": {"enable_thinking": False}}
+
+
+class _Answer(BaseModel):
+    text: str
+
+
+class _TimesOutOnce:
+    """A client whose first call times out the way ``ChatOpenAI`` does."""
+
+    def __init__(self, answer: object) -> None:
+        self.answer = answer
+        self.calls = 0
+
+    def with_structured_output(self, _schema: type, **_kwargs: Any) -> "_TimesOutOnce":
+        return self
+
+    def invoke(self, _messages: list[BaseMessage]) -> object:
+        import httpx
+        import openai
+
+        self.calls += 1
+        if self.calls == 1:
+            request = httpx.Request(
+                "POST", "http://serving.example/v1/chat/completions"
+            )
+            raise openai.APITimeoutError(request=request)
+        return self.answer
+
+
+def test_a_timed_out_text_call_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(llm_invoke.time, "sleep", lambda _seconds: None)
+    llm = _TimesOutOnce(AIMessage(content="ok"))
+
+    assert llm_invoke.safe_invoke_text(llm, "question") == "ok"
+    assert llm.calls == 2
+
+
+def test_a_timed_out_structured_call_is_retried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(llm_invoke.time, "sleep", lambda _seconds: None)
+    llm = _TimesOutOnce(_Answer(text="ok"))
+
+    result = llm_invoke.safe_invoke_with_structured_output(
+        llm, [HumanMessage(content="question")], _Answer
+    )
+
+    assert result == _Answer(text="ok")
+    assert llm.calls == 2

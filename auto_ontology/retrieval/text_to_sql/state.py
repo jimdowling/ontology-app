@@ -14,8 +14,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, NotRequired, TypedDict
 
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
-from langchain_nvidia_ai_endpoints import ChatNVIDIA
 
 from auto_ontology.utils.retriever import Retriever
 from auto_ontology.connectors.base import SQLDatabase
@@ -85,8 +85,8 @@ TextToSQLPayload = AgentRequest
 class AgentState(TypedDict):
     """State object passed from node to node."""
 
-    llm: ChatNVIDIA
-    reasoning_llm: NotRequired[ChatNVIDIA]
+    llm: BaseChatModel
+    reasoning_llm: NotRequired[BaseChatModel]
     initial_question: str
     evidence: NotRequired[str]
     numeric_type_alignment: NotRequired[bool]

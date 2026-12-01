@@ -7,6 +7,9 @@ name = "auto-ontology-server"
 version = "1.3.0"
 requires-python = ">=3.12,<3.14"
 dependencies = [
+    # Keep every floor at or below the version the python-app-pipeline image
+    # ships (dev_tools/constraints/python-app-pipeline.txt), or installing this
+    # package replaces the image's copy. CI resolves against that file.
     "duckdb>=1.5.5",
     "fastapi>=0.141.1",
     "httpx>=0.28.1",
@@ -23,15 +26,14 @@ dependencies = [
     # and every `import auto_ontology.connectors` started failing at collection. Declared
     # here so the next upgrade cannot take it away again.
     "importlib-metadata>=8.7.1",
-    "python-dotenv>=1.2.3",
     "snowflake-connector-python>=4.7.2",
-    "uvicorn[standard]>=0.52.4",
     # The pyarrow extra turns on Arrow result sets and cloud fetch; without it
     # large Databricks reads fall back to slow row-by-row Thrift fetches.
     "databricks-sql-connector[pyarrow]>=4.4.0",
     "mysql-connector-python>=26.7.0",
     "pyyaml>=6.0.3",
-    "sqlalchemy>=2.0.52",
+    # The hopsworks SDK caps it: hopsworks-aiomysql[sa]==0.2.4 requires <=2.0.41.
+    "sqlalchemy>=2.0.41",
     "apache-ossie-nvidia-auto-ontology @ git+https://github.com/apache/ossie-converters.git@4661b0d93c0ff79d060feeb7c9a79821c3879065#subdirectory=nvidia",
     "pyhive[hive-pure-sasl]>=0.7.0",
     "thrift>=0.24.0",
@@ -40,22 +42,15 @@ dependencies = [
     "trino>=0.336.0",
     # The embedding client (auto_ontology/utils/embedding.py). A range, not a
     # pin: nemo-gym pins openai exactly (2.44.0 up to 0.7.0, 2.45.0 on its main),
-    # and a project that installs this package next to it must resolve both.
+    # python-agent-pipeline pins 2.54.0 with langchain-openai 1.6.2, and a
+    # project that installs this package next to either must resolve both.
     "openai>=2.44.0,<3",
-    # Imported directly but previously only installed transitively. Declared so
-    # dropping whatever carried them cannot break an import the way pyheavydb's
-    # importlib-metadata did; langchain-nvidia-ai-endpoints arrived solely via
-    # nemo-retriever.
-    "langchain-nvidia-ai-endpoints>=1.4.3",
     "langchain-core>=1.6.1",
-    # `c` adds sqlglotc: mypyc-compiled tokenizer, parser and generator, ~1.8x
-    # faster on query-history ingest. It pins sqlglot to its own version.
-    "sqlglot[c]>=30.17.0",
     # Capped by the hopsworks client, as pandas is.
     "numpy>=1.26.3,<2.5.0",
     "requests>=2.34.2",
-    "tqdm>=4.70.0",
-    "cryptography>=50.0.1",
+    "tqdm>=4.64.1",
+    "cryptography>=50.0.0",
     # Not imported, but FastAPI refuses to register the model-import upload
     # route without it.
     "python-multipart>=0.0.32",
@@ -67,9 +62,11 @@ dependencies = [
     "relate-db==1.4.0",
     "regex>=2026.7.19",
     "google-cloud-bigquery>=3.30.0",
-    "apache-ossie-dbt @ git+https://github.com/apache/ossie-converters.git@4661b0d93c0ff79d060feeb7c9a79821c3879065#subdirectory=dbt",
-    "apache-ossie @ git+https://github.com/apache/ossie-converters.git@4661b0d93c0ff79d060feeb7c9a79821c3879065#subdirectory=ossie/python",
     "rapidfuzz>=3.14.6",
+    # Without `[standard]`: python-app-pipeline has no uvloop or httptools, and
+    # uvicorn falls back to asyncio and h11.
+    "uvicorn>=0.52.4",
+    "sqlglot>=30.17.0",
 ]
 
 [project.optional-dependencies]
@@ -111,6 +108,7 @@ format = "flat"
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
+    "python-dotenv>=1.2.3",
     "ruff>=0.16.5",
 ]
 release = [

@@ -150,7 +150,6 @@ def _set(
     os.environ[f"{role}_ENDPOINT"] = endpoint
     os.environ[f"{role}_API_KEY"] = api_key
     os.environ[f"{role}_MODEL"] = model
-    os.environ[f"{role}_PROVIDER"] = "openai"
     os.environ[f"{role}_HEADERS"] = json.dumps(headers)
 
 
