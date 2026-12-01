@@ -9,6 +9,9 @@ already, and one generation of the app's graph per mirror."""
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -38,6 +41,7 @@ from auto_ontology.hopsworks.tests.semantic_fakes import (
     wwi_schema,
 )
 from auto_ontology.store import context, cypher, history
+from auto_ontology.store.errors import LeaseHeldError
 
 
 def make(names: Reserved, previous: Previous) -> Generated:
@@ -310,3 +314,25 @@ def test_any_other_build_the_gateway_will_not_serve_is_logged_as_a_failure(
 
     [record] = [r for r in caplog.records if r.name.endswith("semantic_mirror")]
     assert record.levelno == logging.ERROR and record.exc_info is not None
+
+
+def test_a_build_published_while_a_job_holds_the_writer_is_logged_without_a_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The compile that published the build holds the writer until it ends
+    and mirrors the build itself; the app's next look finds it mirrored."""
+    fake, build = _published()
+
+    @contextmanager
+    def held() -> Iterator[None]:
+        raise LeaseHeldError("pipeline", "compile#1", datetime(2026, 12, 1), 30.0)
+        yield
+
+    watch = SemanticWatch(lambda: Project(fake), held, seconds=0)
+
+    with caplog.at_level(logging.DEBUG, logger="auto_ontology.hopsworks"):
+        assert watch.check() == [] and watch.check() == []
+
+    found = [r for r in caplog.records if r.name.endswith("semantic_mirror")]
+    assert [(r.levelno, r.exc_info) for r in found] == [(logging.INFO, None)] * 2
+    assert f"build {build} waits for the writer" in found[0].getMessage()
