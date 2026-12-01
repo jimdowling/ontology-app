@@ -77,6 +77,11 @@ shown, with no query.
 Names and values:
 - Use names exactly as listed; never make one up. A time group-by takes one \
 of its grains as a suffix, as metric_time__month.
+- A group-by marked (entity) returns the key's ids, which name nothing to a \
+reader. For "which X" or "per X", group by a dimension of that entity that \
+names it (a name, code or label, as store__region__region_code rather than \
+store__region); group by the entity only when the question \
+asks for ids or no dimension of it names it.
 - filters: group_by, op (one of = != < <= > >= IN, NOT IN, LIKE, IS NULL, \
 IS NOT NULL) and value as a JSON literal: "Delivered", 20, ["SE", "NO"], or \
 null for IS NULL.
@@ -98,6 +103,9 @@ model has a time dimension (or entity__dimension one join away), and an \
 optional filter in the template form.
 - ratio: numerator and denominator, two listed metrics.
 - derived: expr over input metrics, each named in metrics.
+- filter applies to the whole metric, to a ratio's numerator and denominator \
+alike. A share of a subset is therefore a simple metric: average of CASE WHEN \
+<condition> THEN 1 ELSE 0 END.
 - name in snake_case and not a listed metric's; label and description say \
 what it measures. Never read a column marked pii.
 

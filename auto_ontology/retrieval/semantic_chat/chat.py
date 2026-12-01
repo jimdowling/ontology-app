@@ -339,7 +339,7 @@ class SemanticChat:
                 return
             elif reply.kind == plan.NO_DIMENSION:
                 yield _step(PLAN, "end", "no dimension or join answers it")
-                missing = reply.missing or "a dimension or join"
+                missing = (reply.missing or "a dimension or join").rstrip(" .")
                 yield self._result(
                     turn,
                     reply,
@@ -502,8 +502,10 @@ class SemanticChat:
             return plain
         prompt = (
             "Answer the question in at most three sentences from the result of a "
-            "query of the semantic layer. Name the values the result holds and "
-            "nothing it does not hold.\n\n"
+            "query of the semantic layer, in the question's own words: say what a "
+            "value counts or measures, never a column or metric name such as "
+            "total_amount. Name the values the result holds and nothing it "
+            "does not hold.\n\n"
             f"Question: {question}\n"
             f"Query: {json.dumps(request.record(), default=str)}\n"
             f"Rows ({len(rows)} of {record['rows']}, the first {TEXT_ROWS} shown): "
