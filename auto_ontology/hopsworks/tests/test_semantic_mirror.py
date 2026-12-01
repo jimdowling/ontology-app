@@ -8,6 +8,7 @@ already, and one generation of the app's graph per mirror."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
@@ -28,6 +29,8 @@ from auto_ontology.hopsworks.semantic_project import Project
 from auto_ontology.hopsworks.semantic_publish import Clock, publish
 from auto_ontology.hopsworks.tests.fakes import STORE
 from auto_ontology.hopsworks.tests.semantic_fakes import (
+    FakeIssue,
+    FakeSemanticLayerError,
     FakeSemanticProject,
     build_graph,
     relations,
@@ -261,3 +264,49 @@ def test_the_app_tries_again_when_the_project_cannot_be_read() -> None:
 
     assert watch.check() == [] and watch.check() == []
     assert calls == ["open", "open"]
+
+
+def _without_a_valid_build(rule: str) -> FakeSemanticProject:
+    """A project whose one build is INVALID with ``rule``, which the gateway
+    then refuses to serve."""
+    fake = FakeSemanticProject(
+        check=lambda files: [FakeIssue("ERROR", rule, "found by the compile")]
+    )
+    fake._build()
+
+    def serving() -> Any:
+        raise FakeSemanticLayerError(
+            409, "no valid build", error_code="SEMANTIC_LAYER_NO_VALID_BUILD"
+        )
+
+    fake.serving = serving  # type: ignore[method-assign]
+    return fake
+
+
+def test_a_new_project_with_only_its_empty_build_is_logged_once_without_a_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Finding F6: the backend compiles a project when it is created, so its
+    first build is INVALID with EMPTY until the models are saved."""
+    fake = _without_a_valid_build("EMPTY")
+    watch = SemanticWatch(lambda: Project(fake), lambda: None, seconds=0)
+
+    with caplog.at_level(logging.DEBUG, logger="auto_ontology.hopsworks"):
+        assert watch.check() == [] and watch.check() == []
+
+    found = [r for r in caplog.records if r.name.endswith("semantic_mirror")]
+    assert [(r.levelno, r.exc_info) for r in found] == [(logging.INFO, None)]
+    assert "no valid build yet" in found[0].getMessage()
+
+
+def test_any_other_build_the_gateway_will_not_serve_is_logged_as_a_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    fake = _without_a_valid_build("UNKNOWN_DIMENSION")
+    watch = SemanticWatch(lambda: Project(fake), lambda: None, seconds=0)
+
+    with caplog.at_level(logging.INFO, logger="auto_ontology.hopsworks"):
+        assert watch.check() == []
+
+    [record] = [r for r in caplog.records if r.name.endswith("semantic_mirror")]
+    assert record.levelno == logging.ERROR and record.exc_info is not None

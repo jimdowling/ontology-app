@@ -28,6 +28,7 @@ from auto_ontology.hopsworks.bindings import Binding
 from auto_ontology.hopsworks.feature_groups import (
     CACHED,
     EXTERNAL,
+    AppTables,
     CatalogRefused,
     Feature,
     FeatureGroupInfo,
@@ -80,7 +81,10 @@ class FakeFeatureStore:
     name: str = STORE
     id: int = STORE_ID
     project_name: str = PROJECT
+    online_database: str = PROJECT
     groups: dict[tuple[str, int], FeatureGroupInfo] = field(default_factory=dict)
+    #: What the apps' registry answers; ``None`` for a registry that fails.
+    apps: AppTables | None = field(default_factory=lambda: AppTables(frozenset(), ()))
     data_sources: dict[str, dict[str, list[TableListing]]] = field(default_factory=dict)
     connector_types: dict[str, str] = field(default_factory=dict)
     catalog_list: list[dict[str, Any]] = field(default_factory=list)
@@ -107,6 +111,14 @@ class FakeFeatureStore:
 
     def feature_group(self, name: str, version: int) -> FeatureGroupInfo | None:
         return self.groups.get((name, version))
+
+    def feature_groups(self) -> list[FeatureGroupInfo]:
+        return [replace(info, features=()) for info in self.groups.values()]
+
+    def app_tables(self) -> AppTables:
+        if self.apps is None:
+            raise PermissionError("403: the job may not list the project's apps")
+        return self.apps
 
     def mounts_of(self, data_source: str) -> list[FeatureGroupInfo]:
         return [

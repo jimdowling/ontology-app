@@ -150,6 +150,20 @@ def test_every_table_and_the_picked_feature_groups_of_several_items() -> None:
     assert config.semantic_project == SemanticProjectConfig("sales_ontology", "FOLLOW")
 
 
+def test_all_takes_an_exclude_list_of_names_and_patterns() -> None:
+    document = copy.deepcopy(DOCUMENT)
+    document["sources"] = [
+        {"data_source": "sales_mysql", "tables": "all", "exclude": ["staging_*"]},
+        {"feature_groups": "all", "exclude": ["tmp_*", " web_events "]},
+    ]
+    config = parse(document)
+    assert config.sources == (
+        DataSourceEntry("sales_mysql", None, exclude=("staging_*",)),
+        FeatureGroupsEntry(None, ("tmp_*", "web_events")),
+    )
+    assert config.sources[1].schema == FEATURE_GROUPS_SCHEMA
+
+
 def test_a_version_1_file_is_refused_with_a_rebuild() -> None:
     with pytest.raises(ConfigError, match="Rebuild the system"):
         parse({**copy.deepcopy(DOCUMENT), "schema_version": 1})
@@ -202,6 +216,32 @@ def test_a_version_1_file_is_refused_with_a_rebuild() -> None:
             "may not be called",
         ),
         (lambda d: d["sources"].append({"name": "x"}), "either a data_source"),
+        (
+            lambda d: d["sources"][0].update(exclude=["x"]),
+            "exclude goes with tables: all",
+        ),
+        (
+            lambda d: d["sources"][0].update(tables="all", exclude="staging_*"),
+            "exclude must be a list",
+        ),
+        (
+            lambda d: d["sources"].append({"feature_groups": "all"}),
+            "pick none beside it",
+        ),
+        (
+            lambda d: d["sources"][1].update(exclude=["x"]),
+            "exclude goes with feature_groups: all",
+        ),
+        (
+            lambda d: d["sources"].extend(
+                [{"feature_groups": "all"}, {"feature_groups": "all"}]
+            ),
+            "listed twice",
+        ),
+        (
+            lambda d: d["sources"][1].update(feature_groups="every"),
+            "a list or 'all'",
+        ),
         (
             lambda d: d["semantic_project"].update(mode="LATEST"),
             "semantic_project.mode",

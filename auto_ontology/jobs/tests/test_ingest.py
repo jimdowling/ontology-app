@@ -135,3 +135,21 @@ def test_a_source_ontology_yaml_names_but_the_stage_could_not_ready_fails_the_ru
     assert ingest.main([]) == 1
     # Nothing was ingested: no rules, no compile.
     assert "rules" not in steps and "compile" not in steps
+
+
+def test_the_feature_groups_a_tables_all_stands_for_are_not_removed(
+    steps: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ontology.yaml names no feature_groups entry; the sources stage adds
+    the one a tables: all over the project's online database stands for."""
+    from auto_ontology.hopsworks import config
+
+    implied = SourceOutcome("feature_groups", {"feature_groups": "all"})
+    monkeypatch.setattr(config, "load", lambda: SimpleNamespace(sources=(ENTRIES[0],)))
+    monkeypatch.setattr(
+        ingest, "prepare_sources", lambda only: ("fs", [SALES, implied], [])
+    )
+
+    assert ingest.main([]) == 0
+
+    assert ("remove", "fs", ["feature_groups", "sales_mysql"]) in steps

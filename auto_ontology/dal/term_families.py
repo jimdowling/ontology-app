@@ -197,14 +197,18 @@ def replace_term_families(
     the number of Terms linked.
 
     Each family is ``(schema_id, prefix, {term_id: base_name})``; one without
-    members is skipped. The delete and the writes are one transaction, so a
-    reader sees the old families or the new ones. Raises
+    members is skipped. Families that are the stored ones are left as they
+    are, ids and provenance included. The delete and the writes are one
+    transaction, so a reader sees the old families or the new ones. Raises
     ``relate.IntegrityError``, writing nothing, when a schema or a Term does
     not exist, two families share a schema and a prefix, or a Term would be in
     two families, as the SQL keys did.
     """
+    wanted = [(s, p, dict(m)) for s, p, m in families if m]
     linked = 0
     with graph_transaction():
+        if _stored_families(database_name) == _comparable(wanted):
+            return sum(len(members) for _, _, members in wanted)
         stale = cypher.read(
             "MATCH (d:Database {name: $database_name})\n"
             "MATCH (d)-[:CONTAINS]->(s:Schema)\n"
@@ -213,9 +217,7 @@ def replace_term_families(
             database_name=database_name,
         )
         cypher.delete_nodes(graph_schema.TERM_FAMILY, [row["id"] for row in stale])
-        for schema_id, prefix, members in families:
-            if not members:
-                continue
+        for schema_id, prefix, members in wanted:
             created = cypher.write(
                 "MATCH (s:Schema {id: $schema_id})\n"
                 f"CREATE (f:{graph_schema.TERM_FAMILY}) SET f = $props SET f += $prov\n"
@@ -251,3 +253,30 @@ def replace_term_families(
                 )
             linked += len(members_rows)
     return linked
+
+
+Comparable = list[tuple[str, str, list[tuple[str, str]]]]
+
+
+def _comparable(families: Iterable[tuple[str, str, Mapping[str, str]]]) -> Comparable:
+    return sorted(
+        (schema_id, prefix, sorted(members.items()))
+        for schema_id, prefix, members in families
+    )
+
+
+def _stored_families(database_name: str) -> Comparable:
+    found: dict[str, tuple[str, str, dict[str, str]]] = {}
+    for row in cypher.read(
+        "MATCH (d:Database {name: $database_name})\n"
+        "MATCH (d)-[:CONTAINS]->(s:Schema)\n"
+        "MATCH (s)-[:CONTAINS]->(f:TermFamily)\n"
+        "OPTIONAL MATCH (t:Term)-[m:MEMBER_OF]->(f)\n"
+        "RETURN f.id AS id, s.id AS schema_id, f.prefix AS prefix,\n"
+        "  t.id AS term_id, m.base_name AS base_name",
+        database_name=database_name,
+    ):
+        family = found.setdefault(row["id"], (row["schema_id"], row["prefix"], {}))
+        if row["term_id"] is not None:
+            family[2][row["term_id"]] = row["base_name"]
+    return _comparable(found.values())

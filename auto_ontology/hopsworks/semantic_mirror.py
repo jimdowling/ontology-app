@@ -41,7 +41,7 @@ from auto_ontology.dal.metrics import (
     semantic_mirror_state,
 )
 from auto_ontology.hopsworks.semantic_generate import GENERATED
-from auto_ontology.hopsworks.semantic_project import Project
+from auto_ontology.hopsworks.semantic_project import Project, status_of
 from auto_ontology.store import context, graph_schema, provenance
 from auto_ontology.store.provenance import Source
 
@@ -388,10 +388,36 @@ def mirror(project: Project, build_id: int | None = None) -> list[str]:
     ]
 
 
+#: What the gateway answers while a project has no valid build.
+NO_VALID_BUILD = "SEMANTIC_LAYER_NO_VALID_BUILD"
+#: The issue of a build with no semantic model, which the backend compiles
+#: when a project is created, before its first file is saved.
+EMPTY = "EMPTY"
+
+
+def awaits_first_build(project: Project, error: BaseException) -> bool:
+    """Whether ``error`` is the gateway's 409 for a project whose every build
+    is the empty one: a project created and not yet given its models.
+    ``False`` when the builds cannot be read."""
+    if status_of(error) != 409 or getattr(error, "error_code", None) != NO_VALID_BUILD:
+        return False
+    try:
+        builds = [project.build(build.id) for build in project.builds()]
+    except Exception:
+        logger.debug("Could not read the builds of the semantic project", exc_info=True)
+        return False
+    return all(
+        build.status == "INVALID" and [issue.rule for issue in build.errors] == [EMPTY]
+        for build in builds
+    )
+
+
 class SemanticWatch:
     """The app's look at the build the gateway serves, at most once every
     :data:`WATCH_SECONDS`: when it is not the one it saw last, the graph
-    mirrors it in one write of ``write``.
+    mirrors it in one write of ``write``. A project that has only the empty
+    build it was created with (:func:`awaits_first_build`) is logged once,
+    at info level.
 
     ``open_project`` gives the system's semantic project, ``None`` before it
     exists; ``write`` binds a write of the app's graph for its block.
@@ -412,6 +438,7 @@ class SemanticWatch:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._failing = False
+        self._awaiting = False
 
     def check(self) -> list[str]:
         """One look; never raises: a failure is logged and the next look
@@ -427,7 +454,15 @@ class SemanticWatch:
             with self._write():
                 report = mirror(self._project, build)
             self._seen = build
-        except Exception:
+        except Exception as error:
+            if self._project is not None and awaits_first_build(self._project, error):
+                if not self._awaiting:
+                    logger.info(
+                        "Semantic layer: the semantic project has no valid build "
+                        "yet, only the empty one it was created with"
+                    )
+                self._awaiting = True
+                return []
             # Logged once until a look succeeds: the semantic layer may be
             # off, or the project not created yet, for a long time.
             log = logger.debug if self._failing else logger.exception
@@ -436,6 +471,7 @@ class SemanticWatch:
             self._project = None
             return []
         self._failing = False
+        self._awaiting = False
         for line in report:
             logger.info("Semantic layer: %s", line)
         return report

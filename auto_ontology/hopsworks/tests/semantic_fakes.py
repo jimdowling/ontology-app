@@ -259,11 +259,15 @@ def build_graph(
 
 
 class FakeSemanticLayerError(Exception):
-    """What the client raises for a refused request, with its status."""
+    """What the client raises for a refused request, with its status and the
+    gateway's code."""
 
-    def __init__(self, status_code: int, message: str = "") -> None:
+    def __init__(
+        self, status_code: int, message: str = "", error_code: str | None = None
+    ) -> None:
         super().__init__(message or f"HTTP {status_code}")
         self.status_code = status_code
+        self.error_code = error_code
 
 
 class FakeBuildException(Exception):

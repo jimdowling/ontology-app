@@ -266,7 +266,11 @@ def test_tables_without_a_term_tie_on_name_and_break_on_id(job: Writer) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_a_seen_foreign_key_is_restamped_and_an_unseen_one_goes(job: Writer) -> None:
+def test_a_seen_foreign_key_keeps_its_stamp_and_an_unseen_one_goes(
+    job: Writer,
+) -> None:
+    """Finding F4: an ingest that sees a key again changes nothing of it, so
+    an ingest of an unchanged source changes nothing at all."""
     import pandas as pd
 
     _shop()
@@ -284,12 +288,12 @@ def test_a_seen_foreign_key_is_restamped_and_an_unseen_one_goes(job: Writer) -> 
         ]
     )
     with graph_transaction():
-        schemas.add_fks(fks, seen, "shop")
-        schemas.delete_old_fks(seen, "shop")
+        kept = schemas.add_fks(fks, seen, "shop")
+        schemas.delete_old_fks(kept, "shop")
     stamps = graph().read(
         "MATCH (:Column)-[r:FOREIGN_KEY]->(:Column) RETURN r.last_seen AS at"
     )
-    assert [row["at"] for row in stamps] == [seen]
+    assert [row["at"] for row in stamps] == [datetime(2026, 1, 1, tzinfo=UTC)]
 
 
 def test_an_imported_foreign_key_without_a_stamp_survives_the_sweep(
@@ -303,7 +307,7 @@ def test_an_imported_foreign_key_without_a_stamp_survives_the_sweep(
             a=ids["public.orders.note"],
             b=ids["public.customers.name"],
         )
-    schemas.delete_old_fks(datetime(2026, 3, 1, tzinfo=UTC), "shop")
+    schemas.delete_old_fks([], "shop")
     left = graph().read("MATCH ()-[r:FOREIGN_KEY]->() RETURN r.last_seen AS at")
     assert [row["at"] for row in left] == [None]
 

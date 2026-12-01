@@ -21,9 +21,11 @@ semantic compilation is switched on, the compile job is started. The exit
 code is non-zero when any source failed.
 
 The job publishes the graph (:mod:`.runtime`) after the removals when there
-were any, after each source that was ingested, and after the rules. A source
-that fails is discarded, and the compile job starts only once the last
-publication was accepted.
+were any, after each source that was ingested, and after the rules, each of
+the last two only when it changed the graph or the vectors
+(:func:`~auto_ontology.jobs.runtime.publish_changes`). A source that fails
+is discarded, and the compile job starts only once the last publication was
+accepted.
 """
 
 from __future__ import annotations
@@ -37,7 +39,9 @@ from auto_ontology.jobs.runtime import (
     UNPUBLISHED,
     Run,
     pipeline,
+    publish_changes,
 )
+from auto_ontology.store import changes
 
 logger = logging.getLogger(__name__)
 
@@ -61,14 +65,15 @@ def ingest_sources(
     """Write each source's feature groups as its schema of ``database_name``;
     returns (succeeded, failed).
 
-    ``run`` publishes each source that is ingested and discards each one that
-    fails part-way. Raises what :meth:`Run.publish` and :meth:`Run.discard`
-    raise.
+    ``run`` publishes each source that is ingested and changed the graph or
+    the vectors, and discards each one that fails part-way. Raises what
+    :meth:`Run.publish` and :meth:`Run.discard` raise.
     """
     from auto_ontology.ingestion_service.ingest import run_feature_group_ingest
 
     succeeded = failed = 0
     for outcome in outcomes:
+        start = changes.mark()
         try:
             run_feature_group_ingest(database_name, outcome)
         except Exception:
@@ -77,7 +82,7 @@ def ingest_sources(
             run.discard(f"the ingest of {outcome.schema}")
             continue
         succeeded += 1
-        run.publish(f"the catalog of {outcome.schema}")
+        publish_changes(run, f"the catalog of {outcome.schema}", start)
     return succeeded, failed
 
 
@@ -121,16 +126,19 @@ def main(argv: list[str]) -> int:
     with pipeline("ingest", JOB_LEASE_WAIT_SECONDS) as run:
         seed_from_config(config)
         if args.source is None:
-            _remove_unselected(
-                database_name, [entry.schema for entry in config.sources], run
-            )
+            # With the feature_groups entry a tables: all stands for, which
+            # ontology.yaml does not name.
+            named = {entry.schema for entry in config.sources}
+            named |= {outcome.schema for outcome in outcomes} | set(unready)
+            _remove_unselected(database_name, sorted(named), run)
         succeeded, failed = ingest_sources(database_name, outcomes, run)
         failed += len(unready)
         if succeeded:
+            start = changes.mark()
             replay_rules("ingest")
             # After the rules, which can tag a column as personal data.
             keep_pii_keywords(database_name, outcomes)
-            run.publish("the tagging rules")
+            publish_changes(run, "the tagging rules", start)
     logger.info("Ingest finished: %d source(s) succeeded, %d failed", succeeded, failed)
 
     # After the lease is released, which the compile job takes in its own pod,

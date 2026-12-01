@@ -29,9 +29,22 @@ For each ``data_source`` entry of ``ontology.yaml``:
    gained; a changed type or declared key stops the stage, since it needs a
    new version of the feature group. A mount it found is read as it is.
 
-The ``feature_groups`` entry reads the picked feature groups. The job runs
-the stage before it takes the writer's lease, so a wait for a catalog never
-holds the ontology's writer.
+With ``tables: all`` a data source's listing leaves out what ``exclude``
+matches and, in the project's own online database, the tables that hold no
+data of the project's (:class:`NotData`): an app's, an agent's, the
+platform's. There a feature group's online table is not mounted: the
+feature groups are read through their offline tables, as the
+``feature_groups`` entry reads them, and ``tables: all`` over that database
+stands for ``feature_groups: all`` where ``ontology.yaml`` has no
+``feature_groups`` entry (:meth:`SourcesStage.implied`). A table named in a
+list that is a feature group's online table is read as that feature group.
+
+The ``feature_groups`` entry reads the picked feature groups, or with
+``all`` every feature group of the feature store: cached, stream and
+external, an external one through its data source's catalog, found or
+created as for a ``data_source`` entry. A feature group a ``data_source``
+entry reads is read there only. The job runs the stage before it takes the
+writer's lease, so a wait for a catalog never holds the ontology's writer.
 
 Every statement here is one the fork authors; the source's own login is never
 read (:mod:`auto_ontology.hopsworks.feature_groups`).
@@ -43,7 +56,9 @@ import logging
 import os
 import re
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Set as AbstractSet
+from fnmatch import fnmatchcase
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -62,6 +77,8 @@ from auto_ontology.hopsworks.config import (
     SourceEntry,
 )
 from auto_ontology.hopsworks.feature_groups import (
+    EXTERNAL,
+    AppTables,
     CatalogRefused,
     Feature,
     FeatureGroupInfo,
@@ -87,6 +104,20 @@ CATALOG_POLL_SECONDS = 10
 DESCRIBE_SAMPLE_ROWS = 50
 
 _DATE_TYPE = re.compile(r"^(date|timestamp)\b", re.IGNORECASE)
+
+#: The tables of Hopsworks agents and deployments, which no registry lists:
+#: the A2A task store's ``agent_a2a_*`` (``A2ATables``), the agents' memory,
+#: feedback and evaluation feature groups ``agent_*``, their online tables
+#: and the memory's companion tables, and the tracing feature groups
+#: ``otel_*`` and ``serving_traces`` (``TracingStoreFacade``).
+_AGENT_TABLES = re.compile(r"^(?:agent_|otel_|serving_traces(?:_\d+)?$)")
+#: What the platform keeps in every online database
+#: (``OnlineTableQuotaController.PLATFORM_TABLES``).
+_PLATFORM_TABLES = frozenset({"online_ingestion_result", "kafka_offsets"})
+#: The prefix every table of an app that manages its database carries
+#: (``AppTablesController.tablePrefix``): what stands in for the apps'
+#: registry when it cannot be read.
+_APP_TABLE = re.compile(r"^app_[a-z0-9_]+__")
 
 
 class SourceStopped(RuntimeError):
@@ -145,20 +176,67 @@ class _Key:
     referenced_columns: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class NotData:
+    """The tables of a project's online database that hold no data of the
+    project's. ``apps`` is ``None`` when the apps' registry could not be
+    read, and an app's prefix then stands in for it."""
+
+    apps: AppTables | None
+    own: re.Pattern[str] | None = None
+
+    def why(self, table: str) -> str | None:
+        """What ``table`` is, or ``None`` for data."""
+        if self.own is not None and self.own.match(table):
+            return "the ontology's own"
+        if self.apps is None:
+            if _APP_TABLE.match(table):
+                return "an app's"
+        elif table in self.apps.names or table.startswith(self.apps.prefixes):
+            return "an app's"
+        if _AGENT_TABLES.match(table):
+            return "an agent's or a deployment's"
+        if table in _PLATFORM_TABLES:
+            return "the platform's"
+        return None
+
+
+def excluded(patterns: Iterable[str], *names: str) -> bool:
+    """Whether one of ``patterns`` matches one of ``names``."""
+    return any(fnmatchcase(name, pattern) for pattern in patterns for name in names)
+
+
+def online_table(group: FeatureGroupInfo) -> str:
+    """A cached or stream feature group's table in the project's online
+    database (``Utils.getFeaturegroupName``)."""
+    return f"{group.name}_{group.version}"
+
+
 def record_of(entry: SourceEntry) -> dict[str, Any]:
     """``entry`` as its catalog schema records it."""
     if isinstance(entry, FeatureGroupsEntry):
+        if entry.feature_groups is None:
+            found: dict[str, Any] = {
+                "feature_groups": "all",
+                "exclude": list(entry.exclude),
+            }
+            if entry.implied_by:
+                found["implied_by"] = entry.implied_by
+            return found
         return {
             "feature_groups": [
                 {"name": ref.name, "version": ref.version}
                 for ref in entry.feature_groups
             ]
         }
-    return {
+    found = {
         "data_source": entry.data_source,
         "tables": list(entry.tables) if entry.tables is not None else "all",
         "database": entry.database,
     }
+    if entry.exclude:
+        found["exclude"] = list(entry.exclude)
+    return found
 
 
 @dataclass
@@ -181,13 +259,17 @@ class SourcesStage:
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], float] = time.monotonic
     _platform_intelligence: bool = field(default=True, init=False)
+    _not_data: NotData | None = field(default=None, init=False)
+    _groups: list[FeatureGroupInfo] | None = field(default=None, init=False)
 
     def run(
         self, entries: Sequence[SourceEntry], only: str | None = None
     ) -> tuple[list[SourceOutcome], list[str]]:
-        """The outcome of each entry, or of the one filed under ``only``, and
-        the schemas of the entries that failed, each logged. Raises
-        ``ValueError`` when no entry is filed under ``only``."""
+        """The outcome of each entry, with the one :meth:`implied` adds, or
+        of the one filed under ``only``, and the schemas of the entries that
+        failed, each logged. Raises ``ValueError`` when no entry is filed
+        under ``only``."""
+        entries = self.implied(entries)
         selected = [e for e in entries if only is None or e.schema == only]
         if only is not None and not selected:
             raise ValueError(f"ontology.yaml has no source {only!r}")
@@ -196,7 +278,7 @@ class SourcesStage:
         for entry in selected:
             try:
                 if isinstance(entry, FeatureGroupsEntry):
-                    outcomes.append(self.feature_groups(entry))
+                    outcomes.append(self.feature_groups(entry, self.claimed(entries)))
                 else:
                     outcomes.append(self.data_source(entry))
             except SourceStopped as stopped:
@@ -209,11 +291,125 @@ class SourcesStage:
                 failed.append(entry.schema)
         return outcomes, failed
 
-    # region feature groups picked by name
+    def implied(self, entries: Sequence[SourceEntry]) -> list[SourceEntry]:
+        """``entries`` and, where they have no ``feature_groups`` entry, the
+        ``feature_groups: all`` that a ``tables: all`` over the project's own
+        online database stands for, with that entry's ``exclude``: its
+        online tables are feature groups, read through their offline tables,
+        and the feature groups without one belong with them."""
+        found = list(entries)
+        if any(isinstance(entry, FeatureGroupsEntry) for entry in found):
+            return found
+        for entry in found:
+            if (
+                isinstance(entry, DataSourceEntry)
+                and entry.tables is None
+                and self.online_database(entry)
+            ):
+                logger.info(
+                    "%s lists the project's online database: every feature group "
+                    "of %s is read, through its offline table",
+                    entry.data_source,
+                    self.store.name,
+                )
+                found.append(FeatureGroupsEntry(None, entry.exclude, entry.data_source))
+                break
+        return found
 
-    def feature_groups(self, entry: FeatureGroupsEntry) -> SourceOutcome:
-        """The picked feature groups that exist; one that does not is logged
-        and left out, so its table leaves the catalog."""
+    def online_database(self, entry: DataSourceEntry) -> bool:
+        """Whether ``entry`` reads the project's own online database: the one
+        database it names or its data source lists is the feature store's
+        online database. ``False`` when the data source cannot be listed,
+        which its own run reports."""
+        try:
+            databases = (
+                [entry.database]
+                if entry.database
+                else list(self.store.databases(entry.data_source))
+            )
+        except Exception:
+            logger.debug("Could not list %s", entry.data_source, exc_info=True)
+            return False
+        return databases == [self.store.online_database]
+
+    def not_data(self) -> NotData:
+        """What of the project's online database holds no data, read once."""
+        if self._not_data is None:
+            try:
+                apps: AppTables | None = self.store.app_tables()
+            except Exception:
+                logger.warning(
+                    "Could not read the apps' tables; the tables named like an "
+                    "app's are left out",
+                    exc_info=True,
+                )
+                apps = None
+            self._not_data = NotData(apps, self.own_tables)
+        return self._not_data
+
+    def every_group(self) -> list[FeatureGroupInfo]:
+        """Every feature group of the store, without features, read once."""
+        if self._groups is None:
+            self._groups = list(self.store.feature_groups())
+        return self._groups
+
+    def claimed(self, entries: Sequence[SourceEntry]) -> set[int]:
+        """The ids of the feature groups the ``data_source`` entries among
+        ``entries`` read: the mount each selected table is read through, and
+        a feature group whose online table a list names. Not one of them is
+        read under ``feature_groups`` too, whichever entries run."""
+        found: set[int] = set()
+        recorded = self.record.recorded_mounts()
+        for entry in entries:
+            if not isinstance(entry, DataSourceEntry):
+                continue
+            mounts = _chosen_mounts(
+                [
+                    g
+                    for g in self.every_group()
+                    if g.kind == EXTERNAL and g.data_source == entry.data_source
+                ],
+                recorded,
+            )
+            for (schema, table), mount in mounts.items():
+                if table is not None and self.selects(entry, schema, table):
+                    found.add(mount.id)
+            if entry.tables is not None and self.online_database(entry):
+                found |= {
+                    group.id
+                    for group in self.every_group()
+                    if group.kind != EXTERNAL
+                    and group.online
+                    and online_table(group) in entry.tables
+                }
+        return found
+
+    def selects(self, entry: DataSourceEntry, schema: str | None, table: str) -> bool:
+        """Whether ``entry`` selects ``table`` of ``schema``, as
+        :meth:`tables` lists it."""
+        if self.own_tables is not None and self.own_tables.match(table):
+            return False
+        if entry.tables is not None:
+            return any(
+                wanted.rpartition(".")[2] == table
+                and wanted.rpartition(".")[0] in ("", schema)
+                for wanted in entry.tables
+            )
+        if excluded(entry.exclude, table, f"{schema}.{table}"):
+            return False
+        return not (self.online_database(entry) and self.not_data().why(table))
+
+    # region feature groups
+
+    def feature_groups(
+        self, entry: FeatureGroupsEntry, claimed: AbstractSet[int] = frozenset()
+    ) -> SourceOutcome:
+        """The picked feature groups that exist, or with ``all`` every
+        feature group but those ``claimed`` (:meth:`claimed`); one that does
+        not exist, or cannot be read, is logged and left out, so its table
+        leaves the catalog."""
+        if entry.feature_groups is None:
+            return self.every_feature_group(entry, claimed)
         outcome = SourceOutcome(entry.schema, record_of(entry))
         for ref in entry.feature_groups:
             try:
@@ -229,6 +425,59 @@ class SourcesStage:
             outcome.groups.append(found)
         return outcome
 
+    def every_feature_group(
+        self, entry: FeatureGroupsEntry, claimed: AbstractSet[int]
+    ) -> SourceOutcome:
+        """``feature_groups: all``: every feature group of the store that
+        ``exclude`` does not match by its name or its table, and that is not
+        an app's, an agent's or the platform's. An external one is read
+        through its data source's catalog, found or created as for a
+        ``data_source`` entry; one over a query, or whose catalog cannot be
+        had, is left out. Several external feature groups over one table are
+        each read: each is a feature group of its own."""
+        outcome = SourceOutcome(entry.schema, record_of(entry))
+        online = self.store.online_database
+        catalogs: dict[str, bool] = {}
+        for group in sorted(self.every_group(), key=lambda g: (g.name, g.version)):
+            if group.id in claimed:
+                continue
+            table = (
+                (group.table or "") if group.kind == EXTERNAL else online_table(group)
+            )
+            if excluded(entry.exclude, group.name, table):
+                logger.info("%s is excluded", group.name)
+                continue
+            if group.kind != EXTERNAL or online in (group.database, group.group):
+                why = self.not_data().why(table)
+                if why is not None:
+                    logger.info("%s is left out: %s is %s", group.name, table, why)
+                    continue
+            if group.kind == EXTERNAL and not self._readable(group, catalogs):
+                continue
+            found = self.store.feature_group(group.name, group.version)
+            if found is not None:
+                outcome.groups.append(found)
+        return outcome
+
+    def _readable(self, group: FeatureGroupInfo, catalogs: dict[str, bool]) -> bool:
+        if group.query or not group.table or not group.data_source:
+            logger.info(
+                "%s is left out: it reads a query, which Trino cannot name", group.name
+            )
+            return False
+        if group.data_source not in catalogs:
+            try:
+                self.catalog(group.data_source)
+                catalogs[group.data_source] = True
+            except SourceStopped as stopped:
+                logger.error(
+                    "The external feature groups of %s are left out: %s",
+                    group.data_source,
+                    stopped,
+                )
+                catalogs[group.data_source] = False
+        return catalogs[group.data_source]
+
     # endregion
     # region data sources
 
@@ -237,14 +486,32 @@ class SourcesStage:
         :class:`SourceStopped` when the source cannot be ingested now."""
         catalog = self.catalog(entry.data_source)
         tables = self.tables(entry)
+        # Of several mounts of one table a data_source entry reads one;
+        # feature_groups: all reads each, as a feature group of its own.
         mounts = _chosen_mounts(
             self.store.mounts_of(entry.data_source), self.record.recorded_mounts()
         )
         created = self.record.created_mounts()
+        groups = self.online_groups(entry)
         keys = self.declared_keys(catalog, tables)
         outcome = SourceOutcome(entry.schema, record_of(entry))
         names: dict[tuple[str | None, str], tuple[str, dict[str, str]]] = {}
+        left: list[str] = []
         for table in tables:
+            group = groups.get(table.table)
+            if group is not None:
+                if entry.tables is None:
+                    left.append(table.table)
+                    continue
+                info = self.store.feature_group(group.name, group.version)
+                if info is None:
+                    raise SourceStopped(f"feature group {group.name} is gone")
+                outcome.groups.append(info)
+                names[_table_key(table)] = (
+                    info.name,
+                    {feature.column: feature.name for feature in info.features},
+                )
+                continue
             relation = table_relation(
                 catalog,
                 mounted_schema(catalog, table.database, table.group),
@@ -277,8 +544,27 @@ class SourcesStage:
                 info.name,
                 {feature.column: feature.name for feature in info.features},
             )
+        if left:
+            logger.info(
+                "%s: %d online table(s) of feature groups are read as feature "
+                "groups, not mounted",
+                entry.data_source,
+                len(left),
+            )
         outcome.foreign_keys = _foreign_keys(keys, names)
         return outcome
+
+    def online_groups(self, entry: DataSourceEntry) -> dict[str, FeatureGroupInfo]:
+        """The cached and stream feature groups of the store with an online
+        table, by that table, when ``entry`` reads the project's own online
+        database; none otherwise."""
+        if not self.online_database(entry):
+            return {}
+        return {
+            online_table(group): group
+            for group in self.every_group()
+            if group.kind != EXTERNAL and group.online
+        }
 
     def catalog(self, data_source: str) -> Catalog:
         """The project catalog of ``data_source``, created if there is none,
@@ -375,7 +661,11 @@ class SourcesStage:
             if self.own_tables is None or not self.own_tables.match(table.table)
         ]
         if entry.tables is None:
-            return listed
+            return [
+                table
+                for table in listed
+                if self.selects(entry, table.schema, table.table)
+            ]
         chosen: list[TableListing] = []
         for wanted in entry.tables:
             schema, _, name = wanted.rpartition(".")

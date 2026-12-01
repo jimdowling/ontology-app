@@ -195,6 +195,83 @@ def test_a_source_ontology_yaml_no_longer_names_is_removed_in_a_generation_of_it
     assert head_generation(local_store) == before + 3
 
 
+def _sales(description: str | None = None) -> Any:
+    """Two mounted tables with a declared key between them, as the sources
+    stage hands them over."""
+    from auto_ontology.hopsworks.sources_stage import ForeignKey, SourceOutcome
+    from auto_ontology.hopsworks.tests.fakes import cached_group
+
+    return SourceOutcome(
+        "sales_mysql",
+        {"data_source": "sales_mysql", "tables": ["customers", "orders"]},
+        [
+            cached_group(
+                "customers",
+                columns=(("customer_id", "int"), ("name", "string")),
+                key=("customer_id",),
+                description=description,
+            ),
+            cached_group(
+                "orders",
+                columns=(("order_id", "int"), ("customer_id", "int")),
+                key=("order_id",),
+            ),
+        ],
+        [ForeignKey("orders", ("customer_id",), "customers", ("customer_id",))],
+    )
+
+
+def test_an_ingest_of_what_it_ingested_before_publishes_nothing(
+    local_store: JobStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finding F4: a second ingest of unchanged feature groups changed the
+    database's pull time and every declared key's last sighting, and
+    published them. PII detection, which tags the customers' names, runs
+    each time. A changed description is published again."""
+    from auto_ontology.ingestion_service import ingest as ingest_service
+    from auto_ontology.pii_detection import service
+    from auto_ontology.pii_detection.detector import PiiDetector
+    from auto_ontology.pii_detection.models import (
+        ColumnInput,
+        PiiDecision,
+        PiiStatus,
+    )
+
+    class Names:
+        def classify(self, column: ColumnInput) -> PiiDecision:
+            named = column.column_name == "name"
+            return PiiDecision(
+                status=PiiStatus.PII if named else PiiStatus.NOT_PII,
+                category="name" if named else None,
+                confidence=0.99,
+                reason="a person's name" if named else "not personal",
+                source="llm",
+            )
+
+    detect = service.detect_and_tag_pii
+    monkeypatch.setattr(ingest_service, "is_pii_detection_enabled", lambda: True)
+    monkeypatch.setattr(
+        ingest_service,
+        "detect_and_tag_pii",
+        lambda frame: detect(frame, detector=PiiDetector(Names())),
+    )
+
+    def ingested(outcome: Any) -> int:
+        with runtime.pipeline("ingest") as run:
+            ingest.ingest_sources("fs", [outcome], run)
+        return head_generation(local_store)
+
+    first = ingested(_sales())
+    db = relate.connect(str(_head_checkpoint(local_store)), read_only=True)
+    try:
+        tagged = db.execute("MATCH (c:Column)-[:TAGGED]->() RETURN c.name AS name")
+        assert "name" in {row["name"] for row in tagged}
+    finally:
+        db.close()
+    assert ingested(_sales()) == first
+    assert ingested(_sales("A buyer.")) == first + 1
+
+
 def _schemas(store: JobStore) -> list[str]:
     db = relate.connect(str(_head_checkpoint(store)), read_only=True)
     try:
@@ -281,6 +358,30 @@ def test_compile_publishes_each_database_and_records_the_accepted_generation(
         "resolve",
     ]
     assert started == []
+
+
+def test_a_compile_that_changes_nothing_publishes_nothing(
+    local_store: JobStore,
+    started: list[object],
+    compiling: list[object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finding F4: compile 5166 changed nothing and published three
+    generations, the last for suggestions it did not store."""
+    monkeypatch.setattr(
+        compile_job.embed, "database_names", lambda: ["retail", "sales"]
+    )
+    monkeypatch.setattr(compile_job, "run_semantic_compilation", lambda name, **_: 0)
+    monkeypatch.setattr(compile_job, "replay_rules", lambda stage: None)
+    monkeypatch.setattr(compile_job, "publish_compiled", lambda names, suggester: None)
+    seed("catalog")
+    before = head_generation(local_store)
+
+    assert compile_job.main([]) == 0
+
+    assert head_generation(local_store) == before
+    # Nothing was published, so the outcome names no generation.
+    assert compiling[-2:] == [("finish", 7, "succeeded"), "resolve"]
 
 
 def test_entity_column_answers_are_not_kept_when_their_publication_fails(
@@ -664,6 +765,35 @@ def test_the_candidate_gets_the_schema_steps_at_check_out_and_after_a_discard(
         run.discard("a failed source")
         assert _schema_steps() == every_step
         assert not context.graph().read("MATCH (m:Marker) RETURN m")
+
+
+def test_schema_steps_applied_at_check_out_are_published_at_once(
+    local_store: JobStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The points publish only what their steps changed (finding F4), so
+    steps a new release adds would otherwise wait for a change to ride
+    along with; nothing but a job applies them."""
+    from auto_ontology.store import graph_schema
+
+    seed("first")
+    before = head_generation(local_store)
+    step = graph_schema.Step(
+        "probe-1", ("CREATE INDEX probe_name IF NOT EXISTS FOR (n:Probe) ON (n.name)",)
+    )
+    monkeypatch.setattr(graph_schema, "STEPS", (*graph_schema.STEPS, step))
+
+    with runtime.pipeline("ingest"):
+        pass
+    with runtime.pipeline("ingest"):
+        pass
+
+    assert head_generation(local_store) == before + 1
+    db = relate.connect(str(_head_checkpoint(local_store)), read_only=True)
+    try:
+        [row] = db.execute("MATCH (o:Ontology) RETURN o.schema_steps AS steps")
+        assert row["steps"][-1] == "probe-1"
+    finally:
+        db.close()
 
 
 def test_a_job_refuses_a_system_built_with_the_earlier_layout(

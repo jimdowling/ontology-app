@@ -100,7 +100,7 @@ def populate_db(
     A database not stored yet, or stored without a schema, is loaded whole. A
     stored one is diffed schema by schema: new schemas added, schemas the
     source lost deleted (only with ``whole_database``), the rest updated.
-    ``pulled`` is stamped at the end.
+    ``pulled`` is stamped when the database is first loaded.
     """
     schemas, db_node = schemas_parser.parse_df(
         tables_df, columns_df, database_name=database
@@ -176,8 +176,6 @@ def populate_db(
         delete_schema(schema_id)
 
     logger.info(f"Time took to update schemas:{time.time() - before_adding_schema}")
-
-    update_node_property("db", existing_db_id, {"pulled": latest_timestamp})
     return schemas
 
 
@@ -187,10 +185,9 @@ def populate_fks(
     """Record the source's foreign keys and drop the ones it no longer has,
     of *schemas* only when given, as one unit."""
     logger.info("Adding FKs.")
-    last_seen = datetime.now(timezone.utc)
     with graph_transaction():
-        add_fks(fks, last_seen, database_name)
-        delete_old_fks(last_seen, database_name, schemas)
+        kept = add_fks(fks, datetime.now(timezone.utc), database_name)
+        delete_old_fks(kept, database_name, schemas)
 
 
 def populate_pks(

@@ -7,9 +7,13 @@
 The ontology factory writes the file next to the app's launcher; its shape is
 the contract in HWORKS-3744_api.md section 3, at schema version 2 (plan D35):
 a system's sources are feature groups, either the tables of a SQL data source,
-which the ingest job mounts, or cached and stream feature groups picked by
-name and version. :func:`load` finds it, validates it and caches it for the
-process.
+which the ingest job mounts, or feature groups picked by name and version, or
+every feature group of the feature store (``feature_groups: all``).
+``tables: all`` and ``feature_groups: all`` take an ``exclude`` list of
+shell-style patterns (``*``, ``?``, ``[...]``, as :func:`fnmatch.fnmatchcase`
+matches them): names come in families, a staging or backup set, and an exact
+name is a pattern too. :func:`load` finds it, validates it and caches it for
+the process.
 """
 
 from __future__ import annotations
@@ -42,7 +46,8 @@ class DataSourceEntry:
     """Tables of a SQL data source, mounted as external feature groups.
 
     ``tables`` is ``None`` for every table the data source lists in
-    ``database``. A table is named as the data source lists it, or as
+    ``database``, less those ``exclude`` matches, by name or as
+    ``<schema>.<table>``. A table is named as the data source lists it, or as
     ``<schema or database>.<table>`` where the name alone fits several.
     ``database`` is the database to list; without it, the only one the data
     source lists, or the one holding each named table.
@@ -51,6 +56,7 @@ class DataSourceEntry:
     data_source: str
     tables: tuple[str, ...] | None
     database: str | None = None
+    exclude: tuple[str, ...] = ()
 
     @property
     def schema(self) -> str:
@@ -65,9 +71,19 @@ class FeatureGroupRef:
 
 @dataclass(frozen=True)
 class FeatureGroupsEntry:
-    """Cached and stream feature groups picked by name and version."""
+    """Feature groups picked by name and version, or with ``feature_groups``
+    ``None`` every feature group of the feature store whose name ``exclude``
+    does not match.
 
-    feature_groups: tuple[FeatureGroupRef, ...]
+    ``implied_by`` names the ``data_source`` entry over the project's own
+    online database whose ``tables: all`` stands for ``feature_groups: all``
+    where ``ontology.yaml`` has no ``feature_groups`` entry
+    (:class:`~auto_ontology.hopsworks.sources_stage.SourcesStage`).
+    """
+
+    feature_groups: tuple[FeatureGroupRef, ...] | None
+    exclude: tuple[str, ...] = ()
+    implied_by: str | None = None
 
     @property
     def schema(self) -> str:
@@ -152,6 +168,7 @@ def _source_entries(raw: Any) -> tuple[SourceEntry, ...]:
         raise ConfigError("sources must be a list")
     entries: list[SourceEntry] = []
     picked: list[FeatureGroupRef] = []
+    every: tuple[str, ...] | None = None
     for item in raw:
         if not isinstance(item, dict):
             raise ConfigError(f"a source must be a mapping, not {item!r}")
@@ -164,6 +181,15 @@ def _source_entries(raw: Any) -> tuple[SourceEntry, ...]:
                 f"{sorted(item)}"
             )
         if "feature_groups" in item:
+            if item["feature_groups"] == "all":
+                if every is not None:
+                    raise ConfigError("feature_groups: all is listed twice")
+                every = _exclude(item, "feature_groups: all")
+                continue
+            if "exclude" in item:
+                raise ConfigError("exclude goes with feature_groups: all")
+            if not isinstance(item["feature_groups"], list | None):
+                raise ConfigError("feature_groups must be a list or 'all'")
             for group in item["feature_groups"] or ():
                 if not isinstance(group, dict) or "name" not in group:
                     raise ConfigError(f"a picked feature group needs a name: {group!r}")
@@ -177,6 +203,8 @@ def _source_entries(raw: Any) -> tuple[SourceEntry, ...]:
             selected = None
         elif isinstance(tables, list) and all(isinstance(t, str) for t in tables):
             selected = tuple(tables)
+            if "exclude" in item:
+                raise ConfigError(f"data source {name}: exclude goes with tables: all")
         else:
             raise ConfigError(f"data source {name}: tables must be a list or 'all'")
         if name == FEATURE_GROUPS_SCHEMA:
@@ -186,12 +214,36 @@ def _source_entries(raw: Any) -> tuple[SourceEntry, ...]:
             )
         if any(e.schema == name for e in entries):
             raise ConfigError(f"data source {name} is listed twice")
-        entries.append(DataSourceEntry(name, selected, item.get("database") or None))
-    if picked:
+        entries.append(
+            DataSourceEntry(
+                name,
+                selected,
+                item.get("database") or None,
+                _exclude(item, f"data source {name}") if selected is None else (),
+            )
+        )
+    if every is not None:
+        if picked:
+            raise ConfigError(
+                "feature_groups: all takes every feature group: pick none beside it"
+            )
+        entries.append(FeatureGroupsEntry(None, every))
+    elif picked:
         if len(set(picked)) != len(picked):
             raise ConfigError("a feature group is picked twice")
         entries.append(FeatureGroupsEntry(tuple(picked)))
     return tuple(entries)
+
+
+def _exclude(item: dict[str, Any], what: str) -> tuple[str, ...]:
+    found = item.get("exclude")
+    if found is None:
+        return ()
+    if not isinstance(found, list) or not all(
+        isinstance(name, str) and name.strip() for name in found
+    ):
+        raise ConfigError(f"{what}: exclude must be a list of names or patterns")
+    return tuple(name.strip() for name in found)
 
 
 def _semantic_project(raw: Any, system: str) -> SemanticProjectConfig:

@@ -168,6 +168,30 @@ def test_replace_swaps_out_the_previous_families(world) -> None:
     assert _families(warehouse) == {"V1": {(theirs, "STOCK")}}
 
 
+def test_replace_with_the_stored_families_changes_nothing(world) -> None:
+    """Finding F4: a compile with nothing changed found the same families and
+    recreated them under new ids, a change to publish."""
+    from auto_ontology.store import changes
+
+    shop = world("shop")
+    old = shop.term_of(shop.table("OLD_ROOMS", ["ID"]))
+    new = shop.term_of(shop.table("NEW_ROOMS", ["ID"]))
+    families = [(shop.schema, "ROOMS", {old: "OLD", new: "NEW"})]
+    tf.replace_term_families(shop.name, families)
+    stored = tf.fetch_table_families(shop.name)
+
+    start = changes.mark()
+    assert tf.replace_term_families(shop.name, families) == 2
+    assert changes.since(start) == changes.Changes()
+    assert tf.fetch_table_families(shop.name) == stored
+
+    assert (
+        tf.replace_term_families(shop.name, [(shop.schema, "ROOMS", {old: "OLD"})]) == 1
+    )
+    assert changes.since(start).graph
+    assert _families(shop) == {"ROOMS": {(old, "OLD")}}
+
+
 def test_table_families_map_tables_through_their_terms(world) -> None:
     shop, warehouse = world("shop"), world("warehouse")
     old_rooms = shop.table("OLD_ROOMS", ["ID"])

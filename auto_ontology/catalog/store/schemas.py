@@ -296,14 +296,16 @@ def merge_schema_edges(
 
 def add_fks(
     fks_df: pd.DataFrame | None, last_seen: datetime, database_name: str
-) -> None:
-    """Record each foreign key, stamping *last_seen* so stale ones can be found.
+) -> list[str]:
+    """Record each foreign key, with *last_seen* when no ingest recorded it
+    before, and return the keys of the source as :func:`delete_old_fks`
+    takes them. A key an ingest recorded already is left as it was.
 
     A key either of whose columns is not in *database_name*'s catalog is
     skipped: a foreign key onto a table outside the ingested set is normal.
     """
     if fks_df is None or fks_df.empty:
-        return
+        return []
 
     ids = _column_ids_by_name(database_name)
 
@@ -326,18 +328,24 @@ def add_fks(
         "MATCH (a:Column {id: row.source})\n"
         "MATCH (b:Column {id: row.target})\n"
         f"MERGE (a)-[r:{graph_schema.FOREIGN_KEY}]->(b) ON CREATE SET r += $prov\n"
-        + cypher.changing("r", "SET r.last_seen = $last_seen"),
+        # An imported key the source also declares becomes the source's.
+        + cypher.changing("r", "SET r.last_seen = coalesce(r.last_seen, $last_seen)"),
         rows,
         last_seen=last_seen,
     )
+    return [_key(row["source"], row["target"]) for row in rows]
+
+
+def _key(source: str, target: str) -> str:
+    return f"{source} {target}"
 
 
 def delete_old_fks(
-    last_seen: datetime, database_name: str, schemas: list[str] | None = None
+    kept: list[str], database_name: str, schemas: list[str] | None = None
 ) -> None:
-    """Remove the foreign keys of *database_name*'s columns that carry a
-    ``last_seen`` other than this one; with *schemas*, only of the columns
-    of those schemas.
+    """Remove the foreign keys of *database_name*'s columns that an ingest
+    recorded and that are not among *kept* (:func:`add_fks`); with
+    *schemas*, only of the columns of those schemas.
 
     A key with no ``last_seen`` is an imported one and stays.
     """
@@ -346,11 +354,11 @@ def delete_old_fks(
         _SCHEMAS_OF_DATABASE
         + scoped
         + "MATCH (s)-[:CONTAINS]->(t:Table)\nMATCH (t)-[:CONTAINS]->(c:Column)\n"
-        f"MATCH (c)-[r:{graph_schema.FOREIGN_KEY}]->(:Column)\n"
-        "WHERE r.last_seen IS NOT NULL AND r.last_seen <> $last_seen\n"
+        f"MATCH (c)-[r:{graph_schema.FOREIGN_KEY}]->(b:Column)\n"
+        "WHERE r.last_seen IS NOT NULL AND NOT c.id + ' ' + b.id IN $kept\n"
         "DELETE r",
         database_name=database_name,
-        last_seen=last_seen,
+        kept=kept,
         schemas=schemas,
     )
 

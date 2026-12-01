@@ -200,7 +200,11 @@ def _tagged(schema: g.Schema, table: str, *columns: str) -> g.Schema:
     )
 
 
-def test_nothing_reads_a_column_tagged_pii() -> None:
+def test_a_column_tagged_pii_is_no_dimension_and_in_no_measure_but_a_key_joins() -> (
+    None
+):
+    """Plan D46, with its keys: a key tagged PII stays an entity and keeps
+    its distinct count; nothing else reads a column tagged PII."""
     schema = _tagged(wwi_schema(), "sales_customers", "name", "city_id")
     schema = _tagged(schema, "sales_orders", "order_date")
     schema = _tagged(schema, "sales_products", "product_id")
@@ -209,7 +213,13 @@ def test_nothing_reads_a_column_tagged_pii() -> None:
         measures=[
             measure("credit", "sum", "credit_limit"),
             measure("named", "count_distinct", "name"),
+            measure("cities", "count_distinct", "city_id"),
         ],
+        time=None,
+        time_reason=None,
+    )
+    model.tables["sales_products"] = g.TableProposal(
+        measures=[measure("products", "count", "product_id")],
         time=None,
         time_reason=None,
     )
@@ -219,36 +229,141 @@ def test_nothing_reads_a_column_tagged_pii() -> None:
     models = _by_feature_group(yaml.safe_load(text))
 
     customers = models["sales_customers"]
-    assert "name" not in {e[2] for e in _elements(customers, "dimensions")}
-    assert "city_id" not in {e[2] for e in _elements(customers, "entities")}
-    assert "city_id" not in {e[2] for e in _elements(customers, "dimensions")}
-    assert sorted(_measures(customers)) == ["credit", "customer_count"]
-    assert (
-        "measure sales_customers.named left out: 'name' reads name, which is tagged PII"
-        in generated.report
+    assert {"name", "city_id"}.isdisjoint(
+        e[2] for e in _elements(customers, "dimensions")
     )
+    assert ("city", "foreign", "city_id") in _elements(customers, "entities")
+    assert sorted(_measures(customers)) == ["credit", "customer_count"]
+    report = "\n".join(generated.report)
+    assert "measure sales_customers.named left out: 'name' reads name" in report
+    assert "measure sales_customers.cities left out: 'city_id' reads city_id" in report
     # No time over the orders' date, so the order lines' measures have none.
     assert "order_date" not in {
         e[2] for e in _elements(models["sales_orders"], "dimensions")
     }
     lines = _measures(models["sales_order_lines"])
     assert all("agg_time_dimension" not in m for m in lines.values())
-    # A key tagged PII is no entity and is counted by no measure; nothing
-    # joins to it.
+    # A primary key tagged PII is the product entity still, counted only by
+    # its distinct count, and the order lines join to it through their
+    # reference to it, which holds its values and is no dimension either.
     products = models["sales_products"]
-    assert products["primary_entity"] == "sales_products"
-    assert _elements(products, "entities") == set()
-    assert "product_count" not in _measures(products)
-    assert ("product", "foreign", "product_id") not in _elements(
-        models["sales_order_lines"], "entities"
+    assert ("product", "primary", "product_id") in _elements(products, "entities")
+    assert "primary_entity" not in products
+    assert sorted(_measures(products)) == ["product_count"]
+    assert "measure sales_products.products left out: 'product_id' reads" in report
+    order_lines = models["sales_order_lines"]
+    assert ("product", "foreign", "product_id") in _elements(order_lines, "entities")
+    assert "product_id" not in {
+        e[2] for model in models.values() for e in _elements(model, "dimensions")
+    }
+
+
+def test_a_customer_key_tagged_pii_still_counts_customers_by_state() -> None:
+    """The cluster run's question 3 (finding F3): with the customers' key
+    tagged PII, customer_count still reaches the state's name through the
+    city and the state province."""
+    schema = _tagged(wwi_schema(), "sales_customers", "customer_id", "name")
+
+    generated = g.generate(schema, ask=wwi_model())
+    models = _by_feature_group(_document(generated))
+
+    customers = models["sales_customers"]
+    assert ("customer", "primary", "customer_id") in _elements(customers, "entities")
+    assert ("city", "foreign", "city_id") in _elements(customers, "entities")
+    assert _measures(customers)["customer_count"]["agg"] == "count_distinct"
+    assert ("customer", "foreign", "customer_id") in _elements(
+        models["sales_orders"], "entities"
     )
-    # The order lines' reference to the key holds its values: it is read by
-    # nothing either.
-    assert "product_id" not in text
+    assert ("state_province", "foreign", "state_province_id") in _elements(
+        models["sales_cities"], "entities"
+    )
+    assert ("state_name", "categorical", "name") in _elements(
+        models["sales_state_provinces"], "dimensions"
+    )
+    assert "customer_count" in {m.name for m in generated.metrics}
+    assert "customer_id" not in {
+        e[2] for model in models.values() for e in _elements(model, "dimensions")
+    }
+
+
+def test_no_saved_query_groups_or_filters_by_a_key_tagged_pii() -> None:
+    schema = _tagged(wwi_schema(), "sales_customers", "customer_id")
+
+    def asked(name: str, group_by: tuple[str, ...], where: tuple[str, ...]) -> Any:
+        return saved_query(
+            Suggestion(
+                name=name,
+                question=f"{name}?",
+                why="",
+                metrics=("order_count",),
+                group_by=group_by,
+                where=where,
+            )
+        )
+
+    generated = g.generate(
+        schema,
+        saved_queries=[
+            asked("by_customer", ("customer",), ()),
+            asked("one_customer", (), ("{{ Entity('order__customer') }} = 7",)),
+            asked("by_state", ("customer__city__state_province__state_name",), ()),
+        ],
+    )
+
+    assert [q["name"] for q in generated.saved_queries] == ["by_state"]
     assert (
-        "join sales_order_lines.product_id to sales_products left out: "
-        in "\n".join(generated.report)
+        "saved query one_customer left out: it groups or filters by customer, "
+        "whose key is tagged PII" in generated.report
     )
+
+
+def test_a_proposal_that_reads_as_a_measure_or_metric_made_before_is_left_out() -> None:
+    """Finding F10: the model proposed a count of order_id beside the
+    distinct count of the key, which holds each order once."""
+    model = wwi_model()
+    model.tables["sales_orders"] = g.TableProposal(
+        measures=[
+            measure("order_count", "count", "order_id"),
+            measure("orders", "count_distinct", "(sales_orders.order_id)"),
+        ],
+        time=None,
+        time_reason=None,
+    )
+    lines = model.tables["sales_order_lines"]
+    lines.measures.append(measure("line_amount", "sum", "(quantity*unit_price)"))
+    assert model.metrics is not None
+    model.metrics.metrics.append(
+        model.metrics.metrics[0].model_copy(update={"name": "basket_size"})
+    )
+
+    generated = g.generate(wwi_schema(), ask=model)
+    models = _by_feature_group(_document(generated))
+
+    assert sorted(_measures(models["sales_orders"])) == ["order_count"]
+    assert sorted(_measures(models["sales_order_lines"])) == [
+        "order_line_count",
+        "revenue",
+        "units",
+    ]
+    assert [m.name for m in generated.metrics if m.type == "ratio"] == [
+        "revenue_per_order"
+    ]
+    for line in (
+        "measure sales_orders.orders left out: it reads as order_count does",
+        "measure sales_order_lines.line_amount left out: it reads as revenue does",
+        "metric basket_size left out: it reads as revenue_per_order does",
+    ):
+        assert line in generated.report
+    # A count of a key that a feature group with an event time may hold on
+    # several rows counts rows.
+    timed = _with("sales_orders", wwi_schema(), event_time="order_date")
+    generated = g.generate(timed, ask=model)
+    assert sorted(
+        _measures(_by_feature_group(_document(generated))["sales_orders"])
+    ) == [
+        "order_count",
+        "sales_orders_order_count",
+    ]
 
 
 def test_a_feature_group_whose_event_time_is_tagged_pii_has_no_semantic_model() -> None:

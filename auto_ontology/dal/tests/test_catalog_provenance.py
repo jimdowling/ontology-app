@@ -176,7 +176,7 @@ def test_a_reingest_of_the_same_keys_leaves_the_stamps_and_a_new_key_restamps(
     assert lost["gen"] == "op-1" and lost["at"] > keyed["customers"]["at"]
 
 
-def test_a_foreign_key_is_stamped_and_seeing_it_again_restamps_it(
+def test_a_foreign_key_is_stamped_and_seeing_it_again_changes_nothing(
     job: Writer,
 ) -> None:
     _shop()
@@ -196,9 +196,7 @@ def test_a_foreign_key_is_stamped_and_seeing_it_again_restamps_it(
     [first] = _relationships("FOREIGN_KEY")
     assert (first["src"], first["gen"]) == ("source_catalog", "op-1")
 
-    # last_seen moves on every ingest that sees the key, and the key takes
-    # that ingest's stamp: its at is when an ingest last confirmed it.
+    # Finding F4: an ingest of an unchanged source changes nothing.
     job.operation_id = "op-2"
     write.populate_fks(fks, "shop")
-    [again] = _relationships("FOREIGN_KEY")
-    assert again["gen"] == "op-1" and again["at"] > first["at"]
+    assert _relationships("FOREIGN_KEY") == [first]

@@ -27,6 +27,11 @@ guarantees. When you add or change a function:
    `write`, `write_rows`, `delete_nodes`. Reads use `cypher.read` and never
    open a transaction.
 3. **Stamp every node and relationship you create or change** (plan D29).
+   A job publishes only what a step changed, and reads that from these
+   stamps (`store/changes.py`): a change left unstamped is published only
+   with another change, if one follows.
+   A write that leaves a value as it was changes nothing, so do not rewrite
+   a time of the run (a "last seen") on what did not change.
    `merge_node` and `move_node` do it for you. In your own statement:
    - `SET n += $prov` on what it creates; on a `MERGE`,
      `ON CREATE SET r += $prov`.

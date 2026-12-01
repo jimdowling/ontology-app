@@ -34,13 +34,15 @@ paths, and which columns are tagged PII.
   ratio, derived    a few across the system, proposed by the strong model
   saved queries     the suggested questions, given by the caller
 
-No definition reads a column tagged PII (plan D46): not as a dimension, an
-entity, a key of a join, a time path or inside a measure; a feature group
-whose event time is tagged PII gets no semantic model, since the compiler
-adds a time dimension for an event time by itself
-(``hopsworks-semantic/.../build/EventTime.java``). A column Trino reads under
-another name than its feature's is not read either: the semantic layer
-addresses a column by its feature's name (plan D36).
+A column tagged PII is never a dimension, a time path or part of a
+measure (plan D46), and a feature group whose event time is tagged PII gets
+no semantic model, since the compiler adds a time dimension for an event
+time by itself (``hopsworks-semantic/.../build/EventTime.java``). A key
+tagged PII, the feature group's primary key or the column of a semantic
+foreign key, still serves joins: it stays an entity, and a primary key keeps
+its distinct count, the one measure that reads it. A column Trino reads
+under another name than its feature's is not read at all: the semantic
+layer addresses a column by its feature's name (plan D36).
 
 What a stored ``generated.yml`` defined is kept when it still holds
 (:class:`Previous`), so that a metric keeps its name and definition from one
@@ -54,6 +56,7 @@ What the layer refuses at validation is dropped by its element
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -826,11 +829,18 @@ def _parse(text: str) -> exp.Expression | None:
 
 
 def measure_expression(
-    text: str, agg: str, table: SourceTable, keys: Iterable[str] = ()
+    text: str,
+    agg: str,
+    table: SourceTable,
+    keys: Iterable[str] = (),
+    *,
+    counted_key: str | None = None,
 ) -> tuple[str, tuple[str, ...]] | str:
     """``text`` as the ``expr`` of a measure of ``table`` with ``agg``, and
     the features it reads; or why it may not be one. ``keys`` are the
-    columns of its entities, which a sum or an average never reads."""
+    columns of its entities, which a sum or an average never reads.
+    ``counted_key`` is the primary entity's column, whose distinct count
+    reads it even when it is tagged PII."""
     if agg not in AGGREGATIONS:
         return f"no aggregation {agg!r}"
     keys = {key.lower() for key in keys}
@@ -846,7 +856,12 @@ def measure_expression(
         column = table.column(found.name)
         if column is None:
             return f"{text!r} reads {found.name}, which {table.name} does not have"
-        if column.pii:
+        counted = (
+            agg == "count_distinct"
+            and isinstance(tree, exp.Column)
+            and column.name == counted_key
+        )
+        if column.pii and not counted:
             return f"{text!r} reads {column.name}, which is tagged PII"
         if not column.addressable:
             return (
@@ -993,6 +1008,8 @@ class _Table:
     model: Model
     #: Columns a definition may read: not PII, addressable.
     usable: dict[str, SourceColumn]
+    #: Columns an entity may read: ``usable`` and the keys tagged PII.
+    keys: dict[str, SourceColumn] = field(default_factory=dict)
     #: What its measures may aggregate by (:func:`_time_choices`).
     times: list[str] = field(default_factory=list)
     #: The parent's time its measures take, ``<entity>__<dimension>``.
@@ -1017,6 +1034,27 @@ class _Table:
 
 def _usable(table: SourceTable) -> dict[str, SourceColumn]:
     return {c.name: c for c in table.columns if not c.pii and c.addressable}
+
+
+def _keys(table: SourceTable, joins: Sequence[Join]) -> dict[str, SourceColumn]:
+    """The addressable columns of ``table`` an entity may read: what
+    :func:`_usable` gives, and its keys tagged PII, a single-column primary
+    key and the columns of semantic foreign keys from or to it."""
+    names = (
+        {key.lower() for key in table.primary_key}
+        if len(table.primary_key) == 1
+        else set()
+    )
+    for join in joins:
+        if join.table == table.name:
+            names.add(join.column.lower())
+        if join.target == table.name:
+            names.add(join.target_column.lower())
+    return {
+        c.name: c
+        for c in table.columns
+        if c.addressable and (not c.pii or c.name.lower() in names)
+    }
 
 
 def generate(
@@ -1053,15 +1091,48 @@ def generate(
         _measures(item, names, out)
     _cross_metrics(out, names, previous or Previous(), ask)
     taken = set(names.reserved.saved_queries)
+    pii_keys = _pii_entities(tables)
     for query in saved_queries:
         if str(query["name"]) in taken:
             out.report.append(
                 f"saved query {query['name']} left out: its name is taken"
             )
             continue
+        entity = _groups_or_filters_by(query, pii_keys)
+        if entity is not None:
+            out.report.append(
+                f"saved query {query['name']} left out: it groups or filters by "
+                f"{entity}, whose key is tagged PII"
+            )
+            continue
         taken.add(str(query["name"]))
         out.saved_queries.append(dict(query))
     return out
+
+
+def _pii_entities(tables: Iterable[_Table]) -> set[str]:
+    """The entities over a key tagged PII, which only join."""
+    return {
+        entity.name
+        for item in tables
+        for entity in item.model.entities
+        if (column := item.table.column(entity.column)) is not None and column.pii
+    }
+
+
+#: An element a saved query refers to: ``Entity('customer')``,
+#: ``Dimension('order__customer')``.
+_REFERENCE = re.compile(r"(?:Entity|Dimension|TimeDimension)\(\s*'([^']+)'")
+
+
+def _groups_or_filters_by(query: Mapping[str, Any], entities: set[str]) -> str | None:
+    """The first of ``entities`` that ``query``, a saved query, groups,
+    filters or orders by, or ``None``."""
+    for name in _REFERENCE.findall(json.dumps(query.get("query_params") or {})):
+        last = name.rpartition("__")[2]
+        if last in entities:
+            return last
+    return None
 
 
 def _referencing_pii(schema: Schema) -> Schema:
@@ -1125,6 +1196,7 @@ def _models(
                     name, table, names.label(table.term, table.name), table.description
                 ),
                 _usable(table),
+                _keys(table, schema.joins),
                 previous=stored,
                 previous_metrics={
                     str((metric.get("type_params") or {}).get("measure")): metric
@@ -1145,7 +1217,7 @@ def _entities(
     entity per join, named as the key it points at."""
     for item in tables:
         key = item.table.primary_key
-        column = item.usable.get(_named(item, key[0])) if len(key) == 1 else None
+        column = item.keys.get(_named(item, key[0])) if len(key) == 1 else None
         if column is not None and dimension_type(column.data_type) is not None:
             primary = names.primary(
                 item.model.name, entity_name(column.name, item.model.name)
@@ -1155,7 +1227,7 @@ def _entities(
         if len(key) == 1 and item.table.column(key[0]) is not None:
             out.report.append(
                 f"{item.table.name} has no primary entity over its key {key[0]}: "
-                "the key is tagged PII or cannot be read"
+                "the key cannot be read"
             )
         item.model.primary_entity = names.primary(item.model.name, item.model.name)
     by_name = {item.table.name: item for item in tables}
@@ -1186,8 +1258,8 @@ def _join_refused(join: Join, source: _Table, target: _Table) -> str | None:
     column = source.table.column(join.column)
     if column is None:
         return "the column is gone"
-    if column.name not in source.usable:
-        return f"{column.name} is tagged PII or cannot be read"
+    if column.name not in source.keys:
+        return f"{column.name} cannot be read"
     entity = target.model.joinable
     key = target.table.primary_key
     if entity is None or len(key) != 1 or key[0].lower() != join.target_column.lower():
@@ -1322,12 +1394,30 @@ def _chosen_time(item: _Table) -> tuple[str, str]:
     return item.times[0], "the first one: the model chose none"
 
 
+def _reads_as(agg: str, expr: str, key: str | None) -> tuple[str, str]:
+    """``(agg, expr)`` as the layer computes them: the expression without the
+    parentheses around the whole of it, and a count of ``key``, a column
+    that holds each value once, as its distinct count."""
+    tree = _parse(expr)
+    while isinstance(tree, exp.Paren):
+        tree = tree.this
+    text = tree.sql(dialect="trino") if tree is not None else expr
+    if agg == "count" and key is not None and text == column_expr(key):
+        agg = "count_distinct"
+    return agg, text
+
+
 def _measures(item: _Table, names: _Names, out: Generated) -> None:
     """The distinct count of the key, the previous file's measures that still
-    hold, and the model's proposals; each with a simple metric."""
+    hold, and the model's proposals; each with a simple metric. A measure
+    that reads as one made before it is left out, so the name made first,
+    and kept from one file to the next, stays."""
     model = item.model
     keys = {e.column for e in model.entities} | set(item.table.primary_key)
-    seen: set[tuple[str, str]] = set()
+    primary = next((e for e in model.entities if e.type == PRIMARY), None)
+    # With an event time a feature group can hold a key on several rows.
+    unique = primary.column if primary and not item.table.event_time else None
+    seen: dict[tuple[str, str], str] = {}
 
     def add(
         name: str,
@@ -1336,14 +1426,25 @@ def _measures(item: _Table, names: _Names, out: Generated) -> None:
         label: str | None,
         description: str | None,
     ) -> None:
-        made = measure_expression(expr, agg, item.table, keys)
+        made = measure_expression(
+            expr,
+            agg,
+            item.table,
+            keys,
+            counted_key=primary.column if primary is not None else None,
+        )
         if isinstance(made, str):
             out.report.append(f"measure {model.name}.{name} left out: {made}")
             return
         text, columns = made
-        if (agg, text) in seen:
+        reads = _reads_as(agg, text, unique)
+        if reads in seen:
+            if seen[reads] != name:
+                out.report.append(
+                    f"measure {model.name}.{name} left out: it reads as "
+                    f"{seen[reads]} does"
+                )
             return
-        seen.add((agg, text))
         measure = Measure(
             names.element(model.name, model.primary, element_name(name), _MEASURE),
             agg,
@@ -1353,11 +1454,11 @@ def _measures(item: _Table, names: _Names, out: Generated) -> None:
             description,
             item.time_path,
         )
+        seen[reads] = measure.name
         model.measures.append(measure)
         _simple_metric(measure, model, names, out, item.previous_metrics.get(name))
 
     stored = item.previous_measures
-    primary = next((e for e in model.entities if e.type == PRIMARY), None)
     if primary is not None:
         counted = next(
             (
@@ -1495,6 +1596,18 @@ def _cross(
         out.report.append(
             f"metric {name} left out: it is not a {kind} of defined metrics"
         )
+        return False
+    same = next(
+        (
+            metric.name
+            for metric in out.metrics
+            if (metric.type, metric.numerator, metric.denominator, metric.expr)
+            == (kind, numerator, denominator, expr)
+        ),
+        None,
+    )
+    if same is not None:
+        out.report.append(f"metric {name} left out: it reads as {same} does")
         return False
     out.metrics.append(
         Metric(

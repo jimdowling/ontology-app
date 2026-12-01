@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -71,6 +71,9 @@ class FeatureGroupInfo:
     event_time: str | None = None
     #: ``DELTA``, ``HUDI``, ``ICEBERG`` or ``NONE`` for a cached or stream one.
     time_travel_format: str | None = None
+    #: Whether a cached or stream one also has its online table,
+    #: ``<name>_<version>`` in the project's online database.
+    online: bool = False
     #: The data source an external one reads, and where in it.
     data_source: str | None = None
     database: str | None = None
@@ -114,12 +117,23 @@ def feature_group_info(found: Any, feature_store: str) -> FeatureGroupInfo:
         description=getattr(found, "description", None) or None,
         event_time=getattr(found, "event_time", None) or None,
         time_travel_format=getattr(found, "time_travel_format", None),
+        online=bool(getattr(found, "online_enabled", False)),
         data_source=getattr(connector, "name", None),
         database=getattr(source, "database", None) or None,
         group=getattr(source, "group", None) or None,
         table=getattr(source, "table", None) or None,
         query=getattr(source, "query", None) or None,
     )
+
+
+@dataclass(frozen=True)
+class AppTables:
+    """The tables Hopsworks apps own in the project's online database: those
+    each app registered, and the prefix of every app that manages its
+    database, which all of its tables carry."""
+
+    names: frozenset[str]
+    prefixes: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -159,6 +173,13 @@ class HopsworksFeatureStore:
     def project_name(self) -> str:
         return str(self.project.name)
 
+    @property
+    def online_database(self) -> str:
+        """The project's online database, which holds the online tables of
+        its feature groups."""
+        found = getattr(self.feature_store, "online_featurestore_name", None)
+        return str(found or self.project_name.lower())
+
     # region feature groups
 
     def feature_group(self, name: str, version: int) -> FeatureGroupInfo | None:
@@ -166,6 +187,17 @@ class HopsworksFeatureStore:
         is none."""
         found = self.feature_store.get_feature_group(name, version)
         return None if found is None else feature_group_info(found, self.name)
+
+    def feature_groups(self) -> list[FeatureGroupInfo]:
+        """Every feature group of the store but its spine groups, without
+        their features."""
+        found = []
+        for group in self.feature_store.get_feature_groups():
+            try:
+                found.append(replace(feature_group_info(group, self.name), features=()))
+            except ValueError:
+                continue
+        return found
 
     def mounts_of(self, data_source: str) -> list[FeatureGroupInfo]:
         """The external feature groups that read a table of ``data_source``,
@@ -299,6 +331,21 @@ class HopsworksFeatureStore:
             "data_source",
             *rest,
         ]
+
+    def app_tables(self) -> AppTables:
+        """What the project's apps own in its online database, from each
+        app's registry of tables (``GET /project/<id>/apps`` and
+        ``/apps/<name>/tables``, HWORKS-3537)."""
+        listing = _rest("GET", ["apps"])
+        apps = listing.get("items") if isinstance(listing, dict) else listing
+        names: set[str] = set()
+        prefixes: list[str] = []
+        for app in apps or ():
+            if app.get("tablePrefix"):
+                prefixes.append(str(app["tablePrefix"]))
+            for table in _rest("GET", ["apps", app["name"], "tables"]) or ():
+                names.add(str(table["name"]))
+        return AppTables(frozenset(names), tuple(prefixes))
 
     def databases(self, data_source: str) -> list[str]:
         return list(_rest("GET", self._data_source_path(data_source, "databases")))
