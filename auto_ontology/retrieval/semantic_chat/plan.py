@@ -65,7 +65,9 @@ every_row true lists every row, false each distinct combination once.
 - no_metric_fits: no listed metric measures what is asked, but a semantic \
 model shown has the columns to compute it. Draft one metric in draft, and \
 write the query as if it existed: metrics [the draft's name], with group_by \
-and filters its semantic model offers.
+and filters its semantic model offers. A filter, group-by or time range the \
+question adds belongs in the query and is never a reason to draft: the sales \
+of one region are a listed sales metric with a filter on the region.
 - no_dimension: a listed metric measures it, but the question groups or \
 filters by something no listed group-by covers (no dimension, or no join). \
 Say in missing what has to be added to the semantic project. A drafted \
