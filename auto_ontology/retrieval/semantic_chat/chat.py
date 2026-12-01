@@ -572,11 +572,17 @@ class SemanticChat:
                 ),
             )
             draft = draft.model_copy(update={"name": renamed})
+        try:
+            computed = self.names.computed(turn.project, turn.build)
+        except Exception:
+            logger.warning("Cannot read what the served metrics compute", exc_info=True)
+            computed = {}
         refused = drafts.refusal(
             draft,
             tables=turn.retrieved.tables,
             metrics=turn.listed,
             personal=turn.offer.personal,
+            computed=computed,
         )
         if refused is not None:
             return f"the drafted metric is refused: {refused}"

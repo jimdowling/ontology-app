@@ -398,3 +398,88 @@ def test_a_build_published_while_a_job_holds_the_writer_is_logged_without_a_trac
     found = [r for r in caplog.records if r.name.endswith("semantic_mirror")]
     assert [(r.levelno, r.exc_info) for r in found] == [(logging.INFO, None)] * 2
     assert f"build {build} waits for the writer" in found[0].getMessage()
+
+
+def test_what_each_unfiltered_simple_metric_computes_is_read_from_the_artifact() -> (
+    None
+):
+    """A drafted metric is refused when a served one computes it already:
+    a generated metric through its measure, a drafted one inline, either
+    spelled with other spaces, quotes or case; a filtered one computes
+    something else."""
+    generated = {
+        "semantic_models": [
+            {
+                "name": "sales_order_lines",
+                "measures": [
+                    {
+                        "name": "line_amount",
+                        "agg": "sum",
+                        "expr": "quantity * unit_price",
+                    },
+                    {
+                        "name": "order_line_count",
+                        "agg": "count_distinct",
+                        "expr": "order_line_id",
+                    },
+                ],
+            }
+        ],
+        "metrics": [
+            {
+                "name": "total_line_amount",
+                "type": "simple",
+                "type_params": {"measure": "line_amount"},
+            },
+            {
+                "name": "big_lines",
+                "type": "simple",
+                "type_params": {"measure": "order_line_count"},
+                "filter": "{{ Dimension('order_line__quantity') }} > 10",
+            },
+        ],
+    }
+    drafted = {
+        "metrics": [
+            {
+                "name": "delivered_share",
+                "type": "simple",
+                "type_params": {
+                    "expr": "CASE WHEN status = 'Delivered' THEN 1 ELSE 0 END",
+                    "metric_aggregation_params": {
+                        "semantic_model": "sales_orders",
+                        "agg": "average",
+                    },
+                },
+            }
+        ]
+    }
+    artifact = {
+        "format": "DBT",
+        "files": [
+            {"path": "models/generated.yml", "content": yaml.safe_dump(generated)},
+            {
+                "path": "models/drafted/delivered_share.yml",
+                "content": yaml.safe_dump(drafted),
+            },
+        ],
+    }
+
+    computed = semantic_mirror.computed_metrics(artifact)
+
+    assert computed == {
+        ("sales_order_lines", "sum", "quantity*unit_price"): "total_line_amount",
+        (
+            "sales_orders",
+            "average",
+            "casewhenstatus='delivered'then1else0end",
+        ): "delivered_share",
+    }
+    assert (
+        computed[
+            semantic_mirror.computation(
+                "Sales_Order_Lines", "SUM", '"quantity" *unit_price'
+            )
+        ]
+        == "total_line_amount"
+    )
