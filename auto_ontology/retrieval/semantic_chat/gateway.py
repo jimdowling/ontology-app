@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
+from typing import Any
 
-from auto_ontology.hopsworks.semantic_mirror import entity_columns
+from auto_ontology.hopsworks.semantic_mirror import computed_metrics, entity_columns
 from auto_ontology.hopsworks.semantic_project import GatewayMetric, GroupBy, Project
 
 #: Builds whose names are kept.
@@ -65,12 +66,29 @@ class ServedNames:
         Raises what the client raises for the build's artifact."""
         cached = self._build(build)
         if cached.entities is None:
-            cached.entities = entity_columns(project.artifact(build))
+            cached.entities = entity_columns(self._artifact(project, build, cached))
         return cached.entities
+
+    def computed(self, project: Project, build: int) -> dict[tuple[str, str, str], str]:
+        """Each simple metric of ``build`` without a filter, by what it
+        computes (:func:`~auto_ontology.hopsworks.semantic_mirror.computed_metrics`).
+        Raises what the client raises for the build's artifact."""
+        cached = self._build(build)
+        if cached.computed is None:
+            cached.computed = computed_metrics(self._artifact(project, build, cached))
+        return cached.computed
+
+    @staticmethod
+    def _artifact(project: Project, build: int, cached: _Build) -> dict[str, Any]:
+        if cached.artifact is None:
+            cached.artifact = project.artifact(build)
+        return cached.artifact
 
 
 class _Build:
     def __init__(self) -> None:
         self.metrics: list[GatewayMetric] | None = None
         self.group_bys: dict[str | None, list[GroupBy]] = {}
+        self.artifact: dict[str, Any] | None = None
         self.entities: dict[str, set[tuple[int, str]]] | None = None
+        self.computed: dict[tuple[str, str, str], str] | None = None

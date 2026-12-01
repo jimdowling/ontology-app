@@ -40,7 +40,7 @@ import yaml
 
 from auto_ontology.dal import schema as s
 from auto_ontology.hopsworks.semantic_bridge import valid_name
-from auto_ontology.hopsworks.semantic_mirror import DRAFTED
+from auto_ontology.hopsworks.semantic_mirror import DRAFTED, computation
 from auto_ontology.hopsworks.semantic_project import (
     FINAL,
     Build,
@@ -173,12 +173,15 @@ def refusal(
     tables: Sequence[Mapping[str, Any]],
     metrics: set[str],
     personal: Personal,
+    computed: Mapping[tuple[str, str, str], str] | None = None,
 ) -> str | None:
     """Why ``draft`` cannot be offered, before the layer is asked: its
-    shape, its name, what it reads. ``tables`` are the semantic models it
-    may read (:func:`~auto_ontology.dal.metrics.fetch_semantic_context`),
-    ``metrics`` the served build's, ``personal`` the group-bys over personal
-    data.
+    shape, its name, what it reads, or a served metric that computes it
+    already. ``tables`` are the semantic models it may read
+    (:func:`~auto_ontology.dal.metrics.fetch_semantic_context`), ``metrics``
+    the served build's, ``personal`` the group-bys over personal data,
+    ``computed`` the served simple metrics by
+    :func:`~auto_ontology.hopsworks.semantic_mirror.computation`.
 
     A column tagged PII is read only as the distinct count of its own
     table's key, which reveals no value (plan D46 revised); never inside an
@@ -239,6 +242,14 @@ def refusal(
                 f"it reads {draft.semantic_model}.{column}, which is tagged PII; "
                 "only the distinct count of a table's own key may read one"
             )
+    same = (computed or {}).get(
+        computation(draft.semantic_model, draft.agg, draft.expr)
+    )
+    if same is not None:
+        return (
+            f"the listed metric {same} computes this already: query it, with the "
+            "question's filters, instead of drafting one"
+        )
     return None
 
 

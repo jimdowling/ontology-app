@@ -230,6 +230,63 @@ def entity_columns(artifact: Mapping[str, Any]) -> dict[str, set[tuple[int, str]
     return found
 
 
+def computation(model: Any, agg: Any, expr: Any) -> tuple[str, str, str]:
+    """What a simple metric computes, comparable across spellings:
+    lower-cased, its expression without spaces or double quotes."""
+    aggregation = str(agg or "").lower()
+    return (
+        str(model or "").lower(),
+        "average" if aggregation == "avg" else aggregation,
+        "".join(ch for ch in str(expr or "").lower() if not ch.isspace() and ch != '"'),
+    )
+
+
+def computed_metrics(artifact: Mapping[str, Any]) -> dict[tuple[str, str, str], str]:
+    """Each simple metric of the build without a filter, by its
+    :func:`computation`; the first by file order when two compute the
+    same."""
+    models, metrics = _models_and_metrics(artifact)
+    measures: dict[str, tuple[str, Mapping[str, Any]]] = {}
+    for model in models.values():
+        for measure in model.definition.get("measures") or ():
+            if isinstance(measure, Mapping) and measure.get("name"):
+                measures.setdefault(
+                    str(measure["name"]).lower(),
+                    (str(model.definition.get("name") or ""), measure),
+                )
+    found: dict[tuple[str, str, str], str] = {}
+    for name, metric in metrics.items():
+        definition = metric.definition
+        params = definition.get("type_params") or {}
+        if (
+            str(definition.get("type") or "").lower() != "simple"
+            or definition.get("filter")
+            or not isinstance(params, Mapping)
+        ):
+            continue
+        inline = params.get("metric_aggregation_params")
+        if isinstance(inline, Mapping):
+            key = computation(
+                inline.get("semantic_model"),
+                inline.get("agg"),
+                params.get("expr") or name,
+            )
+        else:
+            reference = params.get("measure")
+            if isinstance(reference, Mapping) and reference.get("filter"):
+                continue
+            measure_name = _name(reference)
+            owned = measures.get(measure_name.lower()) if measure_name else None
+            if owned is None:
+                continue
+            model_name, measure = owned
+            key = computation(
+                model_name, measure.get("agg"), measure.get("expr") or measure["name"]
+            )
+        found.setdefault(key, str(definition.get("name") or name))
+    return found
+
+
 def personal_entities(
     columns: Mapping[str, set[tuple[int, str]]], tagged: set[tuple[int, str]]
 ) -> set[str]:

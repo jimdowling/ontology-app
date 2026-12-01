@@ -51,6 +51,7 @@ from auto_ontology.store import lease
 ASKER = "meb10000"
 PATH = "models/drafted/stock_value.yml"
 QUESTION = "What is the value of the stock on hand?"
+DELIVERED = "{{ Dimension('order__status') }} = 'Delivered'"
 
 
 @pytest.fixture(autouse=True)
@@ -171,21 +172,67 @@ def test_a_draft_that_reads_a_pii_column_is_refused_and_never_validated() -> Non
 
 
 def test_a_pii_key_may_be_counted_distinct_in_its_own_table() -> None:
-    """Plan D46 revised for keys."""
+    """Plan D46 revised for keys. The served customer_count counts the key
+    already, so the draft is refused as that metric, not for personal data."""
     fake, _ = wwi_system(pii=[("sales_customers", "customer_id")])
-
-    answer = _offered(
-        fake,
-        _drafting(
-            name="customers_with_accounts",
-            semantic_model="sales_customers",
-            agg="count_distinct",
-            expr="customer_id",
-        ),
-        question="How many customers have accounts?",
+    ask = FakeAsk(
+        [
+            _drafting(
+                name="customers_with_accounts",
+                semantic_model="sales_customers",
+                agg="count_distinct",
+                expr="customer_id",
+            ),
+            reply(metrics=["customer_count"]),
+        ]
     )
 
-    assert answer["draft"]["name"] == "customers_with_accounts"
+    answer = result(
+        events(
+            chat(fake, ask, draft_turn=_no_wait),
+            "How many customers have accounts?",
+            asker=ASKER,
+        )
+    )
+
+    assert "the listed metric customer_count computes this already" in ask.prompt(1)
+    assert "tagged PII" not in ask.prompt(1)
+    assert answer["semantic_query"]["request"]["metrics"] == ["customer_count"]
+
+
+def test_a_draft_that_computes_a_listed_metric_is_refused_for_that_metric() -> None:
+    """Asked for the revenue of delivered orders, the model drafted the
+    line amount, which total_line_amount computes, instead of querying it
+    with the status filter (the P4a cluster run, build 6145)."""
+    fake, _ = wwi_system()
+    ask = FakeAsk(
+        [
+            _drafting(
+                name="total_revenue",
+                semantic_model="sales_order_lines",
+                expr="quantity*unit_price",
+                agg_time_dimension="order__order_date",
+                filter=DELIVERED,
+            ),
+            reply(
+                metrics=["total_line_amount"],
+                filters=[("order__status", "=", '"Delivered"')],
+            ),
+        ]
+    )
+
+    answer = result(
+        events(
+            chat(fake, ask, draft_turn=_no_wait),
+            "What was the total revenue of delivered orders?",
+            asker=ASKER,
+        )
+    )
+
+    assert "the listed metric total_line_amount computes this already" in ask.prompt(1)
+    assert "draft" not in answer
+    assert answer["semantic_query"]["request"]["metrics"] == ["total_line_amount"]
+    assert not [c for c in fake.calls if c[0] == "validate"]
 
 
 def test_a_draft_that_filters_by_a_personal_key_is_refused() -> None:
