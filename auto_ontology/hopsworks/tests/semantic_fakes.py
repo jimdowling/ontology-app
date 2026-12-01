@@ -9,17 +9,27 @@ the wwi measures, and a semantic project of the ``hopsworks`` client.
 :class:`FakeSemanticProject` stores definition files with sha256 ETags,
 answers a validation and a compile with what its ``check`` makes of the
 files, keeps builds, serves the newest valid build in ``FOLLOW`` and the
-promoted one in ``PINNED``, and gives each valid build an artifact. It
-parses no YAML of its own beyond what the artifact needs; whether the
-semantic layer accepts a definition is the business of the loadtests.
+promoted one in ``PINNED``, and gives each valid build an artifact.
+
+Its gateway (``list_metrics``, ``group_bys``, ``sql``, ``query`` and
+``execute``) reads the served build's dbt files with :class:`FakeCatalog`, a
+small model of the layer's names: a semantic model's dimensions under its
+primary entity, and those of the models its foreign entities reach, one hop
+or two; ``metric_time`` for a measure with an agg time dimension; for a
+ratio or derived metric what all its inputs share. It refuses a request that
+names something the served build lacks, as the gateway does, and answers
+rows from ``rows``. Whether the semantic layer accepts a definition and what
+it plans is the business of the loadtests.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -323,7 +333,8 @@ def no_issues(files: Mapping[str, str]) -> list[FakeIssue]:
 
 class FakeSemanticProject:
     """A semantic project, with the calls of HWORKS-3965 (``validate`` with
-    files, the file calls, ``get_artifact``) unless ``legacy``."""
+    files, the file calls, ``get_artifact``, ``execute``) unless ``legacy``,
+    which leaves them out as a client from before them does."""
 
     def __init__(
         self,
@@ -333,6 +344,7 @@ class FakeSemanticProject:
         mode: str = "FOLLOW",
         files: Mapping[str, str] | None = None,
         relations: Mapping[str, Mapping[str, Any]] | None = None,
+        legacy: bool = False,
     ) -> None:
         self.id = 7
         self.project_id = 119
@@ -352,7 +364,24 @@ class FakeSemanticProject:
         self.compile_error: Exception | None = None
         self.failing_metrics: dict[str, str] = {}
         self.served_after: int = 0
+        #: ``request -> rows`` of a query, the request as ``execute`` takes it.
+        self.rows: Callable[[Mapping[str, Any]], list[dict[str, Any]]] = _one_row
+        #: Refusals of the next ``sql`` calls, one message each, oldest first.
+        self.sql_refusals: list[str] = []
+        #: What ``execute`` says of a run beyond its rows.
+        self.answered: dict[str, Any] = {"cache": "miss", "served_from": None}
         self._next_build = 100
+        if legacy:
+            for call in (
+                "validate",
+                "list_files",
+                "read_file",
+                "save_file",
+                "delete_file",
+                "get_artifact",
+                "execute",
+            ):
+                setattr(self, call, None)
 
     # -- files --------------------------------------------------------------
 
@@ -490,9 +519,324 @@ class FakeSemanticProject:
                 raise FakeSemanticLayerError(502, self.failing_metrics[metric])
         return [{metric: 1 for metric in request.get("metrics") or ()}]
 
+    def served_files(self) -> dict[str, str]:
+        """The files of the build the gateway serves. Raises 409, as the
+        gateway does, while no build is served."""
+        artifact = self.artifacts.get(self.current_build_id or -1)
+        if artifact is None:
+            raise FakeSemanticLayerError(409, "SEMANTIC_LAYER_NO_VALID_BUILD")
+        return {f["path"]: f["content"] for f in artifact["files"]}
+
+    def catalog(self) -> FakeCatalog:
+        return FakeCatalog(self.served_files())
+
+    def list_metrics(self) -> list[FakeMetric]:
+        self.calls.append(("list_metrics",))
+        return self.catalog().metrics()
+
+    def group_bys(self, metrics: list[str] | None = None) -> list[FakeGroupBy]:
+        self.calls.append(("group_bys", list(metrics or ())))
+        return self.catalog().group_bys(metrics)
+
+    def sql(self, **request: Any) -> str:
+        self.calls.append(("sql", request))
+        if self.sql_refusals:
+            raise FakeSemanticLayerError(400, self.sql_refusals.pop(0))
+        refused = self.catalog().refuses(request)
+        if refused is not None:
+            raise FakeSemanticLayerError(400, refused)
+        return plan_text(request)
+
+    def execute(self, **request: Any) -> FakeQueryResult:
+        self.calls.append(("execute", request))
+        refused = self.catalog().refuses(request)
+        if refused is not None:
+            raise FakeSemanticLayerError(400, refused)
+        for metric in request.get("metrics") or ():
+            if metric in self.failing_metrics:
+                raise FakeSemanticLayerError(502, self.failing_metrics[metric])
+        wanted = {k: v for k, v in request.items() if k != "dataframe_type"}
+        return FakeQueryResult(
+            rows=self.rows(wanted),
+            sql=plan_text(wanted),
+            build_id=self.current_build_id,
+            stale=False,
+            truncated=False,
+            **self.answered,
+        )
+
+    def serve(self, files: Mapping[str, str]) -> int:
+        """Store ``files`` and compile them; the build's id, served in
+        ``FOLLOW``."""
+        self.files.update(files)
+        build = self._build()
+        assert build.id is not None and build.status == "VALID", build
+        return build.id
+
 
 def parsed(text: str) -> dict[str, Any]:
     return yaml.safe_load(text) or {}
+
+
+def plan_text(request: Mapping[str, Any]) -> str:
+    """The SQL the fake gateway plans: the request it was given, readable
+    back by a test."""
+    shown = {k: v for k, v in sorted(request.items()) if v not in (None, [], {})}
+    return f"SELECT /* fake plan */ {json.dumps(shown, sort_keys=True, default=str)}"
+
+
+def _one_row(request: Mapping[str, Any]) -> list[dict[str, Any]]:
+    names = [*(request.get("group_by") or ()), *(request.get("metrics") or ())]
+    return [{name: 1 for name in names}]
+
+
+# ---------------------------------------------------------------------------
+# The gateway's view of a dbt project
+# ---------------------------------------------------------------------------
+
+#: The fixture of the generated wwi project the chat tests serve.
+WWI_GENERATED = Path(__file__).with_name("fixtures") / "wwi_generated.yml"
+_TIME_GRAINS = ("day", "week", "month", "quarter", "year")
+_TEMPLATE_NAME = re.compile(r"(?:Dimension|TimeDimension|Entity)\(\s*'([^']+)'")
+
+
+def wwi_generated() -> str:
+    return WWI_GENERATED.read_text(encoding="utf-8")
+
+
+@dataclass
+class FakeMetric:
+    name: str
+    label: str | None = None
+    description: str | None = None
+    type: str | None = None
+
+
+@dataclass
+class FakeGroupBy:
+    name: str
+    type: str
+    label: str | None = None
+    description: str | None = None
+    queryable_granularities: list[str] = field(default_factory=list)
+
+
+@dataclass
+class FakeQueryResult:
+    rows: Any = None
+    sql: str | None = None
+    build_id: int | None = None
+    stale: bool | None = None
+    truncated: bool | None = None
+    cache: str | None = None
+    served_from: str | None = None
+
+
+class FakeCatalog:
+    """The names a build of ``files``, dbt YAML under ``models/``, offers."""
+
+    def __init__(self, files: Mapping[str, str]) -> None:
+        self.models: dict[str, Mapping[str, Any]] = {}
+        self.metric_defs: dict[str, Mapping[str, Any]] = {}
+        for path, text in sorted(files.items()):
+            if not path.startswith("models/"):
+                continue
+            for document in yaml.safe_load_all(text):
+                if not isinstance(document, Mapping):
+                    continue
+                for model in document.get("semantic_models") or ():
+                    self.models[str(model["name"])] = model
+                for metric in document.get("metrics") or ():
+                    self.metric_defs[str(metric["name"])] = metric
+        self.measures = {
+            str(measure["name"]): (name, measure)
+            for name, model in self.models.items()
+            for measure in model.get("measures") or ()
+        }
+
+    def metrics(self) -> list[FakeMetric]:
+        return [
+            FakeMetric(
+                name,
+                metric.get("label"),
+                metric.get("description"),
+                str(metric.get("type") or "simple").upper(),
+            )
+            for name, metric in self.metric_defs.items()
+        ]
+
+    # -- models -------------------------------------------------------------
+
+    @staticmethod
+    def _entities(model: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+        return list(model.get("entities") or ())
+
+    def _primary(self, model: Mapping[str, Any]) -> str | None:
+        for entity in self._entities(model):
+            if entity.get("type") == "primary":
+                return str(entity["name"])
+        found = model.get("primary_entity")
+        return str(found) if found else None
+
+    def _owner(self, entity: str) -> Mapping[str, Any] | None:
+        for model in self.models.values():
+            if any(
+                e.get("name") == entity and e.get("type") in ("primary", "unique")
+                for e in self._entities(model)
+            ):
+                return model
+        return None
+
+    @staticmethod
+    def _dimension(prefix: str, dimension: Mapping[str, Any]) -> FakeGroupBy:
+        time = dimension.get("type") == "time"
+        return FakeGroupBy(
+            f"{prefix}__{dimension['name']}",
+            "TIME" if time else "CATEGORICAL",
+            dimension.get("label"),
+            dimension.get("description"),
+            list(_TIME_GRAINS) if time else [],
+        )
+
+    def _reached(self, model: Mapping[str, Any]) -> list[FakeGroupBy]:
+        found: list[FakeGroupBy] = []
+        primary = self._primary(model)
+        if primary is not None:
+            found += [
+                self._dimension(primary, d) for d in model.get("dimensions") or ()
+            ]
+        for entity in self._entities(model):
+            found.append(FakeGroupBy(str(entity["name"]), "ENTITY"))
+            if entity.get("type") != "foreign":
+                continue
+            target = self._owner(str(entity["name"]))
+            if target is None:
+                continue
+            found += [
+                self._dimension(str(entity["name"]), d)
+                for d in target.get("dimensions") or ()
+            ]
+            for second in self._entities(target):
+                if second.get("type") != "foreign":
+                    continue
+                path = f"{entity['name']}__{second['name']}"
+                found.append(FakeGroupBy(path, "ENTITY"))
+                further = self._owner(str(second["name"]))
+                if further is not None:
+                    found += [
+                        self._dimension(path, d)
+                        for d in further.get("dimensions") or ()
+                    ]
+        return found
+
+    # -- metrics ------------------------------------------------------------
+
+    def _measure_models(self, metric: str, seen: frozenset[str] = frozenset()) -> list:
+        """``(model, has time)`` of each measure ``metric`` reads."""
+        definition = self.metric_defs.get(metric)
+        if definition is None or metric in seen:
+            return []
+        params = definition.get("type_params") or {}
+        found = []
+        if params.get("measure"):
+            model_name, measure = self.measures[str(params["measure"])]
+            model = self.models[model_name]
+            timed = measure.get("agg_time_dimension") or (
+                model.get("defaults") or {}
+            ).get("agg_time_dimension")
+            found.append((model, bool(timed)))
+        aggregation = params.get("metric_aggregation_params") or {}
+        if aggregation.get("semantic_model"):
+            model = self.models[str(aggregation["semantic_model"])]
+            timed = aggregation.get("agg_time_dimension") or (
+                model.get("defaults") or {}
+            ).get("agg_time_dimension")
+            found.append((model, bool(timed)))
+        inputs = [params.get("numerator"), params.get("denominator")]
+        inputs += [
+            m.get("name") if isinstance(m, Mapping) else m
+            for m in params.get("metrics") or ()
+        ]
+        for name in inputs:
+            if name:
+                found += self._measure_models(str(name), seen | {metric})
+        return found
+
+    def group_bys(self, metrics: list[str] | None) -> list[FakeGroupBy]:
+        if not metrics:
+            union: dict[str, FakeGroupBy] = {}
+            for model in self.models.values():
+                for group_by in self._reached(model):
+                    union.setdefault(group_by.name, group_by)
+            return list(union.values())
+        shared: dict[str, FakeGroupBy] | None = None
+        for metric in metrics:
+            if metric not in self.metric_defs:
+                raise FakeSemanticLayerError(400, f"unknown metric '{metric}'")
+            own: dict[str, FakeGroupBy] = {}
+            sources = self._measure_models(metric)
+            for position, (model, _) in enumerate(sources):
+                reached = {g.name: g for g in self._reached(model)}
+                own = (
+                    reached
+                    if position == 0
+                    else {k: v for k, v in own.items() if k in reached}
+                )
+            if sources and all(timed for _, timed in sources):
+                own["metric_time"] = FakeGroupBy(
+                    "metric_time", "TIME", None, None, list(_TIME_GRAINS)
+                )
+            shared = (
+                own if shared is None else {k: v for k, v in shared.items() if k in own}
+            )
+        return list((shared or {}).values())
+
+    def refuses(self, request: Mapping[str, Any]) -> str | None:
+        """Why the gateway refuses ``request``, as the client takes it, or
+        ``None``."""
+        metrics = list(request.get("metrics") or ())
+        for metric in metrics:
+            if metric not in self.metric_defs:
+                return f"unknown metric '{metric}'"
+        offered = self.group_bys(metrics or None)
+        names = [*(request.get("group_by") or ())]
+        names += [f["group_by"] for f in request.get("filters") or ()]
+        names += [
+            name.lstrip("-")
+            for name in request.get("order_by") or ()
+            if name.lstrip("-") not in metrics
+        ]
+        for text in request.get("where") or ():
+            names += _TEMPLATE_NAME.findall(text)
+        for name in names:
+            if not any(_accepts(group_by, name) for group_by in offered):
+                scope = ", ".join(metrics) or "a query without metrics"
+                return f"'{name}' is not available for {scope}"
+        if request.get("time_range") and not any(
+            g.name == "metric_time" for g in offered
+        ):
+            return f"{', '.join(metrics) or 'a query without metrics'} has no time"
+        if request.get("apply_group_by") is False and metrics:
+            return "apply_group_by=False lists the rows of a query without metrics"
+        return None
+
+
+def _accepts(group_by: FakeGroupBy, name: str) -> bool:
+    if name == group_by.name:
+        return True
+    base, _, last = name.rpartition("__")
+    return (
+        base == group_by.name
+        and group_by.type == "TIME"
+        and (last in group_by.queryable_granularities or last.startswith("extract_"))
+    )
+
+
+def serving_wwi(**options: Any) -> FakeSemanticProject:
+    """A project that serves the generated wwi project."""
+    project = FakeSemanticProject("sales_ontology_p3", **options)
+    project.serve({"models/generated.yml": wwi_generated()})
+    return project
 
 
 def relations(schema: g.Schema) -> dict[str, dict[str, Any]]:

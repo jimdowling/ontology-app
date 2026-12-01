@@ -124,6 +124,9 @@
   ],
   "GET /api/health": [],
   "GET /api/me": [],
+  "GET /api/metric-drafts/{}": [
+    "chat:use"
+  ],
   "GET /api/owners": [
     "catalog:read"
   ],
@@ -243,6 +246,9 @@
   ],
   "POST /api/graph/restore": [
     "checkpoint:restore"
+  ],
+  "POST /api/metric-drafts/{}/confirm": [
+    "chat:use"
   ],
   "POST /api/model/export": [
     "modelInterchange:export"

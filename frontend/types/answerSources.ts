@@ -4,6 +4,8 @@
 
 /** Mirrors `AnswerSources` in `auto_ontology/server/models.py`. Times are ISO 8601 UTC. */
 
+import type { SemanticQuery } from '@/types/semanticQuery';
+
 export type SourceFeatureGroup = {
 	name: string;
 	version: number;
@@ -38,11 +40,8 @@ export type SourceStatement = {
 	tables: SourceTable[];
 };
 
-export type SourceSemanticQuery = {
-	project: string;
-	saved_query: string;
-	build: number | null;
-};
+/** A saved query the semantic layer ran, or the query chat wrote. */
+export type SourceSemanticQuery = SemanticQuery;
 
 export type SourceAnalysis = {
 	id: string;

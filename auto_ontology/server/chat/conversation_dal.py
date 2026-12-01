@@ -26,6 +26,7 @@ so the order of the steps is what keeps the two consistent:
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from collections.abc import Iterable
@@ -67,6 +68,8 @@ class ConversationTurn:
     question: str
     response: str
     sql_code: str | None = None
+    #: What the answer asked of the semantic layer.
+    semantic_query: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -106,17 +109,36 @@ def _turns(rows: Iterable[dict]) -> list[ConversationTurn]:
                     question=pending_question[:_MAX_QUESTION_CHARS],
                     response=(row["content"] or "").strip()[:_MAX_RESPONSE_CHARS],
                     sql_code=(row["sql_code"] or "")[:_MAX_SQL_CHARS] or None,
+                    semantic_query=_request_of(row.get("semantic_query")),
                 )
             )
             pending_question = None
     return turns
 
 
+def _request_of(semantic_query: Any) -> dict[str, Any] | None:
+    """What a turn's semantic query asked, without what the gateway said of
+    the run."""
+    if not isinstance(semantic_query, dict):
+        return None
+    kept = {
+        key: semantic_query.get(key)
+        for key in ("kind", "request", "missing")
+        if semantic_query.get(key) is not None
+    }
+    return kept or None
+
+
 def _rows_to_history(rows: list[dict]) -> list[ConversationTurn]:
     selected: list[ConversationTurn] = []
     used_chars = 0
     for turn in reversed(_turns(rows)):
-        turn_chars = len(turn.question) + len(turn.response) + len(turn.sql_code or "")
+        turn_chars = (
+            len(turn.question)
+            + len(turn.response)
+            + len(turn.sql_code or "")
+            + len(json.dumps(turn.semantic_query) if turn.semantic_query else "")
+        )
         if selected and used_chars + turn_chars > _MAX_HISTORY_CHARS:
             break
         selected.append(turn)
@@ -261,12 +283,15 @@ def persist_assistant_result(
     response: str,
     sql_code: str | None,
     sources: dict[str, Any] | None = None,
+    semantic_query: dict[str, Any] | None = None,
 ) -> None:
     """Persist one final assistant turn and complete its analytics.
 
     ``sources`` is the answer's
-    :class:`~auto_ontology.server.models.AnswerSources` as JSON-ready values,
-    stored with the turn and read back by :func:`get_conversation`.
+    :class:`~auto_ontology.server.models.AnswerSources` and
+    ``semantic_query`` what it asked of the semantic layer, both as
+    JSON-ready values, stored with the turn and read back by
+    :func:`get_conversation`; ``sql_code`` is the SQL the gateway planned.
 
     Raises :class:`ConversationAccessError` when the user owns no such
     conversation, and what writing the turn raises. The turn is persisted
@@ -280,6 +305,7 @@ def persist_assistant_result(
         content=response,
         sql_code=sql_code,
         sources=sources,
+        semantic_query=semantic_query,
     )
     try:
         _complete_analytics(analytics_id, user_id, response, sql_code)
@@ -366,7 +392,8 @@ def create_conversation(user_id: str, title: str = "") -> dict[str, Any]:
 def get_conversation(conversation_id: str, user_id: str) -> dict[str, Any] | None:
     """The conversation with its messages oldest first, or ``None`` when the
     user owns no conversation with that id. An answer's message carries its
-    ``sources``; every other message carries ``None`` there."""
+    ``sources`` and ``semantic_query``; every other message carries ``None``
+    there, or lacks the second when it was written before it existed."""
     rows = store().query_read(
         select(*_CONVERSATION_COLUMNS).where(
             s.conversations.c.id == conversation_id,
@@ -415,6 +442,7 @@ def add_message(
     content: str = "",
     sql_code: str | None = None,
     sql_response: str | None = None,
+    semantic_query: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Append a message; ``None`` when the user owns no such conversation."""
     try:
@@ -425,6 +453,7 @@ def add_message(
             content=content,
             sql_code=sql_code,
             sql_response=sql_response,
+            semantic_query=semantic_query,
         )
     except ConversationAccessError:
         return None

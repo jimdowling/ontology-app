@@ -12,13 +12,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-# Re-exported so the router (and any other server-side consumer) can keep
-# importing NODE_LABELS from here. The dict itself now lives next to the
-# pipeline definition (``auto_ontology.retrieval.text_to_sql.node_labels``) so the agent
-# pipeline can also use it — e.g. when building the final run's ``thoughts``
-# summary in ``stream_agent_response`` — without the retrieval layer having
-# to depend on the server layer.
-from auto_ontology.retrieval.text_to_sql.node_labels import NODE_LABELS
+from auto_ontology.retrieval.semantic_chat.chat import NODE_LABELS as _SEMANTIC_LABELS
+from auto_ontology.retrieval.text_to_sql.node_labels import NODE_LABELS as _SQL_LABELS
+
+#: The UI's label of each step a chat run reports.
+NODE_LABELS = {**_SQL_LABELS, **_SEMANTIC_LABELS}
 
 __all__ = [
     "NODE_LABELS",
@@ -50,17 +48,15 @@ class ChatRequest(BaseModel):
             "chart step."
         ),
     )
-    # Control prediction routing while preserving information classification:
-    # True  -> force the KumoRFM prediction flow
-    # False -> exclude prediction; classify as information or calculation
-    # None  -> classify among all intents (default)
-    prediction: bool | None = None
-    # Scope retrieval/SQL to one connected database. When omitted (and more
-    # than one connector is loaded), the pipeline does not pin a database.
+    prediction: bool | None = Field(
+        default=None,
+        description="Ignored: chat answers through the semantic layer only.",
+    )
     target_db: str | None = Field(
         default=None,
         description=(
-            "Catalog database UUID or database name used to scope retrieval and SQL."
+            "Ignored: answers come only from the semantic project of the system's "
+            "ontology.yaml."
         ),
     )
 

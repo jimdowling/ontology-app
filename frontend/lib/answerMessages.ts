@@ -16,6 +16,7 @@
 // regardless of whether any browser tab stuck around to watch.
 
 import { stringifySqlResponse } from '@/lib/sqlResponse';
+import type { MetricDraft, SemanticQuery } from '@/types/semanticQuery';
 
 export const GENERIC_ANSWER_ERROR =
 	'Something went wrong. Please try again, and if the issue persists, contact our support';
@@ -26,6 +27,8 @@ export type AgentAnswer = {
 	sql_code?: string | null;
 	sql_response_from_db?: unknown;
 	thoughts?: string | null;
+	semantic_query?: SemanticQuery | null;
+	draft?: MetricDraft | null;
 };
 
 export type AnswerMessage = {
@@ -33,6 +36,8 @@ export type AnswerMessage = {
 	sql?: string;
 	sqlResponse?: string;
 	thoughts?: string;
+	semanticQuery?: SemanticQuery;
+	draft?: MetricDraft;
 };
 
 const hasChartFence = (content: string): boolean =>
@@ -57,13 +62,21 @@ export const isResultMessage = (message: {
 }): boolean =>
 	message.role === 'assistant' && (message.sqlResponse != null || hasChartFence(message.content));
 
-/** Message 1 — prose + SQL, ready the moment the agent's answer lands. */
+/** Message 1: prose, the semantic query and its planned SQL, and a drafted metric, ready the moment the answer lands. */
 export const buildSqlAnswerMessage = (answer: AgentAnswer): AnswerMessage | null => {
 	const { response, sql_code: sqlCode, thoughts } = answer;
 	const prose = stripChartFences(response ?? '');
+	const semanticQuery = answer.semantic_query ?? undefined;
+	const draft = answer.draft ?? semanticQuery?.draft ?? undefined;
 
-	if (prose || sqlCode) {
-		return { content: prose, sql: sqlCode ?? undefined, thoughts: thoughts ?? undefined };
+	if (prose || sqlCode || draft) {
+		return {
+			content: prose,
+			sql: sqlCode || undefined,
+			thoughts: thoughts ?? undefined,
+			semanticQuery,
+			draft,
+		};
 	}
 
 	// Nothing to say and no executed result for Message 2 to fall back on —

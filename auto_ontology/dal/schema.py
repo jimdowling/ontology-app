@@ -10,8 +10,8 @@ labels and steps in :mod:`auto_ontology.store.graph_schema`). RonDB keeps what
 any member or job writes at any moment, outside the ontology's generations:
 configurations, prompts, one row per chat conversation, the job lease, the
 accepted history of the graph and of its vectors (``ontology_checkpoint``),
-the description-suggestion cache, the compile history, the schema steps, and
-the conversation transcript tables, which the fork does not offer (plan D30) and
+the description-suggestion cache, the compile history, the metrics drafted
+in chat, the schema steps, and the conversation transcript tables, which the fork does not offer (plan D30) and
 keeps as they were. A chat's messages and the questions' analytics are files
 (:mod:`auto_ontology.infra.chat_files`, plan D50).
 
@@ -633,6 +633,54 @@ sql_attribute_suggestion = _table(
     Column("created", UTCDateTime, nullable=False, server_default=_NOW),
 )
 
+# A metric drafted in chat for a question no metric answers (plan D43): what
+# the asker is shown and confirms, and where its confirmation stands. Who
+# asked and the question stay here, out of the graph and out of the semantic
+# project, which every member reads (plan D41). `definition_hash` is the
+# sha256 of `definition`, which is also the ETag of the definition file once
+# saved.
+METRIC_DRAFT_PENDING = "pending_confirmation"
+METRIC_DRAFT_CONFIRMING = "confirming"
+METRIC_DRAFT_COMPLETED = "completed"
+METRIC_DRAFT_PROMOTION = "pending_promotion"
+METRIC_DRAFT_FAILED = "failed"
+METRIC_DRAFT_STATES = (
+    METRIC_DRAFT_PENDING,
+    METRIC_DRAFT_CONFIRMING,
+    METRIC_DRAFT_COMPLETED,
+    METRIC_DRAFT_PROMOTION,
+    METRIC_DRAFT_FAILED,
+)
+
+metric_drafts = _table(
+    "metric_drafts",
+    _id(),
+    # A Hopsworks username: only the asker confirms.
+    Column("asker", ID, nullable=False),
+    Column("conversation_id", ID, nullable=True),
+    Column("name", NAME, nullable=False),
+    Column("definition", Text, nullable=False),
+    Column("definition_hash", String(64), nullable=False),
+    Column("words", Text, nullable=False),
+    Column("question", Text, nullable=False),
+    # The semantic query the draft is for, run once the metric is served.
+    Column("query", JSONValue(), nullable=False),
+    Column("state", SHORT, nullable=False),
+    # Why the confirmation failed, or what it waits for.
+    Column("message", Text, nullable=True),
+    Column("build_id", BigInteger, nullable=True),
+    Column("created_at", UTCDateTime, nullable=False, server_default=_NOW),
+    Column(
+        "updated_at", UTCDateTime, nullable=False, server_default=_NOW, onupdate=utcnow
+    ),
+    CheckConstraint(
+        "state IN ({})".format(
+            ", ".join(f"'{state}'" for state in METRIC_DRAFT_STATES)
+        ),
+        name="state_value",
+    ),
+)
+
 # The source of truth for which migration steps have landed; see
 # auto_ontology.dal.migrations.
 schema_version = _table(
@@ -669,6 +717,12 @@ __all__ = [
     "GROUP_ROLE_VIEWER",
     "GroupRole",
     "METADATA",
+    "METRIC_DRAFT_COMPLETED",
+    "METRIC_DRAFT_CONFIRMING",
+    "METRIC_DRAFT_FAILED",
+    "METRIC_DRAFT_PENDING",
+    "METRIC_DRAFT_PROMOTION",
+    "METRIC_DRAFT_STATES",
     "NAMES_BY_MODEL",
     "NAMES_BY_PERSON",
     "NAMES_CERTIFIED",
@@ -684,6 +738,7 @@ __all__ = [
     "conversation_node",
     "conversations",
     "job_lease",
+    "metric_drafts",
     "ontology_checkpoint",
     "prompts",
     "schema_version",

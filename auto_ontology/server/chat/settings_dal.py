@@ -4,8 +4,8 @@
 
 """Read user-configured acronyms and custom prompts for the chat agent.
 
-The chat router pulls them on every request and injects them into the
-text-to-SQL agent payload, so the client does not ship them on the wire.
+The chat worker reads them for every question and gives them to the
+semantic chat with it, so the client does not ship them on the wire.
 """
 
 from __future__ import annotations
@@ -56,8 +56,8 @@ def is_visualization_enabled() -> bool:
 def fetch_custom_prompts() -> str:
     """Return all stored prompts joined into one string (blank if none).
 
-    The agent embeds this verbatim into the system prompt
-    (see ``auto_ontology.retrieval.text_to_sql.main._build_state``).
+    The chat gives it verbatim with the question
+    (:func:`auto_ontology.retrieval.semantic_chat.plan.instructions`).
     """
     try:
         rows = settings.list_prompts()

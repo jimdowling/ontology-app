@@ -9,8 +9,10 @@ import { formatDate } from '@/common/date';
 import { parseSqlResponse, type ParsedTable } from '@/lib/parseSqlResponse';
 import { SqlBlock } from '@/common/SqlBlock';
 import { AnswerSourcesSection } from './AnswerSourcesSection';
+import { DraftMetricCard } from './DraftMetricCard';
 import { DynamicTable } from './DynamicTable';
 import { FormattedContent } from './FormattedContent';
+import { SemanticQuerySection } from './SemanticQuerySection';
 
 type SingleCellResult = { column: string; value: string };
 
@@ -81,7 +83,11 @@ export const MessageBubble = ({ message }: MessageBubbleProps) => {
 	// Message 1 — text + SQL (no table)
 	// Message 2 — charts only, OR table only
 	const showCharts = !isUser && hasEmbeddedChart(message.content);
-	const showSql = !isUser && Boolean(message.sql) && !showCharts;
+	// An answer through the semantic layer shows its query with the SQL the
+	// gateway planned in place of a bare SQL block.
+	const semanticQuery = isUser || showCharts ? undefined : message.semanticQuery;
+	const draft = isUser ? undefined : (message.draft ?? message.semanticQuery?.draft ?? undefined);
+	const showSql = !isUser && Boolean(message.sql) && !showCharts && !semanticQuery;
 	const showQueryResults = !isUser && !showCharts && Boolean(message.sqlResponse);
 	const showText = Boolean(message.content.trim());
 	const sources = isUser ? undefined : message.sources;
@@ -89,7 +95,13 @@ export const MessageBubble = ({ message }: MessageBubbleProps) => {
 	// Stretch assistant bubbles that carry SQL / charts / tables to the same
 	// width so Message 2 matches Message 1's SQL block.
 	const wideAssistant =
-		!isUser && (showSql || showCharts || showQueryResults || Boolean(sources));
+		!isUser &&
+		(showSql ||
+			showCharts ||
+			showQueryResults ||
+			Boolean(sources) ||
+			Boolean(semanticQuery) ||
+			Boolean(draft));
 
 	return (
 		<div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
@@ -116,6 +128,16 @@ export const MessageBubble = ({ message }: MessageBubbleProps) => {
 						className={showText ? 'mt-3' : undefined}
 					/>
 				)}
+
+				{semanticQuery && (
+					<SemanticQuerySection
+						query={semanticQuery}
+						sql={message.sql}
+						className={showText ? 'mt-3' : undefined}
+					/>
+				)}
+
+				{draft && <DraftMetricCard draft={draft} className="mt-3" />}
 
 				{showQueryResults && (
 					<QueryResultsSection

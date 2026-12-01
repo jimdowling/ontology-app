@@ -48,6 +48,7 @@ from auto_ontology.server.exploration.router import router as exploration_router
 from auto_ontology.server.graph.router import router as graph_router  # noqa: E402
 from auto_ontology.server.health.router import router as health_router  # noqa: E402
 from auto_ontology.server.metadata.router import router as metadata_router  # noqa: E402
+from auto_ontology.server.metric_drafts.router import router as metric_drafts_router  # noqa: E402
 from auto_ontology.server.rules.router import router as rules_router  # noqa: E402
 from auto_ontology.server.semantic_compilation.router import (  # noqa: E402
     router as semantic_compilation_router,
@@ -141,6 +142,7 @@ def create_app() -> FastAPI:
     app.include_router(suggestions_router, prefix="/api", tags=["custom-analyses"])
     app.include_router(exploration_router, prefix="/api", tags=["exploration"])
     app.include_router(chat_router, prefix="/api", tags=["chat"])
+    app.include_router(metric_drafts_router, prefix="/api", tags=["metric-drafts"])
     app.include_router(conversations_router, prefix="/api", tags=["conversations"])
     app.include_router(metadata_router, prefix="/api", tags=["metadata"])
     app.include_router(health_router, prefix="/api", tags=["health"])
