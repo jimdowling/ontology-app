@@ -594,6 +594,31 @@ def test_a_name_kept_from_the_previous_file_stays_and_the_model_is_not_asked_aga
     assert second.render() == first.render()
 
 
+def test_a_feature_group_added_since_takes_no_name_a_kept_model_had() -> None:
+    first = _document(g.generate(wwi_schema(), ask=wwi_model()))
+    previous = g.Previous.parse(yaml.safe_dump(first, sort_keys=False))
+    cities = next(t for t in wwi_schema().tables if t.name == "sales_cities")
+    # A second mount of sales_cities, without a column; it sorts first.
+    renamed = replace(
+        cities,
+        name="cities_renamed",
+        columns=tuple(c for c in cities.columns if c.name != "state_province_id"),
+    )
+    schema = replace(wwi_schema(), tables=(renamed, *wwi_schema().tables))
+
+    second = _document(g.generate(schema, ask=wwi_model(), previous=previous))
+
+    models = _by_feature_group(second)
+    for group, kept in _by_feature_group(first).items():
+        assert _elements(models[group], "entities") == _elements(kept, "entities")
+        assert _elements(models[group], "dimensions") == _elements(kept, "dimensions")
+        assert set(_measures(models[group])) == set(_measures(kept))
+    assert {m["name"] for m in first["metrics"]} <= {
+        m["name"] for m in second["metrics"]
+    }
+    assert set(_measures(models["cities_renamed"])) == {"cities_renamed_city_count"}
+
+
 def test_a_measure_over_a_column_tagged_since_leaves_the_next_publication() -> None:
     previous = g.Previous.parse(g.generate(wwi_schema(), ask=wwi_model()).render())
 

@@ -1080,13 +1080,17 @@ def generate(
     out = Generated(header=header)
     tables = _models(schema, names, previous or Previous(), out)
     out.models = [item.model for item in tables]
-    _entities(schema, tables, names, out)
-    for item in tables:
+    # The models of the previous file name their elements first: a feature
+    # group added since, sorted before them, would otherwise take a name
+    # they had, and a metric would be renamed under its saved queries.
+    kept_first = sorted(tables, key=lambda item: not item.previous)
+    _entities(schema, kept_first, names, out)
+    for item in kept_first:
         _dimensions(item, names, out)
     for item in tables:
         item.times = _time_choices(item, tables)
     _ask_tables(tables, ask, out)
-    for item in tables:
+    for item in kept_first:
         _choose_time(item, out)
         _measures(item, names, out)
     _cross_metrics(out, names, previous or Previous(), ask)
