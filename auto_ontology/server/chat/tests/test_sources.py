@@ -184,7 +184,7 @@ def test_a_saved_query_run_names_its_semantic_project_and_build() -> None:
         ontology_generation=None,
     )
 
-    assert record.semantic_query.model_dump() == {
+    assert record.semantic_query.model_dump(exclude_none=True) == {
         "project": "sales_retail",
         "saved_query": "by_country",
         "build": 7,

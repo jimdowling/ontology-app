@@ -2,16 +2,18 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""A semantic project of the ``hopsworks`` client, as publication and the
-mirror use it (plans D40, D41).
+"""A semantic project of the ``hopsworks`` client, as publication, the
+mirror and chat use it (plans D40 to D43).
 
 The client of HWORKS-3965 has the calls they need on ``SemanticProject``:
 ``validate(files=)`` with unsaved files, ``list_files``, ``read_file``,
-``save_file(path, content, etag=)``, ``delete_file`` and ``get_artifact``. A
-system's environment may hold a client from before them; :class:`Project`
-then sends the same requests through the client's REST connection
-(``hopsworks-ee`` ``SemanticLayerResource`` and ``SemanticSessionResource``).
-Everything else is the client's own call in every version.
+``save_file(path, content, etag=)``, ``delete_file``, ``get_artifact``,
+``apply_group_by`` and ``execute``, which answers what the gateway said
+about a run beside its rows. A system's environment may hold a client from
+before them; :class:`Project` then sends the same requests through the
+client's REST connections (``hopsworks-ee`` ``SemanticLayerResource`` and
+``SemanticSessionResource``, and the gateway's ``Api``). Everything else is
+the client's own call in every version.
 """
 
 from __future__ import annotations
@@ -31,6 +33,10 @@ _YAML = "application/yaml"
 #: ``(method, path parts, **options) -> response``, as the client's
 #: ``_send_request``.
 Send = Callable[..., Any]
+#: ``(method, resource, JSON body or None) -> (JSON answer, headers)``: a
+#: request to the semantic gateway for this project, as the client's
+#: ``SemanticLayerApi._gateway_request`` sends it. Raises for a refused one.
+Gateway = Callable[[str, str, Mapping[str, Any] | None], tuple[Any, Mapping[str, str]]]
 
 
 class FileChanged(Exception):
@@ -123,9 +129,12 @@ class Project:
     a call needs it otherwise.
     """
 
-    def __init__(self, sdk: Any, *, send: Send | None = None) -> None:
+    def __init__(
+        self, sdk: Any, *, send: Send | None = None, gateway: Gateway | None = None
+    ) -> None:
         self.sdk = sdk
         self._send = send
+        self._gateway = gateway
 
     # -- what it is ---------------------------------------------------------
 
@@ -283,6 +292,337 @@ class Project:
         except Exception as error:
             return str(error) or type(error).__name__
         return None
+
+    # -- questions ----------------------------------------------------------
+
+    def metrics(self) -> list[GatewayMetric]:
+        """The metrics of the served build. Raises what the client raises."""
+        return [
+            GatewayMetric(
+                name=str(_field(found, "name")),
+                label=_field(found, "label"),
+                description=_field(found, "description"),
+                type=str(_field(found, "type") or "").upper() or None,
+            )
+            for found in self.sdk.list_metrics()
+            if _field(found, "name")
+        ]
+
+    def group_bys(self, metric: str | None) -> list[GroupBy]:
+        """What ``metric`` can be grouped and filtered by in the served
+        build, as the gateway names it; without a metric, what a query
+        without metrics can list. Raises what the client raises, such as for
+        an unknown metric."""
+        return [
+            GroupBy(
+                name=str(_field(found, "name")),
+                type=str(_field(found, "type") or "").upper(),
+                label=_field(found, "label"),
+                description=_field(found, "description"),
+                grains=tuple(
+                    str(grain).lower()
+                    for grain in _field(found, "queryable_granularities") or ()
+                ),
+            )
+            for found in self.sdk.group_bys([metric] if metric else None)
+            if _field(found, "name")
+        ]
+
+    def plan(self, request: QueryRequest) -> str:
+        """The SQL the served build plans for ``request``, which nothing
+        runs. Raises what the client raises for a request the gateway
+        refuses."""
+        if request.apply_group_by or self._has("execute"):
+            return str(self.sdk.sql(**request.kwargs()))
+        answer, _ = self._gateway_call("POST", "sql", request.body())
+        return str((answer or {}).get("sql") or "")
+
+    def execute(self, request: QueryRequest) -> Execution:
+        """Run ``request`` as this process's login, with what the gateway said
+        about the run: the SQL that ran, the build, whether the result was
+        cut, came from the cache or was read from an export. Raises what the
+        client raises."""
+        if self._has("execute"):
+            found = self.sdk.execute(**request.kwargs(), dataframe_type="python")
+            rows = list(_field(found, "rows") or [])
+            return Execution(
+                rows=rows,
+                columns=list(rows[0]) if rows else list(request.columns()),
+                sql=_field(found, "sql"),
+                build_id=_int(_field(found, "build_id")),
+                stale=_field(found, "stale"),
+                truncated=_field(found, "truncated"),
+                cache=_field(found, "cache"),
+                served_from=_field(found, "served_from"),
+            )
+        answer, headers = self._gateway_call("POST", "query", request.body())
+        answer = answer or {}
+        columns = [str(c.get("name")) for c in answer.get("columns") or ()]
+        return Execution(
+            rows=[dict(zip(columns, row)) for row in answer.get("rows") or ()],
+            columns=columns,
+            sql=answer.get("sql"),
+            build_id=_int(answer.get("buildId")),
+            stale=answer.get("stale"),
+            truncated=answer.get("truncated"),
+            cache=_header(headers, "X-Semantic-Cache"),
+            served_from=_header(headers, "X-Semantic-Served-From"),
+        )
+
+    def _gateway_call(
+        self, method: str, resource: str, body: Mapping[str, Any] | None
+    ) -> tuple[Any, Mapping[str, str]]:
+        if self._gateway is not None:
+            return self._gateway(method, resource, body)
+        api = getattr(self.sdk, "_semantic_layer_api", None)
+        if api is None:
+            from hopsworks_common.core.semantic_layer_api import SemanticLayerApi
+
+            api = SemanticLayerApi()
+        response = api._gateway_request(
+            method, self.sdk, resource, body=dict(body or {})
+        )
+        return response.json(), response.headers
+
+
+@dataclass(frozen=True)
+class GatewayMetric:
+    """A metric of the served build, as the gateway lists it."""
+
+    name: str
+    label: str | None = None
+    description: str | None = None
+    type: str | None = None
+
+
+@dataclass(frozen=True)
+class GroupBy:
+    """A name a query can group or filter by: ``CATEGORICAL``, ``TIME`` or
+    ``ENTITY``. A ``TIME`` one takes one of its ``grains`` as a suffix, as
+    ``metric_time__month``; none listed means any."""
+
+    name: str
+    type: str = "CATEGORICAL"
+    label: str | None = None
+    description: str | None = None
+    grains: tuple[str, ...] = ()
+
+    @property
+    def time(self) -> bool:
+        return self.type == "TIME"
+
+    def accepts(self, qualified: str) -> bool:
+        """Whether ``qualified`` names this group-by, with a grain or date
+        part it takes when it is a time."""
+        if qualified == self.name:
+            return True
+        base, _, last = qualified.rpartition("__")
+        if base != self.name or not self.time:
+            return False
+        if last.startswith("extract_"):
+            return True
+        return last in self.grains if self.grains else last in _GRAINS
+
+
+#: The grains a time group-by may name as a suffix.
+_GRAINS = frozenset(
+    "nanosecond microsecond millisecond second minute hour day week month "
+    "quarter year".split()
+)
+
+
+@dataclass(frozen=True)
+class QueryRequest:
+    """A query of the semantic layer, by the names the gateway gives.
+
+    ``filters`` are ``(group-by, operator, value)``, the gateway's
+    structured filters, whose value is bound as a literal of the column's
+    type; ``having`` are ``(metric, operator, value)``; an ``order_by`` that
+    starts with ``-`` is descending; ``time_range`` bounds ``metric_time``,
+    both ends inclusive and either may be ``None``. ``apply_group_by``
+    ``False`` lists every row of a query without metrics instead of each
+    combination of its group-bys once.
+    """
+
+    metrics: tuple[str, ...] = ()
+    group_by: tuple[str, ...] = ()
+    where: tuple[str, ...] = ()
+    filters: tuple[tuple[str, str, Any], ...] = ()
+    having: tuple[tuple[str, str, Any], ...] = ()
+    order_by: tuple[str, ...] = ()
+    limit: int | None = None
+    time_range: tuple[str | None, str | None] | None = None
+    apply_group_by: bool = True
+
+    def columns(self) -> tuple[str, ...]:
+        """The columns an answer has, as the gateway names them."""
+        return (*self.group_by, *self.metrics)
+
+    def names(self) -> list[str]:
+        """Every group-by the request names, in its group-bys, filters and
+        order, without grain or date part; its ``where`` texts are not
+        parsed here."""
+        found = [*self.group_by, *(f[0] for f in self.filters)]
+        found += [
+            name.lstrip("-")
+            for name in self.order_by
+            if name.lstrip("-") not in self.metrics
+        ]
+        return list(dict.fromkeys(found))
+
+    def kwargs(self) -> dict[str, Any]:
+        """The request as the client's ``query``, ``sql`` and ``execute``
+        take it."""
+        found: dict[str, Any] = {"metrics": list(self.metrics)}
+        if self.group_by:
+            found["group_by"] = list(self.group_by)
+        if self.where:
+            found["where"] = list(self.where)
+        if self.filters:
+            found["filters"] = [
+                {"group_by": name, "op": op, "value": value}
+                for name, op, value in self.filters
+            ]
+        if self.having:
+            found["having"] = [
+                {"metric": name, "op": op, "value": value}
+                for name, op, value in self.having
+            ]
+        if self.order_by:
+            found["order_by"] = list(self.order_by)
+        if self.limit is not None:
+            found["limit"] = self.limit
+        if self.time_range is not None:
+            found["time_range"] = {
+                "start": self.time_range[0],
+                "end": self.time_range[1],
+            }
+        if not self.apply_group_by:
+            found["apply_group_by"] = False
+        return found
+
+    def body(self) -> dict[str, Any]:
+        """The request as the gateway's ``query`` and ``sql`` routes read
+        it (``hopsworks-ee`` ``Requests.query``)."""
+        found: dict[str, Any] = {"metrics": list(self.metrics)}
+        if self.group_by:
+            found["groupBy"] = [_reference(name) for name in self.group_by]
+        if self.where:
+            found["where"] = list(self.where)
+        if self.filters:
+            found["filters"] = [
+                {"groupBy": _reference(name), "op": op.upper(), "value": value}
+                if value is not None
+                else {"groupBy": _reference(name), "op": op.upper()}
+                for name, op, value in self.filters
+            ]
+        if self.having:
+            found["having"] = [
+                {"metric": name, "op": op, "value": value}
+                for name, op, value in self.having
+            ]
+        if self.order_by:
+            found["orderBy"] = [
+                {"name": name.lstrip("-"), "descending": name.startswith("-")}
+                for name in self.order_by
+            ]
+        if self.limit is not None:
+            found["limit"] = self.limit
+        if self.time_range is not None:
+            bounds = {"start": self.time_range[0], "end": self.time_range[1]}
+            found["timeRange"] = {k: v for k, v in bounds.items() if v is not None}
+        if not self.apply_group_by:
+            found["applyGroupBy"] = False
+        return found
+
+    def record(self) -> dict[str, Any]:
+        """The request as JSON-ready values, which :meth:`from_record` reads
+        back."""
+        return {
+            "metrics": list(self.metrics),
+            "group_by": list(self.group_by),
+            "where": list(self.where),
+            "filters": [
+                {"group_by": name, "op": op, "value": value}
+                for name, op, value in self.filters
+            ],
+            "having": [
+                {"metric": name, "op": op, "value": value}
+                for name, op, value in self.having
+            ],
+            "order_by": list(self.order_by),
+            "limit": self.limit,
+            "time_range": (
+                None
+                if self.time_range is None
+                else {"start": self.time_range[0], "end": self.time_range[1]}
+            ),
+            "apply_group_by": self.apply_group_by,
+        }
+
+    @classmethod
+    def from_record(cls, record: Mapping[str, Any]) -> QueryRequest:
+        bounds = record.get("time_range")
+        return cls(
+            metrics=tuple(record.get("metrics") or ()),
+            group_by=tuple(record.get("group_by") or ()),
+            where=tuple(record.get("where") or ()),
+            filters=tuple(
+                (str(f["group_by"]), str(f["op"]), f.get("value"))
+                for f in record.get("filters") or ()
+            ),
+            having=tuple(
+                (str(h["metric"]), str(h["op"]), h.get("value"))
+                for h in record.get("having") or ()
+            ),
+            order_by=tuple(record.get("order_by") or ()),
+            limit=record.get("limit"),
+            time_range=(
+                None if not bounds else (bounds.get("start"), bounds.get("end"))
+            ),
+            apply_group_by=bool(record.get("apply_group_by", True)),
+        )
+
+
+@dataclass(frozen=True)
+class Execution:
+    """The rows of a query, each keyed by column, and what the gateway said
+    about the run; a value it did not send is ``None``. ``cache`` is
+    ``hit``, ``miss`` or ``bypass``; ``served_from`` names an export the rows
+    were read from."""
+
+    rows: list[dict[str, Any]]
+    columns: list[str]
+    sql: str | None = None
+    build_id: int | None = None
+    stale: bool | None = None
+    truncated: bool | None = None
+    cache: str | None = None
+    served_from: str | None = None
+
+
+def _reference(name: str) -> dict[str, str]:
+    """A qualified group-by name as the gateway's object: a trailing grain
+    or date part is split off."""
+    base, dunder, last = name.rpartition("__")
+    if dunder and last.lower() in _GRAINS:
+        return {"name": base, "grain": last.lower()}
+    if dunder and last.lower().startswith("extract_"):
+        return {"name": base, "datePart": last.lower().removeprefix("extract_")}
+    return {"name": name}
+
+
+def _int(value: Any) -> int | None:
+    return int(value) if value not in (None, "") else None
+
+
+def _header(headers: Mapping[str, str] | None, name: str) -> str | None:
+    if not headers:
+        return None
+    for key, value in headers.items():
+        if key.lower() == name.lower():
+            return value
+    return None
 
 
 def _precondition(etag: str | None) -> dict[str, str]:

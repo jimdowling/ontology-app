@@ -17,6 +17,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+
+from auto_ontology.server.models import SourceSemanticQuery
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
@@ -299,11 +301,9 @@ def test_running_one_returns_its_saved_querys_rows(
     }
     assert project.asked == [{"saved_query": "by_country", "dataframe_type": "python"}]
     assert sources["question"] == "Revenue by country?"
-    assert sources["semantic_query"] == {
-        "project": name,
-        "saved_query": "by_country",
-        "build": 7,
-    }
+    assert sources["semantic_query"] == SourceSemanticQuery(
+        project=name, saved_query="by_country", build=7
+    ).model_dump(mode="json")
     assert (sources["statements"], sources["analyses_used"]) == ([], [])
     assert set(sources["models"].values()) == {None}
     assert sources["started_at"] <= sources["finished_at"]
@@ -321,11 +321,9 @@ def test_a_run_whose_build_cannot_be_read_still_names_its_project(
     )
 
     assert response.status_code == 200
-    assert response.json()["data"]["sources"]["semantic_query"] == {
-        "project": name,
-        "saved_query": "by_country",
-        "build": None,
-    }
+    assert response.json()["data"]["sources"]["semantic_query"] == SourceSemanticQuery(
+        project=name, saved_query="by_country"
+    ).model_dump(mode="json")
 
 
 def test_running_one_fails_plainly(

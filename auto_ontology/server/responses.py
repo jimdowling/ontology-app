@@ -28,6 +28,7 @@ from auto_ontology.server.models import (
     ColumnAttributeExplorationDetails,
     ColumnExplorationDetails,
     CustomAnalysis,
+    MetricDraftState,
     SavedQueryRows,
     SuggestionDecision,
     DataExplorationGraph,
@@ -86,6 +87,7 @@ __all__ = [
     "CustomAnalysisListResponse",
     "CustomAnalysisPageResponse",
     "CustomAnalysisResponse",
+    "MetricDraftResponse",
     "SavedQueryRowsResponse",
     "SuggestionDecisionResponse",
     "DataExplorationGraphResponse",
@@ -344,6 +346,7 @@ CustomAnalysisPageResponse = PagedListResponse[CustomAnalysis]
 CustomAnalysisListResponse = ListResponse[CustomAnalysis]
 SuggestionDecisionResponse = DataResponse[SuggestionDecision]
 SavedQueryRowsResponse = DataResponse[SavedQueryRows]
+MetricDraftResponse = DataResponse[MetricDraftState]
 SqlValidationResponse = DataResponse[SqlValidationResult]
 PqlAnalysisResponse = DataResponse[PqlAnalysis]
 PqlAnalysisPageResponse = PagedListResponse[PqlAnalysis]

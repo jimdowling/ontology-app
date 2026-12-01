@@ -101,7 +101,10 @@ export const useChat = () => {
 	const appendAssistantMessage = useCallback(
 		(
 			content: string,
-			extras?: Pick<ChatMessage, 'sql' | 'sqlResponse' | 'thoughts' | 'sources'>,
+			extras?: Pick<
+				ChatMessage,
+				'sql' | 'sqlResponse' | 'thoughts' | 'sources' | 'semanticQuery' | 'draft'
+			>,
 		) => {
 			const assistantMsg: ChatMessage = {
 				id: uid(),
@@ -111,6 +114,8 @@ export const useChat = () => {
 				sqlResponse: extras?.sqlResponse,
 				thoughts: extras?.thoughts,
 				sources: extras?.sources,
+				semanticQuery: extras?.semanticQuery,
+				draft: extras?.draft,
 				timestamp: Date.now(),
 			};
 			setMessages((prev) => [...prev, assistantMsg]);
@@ -129,6 +134,8 @@ export const useChat = () => {
 					sql: msg.sql,
 					thoughts: msg.thoughts,
 					sources: event.sources,
+					semanticQuery: msg.semanticQuery,
+					draft: msg.draft,
 				});
 			}
 		},

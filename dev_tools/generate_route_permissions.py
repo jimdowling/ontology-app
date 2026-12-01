@@ -38,6 +38,9 @@ EXTRA: dict[str, list[str]] = {
     "POST /api/custom-analyses/{}/run": ["chat:use"],
     "POST /api/custom-analyses/{}/certify": ["analysis:manage"],
     "POST /api/custom-analyses/{}/reject": ["analysis:manage"],
+    # Chat drafts a metric for its asker, who alone reads and confirms it.
+    "GET /api/metric-drafts/{}": ["chat:use"],
+    "POST /api/metric-drafts/{}/confirm": ["chat:use"],
     "GET /api/configurations/entity-resolution-pii": ["pii:read"],
     "PUT /api/configurations/entity-resolution-pii": ["pii:manage"],
     # Writes check the Term's edit rule (catalog:edit or its owner) in the

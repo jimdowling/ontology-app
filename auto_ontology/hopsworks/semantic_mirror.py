@@ -19,6 +19,13 @@ It runs after a publication (:mod:`auto_ontology.hopsworks.semantic_publish`)
 and in the app when the gateway serves another build
 (:class:`SemanticWatch`), and in either case writes one generation of the
 graph. Definitions a person wrote in Hopsworks are mirrored the same way.
+
+An entity over a column tagged PII (:func:`personal_entities`), and every
+foreign entity of the same name, which points at that key, gets no
+``Column.dimension``: it still joins and counts its own table, but its
+values are never a group-by (plan D46, revised for keys). Which entities
+those are is part of what the mirror compares, so a key tagged or untagged
+since makes it write again.
 """
 
 from __future__ import annotations
@@ -37,6 +44,7 @@ import yaml
 
 from auto_ontology.dal.metrics import (
     MirroredMetric,
+    fetch_pii_feature_columns,
     replace_semantic_mirror,
     semantic_mirror_state,
 )
@@ -53,12 +61,18 @@ DRAFTED = "models/drafted/"
 WATCH_SECONDS = 60.0
 
 
-def digest(artifact: Mapping[str, Any]) -> str:
-    """What the mirror reads of a build: its files and its relations."""
+def digest(artifact: Mapping[str, Any], personal: Iterable[str] = ()) -> str:
+    """What the mirror reads of a build: its files and its relations, and
+    the entities over personal data when there are any."""
     files = sorted(
         [str(f.get("path")), str(f.get("content"))] for f in artifact.get("files") or ()
     )
-    document = {"files": files, "relations": artifact.get("relations") or {}}
+    document: dict[str, Any] = {
+        "files": files,
+        "relations": artifact.get("relations") or {},
+    }
+    if personal:
+        document["personal_entities"] = sorted(personal)
     return hashlib.sha256(
         json.dumps(document, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()
@@ -175,10 +189,9 @@ def _name(reference: Any) -> str | None:
     return str(reference) if reference else None
 
 
-def definitions(artifact: Mapping[str, Any]) -> Definitions:
-    """What the build whose artifact is ``artifact`` defines, from the
-    artifact alone."""
-    relations = artifact.get("relations") or {}
+def _models_and_metrics(
+    artifact: Mapping[str, Any],
+) -> tuple[dict[str, _Element], dict[str, _Element]]:
     models: dict[str, _Element] = {}
     metrics: dict[str, _Element] = {}
     for path, document in _documents(artifact):
@@ -188,6 +201,52 @@ def definitions(artifact: Mapping[str, Any]) -> Definitions:
             metrics.setdefault(
                 str(metric.get("name", "")).lower(), _Element(metric, path)
             )
+    return models, metrics
+
+
+def entity_columns(artifact: Mapping[str, Any]) -> dict[str, set[tuple[int, str]]]:
+    """Each entity of the build, by name, to the ``(feature group id,
+    lower-cased column)`` its expression is in every semantic model that has
+    it, primary or foreign: a foreign entity has the name of the key it
+    points at."""
+    models, _ = _models_and_metrics(artifact)
+    relations = artifact.get("relations") or {}
+    found: dict[str, set[tuple[int, str]]] = {}
+    for name, model in models.items():
+        relation = relations.get(name) or relations.get(model.definition.get("name"))
+        group = (relation or {}).get("featureGroupId")
+        if group is None:
+            continue
+        columns = {str(c).lower(): str(c) for c in (relation.get("columns") or {})}
+        for entity in model.definition.get("entities") or ():
+            if not isinstance(entity, Mapping) or not entity.get("name"):
+                continue
+            column = _column(entity.get("expr"), str(entity["name"]), columns)
+            if column is not None:
+                found.setdefault(str(entity["name"]).lower(), set()).add(
+                    (int(group), column.lower())
+                )
+    return found
+
+
+def personal_entities(
+    columns: Mapping[str, set[tuple[int, str]]], tagged: set[tuple[int, str]]
+) -> set[str]:
+    """The entities of :func:`entity_columns` ``columns`` with a column in
+    ``tagged``, the ``(feature group id, lower-cased column)`` of the
+    columns tagged PII: a key whose values are personal, primary or
+    foreign."""
+    return {name for name, found in columns.items() if found & tagged}
+
+
+def definitions(
+    artifact: Mapping[str, Any], personal: Iterable[str] = ()
+) -> Definitions:
+    """What the build whose artifact is ``artifact`` defines, from the
+    artifact alone; the entities ``personal`` names get no column."""
+    relations = artifact.get("relations") or {}
+    models, metrics = _models_and_metrics(artifact)
+    withheld = {name.lower() for name in personal}
     out = Definitions()
     measures: dict[str, tuple[_Element, Mapping[str, Any], int, dict[str, str]]] = {}
     groups: dict[int, list[tuple[bool, str]]] = {}
@@ -212,6 +271,8 @@ def definitions(artifact: Mapping[str, Any]) -> Definitions:
             None,
         ) or _name(definition.get("primary_entity"))
         for entity in entities:
+            if str(entity.get("name")).lower() in withheld:
+                continue
             column = _column(entity.get("expr"), str(entity.get("name")), columns)
             if column is not None:
                 candidates.setdefault((group, column), []).append(
@@ -359,14 +420,15 @@ def mirror(project: Project, build_id: int | None = None) -> list[str]:
     if build is None:
         return ["nothing to mirror: the semantic project serves no build"]
     artifact = project.artifact(build)
-    found = digest(artifact)
+    personal = personal_entities(entity_columns(artifact), fetch_pii_feature_columns())
+    found = digest(artifact, personal)
     state = semantic_mirror_state()
     if state["digest"] == found:
         return [
             f"build {build} defines what build {state['build_id']} did: the graph "
             "mirrors it already"
         ]
-    defined = definitions(artifact)
+    defined = definitions(artifact, personal)
     with provenance.source(Source.SEMANTIC_LAYER, f"build {build}"):
         written = replace_semantic_mirror(
             build_id=build,

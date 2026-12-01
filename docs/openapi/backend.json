@@ -200,6 +200,7 @@
                 "type": "null"
               }
             ],
+            "description": "Ignored: chat answers through the semantic layer only.",
             "title": "Prediction"
           },
           "question": {
@@ -216,7 +217,7 @@
                 "type": "null"
               }
             ],
-            "description": "Catalog database UUID or database name used to scope retrieval and SQL.",
+            "description": "Ignored: answers come only from the semantic project of the system's ontology.yaml.",
             "title": "Target Db"
           }
         },
@@ -1485,6 +1486,19 @@
         "title": "DataResponse[IdRef]",
         "type": "object"
       },
+      "DataResponse_MetricDraftState_": {
+        "additionalProperties": true,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MetricDraftState"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "DataResponse[MetricDraftState]",
+        "type": "object"
+      },
       "DataResponse_PqlAnalysis_": {
         "additionalProperties": true,
         "properties": {
@@ -1816,6 +1830,22 @@
           "data"
         ],
         "title": "DescriptionSuggestionResponse",
+        "type": "object"
+      },
+      "DraftConfirmation": {
+        "properties": {
+          "hash": {
+            "description": "The draft's hash as chat showed it: what is confirmed.",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hash"
+        ],
+        "title": "DraftConfirmation",
         "type": "object"
       },
       "EntityColumn": {
@@ -3052,6 +3082,169 @@
           "role"
         ],
         "title": "MessageCreate",
+        "type": "object"
+      },
+      "MetricDraft": {
+        "additionalProperties": true,
+        "description": "A metric drafted in chat for a question no metric answered (plan D43),\nas its asker sees it.\n\n``state`` is ``pending_confirmation`` until the asker confirms with\n``hash``, ``confirming`` while the definition is saved and compiled,\nthen ``completed`` (served, the question answered), ``pending_promotion``\n(valid in a ``PINNED`` project, for a Data owner to promote) or\n``failed`` with the semantic layer's ``message``. ``definition`` is the\nfile ``models/drafted/<name>.yml`` holds once confirmed, ``words`` the\nsame in a sentence.",
+        "properties": {
+          "build_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Id"
+          },
+          "definition": {
+            "title": "Definition",
+            "type": "string"
+          },
+          "hash": {
+            "title": "Hash",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "words": {
+            "title": "Words",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "label",
+          "hash",
+          "words",
+          "definition",
+          "state"
+        ],
+        "title": "MetricDraft",
+        "type": "object"
+      },
+      "MetricDraftAnswer": {
+        "additionalProperties": true,
+        "description": "A question answered through the semantic layer, as chat answers it:\n``response`` in words, ``sql_code`` the SQL the gateway planned, the rows\nas one JSON text in ``sql_response_from_db``, and ``semantic_query``;\n``error`` instead when the question did not run.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "response": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response"
+          },
+          "semantic_query": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceSemanticQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sql_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sql Code"
+          },
+          "sql_columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sql Columns",
+            "type": "array"
+          },
+          "sql_response_from_db": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sql Response From Db"
+          }
+        },
+        "title": "MetricDraftAnswer",
+        "type": "object"
+      },
+      "MetricDraftState": {
+        "additionalProperties": true,
+        "description": "A drafted metric and, once it is served, the answer to its\nquestion.",
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricDraftAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "draft": {
+            "$ref": "#/components/schemas/MetricDraft"
+          }
+        },
+        "required": [
+          "draft"
+        ],
+        "title": "MetricDraftState",
         "type": "object"
       },
       "ModelFormat": {
@@ -4395,7 +4588,7 @@
       },
       "SourceSemanticQuery": {
         "additionalProperties": true,
-        "description": "A saved query the semantic layer ran; ``build`` is the build that was\nserving the project, null when it could not be read.",
+        "description": "What an answer asked of the system's semantic project: a saved query,\nor the query chat wrote. ``build`` is the build that answered, null when\nit could not be read.\n\nFor chat, ``kind`` is ``metric_query``, ``listing``, ``draft`` (no metric\nfits; a metric was drafted), ``no_metric_fits``, ``no_dimension`` (no\ndimension or join for this; ``missing`` says what), ``information`` (an\nanswer from the ontology itself) or ``refused``; ``request`` the query\n(metrics, group-bys, filters, time range); ``sql`` what the gateway\nplanned, the statement Trino ran; ``rows`` how many it returned, ``cut``\nwhether the answer keeps fewer, ``truncated`` whether the gateway's cap\ncut them, ``cache`` ``hit``, ``miss`` or ``bypass``, ``served_from``\nan export the rows were read from, and ``draft`` the drafted metric of a\n``draft``.",
         "properties": {
           "build": {
             "anyOf": [
@@ -4408,18 +4601,158 @@
             ],
             "title": "Build"
           },
+          "cache": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache"
+          },
+          "cut": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cut"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft"
+          },
+          "explanation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanation"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "missing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing"
+          },
           "project": {
             "title": "Project",
             "type": "string"
           },
+          "request": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
           "saved_query": {
-            "title": "Saved Query",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved Query"
+          },
+          "served_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Served From"
+          },
+          "sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sql"
+          },
+          "stale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale"
+          },
+          "truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated"
           }
         },
         "required": [
-          "project",
-          "saved_query"
+          "project"
         ],
         "title": "SourceSemanticQuery",
         "type": "object"
@@ -7252,7 +7585,7 @@
     },
     "/api/chat/completions": {
       "post": {
-        "description": "Run the agent on one chat message and stream OpenAI-style SSE frames back.\n\nThe agent answers data questions with SQL, and answers greetings and\nquestions about the catalog's tables, attributes and terms from the catalog\nwithout SQL. Emits a ``sql`` event once the agent has a validated query,\njust before it executes, so callers can show the SQL while it runs. Emits\nthe final answer (with its SQL, when there is one) as a ``result`` event,\nthen \u2014 if that\nanswer has an executed result \u2014 generates and persists the chart/table\nbubble itself and streams it back as a ``charts`` event before the stream\ncloses with ``[DONE]``. Callers that only care about the text/SQL answer\ncan still stop reading after ``result``; the chart step and its\npersistence happen server-side regardless of whether anyone keeps\nlistening (see ``_build_charts_event``).\n\nBefore the agent runs, the names in the question are looked up among the\nentities of the Terms with certified entity columns, and each entity found\nis given to the agent with every spelling the sources store for it that\nthe caller may read: a column tagged ``PII`` only for a caller who may\nread its values.\n\nThe ``result`` event, or the ``error`` event of a run that failed, carries\n``sources``: where the answer came from and when, an ``AnswerSources``\n(the question, the ontology generation, each SQL statement that ran with\nits database, data source and the tables it read, the saved analyses used,\nthe entities the question's names were resolved to, the models, the start\nand end time). It is stored with the turn, so the conversation's history\nreturns it too.\n\nRequires a compiled semantic layer and vectors built for it; without\neither the request is rejected with 409 rather than run against a bare\nschema. ``conversation_id`` persists the\nturn and claims that conversation's single run slot \u2014 a second concurrent\nrequest for the same conversation gets 409 too. Omitting ``conversation_id``\nruns the question statelessly: no history, no persisted turn, and no chart\nstep (``_build_charts_event`` needs a conversation to save into).",
+        "description": "Answer one chat message through the system's semantic project and\nstream OpenAI-style SSE frames back.\n\nA question is answered by one query of the semantic project that\n``ontology.yaml`` names, run as the app's Hopsworks login: a metric query,\nor a listing of rows or values; or in words, when no dimension or join\nanswers it or it asks about the ontology itself. The app writes no SQL of\nits own. Emits a ``sql`` event once the gateway planned the query, with\nthe planned SQL and the ``semantic_query``, just before it runs. Emits the\nfinal answer as a ``result`` event, whose ``answer`` carries\n``semantic_query`` (the request, the project and build, and what the\ngateway said of the run: rows, cut, cache, export) and ``sql_code``, the\nSQL the gateway planned. Then, if the answer has rows, it generates and\npersists the chart/table bubble and streams it as a ``charts`` event\nbefore the stream closes with ``[DONE]``.\n\nWhen no metric fits, the answer may carry a drafted metric (``draft``,\nwith ``state`` ``pending_confirmation``), which its asker confirms through\n``POST /api/metric-drafts/{id}/confirm``.\n\nBefore the question is planned, the names in it are looked up among the\nentities of the Terms with certified entity columns, and each entity found\nis given as a value of its column's group-by, with every spelling the\ncaller may read: a column tagged ``PII`` only for a caller who may read\nits values.\n\nThe ``result`` event, or the ``error`` event of a run that failed, carries\n``sources``: where the answer came from and when, an ``AnswerSources``\n(the question, the ontology generation, the semantic query, the entities\nthe question's names were resolved to, the models, the start and end\ntime). It is stored with the turn, with ``semantic_query`` and\n``sql_code``, so the conversation's history returns them too.\n``target_db`` and ``prediction`` are ignored: answers come only from the\nsystem's semantic project.\n\nRequires a compiled semantic layer and vectors built for it; without\neither the request is rejected with 409 rather than run against a bare\nschema. ``conversation_id`` persists the\nturn and claims that conversation's single run slot \u2014 a second concurrent\nrequest for the same conversation gets 409 too. Omitting ``conversation_id``\nruns the question statelessly: no history, no persisted turn, and no chart\nstep (``_build_charts_event`` needs a conversation to save into).",
         "operationId": "chat_completions_api_chat_completions_post",
         "requestBody": {
           "content": {
@@ -9555,6 +9888,105 @@
         "summary": "Me",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/metric-drafts/{draft_id}": {
+      "get": {
+        "description": "A metric chat drafted for the caller, with where its confirmation\nstands. 404 when the caller drafted none by that id.",
+        "operationId": "get_metric_draft_api_metric_drafts__draft_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataResponse_MetricDraftState_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Metric Draft",
+        "tags": [
+          "metric-drafts"
+        ]
+      }
+    },
+    "/api/metric-drafts/{draft_id}/confirm": {
+      "post": {
+        "description": "Add a drafted metric to the system's semantic project, and answer the\nquestion it was drafted for.\n\nThe definition is saved as ``models/drafted/<name>.yml`` only if no such\nfile exists, and compiled. An ``INVALID`` build deletes the file again\nwhen it still holds what was saved, and the draft is ``failed`` with the\nlayer's message. A valid build in ``FOLLOW`` is waited for until the\ngateway serves it, up to about a minute, then the question is run and\nthe draft is ``completed``, with its ``answer``; the answer is also added\nto the conversation the question was asked in. In ``PINNED`` the draft\nis ``pending_promotion``: a Data owner promotes the build in Hopsworks.\n\nOnly the asker confirms, naming the hash chat showed. Repeating the call,\nas after a lost connection, answers with where the first left the draft\nand runs nothing again. 404 for another member's or an unknown draft; 409\nfor another hash, or while another draft is being added (with\n``Retry-After``).",
+        "operationId": "confirm_metric_draft_api_metric_drafts__draft_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataResponse_MetricDraftState_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "The hash is not the draft's, or another draft is being added"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Metric Draft",
+        "tags": [
+          "metric-drafts"
         ]
       }
     },

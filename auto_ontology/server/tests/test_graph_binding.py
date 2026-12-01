@@ -78,6 +78,11 @@ EXCEPTIONS: dict[str, str] = {
         "a write of its own: its answer says whether the compile job started "
         "after the acceptance"
     ),
+    "GET /api/metric-drafts/{}": _RONDB,
+    "POST /api/metric-drafts/{}/confirm": (
+        "saves and compiles in the semantic layer under its own lease, then "
+        "mirrors the served build in a write of its own"
+    ),
     "POST /api/model/export": _POST_READS,
     "POST /api/model/import": (
         "async: reads its body on the event loop, then writes in a worker "

@@ -38,6 +38,9 @@ __all__ = [
     "ColumnRef",
     "ColumnSummary",
     "CustomAnalysis",
+    "MetricDraft",
+    "MetricDraftAnswer",
+    "MetricDraftState",
     "SavedQueryRows",
     "SourceAnalysis",
     "SourceEntityResolution",
@@ -776,12 +779,38 @@ class SourceStatement(ApiModel):
 
 
 class SourceSemanticQuery(ApiModel):
-    """A saved query the semantic layer ran; ``build`` is the build that was
-    serving the project, null when it could not be read."""
+    """What an answer asked of the system's semantic project: a saved query,
+    or the query chat wrote. ``build`` is the build that answered, null when
+    it could not be read.
+
+    For chat, ``kind`` is ``metric_query``, ``listing``, ``draft`` (no metric
+    fits; a metric was drafted), ``no_metric_fits``, ``no_dimension`` (no
+    dimension or join for this; ``missing`` says what), ``information`` (an
+    answer from the ontology itself) or ``refused``; ``request`` the query
+    (metrics, group-bys, filters, time range); ``sql`` what the gateway
+    planned, the statement Trino ran; ``rows`` how many it returned, ``cut``
+    whether the answer keeps fewer, ``truncated`` whether the gateway's cap
+    cut them, ``cache`` ``hit``, ``miss`` or ``bypass``, ``served_from``
+    an export the rows were read from, and ``draft`` the drafted metric of a
+    ``draft``.
+    """
 
     project: str
-    saved_query: str
+    saved_query: str | None = None
     build: int | None = None
+    kind: str | None = None
+    request: dict[str, Any] | None = None
+    sql: str | None = None
+    rows: int | None = None
+    cut: bool | None = None
+    truncated: bool | None = None
+    cache: str | None = None
+    served_from: str | None = None
+    stale: bool | None = None
+    missing: str | None = None
+    explanation: str | None = None
+    #: The metric drafted for the question, as chat offered it.
+    draft: dict[str, Any] | None = None
 
 
 class SourceAnalysis(ApiModel):
@@ -950,6 +979,52 @@ class SavedQueryRows(ApiModel):
     #: More rows came back than the response carries.
     truncated: bool
     sources: AnswerSources
+
+
+class MetricDraft(ApiModel):
+    """A metric drafted in chat for a question no metric answered (plan D43),
+    as its asker sees it.
+
+    ``state`` is ``pending_confirmation`` until the asker confirms with
+    ``hash``, ``confirming`` while the definition is saved and compiled,
+    then ``completed`` (served, the question answered), ``pending_promotion``
+    (valid in a ``PINNED`` project, for a Data owner to promote) or
+    ``failed`` with the semantic layer's ``message``. ``definition`` is the
+    file ``models/drafted/<name>.yml`` holds once confirmed, ``words`` the
+    same in a sentence.
+    """
+
+    id: str
+    name: str
+    label: str
+    hash: str
+    words: str
+    definition: str
+    state: str
+    message: str | None = None
+    build_id: int | None = None
+
+
+class MetricDraftAnswer(ApiModel):
+    """A question answered through the semantic layer, as chat answers it:
+    ``response`` in words, ``sql_code`` the SQL the gateway planned, the rows
+    as one JSON text in ``sql_response_from_db``, and ``semantic_query``;
+    ``error`` instead when the question did not run."""
+
+    response: str | None = None
+    sql_code: str | None = None
+    sql_columns: list[str] = Field(default_factory=list)
+    sql_response_from_db: list[str] | None = None
+    semantic_query: SourceSemanticQuery | None = None
+    error: str | None = None
+
+
+class MetricDraftState(ApiModel):
+    """A drafted metric and, once it is served, the answer to its
+    question."""
+
+    draft: MetricDraft
+    answer: MetricDraftAnswer | None = None
 
 
 class SqlValidationResult(ApiModel):

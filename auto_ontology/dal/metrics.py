@@ -340,3 +340,210 @@ def fetch_metrics() -> list[dict[str, Any]]:
             "ORDER BY name"
         )
     ]
+
+
+def fetch_semantic_context(
+    *,
+    term_ids: Sequence[str] = (),
+    attribute_ids: Sequence[str] = (),
+    metric_ids: Sequence[str] = (),
+    table_ids: Sequence[str] = (),
+) -> dict[str, Any]:
+    """What chat shows the strong model of the tables a question reaches
+    (plan D42): the tables the Terms represent, those of the attributes'
+    columns, those the metrics read, and ``table_ids``.
+
+    ``tables`` are those reached that are feature groups, by name and id:
+    ``id``, ``name``, ``semantic_model``, ``pk``, ``description``, ``term``
+    (the lowest-id Term it represents) and ``columns`` by position: ``id``,
+    ``name``, ``data_type``, ``description``, ``dimension`` (the group-by
+    over it in the served build) and ``pii``. ``metrics`` are the names of
+    the mirrored metrics among ``metric_ids`` and of those that read a table
+    reached, sorted. ``attribute_dimensions`` maps each attribute to the
+    group-by over its column, when there is one. ``terms`` are the Terms of
+    ``term_ids`` with ``name``, ``description`` and ``synonyms``.
+    """
+    terms = cypher.read_rows(
+        "UNWIND $rows AS term_id\n"
+        "MATCH (m:Term) WHERE m.id = term_id\n"
+        "RETURN m.id AS id, m.name AS name, m.description AS description,\n"
+        "  m.synonyms AS synonyms\n"
+        "ORDER BY id",
+        sorted(set(term_ids)),
+    )
+    reached = set(table_ids)
+    reached |= {
+        row["table_id"]
+        for row in cypher.read_rows(
+            "UNWIND $rows AS term_id\n"
+            "MATCH (m:Term) WHERE m.id = term_id\n"
+            "MATCH (t:Table)-[:REPRESENTS]->(m)\n"
+            "RETURN t.id AS table_id",
+            sorted(set(term_ids)),
+        )
+    }
+    attribute_columns = cypher.read_rows(
+        "UNWIND $rows AS attribute_id\n"
+        "MATCH (a:ColumnAttribute) WHERE a.id = attribute_id\n"
+        "MATCH (c:Column)-[:HAS_ATTRIBUTE]->(a)\n"
+        "RETURN a.id AS attribute_id, c.id AS column_id, c.table_id AS table_id,\n"
+        f"  c.{_DIMENSION} AS {_DIMENSION}",
+        sorted(set(attribute_ids)),
+    )
+    reached |= {row["table_id"] for row in attribute_columns}
+    hit_metrics = cypher.read_rows(
+        "UNWIND $rows AS metric_id\n"
+        "MATCH (m:Metric) WHERE m.id = metric_id\n"
+        "RETURN m.id AS id, m.name AS name",
+        sorted(set(metric_ids)),
+    )
+    reached |= {
+        row["table_id"]
+        for row in cypher.read_rows(
+            "UNWIND $rows AS metric_id\n"
+            "MATCH (m:Metric) WHERE m.id = metric_id\n"
+            f"MATCH (m)-[:{graph_schema.READS}]->(t:Table)\n"
+            "RETURN t.id AS table_id",
+            sorted(set(metric_ids)),
+        )
+    }
+    tables = [
+        dict(row)
+        for row in cypher.read_rows(
+            "UNWIND $rows AS table_id\n"
+            "MATCH (t:Table) WHERE t.id = table_id\n"
+            "WITH t WHERE t.feature_group IS NOT NULL\n"
+            "RETURN t.id AS id, t.name AS name, t.semantic_model AS semantic_model,\n"
+            "  t.pk AS pk, t.description AS description",
+            sorted(reached),
+        )
+    ]
+    kept = sorted(table["id"] for table in tables)
+    represented: dict[str, str] = {}
+    for row in cypher.read_rows(
+        "UNWIND $rows AS table_id\n"
+        "MATCH (t:Table) WHERE t.id = table_id\n"
+        "MATCH (t)-[:REPRESENTS]->(m:Term)\n"
+        "RETURN t.id AS table_id, m.id AS term_id, m.name AS term\n"
+        "ORDER BY term_id",
+        kept,
+    ):
+        represented.setdefault(row["table_id"], row["term"])
+    columns = cypher.read_rows(
+        "UNWIND $rows AS table_id\n"
+        "MATCH (t:Table) WHERE t.id = table_id\n"
+        "MATCH (t)-[:CONTAINS]->(c:Column)\n"
+        "RETURN t.id AS table_id, c.id AS id, c.name AS name,\n"
+        "  c.data_type AS data_type, c.description AS description,\n"
+        f"  c.ordinal_position AS ordinal_position, c.{_DIMENSION} AS {_DIMENSION}",
+        kept,
+    )
+    personal = set(fetch_pii_column_ids([row["id"] for row in columns]))
+    by_table: dict[str, list[dict[str, Any]]] = {}
+    for column in columns:
+        by_table.setdefault(column["table_id"], []).append(
+            {
+                "id": column["id"],
+                "name": column["name"],
+                "data_type": column["data_type"],
+                "description": column["description"],
+                _DIMENSION: column[_DIMENSION],
+                "pii": column["id"] in personal,
+                "_order": (
+                    column["ordinal_position"] is None,
+                    column["ordinal_position"] or 0,
+                    column["name"],
+                    column["id"],
+                ),
+            }
+        )
+    for table in tables:
+        table["term"] = represented.get(table["id"])
+        ordered = sorted(by_table.get(table["id"], []), key=lambda c: c["_order"])
+        table["columns"] = [
+            {k: v for k, v in column.items() if k != "_order"} for column in ordered
+        ]
+    readers = cypher.read_rows(
+        "UNWIND $rows AS table_id\n"
+        "MATCH (t:Table) WHERE t.id = table_id\n"
+        f"MATCH (m:Metric)-[:{graph_schema.READS}]->(t)\n"
+        "RETURN m.name AS name",
+        kept,
+    )
+    return {
+        "tables": sorted(tables, key=lambda t: (t["name"], t["id"])),
+        "metrics": sorted({row["name"] for row in [*hit_metrics, *readers]}),
+        "attribute_dimensions": {
+            row["attribute_id"]: row[_DIMENSION]
+            for row in attribute_columns
+            if row[_DIMENSION] is not None
+        },
+        "terms": [
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "description": row["description"],
+                "synonyms": list(row["synonyms"] or []),
+            }
+            for row in terms
+        ],
+    }
+
+
+def fetch_column_dimensions(
+    columns: Sequence[tuple[str | None, str, str]],
+) -> dict[tuple[str | None, str, str], str]:
+    """The group-by over each column ``(schema, table, column)`` that has
+    one in the served build, matched by exact name; a ``None`` schema
+    matches any."""
+    wanted = sorted(
+        {(schema or "", table, column) for schema, table, column in columns}
+    )
+    found: dict[tuple[str | None, str, str], str] = {}
+    rows = cypher.read_rows(
+        "UNWIND $rows AS row\n"
+        "MATCH (t:Table) WHERE t.name = row[1]\n"
+        "MATCH (t)-[:CONTAINS]->(c:Column) WHERE c.name = row[2]\n"
+        "MATCH (s:Schema)-[:CONTAINS]->(t)\n"
+        f"WITH row, s, c WHERE c.{_DIMENSION} IS NOT NULL\n"
+        "  AND (row[0] = '' OR s.name = row[0])\n"
+        f"RETURN row[0] AS schema_name, row[1] AS table_name, row[2] AS column_name,\n"
+        f"  c.{_DIMENSION} AS {_DIMENSION}, c.id AS id\n"
+        "ORDER BY id",
+        [list(key) for key in wanted],
+    )
+    for row in rows:
+        key = (row["schema_name"] or None, row["table_name"], row["column_name"])
+        found.setdefault(key, row[_DIMENSION])
+    return found
+
+
+def fetch_personal_group_bys() -> set[str]:
+    """The group-bys of the served build over a column tagged ``PII``: a
+    key's entity, or a dimension a person defined in Hopsworks. Chat never
+    groups or filters by one (plan D46)."""
+    personal = fetch_pii_column_ids()
+    rows = cypher.read_rows(
+        "UNWIND $rows AS column_id\n"
+        "MATCH (c:Column) WHERE c.id = column_id\n"
+        f"WITH c WHERE c.{_DIMENSION} IS NOT NULL\n"
+        f"RETURN c.{_DIMENSION} AS {_DIMENSION}",
+        sorted(personal),
+    )
+    return {row[_DIMENSION] for row in rows}
+
+
+def fetch_pii_feature_columns() -> set[tuple[int, str]]:
+    """``(feature group id, lower-cased column name)`` of every column tagged
+    ``PII`` in a table that is a feature group: what the semantic layer's
+    definitions name a key or a dimension by (plan D46)."""
+    personal = fetch_pii_column_ids()
+    rows = cypher.read_rows(
+        "UNWIND $rows AS column_id\n"
+        "MATCH (c:Column) WHERE c.id = column_id\n"
+        "MATCH (t:Table) WHERE t.id = c.table_id\n"
+        "WITH t, c WHERE t.feature_group_id IS NOT NULL\n"
+        "RETURN t.feature_group_id AS feature_group_id, c.name AS name",
+        sorted(personal),
+    )
+    return {(int(row["feature_group_id"]), str(row["name"]).lower()) for row in rows}

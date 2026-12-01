@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Mapping, Sequence
+from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
@@ -21,16 +23,21 @@ from auto_ontology.utils.llm_invoke import invoke_with_structured_output
 logger = logging.getLogger(__name__)
 
 
-def _format_history(history: Sequence[Mapping[str, str | None]]) -> str:
+def _format_history(history: Sequence[Mapping[str, Any]]) -> str:
     blocks: list[str] = []
     for index, turn in enumerate(history, start=1):
         sql = (turn.get("sql_code") or "").strip()
+        semantic = turn.get("semantic_query")
         block = (
             f"Turn {index}\n"
             f"User: {(turn.get('question') or '').strip()}\n"
             f"Assistant: {(turn.get('response') or '').strip()}"
         )
-        if sql:
+        if semantic:
+            block += (
+                f"\nSemantic query: {json.dumps(semantic, sort_keys=True, default=str)}"
+            )
+        elif sql:
             block += f"\nFinal SQL: {sql}"
         blocks.append(block)
     return "\n\n".join(blocks)
@@ -39,7 +46,7 @@ def _format_history(history: Sequence[Mapping[str, str | None]]) -> str:
 def resolve_follow_up(
     *,
     question: str,
-    history: Sequence[Mapping[str, str | None]],
+    history: Sequence[Mapping[str, Any]],
     llm: BaseChatModel | None,
 ) -> tuple[bool, str]:
     """Return ``(is_follow_up, processing_question)`` with safe fallback."""

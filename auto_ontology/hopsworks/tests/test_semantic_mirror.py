@@ -310,3 +310,65 @@ def test_any_other_build_the_gateway_will_not_serve_is_logged_as_a_failure(
 
     [record] = [r for r in caplog.records if r.name.endswith("semantic_mirror")]
     assert record.levelno == logging.ERROR and record.exc_info is not None
+
+
+def test_an_entity_over_a_personal_key_gets_no_column_dimension() -> None:
+    """Plan D46 revised for keys: the key still joins and counts its own
+    table, but nothing downstream takes its entity for a group-by: not the
+    primary one, nor a foreign one that points at it."""
+    import dataclasses
+
+    from auto_ontology.hopsworks import semantic_generate as g
+    from auto_ontology.hopsworks.tests.semantic_fakes import serving_wwi
+
+    base = wwi_schema()
+    tagged = g.Schema(
+        tuple(
+            dataclasses.replace(
+                table,
+                columns=tuple(
+                    dataclasses.replace(
+                        column,
+                        pii=(table.name, column.name)
+                        == ("sales_customers", "customer_id"),
+                    )
+                    for column in table.columns
+                ),
+            )
+            for table in base.tables
+        ),
+        base.joins,
+    )
+    build_graph(Ontology(), tagged, STORE)
+    fake = serving_wwi(relations=relations(tagged))
+
+    mirror(Project(fake))
+
+    dimensions = _dimensions()
+    assert ("sales_customers", "customer_id") not in dimensions
+    assert ("sales_orders", "customer_id") not in dimensions
+    assert dimensions[("sales_customers", "category")] == "customer__customer_category"
+    assert dimensions[("sales_orders", "order_id")] == "order"
+    metrics = _metrics()
+    assert "customer_count" in metrics
+
+
+def test_tagging_a_key_after_a_build_was_mirrored_mirrors_it_again() -> None:
+    from auto_ontology.dal.tags import PII_TAG_NAME, TARGET_COLUMN
+    from auto_ontology.hopsworks.tests.semantic_fakes import serving_wwi
+
+    columns = build_graph(Ontology(), wwi_schema(), STORE)
+    fake = serving_wwi(relations=relations(wwi_schema()))
+    mirror(Project(fake))
+    assert _dimensions()[("sales_customers", "customer_id")] == "customer"
+
+    ontology = Ontology()
+    ontology.label(
+        ontology.tag(PII_TAG_NAME),
+        TARGET_COLUMN,
+        columns[("sales_customers", "customer_id")],
+    )
+    [line] = mirror(Project(fake))
+
+    assert line.startswith("mirrored build ")
+    assert ("sales_customers", "customer_id") not in _dimensions()
