@@ -13,7 +13,7 @@ which markers it holds.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -72,11 +72,43 @@ def seed(*names: str) -> None:
 # ingest
 
 
-SOURCES = [
-    {"name": "sales_mysql", "database_name": "sales"},
-    {"name": "crm_pg", "database_name": "crm"},
-    {"name": "gone", "database_name": "gone"},
-]
+def _outcome(schema: str) -> Any:
+    from auto_ontology.hopsworks.sources_stage import SourceOutcome
+
+    return SourceOutcome(schema, {"data_source": schema})
+
+
+@pytest.fixture
+def ingesting(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The ingest job with its sources stage, catalog writes, rules and pii
+    keywords replaced by markers; returns the sources the stage ran for."""
+    from auto_ontology.hopsworks import config, pii_keyword
+    from auto_ontology.infra import feature_flags
+    from auto_ontology.ingestion_service import config as ingestion_config
+    from auto_ontology.ingestion_service import ingest as ingest_service
+    from auto_ontology.ingestion_service import rules
+
+    staged: list[str] = []
+
+    def prepare(only: str | None) -> tuple[str, list[Any], list[str]]:
+        staged.append(str(only))
+        return "fs", [_outcome("sales"), _outcome("crm")], []
+
+    def run(database_name: str, outcome: Any) -> None:
+        mark(outcome.schema)
+        if outcome.schema == "crm":
+            raise RuntimeError("the feature store is unreachable")
+
+    monkeypatch.setattr(config, "load", lambda: SimpleNamespace(sources=()))
+    monkeypatch.setattr(feature_flags, "seed_from_config", lambda config: None)
+    monkeypatch.setattr(ingest, "prepare_sources", prepare)
+    monkeypatch.setattr(ingest_service, "run_feature_group_ingest", run)
+    monkeypatch.setattr(rules, "replay_rules", lambda stage: mark("rules"))
+    monkeypatch.setattr(pii_keyword, "keep_pii_keywords", lambda db, outcomes: None)
+    monkeypatch.setattr(
+        ingestion_config, "is_semantic_compilation_enabled", lambda: True
+    )
+    return staged
 
 
 @pytest.fixture
@@ -92,63 +124,21 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[object]:
 
 
 def test_ingest_publishes_each_source_and_discards_one_that_fails(
-    local_store: JobStore, started: list[object], monkeypatch: pytest.MonkeyPatch
+    local_store: JobStore, started: list[object], ingesting: list[str]
 ) -> None:
-    from auto_ontology.connectors import registry, sources
-    from auto_ontology.hopsworks import config
-    from auto_ontology.infra import feature_flags
-    from auto_ontology.ingestion_service import config as ingestion_config
-    from auto_ontology.ingestion_service import ingest as ingest_service
-    from auto_ontology.ingestion_service import rules
-
-    seeded_as: list[object] = []
-
-    def seed_sources(config: object) -> tuple[list[str], list[str]]:
-        seeded_as.append(provenance.current())
-        mark("ontology.yaml")
-        return ["sales_mysql"], []
-
-    def run_ingest(connector: SimpleNamespace) -> None:
-        mark(connector.database_name)
-        if connector.database_name == "crm":
-            raise RuntimeError("connection reset")
-
-    monkeypatch.setattr(
-        config, "load", lambda: SimpleNamespace(sources=(), mount_tables=False)
-    )
-    monkeypatch.setattr(feature_flags, "seed_from_config", lambda config: None)
-    monkeypatch.setattr(sources, "seed_sources", seed_sources)
-    monkeypatch.setattr(sources, "list_sources", lambda: SOURCES)
-    monkeypatch.setattr(
-        registry,
-        "get_connectors",
-        lambda: [SimpleNamespace(database_name=name) for name in ("crm", "sales")],
-    )
-    monkeypatch.setattr(ingest_service, "run_ingest", run_ingest)
-    monkeypatch.setattr(rules, "replay_rules", lambda stage: mark("rules"))
-    monkeypatch.setattr(
-        ingestion_config, "is_semantic_compilation_enabled", lambda: True
-    )
-
     assert ingest.main([]) == 1
 
-    assert generations(local_store) == [
-        ["ontology.yaml"],
-        ["ontology.yaml", "sales"],
-        ["ontology.yaml", "rules", "sales"],
-    ]
-    assert seeded_as == [(Source.IMPORT, "ontology.yaml")]
+    assert generations(local_store) == [["sales"], ["rules", "sales"]]
+    assert ingesting == ["None"]
     assert started == ["compile"]
 
 
 def test_an_ingest_whose_last_publication_fails_starts_no_compile(
-    local_store: JobStore, started: list[object], monkeypatch: pytest.MonkeyPatch
+    local_store: JobStore,
+    started: list[object],
+    ingesting: list[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from auto_ontology.connectors import sources
-    from auto_ontology.hopsworks import config
-    from auto_ontology.infra import feature_flags
-    from auto_ontology.ingestion_service import config as ingestion_config
-    from auto_ontology.ingestion_service import rules
     from auto_ontology.store.writer import Writer
 
     publish = Writer.publish
@@ -158,146 +148,60 @@ def test_an_ingest_whose_last_publication_fails_starts_no_compile(
             raise OSError("the store root is unreachable")
         return publish(writer, operation_id)
 
-    monkeypatch.setattr(
-        config, "load", lambda: SimpleNamespace(sources=(), mount_tables=False)
-    )
-    monkeypatch.setattr(feature_flags, "seed_from_config", lambda config: None)
-    monkeypatch.setattr(sources, "seed_sources", lambda config: ([], []))
-    monkeypatch.setattr(ingest, "ingest_sources", lambda only, run: (1, 0))
-    monkeypatch.setattr(rules, "replay_rules", lambda stage: mark("rules"))
-    monkeypatch.setattr(
-        ingestion_config, "is_semantic_compilation_enabled", lambda: True
-    )
     monkeypatch.setattr(Writer, "publish", fails_after_the_rules)
 
     with pytest.raises(OSError, match="unreachable"):
         ingest.main([])
-    assert generations(local_store) == []
+    assert generations(local_store) == [["sales"]]
     assert started == []
 
 
-@pytest.fixture
-def unseeded() -> Iterator[None]:
-    """No run has recorded the store as seeded, before the test and after."""
-    from auto_ontology.connectors.sources import SOURCES_SEEDED
-    from auto_ontology.dal import schema as s
-    from auto_ontology.dal.session import store
-
-    def forget() -> None:
-        store().query_write(
-            s.configurations.delete().where(s.configurations.c.key == SOURCES_SEEDED)
-        )
-
-    forget()
-    yield
-    forget()
-
-
-def test_sources_seeded_by_a_run_whose_publication_failed_are_seeded_again(
+def test_a_source_ontology_yaml_no_longer_names_is_removed_in_a_generation_of_its_own(
     local_store: JobStore,
     started: list[object],
-    unseeded: None,
+    ingesting: list[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from auto_ontology.connectors import sources
-    from auto_ontology.dal import settings
-    from auto_ontology.hopsworks import config
-    from auto_ontology.hopsworks.config import Source
-    from auto_ontology.infra import feature_flags
-    from auto_ontology.store.writer import Writer
-
-    yaml = SimpleNamespace(
-        sources=(Source(name="sales_mysql", schemas=(), table_regex=None),),
-        mount_tables=False,
-    )
-    monkeypatch.setattr(config, "load", lambda: yaml)
-    monkeypatch.setattr(feature_flags, "seed_from_config", lambda config: None)
-    monkeypatch.setattr(
-        sources.hopsworks, "connection_string", lambda source: source["data_source"]
-    )
-    monkeypatch.setattr(
-        sources,
-        "create_connector",
-        lambda name: SimpleNamespace(database_name="sales", close=lambda: None),
-    )
-    monkeypatch.setattr(ingest, "ingest_sources", lambda only, run: (0, 0))
-    publish = Writer.publish
-    failing = [True]
-
-    def fails_once(writer: Writer, operation_id: str | None = None) -> Any:
-        if failing.pop() if failing else False:
-            raise OSError("the store root is unreachable")
-        return publish(writer, operation_id)
-
-    monkeypatch.setattr(Writer, "publish", fails_once)
-
-    with pytest.raises(OSError, match="unreachable"):
-        ingest.main([])
-    assert head_generation(local_store) == 1
-
-    assert ingest.main([]) == 0
-
-    db = relate.connect(str(_head_checkpoint(local_store)), read_only=True)
-    try:
-        found = db.execute(
-            "MATCH (d:Database) WHERE d.connection IS NOT NULL RETURN d.name AS name"
-        )
-        assert [row["name"] for row in found] == ["sales"]
-        seeded = db.execute("MATCH (o:Ontology) RETURN o.sources_seeded AS seeded")
-        assert [row["seeded"] for row in seeded] == [True]
-    finally:
-        db.close()
-    assert settings.get_configuration(sources.SOURCES_SEEDED) is None
-
-
-def test_a_source_removed_after_its_seeding_was_accepted_is_not_seeded_again(
-    local_store: JobStore,
-    started: list[object],
-    unseeded: None,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from auto_ontology.connectors import sources
+    from auto_ontology.catalog.feature_groups import ingest_schema
     from auto_ontology.dal import reset as graph_reset
     from auto_ontology.hopsworks import config
-    from auto_ontology.hopsworks.config import Source
-    from auto_ontology.infra import feature_flags
-    from auto_ontology.store.writer import Writer
+    from auto_ontology.hopsworks.config import FeatureGroupRef, FeatureGroupsEntry
+    from auto_ontology.hopsworks.sources_stage import SourceOutcome
+    from auto_ontology.hopsworks.tests.fakes import cached_group
 
-    yaml = SimpleNamespace(
-        sources=(Source(name="sales_mysql", schemas=(), table_regex=None),),
-        mount_tables=False,
+    picked = SourceOutcome(
+        "feature_groups",
+        {"feature_groups": [{"name": "web_events", "version": 2}]},
+        [cached_group("web_events", 2)],
     )
-    monkeypatch.setattr(config, "load", lambda: yaml)
-    monkeypatch.setattr(feature_flags, "seed_from_config", lambda config: None)
-    monkeypatch.setattr(
-        sources.hopsworks, "connection_string", lambda source: source["data_source"]
-    )
-    monkeypatch.setattr(
-        sources,
-        "create_connector",
-        lambda name: SimpleNamespace(database_name="sales", close=lambda: None),
-    )
-    monkeypatch.setattr(ingest, "ingest_sources", lambda only, run: (0, 0))
+    _published(local_store, lambda: ingest_schema("fs", picked))
     monkeypatch.setattr(graph_reset, "delete_all_vectors", lambda name: None)
-    publish = Writer.publish
-    killed = [True]
+    monkeypatch.setattr(
+        config,
+        "load",
+        lambda: SimpleNamespace(
+            sources=(FeatureGroupsEntry((FeatureGroupRef("web_events", 2),)),)
+        ),
+    )
+    assert ingest.main([]) == 1
+    # Still named: kept.
+    assert _schemas(local_store) == ["feature_groups"]
 
-    def killed_once_accepted(writer: Writer, operation_id: str | None = None) -> Any:
-        head = publish(writer, operation_id)
-        if killed.pop() if killed else False:
-            raise OSError("the pod was killed")
-        return head
+    monkeypatch.setattr(config, "load", lambda: SimpleNamespace(sources=()))
+    before = head_generation(local_store)
+    assert ingest.main([]) == 1
+    assert _schemas(local_store) == []
+    # The removal, the one source that ingested, the rules.
+    assert head_generation(local_store) == before + 3
 
-    monkeypatch.setattr(Writer, "publish", killed_once_accepted)
 
-    with pytest.raises(OSError, match="killed"):
-        ingest.main([])
-    assert _databases(local_store) == {"sales": (True, False)}
-    _published(local_store, lambda: sources.remove_source("sales_mysql"))
-
-    assert ingest.main([]) == 0
-
-    assert _databases(local_store) == {}
+def _schemas(store: JobStore) -> list[str]:
+    db = relate.connect(str(_head_checkpoint(store)), read_only=True)
+    try:
+        found = db.execute("MATCH (s:Schema) RETURN s.name AS name ORDER BY name")
+        return [row["name"] for row in found]
+    finally:
+        db.close()
 
 
 # compile
@@ -349,6 +253,7 @@ def compiling(monkeypatch: pytest.MonkeyPatch, local_store: JobStore) -> list[ob
         compile_job, "publish_compiled", lambda names, suggester: mark("suggestions")
     )
     monkeypatch.setattr(compile_job, "resolve_entities", lambda: seen.append("resolve"))
+    monkeypatch.setattr(compile_job, "write_back", lambda name: None)
     return seen
 
 
@@ -613,15 +518,12 @@ def test_a_reset_delayed_past_the_sources_return_deletes_nothing(
     assert attached == []
 
 
-def test_removals_no_reset_did_are_done_by_the_next_reset_or_ingest(
+def test_removals_no_reset_did_are_done_by_the_next_reset(
     local_store: JobStore,
     started: list[object],
     attached: list[tuple[str, str, int]],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from auto_ontology.connectors import sources
-    from auto_ontology.hopsworks import config
-    from auto_ontology.infra import feature_flags
 
     # Accepted, and the job starts that would have followed were lost with
     # the app.
@@ -637,21 +539,6 @@ def test_removals_no_reset_did_are_done_by_the_next_reset_or_ingest(
     assert reset.main(["--all", "--database", "crm"]) == 0
     assert _databases(local_store) == {}
     assert [name for name, _, _ in attached] == [None]
-
-    # The next ingest does what no reset did.
-    _published(local_store, lambda: sources.add_source("crm_pg"))
-    _published(local_store, lambda: sources.remove_source("crm_pg"))
-    monkeypatch.setattr(
-        config, "load", lambda: SimpleNamespace(sources=(), mount_tables=False)
-    )
-    monkeypatch.setattr(feature_flags, "seed_from_config", lambda config: None)
-    monkeypatch.setattr(sources, "seed_sources", lambda config: ([], []))
-    monkeypatch.setattr(ingest, "ingest_sources", lambda only, run: (0, 0))
-
-    assert ingest.main([]) == 0
-
-    assert _databases(local_store) == {}
-    assert [name for name, _, _ in attached] == [None, None]
 
 
 # import

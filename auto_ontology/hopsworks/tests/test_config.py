@@ -10,10 +10,18 @@ import copy
 
 import pytest
 
-from auto_ontology.hopsworks.config import ConfigError, parse
+from auto_ontology.hopsworks.config import (
+    FEATURE_GROUPS_SCHEMA,
+    ConfigError,
+    DataSourceEntry,
+    FeatureGroupRef,
+    FeatureGroupsEntry,
+    SemanticProjectConfig,
+    parse,
+)
 
 DOCUMENT = {
-    "schema_version": 1,
+    "schema_version": 2,
     "name": "sales-ontology",
     "app": "sales-ontology",
     "feature_store": None,
@@ -30,7 +38,11 @@ DOCUMENT = {
         "request": "v1-prefix",
     },
     "llm": {"mode": "local", "deployment": "nemotronllm", "model": None},
-    "sources": [{"name": "sales_mysql", "schemas": ["sales"], "table_regex": None}],
+    "sources": [
+        {"data_source": "sales_mysql", "tables": ["sales_orders", "sales_order_lines"]},
+        {"feature_groups": [{"name": "web_events", "version": 2}]},
+    ],
+    "semantic_project": {"name": "sales_ontology", "mode": "FOLLOW"},
     "jobs": {"ingest": "sales-ontology-ingest", "compile": "sales-ontology-compile"},
     "pii_detection": False,
 }
@@ -40,11 +52,18 @@ def test_the_contract_example_parses() -> None:
     config = parse(copy.deepcopy(DOCUMENT))
     assert config.feature_group_stem == "sales_ontology"
     assert config.embedding.dimension == 2048
-    assert config.sources[0].schemas == ("sales",)
+    assert config.sources == (
+        DataSourceEntry("sales_mysql", ("sales_orders", "sales_order_lines")),
+        FeatureGroupsEntry((FeatureGroupRef("web_events", 2),)),
+    )
+    assert [entry.schema for entry in config.sources] == [
+        "sales_mysql",
+        FEATURE_GROUPS_SCHEMA,
+    ]
+    assert config.semantic_project == SemanticProjectConfig("sales_ontology", "FOLLOW")
     assert config.jobs["compile"] == "sales-ontology-compile"
     assert config.distinct_value_probing is True
-    # A system built before tables could be mounted mounts none.
-    assert (config.mount_tables, config.describe_tables) == (False, False)
+    assert config.describe_tables is False
     assert config.entity_resolution_pii is False
 
 
@@ -115,20 +134,31 @@ def test_entity_resolution_of_personal_data_is_switched_on_by_the_build() -> Non
     assert config.entity_resolution_pii is True
 
 
-def test_tables_are_mounted_and_described_only_when_the_build_said_so() -> None:
-    mounted = parse({**copy.deepcopy(DOCUMENT), "mount_tables": True})
-    assert (mounted.mount_tables, mounted.describe_tables) == (True, False)
-
-    described = parse(
-        {**copy.deepcopy(DOCUMENT), "mount_tables": True, "describe_tables": True}
+def test_every_table_and_the_picked_feature_groups_of_several_items() -> None:
+    document = copy.deepcopy(DOCUMENT)
+    document["sources"] = [
+        {"data_source": "crm_pg", "tables": "all", "database": "crm"},
+        {"feature_groups": [{"name": "a", "version": 1}]},
+        {"feature_groups": [{"name": "b"}]},
+    ]
+    del document["semantic_project"]
+    config = parse(document)
+    assert config.sources == (
+        DataSourceEntry("crm_pg", None, "crm"),
+        FeatureGroupsEntry((FeatureGroupRef("a", 1), FeatureGroupRef("b", 1))),
     )
-    assert (described.mount_tables, described.describe_tables) == (True, True)
+    assert config.semantic_project == SemanticProjectConfig("sales_ontology", "FOLLOW")
+
+
+def test_a_version_1_file_is_refused_with_a_rebuild() -> None:
+    with pytest.raises(ConfigError, match="Rebuild the system"):
+        parse({**copy.deepcopy(DOCUMENT), "schema_version": 1})
 
 
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (lambda d: d.update(schema_version=2), "schema_version"),
+        (lambda d: d.update(schema_version=3), "schema_version"),
         (lambda d: d["llm"].update(mode="platform"), "llm.mode"),
         (lambda d: d.update(llm_fast={"mode": "platform"}), "llm_fast.mode"),
         (lambda d: d.update(llm_fast="gpt-5.4-mini"), "llm_fast must be a mapping"),
@@ -155,7 +185,27 @@ def test_tables_are_mounted_and_described_only_when_the_build_said_so() -> None:
         ),
         (lambda d: d["embedding"].update(request="v3"), "embedding.request"),
         (lambda d: d.pop("embedding"), "embedding"),
-        (lambda d: d.update(describe_tables=True), "describe_tables needs"),
+        (lambda d: d.update(mount_tables=True), "mount_tables"),
+        (lambda d: d["sources"][0].update(schemas=["sales"]), "schemas"),
+        (lambda d: d["sources"][0].update(table_regex="^x"), "table_regex"),
+        (lambda d: d["sources"][0].pop("tables"), "tables must be"),
+        (
+            lambda d: d["sources"].append(
+                {"data_source": "sales_mysql", "tables": "all"}
+            ),
+            "twice",
+        ),
+        (
+            lambda d: d["sources"].append(
+                {"data_source": "feature_groups", "tables": "all"}
+            ),
+            "may not be called",
+        ),
+        (lambda d: d["sources"].append({"name": "x"}), "either a data_source"),
+        (
+            lambda d: d["semantic_project"].update(mode="LATEST"),
+            "semantic_project.mode",
+        ),
     ],
 )
 def test_a_mismatch_is_a_config_error(change, message: str) -> None:

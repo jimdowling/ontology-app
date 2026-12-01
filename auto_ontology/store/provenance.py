@@ -42,6 +42,7 @@ class Source(StrEnum):
     """What can establish a fact."""
 
     SOURCE_CATALOG = "source_catalog"
+    FEATURE_GROUP = "feature_group"
     SOURCE_COMMENT = "source_comment"
     PLATFORM_INTELLIGENCE = "platform_intelligence"
     MODEL = "model"

@@ -19,8 +19,8 @@ from typing import TYPE_CHECKING, Any, Iterator, Sequence
 
 import pandas as pd
 
-from auto_ontology.connectors import get_connectors
 from auto_ontology.connectors.db_errors import is_infrastructure_error
+from auto_ontology.hopsworks.trino_reader import cancelled, reader_for
 from auto_ontology.dal.attributes import merge_column_attribute
 from auto_ontology.dal.datasources import (
     clear_column_values,
@@ -165,16 +165,12 @@ def terms_with_assignments(
     return persisted
 
 
-def _resolve_connector(database_name: str | None) -> "SQLDatabase | None":
-    """Return the loaded connector whose ``database_name`` matches, or None."""
+def _resolve_reader(database_name: str | None) -> "SQLDatabase | None":
+    """The job's Trino reader of the feature groups of ``database_name``
+    (:func:`~auto_ontology.hopsworks.trino_reader.reader_for`), or None."""
     if not database_name:
         return None
-    key = database_name.casefold()
-    for connector in get_connectors():
-        db = getattr(connector, "database_name", None)
-        if db is not None and db.casefold() == key:
-            return connector
-    return None
+    return reader_for(database_name)
 
 
 def execute_capped(connector: "SQLDatabase", sql: str) -> pd.DataFrame:
@@ -227,7 +223,12 @@ class _SamplingCircuitBreaker:
 
     def record_failure(self, connector: "SQLDatabase", error: BaseException) -> bool:
         """Count *error* against the warehouse. Returns whether it counted."""
-        if not isinstance(error, TimeoutError) and not is_infrastructure_error(error):
+        if not (
+            isinstance(error, TimeoutError)
+            or is_infrastructure_error(error)
+            or cancelled(error)
+            or getattr(error, "error_name", None) == "EXCEEDED_TIME_LIMIT"
+        ):
             return False
         key = self._key(connector)
         with self._lock:
@@ -565,22 +566,21 @@ def calculate_columns_profiling(
 
     if pii_columns is None:
         pii_columns = pii_column_names(columns)
-    if pii_columns:
-        dialect = getattr(connector, "dialect", None)
-        selected = [
-            quoted_identifier(name, dialect)
-            for col in columns
-            if (name := col.get("name")) and name not in pii_columns
-        ]
-        if not selected:
-            logger.info(
-                "[%s] every column is tagged PII — skipping value sampling",
-                table_name,
-            )
-            return {}
-        select_list = ", ".join(selected)
-    else:
-        select_list = "*"
+    # Named columns, never ``*``: the reader's relation reads the feature
+    # group by its features' names (plan D37).
+    dialect = getattr(connector, "dialect", None)
+    selected = [
+        quoted_identifier(name, dialect)
+        for col in columns
+        if (name := col.get("name")) and name not in pii_columns
+    ]
+    if not selected:
+        logger.info(
+            "[%s] every column is tagged PII — skipping value sampling",
+            table_name,
+        )
+        return {}
+    select_list = ", ".join(selected)
 
     try:
         df = execute_capped(
@@ -719,6 +719,12 @@ def calculate_columns_profiling(
             # values; showing the actual values here closes that gap.
             top_level_examples: dict[str, list[str]] = {}
             for raw_val in df[column].dropna():
+                # Trino answers a ``json`` column as its text.
+                if isinstance(raw_val, str):
+                    try:
+                        raw_val = json.loads(raw_val)
+                    except ValueError:
+                        continue
                 if not isinstance(raw_val, dict):
                     continue
                 for k, v in raw_val.items():
@@ -916,7 +922,7 @@ def process_table(
     # the setting gates the unbounded DISTINCT probes inside. It persists
     # sample_values, is_unique, and format onto Column nodes, and maps those
     # values for FK detection below.
-    connector = _resolve_connector(database_name)
+    connector = _resolve_reader(database_name)
     columns_profiling_samples: dict[str, dict[str, Any]] = {}
     # PII columns are never sampled and their catalog values never reach a
     # prompt. When the tags cannot be read, nothing is sampled and every

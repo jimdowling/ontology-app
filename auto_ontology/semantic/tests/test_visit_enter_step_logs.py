@@ -35,7 +35,7 @@ def _stubbed(monkeypatch: MonkeyPatch) -> None:
     )
     assignment = SimpleNamespace(source_column="status")
 
-    monkeypatch.setattr(visit_enter, "_resolve_connector", lambda _db: object())
+    monkeypatch.setattr(visit_enter, "_resolve_reader", lambda _db: object())
     monkeypatch.setattr(
         visit_enter, "calculate_columns_profiling", lambda *_a, **_k: {}
     )
@@ -141,7 +141,7 @@ def test_sampling_skip_is_logged_without_connector(
     _stubbed: None, monkeypatch: MonkeyPatch, caplog: LogCaptureFixture
 ) -> None:
     """A missing connector says so rather than silently skipping profiling."""
-    monkeypatch.setattr(visit_enter, "_resolve_connector", lambda _db: None)
+    monkeypatch.setattr(visit_enter, "_resolve_reader", lambda _db: None)
 
     with caplog.at_level(logging.INFO, logger="auto_ontology.semantic.visit_enter"):
         _run()

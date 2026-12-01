@@ -16,7 +16,10 @@ After the pass, every database that compiled is published to the Hopsworks
 semantic layer (:func:`auto_ontology.hopsworks.semantic_publish.publish_compiled`)
 with the questions the ontology suggests for it as saved queries, which logs
 what it did and never changes the job's outcome. Then the pass's outcome is
-recorded, and the entities of the certified entity columns are resolved
+recorded, the empty descriptions of the compiled feature groups and their
+features are filled from the graph
+(:func:`auto_ontology.hopsworks.descriptions.write_back`), and the entities of
+the certified entity columns are resolved
 (:func:`auto_ontology.jobs.resolve.run_after_compile`), which never changes the
 outcome either. The exit code is non-zero when any database failed.
 
@@ -40,6 +43,7 @@ import time
 from dataclasses import dataclass, field
 
 from auto_ontology.dal.custom_analyses import list_suggestions
+from auto_ontology.hopsworks.descriptions import write_back
 from auto_ontology.hopsworks.semantic_publish import publish_compiled
 from auto_ontology.hopsworks.semantic_suggest import Suggester
 from auto_ontology.ingestion_service.config import is_semantic_compilation_enabled
@@ -204,6 +208,8 @@ def main(argv: list[str]) -> int:
                 record_run_finish(result.run_id, RUN_FAILED)
                 raise
             finish_pass(result, run)
+            for database_name in result.compiled:
+                write_back(database_name)
             resolve_entities()
             succeeded = result.succeeded
     return 0 if succeeded else 1

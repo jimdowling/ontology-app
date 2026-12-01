@@ -156,12 +156,6 @@ def _run_semantic_compilation(
         return count
 
     try:
-        logger.info("=" * 60)
-        logger.info("Resolving term families…")
-        logger.info("=" * 60)
-        family_count = resolve_term_families(database_name)
-        logger.info("Term families found: %d", family_count)
-
         _bring_vectors_up_to_date(database_name)
 
         logger.info("=" * 60)
@@ -169,6 +163,16 @@ def _run_semantic_compilation(
         logger.info("=" * 60)
         fk_count = resolve_semantic_fks(database_name)
         logger.info("Semantic FK edges created: %d", fk_count)
+
+        # After the semantic foreign keys, which are its join evidence with
+        # the declared ones (plan D39); the families the keys were inferred
+        # with are the previous pass's.
+        logger.info("=" * 60)
+        logger.info("Resolving term families…")
+        logger.info("=" * 60)
+        family_count = resolve_term_families(database_name)
+        logger.info("Term families found: %d", family_count)
+        _bring_vectors_up_to_date(database_name)
 
         logger.info("=" * 60)
         logger.info("Attaching unmatched FK columns…")

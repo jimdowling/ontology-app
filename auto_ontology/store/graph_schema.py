@@ -265,6 +265,10 @@ _CATALOG_MODELS = (
         ),
         key=("database_id", "name"),
         parent=(DATABASE, "database_id"),
+        # The entry of ontology.yaml's sources the schema holds the feature
+        # groups of, as JSON: a data source with its tables, or the feature
+        # groups picked by name (plan D33). The unit of reconciliation.
+        extra=(Property("source", encode=_json(), decode=_from_json),),
     ),
     NodeModel(
         TABLE,
@@ -282,6 +286,13 @@ _CATALOG_MODELS = (
         ),
         key=("schema_id", "name"),
         parent=(SCHEMA, "schema_id"),
+        # The feature group the table is (plan D33): one version per system.
+        extra=(
+            Property("feature_group"),
+            Property("feature_group_version", encode=_integer),
+            Property("feature_group_id", encode=_integer),
+            Property("feature_store"),
+        ),
         # The case-insensitive lookups by table name read an index on this.
         derived={"name_lower": ("name", str.lower)},
     ),
@@ -305,8 +316,15 @@ _CATALOG_MODELS = (
         ),
         key=("table_id", "name"),
         parent=(TABLE, "table_id"),
-        # Was the table ``catalog_column_values``, apart only for NDB's row size.
-        extra=(Property("distinct_values", encode=_json_text(3000)),),
+        extra=(
+            # Was the table ``catalog_column_values``, apart only for NDB's
+            # row size.
+            Property("distinct_values", encode=_json_text(3000)),
+            # The column Trino addresses through the data source's catalog;
+            # the column's name is its feature's, which the semantic layer
+            # addresses (plan D33).
+            Property("source_column", encode=_text(512)),
+        ),
     ),
     NodeModel(
         SQL,
@@ -382,6 +400,17 @@ _CATALOG_STEPS = (
             _node_key("column_key", COLUMN, "table_id", "name"),
             _unique("sql_id", SQL, "id"),
             _node_key("sql_key", SQL, "sql_hash"),
+        ),
+    ),
+    # A table is a feature group, found by its name or its id (plan D33):
+    # ``feature_group``, ``feature_group_version``, ``feature_group_id`` and
+    # ``feature_store`` on Table, ``source_column`` on Column, ``source`` on
+    # Schema.
+    Step(
+        "catalog-feature-groups-1",
+        (
+            _index("table_feature_group", TABLE, "feature_group"),
+            _index("table_feature_group_id", TABLE, "feature_group_id"),
         ),
     ),
 )

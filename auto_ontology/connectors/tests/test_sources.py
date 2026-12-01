@@ -81,12 +81,11 @@ def test_removing_a_source_names_the_database_to_reset() -> None:
 
 def test_ontology_yaml_seeds_only_an_empty_store() -> None:
     from auto_ontology.connectors import sources
-    from auto_ontology.hopsworks.config import Source
 
     config = SimpleNamespace(
         sources=(
-            Source(name="sales_mysql", schemas=(), table_regex=None),
-            Source(name="missing", schemas=(), table_regex=None),
+            SimpleNamespace(name="sales_mysql", schemas=(), table_regex=None),
+            SimpleNamespace(name="missing", schemas=(), table_regex=None),
         )
     )
     assert sources.seed_sources(config) == (["sales_mysql"], ["missing"])
@@ -98,10 +97,9 @@ def test_ontology_yaml_seeds_only_an_empty_store() -> None:
 
 def test_a_source_removed_in_the_app_is_not_seeded_again() -> None:
     from auto_ontology.connectors import sources
-    from auto_ontology.hopsworks.config import Source
 
     config = SimpleNamespace(
-        sources=(Source(name="sales_mysql", schemas=(), table_regex=None),)
+        sources=(SimpleNamespace(name="sales_mysql", schemas=(), table_regex=None),)
     )
     assert sources.seed_sources(config) == (["sales_mysql"], [])
     sources.remove_source("sales_mysql")
@@ -119,10 +117,9 @@ def _seeded_in_the_graph() -> object:
 
 def test_the_seeding_is_recorded_in_the_graph_with_the_sources() -> None:
     from auto_ontology.connectors import sources
-    from auto_ontology.hopsworks.config import Source
 
     config = SimpleNamespace(
-        sources=(Source(name="sales_mysql", schemas=(), table_regex=None),)
+        sources=(SimpleNamespace(name="sales_mysql", schemas=(), table_regex=None),)
     )
     assert _seeded_in_the_graph() is None
 
@@ -134,12 +131,11 @@ def test_the_seeding_is_recorded_in_the_graph_with_the_sources() -> None:
 
 def test_a_source_added_in_the_app_is_recorded_as_seeding_the_store() -> None:
     from auto_ontology.connectors import sources
-    from auto_ontology.hopsworks.config import Source
 
     sources.add_source("crm_pg")
     sources.remove_source("crm_pg")
     config = SimpleNamespace(
-        sources=(Source(name="sales_mysql", schemas=(), table_regex=None),)
+        sources=(SimpleNamespace(name="sales_mysql", schemas=(), table_regex=None),)
     )
 
     assert sources.seed_sources(config) == ([], [])
@@ -147,11 +143,10 @@ def test_a_source_added_in_the_app_is_recorded_as_seeding_the_store() -> None:
 
 def test_a_store_seeded_before_the_graph_recorded_it_is_not_seeded_again() -> None:
     from auto_ontology.connectors import sources
-    from auto_ontology.hopsworks.config import Source
 
     sources.settings.set_configuration(sources.SOURCES_SEEDED, "true")
     config = SimpleNamespace(
-        sources=(Source(name="sales_mysql", schemas=(), table_regex=None),)
+        sources=(SimpleNamespace(name="sales_mysql", schemas=(), table_regex=None),)
     )
 
     assert sources.seed_sources(config) == ([], [])

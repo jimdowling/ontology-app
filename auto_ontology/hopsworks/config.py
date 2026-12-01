@@ -5,13 +5,17 @@
 """``ontology.yaml``: one ontology system's configuration.
 
 The ontology factory writes the file next to the app's launcher; its shape is
-the contract in HWORKS-3744_api.md section 3. :func:`load` finds it, validates
-it and caches it for the process.
+the contract in HWORKS-3744_api.md section 3, at schema version 2 (plan D35):
+a system's sources are feature groups, either the tables of a SQL data source,
+which the ingest job mounts, or cached and stream feature groups picked by
+name and version. :func:`load` finds it, validates it and caches it for the
+process.
 """
 
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -21,12 +25,62 @@ import yaml
 
 _HOPSFS_MOUNT = Path("/hopsfs")
 
+SCHEMA_VERSION = 2
+
+#: The catalog schema the feature groups picked by name are filed under; a
+#: data source's tables are filed under the data source's name.
+FEATURE_GROUPS_SCHEMA = "feature_groups"
+
+SEMANTIC_MODES = ("FOLLOW", "PINNED")
+
+#: Keys of schema version 1 that version 2 does not have.
+_RETIRED_KEYS = ("mount_tables", "schemas", "table_regex")
+
 
 @dataclass(frozen=True)
-class Source:
+class DataSourceEntry:
+    """Tables of a SQL data source, mounted as external feature groups.
+
+    ``tables`` is ``None`` for every table the data source lists in
+    ``database``. A table is named as the data source lists it, or as
+    ``<schema or database>.<table>`` where the name alone fits several.
+    ``database`` is the database to list; without it, the only one the data
+    source lists, or the one holding each named table.
+    """
+
+    data_source: str
+    tables: tuple[str, ...] | None
+    database: str | None = None
+
+    @property
+    def schema(self) -> str:
+        return self.data_source
+
+
+@dataclass(frozen=True)
+class FeatureGroupRef:
     name: str
-    schemas: tuple[str, ...] = ()
-    table_regex: str | None = None
+    version: int
+
+
+@dataclass(frozen=True)
+class FeatureGroupsEntry:
+    """Cached and stream feature groups picked by name and version."""
+
+    feature_groups: tuple[FeatureGroupRef, ...]
+
+    @property
+    def schema(self) -> str:
+        return FEATURE_GROUPS_SCHEMA
+
+
+SourceEntry = DataSourceEntry | FeatureGroupsEntry
+
+
+@dataclass(frozen=True)
+class SemanticProjectConfig:
+    name: str
+    mode: str = "FOLLOW"
 
 
 @dataclass(frozen=True)
@@ -52,17 +106,16 @@ class OntologyConfig:
     llm: ModelConfig
     #: The cheap role (``NON_REASONING``); ``None`` gives it ``llm``.
     llm_fast: ModelConfig | None = None
-    sources: tuple[Source, ...] = ()
+    #: One entry per data source, and at most one of picked feature groups.
+    sources: tuple[SourceEntry, ...] = ()
+    semantic_project: SemanticProjectConfig | None = None
     jobs: dict[str, str] = field(default_factory=dict)
     pii_detection: bool = False
     distinct_value_probing: bool = True
     semantic_compilation: bool = True
-    #: Source tables become external feature groups, which then own their
-    #: descriptions.
-    mount_tables: bool = False
-    #: The cluster's Platform Intelligence model names and describes the
-    #: features of a table when it is mounted. It is sent a preview of the
-    #: table's rows.
+    #: The cluster's Platform Intelligence model describes the features of a
+    #: table when it is mounted. It is sent sample rows of the table, before
+    #: personal data has been detected in it.
     describe_tables: bool = False
     #: Entity resolution may resolve columns tagged as personal data.
     entity_resolution_pii: bool = False
@@ -73,10 +126,84 @@ class OntologyConfig:
     def __post_init__(self) -> None:
         if not self.feature_group_stem:
             object.__setattr__(self, "feature_group_stem", self.name.replace("-", "_"))
+        if self.semantic_project is None:
+            object.__setattr__(
+                self,
+                "semantic_project",
+                SemanticProjectConfig(name=_valid_project_name(self.name)),
+            )
 
 
 class ConfigError(ValueError):
     """``ontology.yaml`` is missing, unreadable or does not match the contract."""
+
+
+def _valid_project_name(name: str) -> str:
+    valid = re.sub(r"[^a-z0-9_]+", "_", name.lower()).strip("_")
+    return valid if valid[:1].isalpha() else f"s_{valid}"
+
+
+def _source_entries(raw: Any) -> tuple[SourceEntry, ...]:
+    """``sources`` as entries: one per data source, the picked feature groups
+    of every ``feature_groups`` item in one."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ConfigError("sources must be a list")
+    entries: list[SourceEntry] = []
+    picked: list[FeatureGroupRef] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ConfigError(f"a source must be a mapping, not {item!r}")
+        retired = sorted(set(item) & set(_RETIRED_KEYS))
+        if retired:
+            raise ConfigError(f"sources[].{retired[0]} is not in schema version 2")
+        if ("data_source" in item) == ("feature_groups" in item):
+            raise ConfigError(
+                "a source names either a data_source or feature_groups, not "
+                f"{sorted(item)}"
+            )
+        if "feature_groups" in item:
+            for group in item["feature_groups"] or ():
+                if not isinstance(group, dict) or "name" not in group:
+                    raise ConfigError(f"a picked feature group needs a name: {group!r}")
+                picked.append(
+                    FeatureGroupRef(str(group["name"]), int(group.get("version", 1)))
+                )
+            continue
+        name = str(item["data_source"]).strip()
+        tables = item.get("tables")
+        if tables == "all":
+            selected = None
+        elif isinstance(tables, list) and all(isinstance(t, str) for t in tables):
+            selected = tuple(tables)
+        else:
+            raise ConfigError(f"data source {name}: tables must be a list or 'all'")
+        if name == FEATURE_GROUPS_SCHEMA:
+            raise ConfigError(
+                f"a data source may not be called {FEATURE_GROUPS_SCHEMA!r}: "
+                "the picked feature groups are filed under that name"
+            )
+        if any(e.schema == name for e in entries):
+            raise ConfigError(f"data source {name} is listed twice")
+        entries.append(DataSourceEntry(name, selected, item.get("database") or None))
+    if picked:
+        if len(set(picked)) != len(picked):
+            raise ConfigError("a feature group is picked twice")
+        entries.append(FeatureGroupsEntry(tuple(picked)))
+    return tuple(entries)
+
+
+def _semantic_project(raw: Any, system: str) -> SemanticProjectConfig:
+    raw = raw or {}
+    if not isinstance(raw, dict):
+        raise ConfigError("semantic_project must be a mapping")
+    mode = str(raw.get("mode") or "FOLLOW").upper()
+    if mode not in SEMANTIC_MODES:
+        raise ConfigError(f"semantic_project.mode must be FOLLOW or PINNED, not {mode}")
+    return SemanticProjectConfig(
+        name=str(raw.get("name") or _valid_project_name(system)), mode=mode
+    )
 
 
 def _resolve(path: str) -> Path | None:
@@ -172,9 +299,20 @@ def _model(document: dict[str, Any], key: str) -> ModelConfig:
 def parse(document: dict[str, Any]) -> OntologyConfig:
     """Validate a loaded ``ontology.yaml``. Raises :class:`ConfigError` on any mismatch."""
     try:
-        if document.get("schema_version") != 1:
+        if document.get("schema_version") == 1:
+            raise ConfigError(
+                "ontology.yaml is at schema version 1, whose sources the "
+                "ontology read through its own connections; this version reads "
+                "them as Hopsworks feature groups. Rebuild the system with the "
+                "ontology factory."
+            )
+        if document.get("schema_version") != SCHEMA_VERSION:
             raise ConfigError(
                 f"unsupported schema_version {document.get('schema_version')!r}"
+            )
+        if "mount_tables" in document:
+            raise ConfigError(
+                "mount_tables is not in schema version 2: every table is mounted"
             )
         # A system built while the vectors were feature groups names them
         # here; its stem is still what its entity feature groups are named
@@ -192,10 +330,6 @@ def parse(document: dict[str, Any]) -> OntologyConfig:
             raise ConfigError(
                 f"embedding.request {embedding['request']!r} is not v1-prefix or v2-embed"
             )
-        mount_tables = bool(document.get("mount_tables", False))
-        describe_tables = bool(document.get("describe_tables", False))
-        if describe_tables and not mount_tables:
-            raise ConfigError("describe_tables needs mount_tables")
         return OntologyConfig(
             name=document["name"],
             app=document["app"],
@@ -209,20 +343,15 @@ def parse(document: dict[str, Any]) -> OntologyConfig:
             ),
             llm=llm,
             llm_fast=llm_fast,
-            sources=tuple(
-                Source(
-                    name=source["name"],
-                    schemas=tuple(source.get("schemas") or ()),
-                    table_regex=source.get("table_regex"),
-                )
-                for source in document.get("sources") or ()
+            sources=_source_entries(document.get("sources")),
+            semantic_project=_semantic_project(
+                document.get("semantic_project"), document["name"]
             ),
             jobs=dict(document.get("jobs") or {}),
             pii_detection=bool(document.get("pii_detection", False)),
             distinct_value_probing=bool(document.get("distinct_value_probing", True)),
             semantic_compilation=bool(document.get("semantic_compilation", True)),
-            mount_tables=mount_tables,
-            describe_tables=describe_tables,
+            describe_tables=bool(document.get("describe_tables", False)),
             entity_resolution_pii=bool(document.get("entity_resolution_pii", False)),
             feature_group_stem=str(groups.get("data_objects") or "").removesuffix(
                 "_data_objects"

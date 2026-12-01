@@ -71,7 +71,7 @@ def _spec(label: str, **identity: object) -> EntitySpec:
     return EntitySpec(
         label=label,
         model=model,
-        columns=frozenset(model.names),
+        columns=frozenset(model.names) | {p.name for p in model.extra},
         parent_column=parent_column,
         parent_label=parent_label,
         **identity,

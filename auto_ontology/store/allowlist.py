@@ -29,7 +29,7 @@ from auto_ontology.store.project_copy import Allowlist, Condition
 #: manifest: bump it with every change below, or to :data:`_ROWS`'
 #: conditions, so that the copies built before are replaced. Copies named
 #: without one were built under 1.
-POLICY_VERSION = 2
+POLICY_VERSION = 3
 
 _AUDIT = ("created", "modified", "created_by", "modified_by")
 
@@ -160,6 +160,7 @@ WITHHELD_PROPERTIES: MappingProxyType[str, MappingProxyType[str, str]] = (
                 },
                 "Schema": {
                     "database_id": "the CONTAINS relationship carries it",
+                    "source": _NO_ROUTE,
                     "description_certified": _NO_ROUTE,
                     "imported_id": _NO_ROUTE,
                 },
@@ -169,11 +170,16 @@ WITHHELD_PROPERTIES: MappingProxyType[str, MappingProxyType[str, str]] = (
                     "is_junction_table": _NO_ROUTE,
                     "imported_id": _NO_ROUTE,
                     "name_lower": "an index key, derived from name",
+                    "feature_group": _NO_ROUTE,
+                    "feature_group_version": _NO_ROUTE,
+                    "feature_group_id": _NO_ROUTE,
+                    "feature_store": _NO_ROUTE,
                 },
                 "Column": {
                     "table_id": "the CONTAINS relationship carries it",
                     "sample_values": "redacted from a reader on every route",
                     "distinct_values": "read only by compile, and holds values",
+                    "source_column": _NO_ROUTE,
                     "format": _NO_ROUTE,
                     "is_unique": _NO_ROUTE,
                     "distinct_ratio": _NO_ROUTE,

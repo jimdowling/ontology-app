@@ -66,7 +66,10 @@ def test_later_stages_still_run_then_the_failure_is_raised(
 
     assert excinfo.value.failed_tables == ["sales.orders"]
     for name, mock in stages.items():
-        assert mock.call_count == 1, f"{name} was skipped"
+        # The vectors are brought up to date before the semantic foreign keys
+        # and again after the term families, whose names they carry.
+        expected = 2 if name == "refresh_database" else 1
+        assert mock.call_count == expected, f"{name} was skipped"
     assert "finished successfully" not in caplog.text
     assert "finished with 1 failed table(s)" in caplog.text
 
@@ -108,6 +111,20 @@ def test_vectors_that_cannot_be_brought_up_to_date_fail_the_database_before_key_
     with pytest.raises(compile_mod.VectorsBehindError, match="1 object"):
         compile_mod.run_semantic_compilation("sales")
 
-    stages["resolve_term_families"].assert_called_once()
     stages["refresh_database"].assert_called_once_with("sales")
     stages["resolve_semantic_fks"].assert_not_called()
+    stages["resolve_term_families"].assert_not_called()
+
+
+def test_term_families_run_after_the_semantic_foreign_keys(
+    monkeypatch: pytest.MonkeyPatch, stages: dict[str, MagicMock]
+) -> None:
+    """Their join evidence is the semantic foreign keys (plan D39)."""
+    order: list[str] = []
+    for name in ("resolve_semantic_fks", "resolve_term_families"):
+        stages[name].side_effect = lambda *_a, _name=name, **_k: (
+            order.append(_name) or 0
+        )
+    monkeypatch.setattr(compile_mod, "compile_semantic_layer", lambda *_a, **_k: 5)
+    compile_mod.run_semantic_compilation("sales")
+    assert order == ["resolve_semantic_fks", "resolve_term_families"]

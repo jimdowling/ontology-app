@@ -2,14 +2,14 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The ingest job's mount step: a source's catalog tables as feature groups.
+"""A connector-ingested catalog's tables as feature groups, for the semantic
+publication of revision 5 (:mod:`auto_ontology.hopsworks.semantic_publish`).
 
-After the sources' catalogs are ingested, every table of them is mounted with
-:class:`~auto_ontology.hopsworks.mount.Mounter`, and the feature group of a
-table with a column tagged as personal data carries the ``pii`` keyword
-(:func:`~auto_ontology.hopsworks.mount.mark_pii`). Nothing is recorded about a
-table that failed, so the next run mounts it; a table that is mounted already
-is reused without asking the model again.
+Every table is mounted with :class:`~auto_ontology.hopsworks.mount.Mounter`,
+and the feature group of a table with a column tagged as personal data carries
+the ``pii`` keyword (:func:`~auto_ontology.hopsworks.mount.mark_pii`). The
+ingest job no longer mounts through here: its sources stage does
+(:mod:`auto_ontology.hopsworks.sources_stage`).
 """
 
 from __future__ import annotations
@@ -175,56 +175,3 @@ def feature_class() -> Callable[..., Any]:
     from hsfs.feature import Feature
 
     return Feature
-
-
-def mount_source(database_name: str, data_source_name: str) -> tuple[int, int]:
-    """The mount step for ``database_name``, read through data source
-    ``data_source_name``; returns (mounted, failed).
-
-    Runs with the process's Hopsworks login, in the feature store and with
-    the ``describe_tables`` switch of ``ontology.yaml``. Raises what the client
-    raises when the feature store or the data source cannot be read, and
-    ``LookupError`` when the data source does not exist.
-    """
-    from auto_ontology.hopsworks.client import feature_store
-    from auto_ontology.hopsworks.config import load
-
-    config = load()
-    store = feature_store(config.feature_store)
-    mounter = Mounter(
-        store,
-        data_source(store, data_source_name),
-        feature_class(),
-        describe=config.describe_tables,
-    )
-    mounted, failed = mount_database(
-        mounter, store, catalog_tables(database_name), StoredMarks()
-    )
-    logger.info(
-        "Mounted %d table(s) of %s as feature groups; %d failed and are tried "
-        "again by the next ingest",
-        mounted,
-        database_name,
-        failed,
-    )
-    return mounted, failed
-
-
-def mount_sources(only: str | None = None) -> None:
-    """The mount step for every source, or only for data source ``only``.
-
-    Never raises: a source whose step fails is logged and the others go on.
-    A source whose ingest failed in this run is mounted from the catalog it
-    has.
-    """
-    from auto_ontology.connectors.sources import list_sources
-
-    for source in list_sources():
-        if only is not None and source["name"] != only:
-            continue
-        try:
-            mount_source(source["database_name"], source["name"])
-        except Exception:
-            logger.exception(
-                "Could not mount the tables of %s", source["database_name"]
-            )

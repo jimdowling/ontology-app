@@ -115,3 +115,28 @@ def run_ingest(connector: SQLDatabase) -> None:
         vectors.embedded if vectors is not None else 0,
         time.monotonic() - started,
     )
+
+
+def run_feature_group_ingest(database_name: str, outcome: Any) -> None:
+    """Write one source's feature groups, a
+    :class:`~auto_ontology.hopsworks.sources_stage.SourceOutcome`, as its
+    schema of ``database_name``, detect personal data in its columns, and
+    bring the database's vectors up to date, as :func:`run_ingest` does for a
+    connector."""
+    from auto_ontology.catalog.feature_groups import ingest_schema
+
+    started = time.monotonic()
+    logger.info("Data ingestion started for source %s", outcome.schema)
+    tables_df, columns_df = ingest_schema(database_name, outcome)
+    if is_pii_detection_enabled() and not columns_df.empty:
+        _run_pii_detection(columns_df, database_name)
+    vectors = bound_vectors.refresh_database(database_name)
+    logger.info(
+        "Data ingestion finished successfully for source %s: %d feature "
+        "group(s), %d feature(s), %d vector(s) embedded in %.1fs",
+        outcome.schema,
+        _row_count(tables_df),
+        _row_count(columns_df),
+        vectors.embedded if vectors is not None else 0,
+        time.monotonic() - started,
+    )

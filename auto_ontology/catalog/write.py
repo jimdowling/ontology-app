@@ -43,13 +43,16 @@ logger = logging.getLogger(__name__)
 
 
 def populate_tabular_data(
-    data: dict[str, Any], num_workers: int, dialect: str
+    data: dict[str, Any], num_workers: int, dialect: str, *, whole_database: bool = True
 ) -> dict[str, Schema]:
     """Write one database's extracted catalog and return its schemas by
     lowered name; ``{}`` when the source has no table.
 
     *data* holds ``tables``, ``columns`` and ``database_name``, and optionally
-    ``fks``, ``pks`` and ``queries``.
+    ``fks``, ``pks`` and ``queries``. With ``whole_database`` *data* is the
+    whole database, and a stored schema it lacks is deleted; without, it is
+    the schemas it names (plan D33), and the keys, primary and foreign, of the
+    others are not touched either.
     """
     logger.info("Using Dialect: " + dialect)
 
@@ -65,13 +68,18 @@ def populate_tabular_data(
     database = data["database_name"]
     logger.info(f"Started parsing db {database}.")
 
-    all_schemas = populate_db(tables_df, columns_df, database, num_workers)
+    all_schemas = populate_db(
+        tables_df, columns_df, database, num_workers, whole_database=whole_database
+    )
+    scope = (
+        None if whole_database else [s.get_schema_name() for s in all_schemas.values()]
+    )
 
     if "fks" in data:
-        populate_fks(fks=data["fks"], database_name=database)
+        populate_fks(fks=data["fks"], database_name=database, schemas=scope)
 
     if "pks" in data:
-        populate_pks(pks=data["pks"], database_name=database)
+        populate_pks(pks=data["pks"], database_name=database, schemas=scope)
 
     if "queries" in data:
         populate_queries(all_schemas, data["queries"], num_workers, [dialect])
@@ -80,13 +88,19 @@ def populate_tabular_data(
 
 
 def populate_db(
-    tables_df: pd.DataFrame, columns_df: pd.DataFrame, database: str, num_workers: int
+    tables_df: pd.DataFrame,
+    columns_df: pd.DataFrame,
+    database: str,
+    num_workers: int,
+    *,
+    whole_database: bool = True,
 ) -> dict[str, Schema]:
     """Write the schemas, tables and columns of *database*.
 
     A database not stored yet, or stored without a schema, is loaded whole. A
     stored one is diffed schema by schema: new schemas added, schemas the
-    source lost deleted, the rest updated. ``pulled`` is stamped at the end.
+    source lost deleted (only with ``whole_database``), the rest updated.
+    ``pulled`` is stamped at the end.
     """
     schemas, db_node = schemas_parser.parse_df(
         tables_df, columns_df, database_name=database
@@ -144,7 +158,8 @@ def populate_db(
     schemas_to_delete = [
         schema_name.lower()
         for schema_name in existing_schema_names
-        if schema_name.lower() in (set(existing_schema_names) - set(new_schemas))
+        if whole_database
+        and schema_name.lower() in (set(existing_schema_names) - set(new_schemas))
     ]
     schemas_ids_to_delete = [
         s["schema_id"]
@@ -166,22 +181,27 @@ def populate_db(
     return schemas
 
 
-def populate_fks(fks: pd.DataFrame | None, database_name: str) -> None:
+def populate_fks(
+    fks: pd.DataFrame | None, database_name: str, schemas: list[str] | None = None
+) -> None:
     """Record the source's foreign keys and drop the ones it no longer has,
-    as one unit."""
+    of *schemas* only when given, as one unit."""
     logger.info("Adding FKs.")
     last_seen = datetime.now(timezone.utc)
     with graph_transaction():
         add_fks(fks, last_seen, database_name)
-        delete_old_fks(last_seen, database_name)
+        delete_old_fks(last_seen, database_name, schemas)
 
 
-def populate_pks(pks: pd.DataFrame | None, database_name: str) -> None:
-    """Replace every table's primary key in *database_name*, as one unit: a
-    failure in between would leave every table without one."""
+def populate_pks(
+    pks: pd.DataFrame | None, database_name: str, schemas: list[str] | None = None
+) -> None:
+    """Replace every table's primary key in *database_name*, of *schemas*
+    only when given, as one unit: a failure in between would leave every
+    table without one."""
     logger.info("Adding PKs.")
     with graph_transaction():
-        _replace_pks(pks, database_name)
+        _replace_pks(pks, database_name, schemas)
 
 
 def _update_schema(schema: Schema, latest_timestamp: datetime) -> None:
