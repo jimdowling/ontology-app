@@ -8,14 +8,20 @@ The files of each ``documents`` entry are listed through the dataset API as
 the member who runs the job (:class:`DatasetFiles`), a directory with its
 subdirectories, and each file belongs to the most specific entry that
 covers it (:func:`covered`). A file whose format the reader does not take is
-left out.
+left out. A path where the dataset API finds nothing lists no file; any
+other error it answers is raised, so that the entry's documents are kept
+until it can be listed.
 
 Whether a file changed is decided without reading it where that is safe
 (:func:`decide`): when the directory's sync keeps an index feature group
 (the DLT files mode or the SharePoint sync, :class:`IndexHashes`), by the
 index's content hash; otherwise by its size and modification time against
 the documents row, and when those differ, by the SHA-256 of its bytes. A row
-made by an older splitter (:data:`SPLIT_VERSION`) is read again.
+made by an older splitter (:data:`SPLIT_VERSION`), or with another language
+or other role addresses than its entry gives now (:func:`split_version`), is
+read again. A file larger than the largest read is refused from its listing
+before it is downloaded, and while it is downloaded when the listing's size
+is missing or stale (:meth:`Files.read`).
 """
 
 from __future__ import annotations
@@ -30,7 +36,8 @@ from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from typing import Any, Protocol
 
-from auto_ontology.documents.reader import format_of
+from auto_ontology.documents.model import DocumentError, key
+from auto_ontology.documents.reader import MAX_BYTES, format_of
 from auto_ontology.documents.store import DocumentRow
 from auto_ontology.hopsworks.config import DocumentsEntry
 
@@ -43,6 +50,13 @@ SPLIT_VERSION = 2
 
 #: Listing page size of the dataset API.
 _PAGE = 1000
+#: Bytes a download reads at a time, and so by how much it may pass the
+#: largest file read before it stops.
+DOWNLOAD_CHUNK = 1024 * 1024
+#: The dataset API's error codes for a path that holds nothing, answered with
+#: 400 or 404 (``RESTCodes.DatasetErrorCode``): no such dataset, no such
+#: path in it, no such file.
+_NOT_THERE = {"110011", "110018", "110008"}
 #: The columns both sync indexes have (the DLT files mode and the SharePoint
 #: sync), by which an index feature group is told from the others.
 _INDEX_COLUMNS = {"file_id", "hopsfs_path", "content_hash"}
@@ -61,10 +75,23 @@ class FileInfo:
 class Files(Protocol):
     def list(self, path: str) -> list[FileInfo]:
         """The files at ``path``, a file or a directory read with its
-        subdirectories. Raises when it cannot be listed."""
+        subdirectories; none when nothing is there. Raises when it cannot
+        be listed."""
         ...
 
-    def read(self, path: str) -> bytes: ...
+    def read(self, path: str, max_bytes: int = MAX_BYTES) -> bytes:
+        """The bytes of the file at ``path``. Raises :class:`DocumentError`
+        for one of more than ``max_bytes`` bytes, before holding much more
+        than that."""
+        ...
+
+
+def too_large(max_bytes: int, size: int | None = None) -> DocumentError:
+    """The error of a file of ``size`` bytes, or of an unknown size found
+    larger while downloaded, against the largest read."""
+    if size is None:
+        return DocumentError(f"the file has more than the {max_bytes} bytes read")
+    return DocumentError(f"the file has {size} bytes, more than the {max_bytes} read")
 
 
 def sha256(data: bytes) -> str:
@@ -135,6 +162,21 @@ def owned(path: str, entries: Iterable[DocumentsEntry]) -> bool:
     return any(_under(path, entry.path) is not None for entry in entries)
 
 
+def split_version(entry: DocumentsEntry) -> int:
+    """What a documents row records its passages were made with, so that a
+    row made otherwise is read again: :data:`SPLIT_VERSION`, and, when
+    ``entry`` sets them, its language and role addresses, which the
+    passages' language and redaction follow."""
+    if not entry.language and not entry.role_addresses:
+        return SPLIT_VERSION
+    made = key(
+        str(SPLIT_VERSION), entry.language or "", *sorted(set(entry.role_addresses))
+    )
+    # 28 bits of the key with the 29th set: an int column, above every
+    # SPLIT_VERSION.
+    return (1 << 28) | int(made[:7], 16)
+
+
 @dataclass(frozen=True)
 class Decision:
     """Whether a file is read: ``read`` when it is new or changed,
@@ -152,10 +194,14 @@ def decide(
     files: Files,
     *,
     index_hash: str | None = None,
+    version: int = SPLIT_VERSION,
+    max_bytes: int = MAX_BYTES,
 ) -> Decision:
-    """Whether the file ``info`` changed since ``row`` was written. Raises
-    what ``files.read`` raises."""
-    current = row is not None and row.split_version == SPLIT_VERSION
+    """Whether the file ``info`` changed since ``row`` was written, or was
+    made with another ``version`` (:func:`split_version`). Raises
+    :class:`DocumentError` for a file larger than ``max_bytes`` as its
+    listing tells, without downloading it, and what ``files.read`` raises."""
+    current = row is not None and row.split_version == version
     if current and index_hash:
         if row.source_hash == index_hash:
             return Decision("unchanged")
@@ -166,7 +212,9 @@ def decide(
         and row.modified_at == info.modified
     ):
         return Decision("unchanged")
-    data = files.read(info.path)
+    if info.size > max_bytes:
+        raise too_large(max_bytes, info.size)
+    data = files.read(info.path, max_bytes)
     digest = sha256(data)
     if current and row.content_hash == digest:
         return Decision("unchanged", data, digest)
@@ -194,8 +242,8 @@ class DatasetFiles:
 
     It sends the requests ``DatasetApi.list`` and ``DatasetApi.download``
     send, through the client they use, for what those calls leave out: a
-    listing's sizes and times, and a download without a progress bar
-    (:func:`~auto_ontology.hopsworks.client.download`).
+    listing's sizes and times, and a download without a progress bar that
+    stops once it passes the largest file read.
     """
 
     def __init__(self, project: Any = None) -> None:
@@ -217,11 +265,28 @@ class DatasetFiles:
             _time(attributes.get("modificationTime")),
         )
 
-    def list(self, path: str) -> list[FileInfo]:
+    def _get(
+        self, path: str, query: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """The dataset API's answer for ``path``; ``None`` when it says
+        nothing is there, the one answer that removes documents."""
         client = self._client()
-        own = client._send_request(
-            "GET", ["project", client._project_id, "dataset", path]
-        )
+        try:
+            answer = client._send_request(
+                "GET", ["project", client._project_id, "dataset", path], query
+            )
+        except Exception as error:
+            if _not_there(error):
+                return None
+            raise
+        if not isinstance(answer, dict):
+            raise ValueError(f"the dataset API answered {answer!r} for {path}")
+        return answer
+
+    def list(self, path: str) -> list[FileInfo]:
+        own = self._get(path)
+        if own is None:
+            return []
         attributes = own.get("attributes") or {}
         if not attributes.get("dir"):
             return [self._info({**attributes, "path": path})]
@@ -231,9 +296,8 @@ class DatasetFiles:
             directory = directories.pop()
             offset = 0
             while True:
-                page = client._send_request(
-                    "GET",
-                    ["project", client._project_id, "dataset", directory],
+                page = self._get(
+                    directory,
                     {
                         "action": "listing",
                         "offset": offset,
@@ -242,6 +306,8 @@ class DatasetFiles:
                         "expand": "inodes",
                     },
                 )
+                if page is None:
+                    break
                 items = page.get("items") or []
                 for item in items:
                     attributes = item.get("attributes") or {}
@@ -256,10 +322,27 @@ class DatasetFiles:
                     break
         return sorted(found, key=lambda info: info.path)
 
-    def read(self, path: str) -> bytes:
-        from auto_ontology.hopsworks.client import download
+    def read(self, path: str, max_bytes: int = MAX_BYTES) -> bytes:
+        client = self._client()
+        data = bytearray()
+        with client._send_request(
+            "GET",
+            ["project", client._project_id, "dataset", "download", "with_auth", path],
+            query_params={"type": "DATASET"},
+            stream=True,
+        ) as response:
+            for chunk in response.iter_content(DOWNLOAD_CHUNK):
+                data += chunk
+                if len(data) > max_bytes:
+                    raise too_large(max_bytes)
+        return bytes(data)
 
-        return download(path)
+
+def _not_there(error: Exception) -> bool:
+    """Whether the client's ``error`` is the dataset API saying nothing is
+    at the path asked."""
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    return status in (400, 404) and str(getattr(error, "error_code", "")) in _NOT_THERE
 
 
 class IndexHashes:

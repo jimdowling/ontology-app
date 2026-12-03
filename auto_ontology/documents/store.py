@@ -61,9 +61,8 @@ _FEATURE_GROUP_NOT_FOUND = "270009"
 class DocumentRow:
     """A ``<stem>_documents`` row. ``status`` is ``read`` or ``failed``;
     ``source_hash`` is the content hash a sync's index gave for the file,
-    ``""`` without one; ``split_version`` the
-    :data:`~auto_ontology.documents.sources.SPLIT_VERSION` its passages were
-    made with."""
+    ``""`` without one; ``split_version`` what its passages were made with
+    (:func:`~auto_ontology.documents.sources.split_version`)."""
 
     document_id: str
     path: str

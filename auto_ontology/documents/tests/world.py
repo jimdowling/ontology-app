@@ -13,6 +13,7 @@ from pathlib import Path
 
 from auto_ontology.documents import scan
 from auto_ontology.documents.scan import Reading
+from auto_ontology.documents.sources import Files as ProjectFiles
 from auto_ontology.documents.store import DocumentStore
 from auto_ontology.documents.tests.fakes import (
     Embedder,
@@ -73,14 +74,18 @@ class World:
             count_vectors=vector_count,
         )
 
-    def run(self, documents: list[dict], **kwargs):
+    def run(
+        self, documents: list[dict], *, files: ProjectFiles | None = None, **kwargs
+    ):
+        """A run over ``documents``, through ``files`` when given, else
+        straight over :attr:`files`."""
         document = copy.deepcopy(DOCUMENT)
         document["documents"] = documents
         self.files.reads.clear()
         self.embedder.texts.clear()
         job = DocumentsRun(
             parse(document),
-            self.files,
+            files or self.files,
             self.store(),
             embed=self.embedder,
             vision=lambda: self.vision,

@@ -14,7 +14,8 @@ import pytest
 
 from auto_ontology.documents.model import SCAN, document_id
 from auto_ontology.documents.scan import FAILED, SCANNED, SKIPPED, Reading
-from auto_ontology.documents.tests.fakes import embedding
+from auto_ontology.documents.sources import DOWNLOAD_CHUNK
+from auto_ontology.documents.tests.fakes import ApiError, dataset_files, embedding
 from auto_ontology.documents.tests.world import (
     ENTRIES,
     NOTICE,
@@ -122,6 +123,81 @@ def test_an_entry_that_cannot_be_listed_keeps_its_documents(world) -> None:
     ]
 
 
+HANDBOOK = f"{ROOT}/wwi_handbook.md"
+#: The handbook named on its own, with the notices.
+NAMED = [{"path": HANDBOOK, "kinds": ["glossary", "guide"]}, ENTRIES[1]]
+
+
+def test_a_named_file_that_is_gone_loses_its_documents_and_an_error_keeps_them(
+    world, monkeypatch
+) -> None:
+    listed, api = dataset_files(monkeypatch, world.files)
+    assert world.run(NAMED, files=listed).read == 2
+    del world.files.files[HANDBOOK]
+    notices = f"{ROOT}/notices"
+    api.errors[notices] = ApiError(notices, 500, 110002)
+
+    report = world.run(NAMED, files=listed)
+
+    assert report.removed == 1 and report.passages_deleted > 0
+    store = world.store()
+    assert set(store.documents()) == {document_id(NOTICE)}
+    assert store.passages(document_id(HANDBOOK)) == []
+    assert store.passages(document_id(NOTICE)) != []
+    assert [f["path"] for f in report.failures] == [notices]
+
+
+def test_a_named_file_that_is_gone_leaves_the_graph(world, monkeypatch) -> None:
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.infra.mysql import store_configured
+    from auto_ontology.jobs.documents import extract_and_write
+
+    if not store_configured():
+        pytest.skip("MYSQL_* not set")
+    listed, _ = dataset_files(monkeypatch, world.files)
+    entries = NAMED[:1]
+    world.run(entries, files=listed)
+    extract_and_write(world.last, oracle_model())
+    assert document_id(HANDBOOK) in graph.extracted()
+    assert graph.list_items(kinds=["BusinessRule"]) != []
+
+    del world.files.files[HANDBOOK]
+    report = world.run(entries, files=listed)
+    extraction = extract_and_write(world.last, oracle_model())
+
+    assert (report.removed, report.failures) == (1, [])
+    assert extraction["documents_removed"] == 1
+    assert document_id(HANDBOOK) not in graph.extracted()
+    assert graph.list_items() == []
+
+
+def test_a_file_larger_than_the_largest_read_is_its_documents_error_only(
+    world, monkeypatch
+) -> None:
+    big = f"{ROOT}/wwi_archive.md"
+    world.files.put(big, b"# Archive\n\n" + b"Old orders. " * 10_000)
+    report = world.run(ENTRIES, max_bytes=64_000)
+    assert big not in world.files.reads
+    assert (report.read, report.failed) == (5, 1)
+    row = world.store().documents()[document_id(big)]
+    assert (row.status, row.passages) == ("failed", 0)
+    assert "more than the 64000 read" in row.error
+
+    listed, api = dataset_files(monkeypatch, world.files)
+    stale = f"{ROOT}/wwi_stale.md"
+    world.files.put(stale, b"x" * (3 * DOWNLOAD_CHUNK))
+    api.sizes[stale] = 100
+    report = world.run(ENTRIES, files=listed, max_bytes=64_000)
+    assert (report.read, report.unchanged, report.failed) == (0, 6, 1)
+    (download,) = api.downloads
+    assert download.taken <= DOWNLOAD_CHUNK
+    assert report.failures == [
+        {"path": stale, "error": "the file has more than the 64000 bytes read"}
+    ]
+    assert world.store().documents()[document_id(stale)].status == "failed"
+
+
 def test_an_unreadable_file_is_its_documents_error_only(world) -> None:
     world.files.put(f"{ROOT}/broken.pdf", b"%PDF-1.4 truncated")
     report = world.run(ENTRIES)
@@ -226,6 +302,87 @@ def test_a_role_address_is_kept_and_a_personal_one_replaced(world) -> None:
     world.run(entries)
     (passage,) = world.store().passages(document_id(f"{ROOT}/contacts.md"))
     assert (passage.text, passage.pii) == ("Orders go to orders@example.se.", False)
+
+
+CONTACTS = f"{ROOT}/contacts/wwi_contacts.md"
+
+
+class Addressed(Vision):
+    """The vision model reading a role address off the scanned page."""
+
+    def read(self, image: bytes) -> Reading:
+        self.sent += 1
+        return Reading("Returns go to planering@example.se.", self.model, 0.5)
+
+
+def _settings(language: str, roles: list[str]) -> list[dict]:
+    """The contacts and the notices, in ``language`` with role addresses
+    of ``roles``."""
+    return [
+        {**entry, "language": language, "role_addresses": roles}
+        for entry in (
+            {"path": f"{ROOT}/contacts", "kinds": ["guide"]},
+            {"path": f"{ROOT}/notices", "kinds": ["guide"], "scan": True},
+        )
+    ]
+
+
+def test_a_new_language_or_role_address_list_rewrites_the_passages(world) -> None:
+    world.vision = Addressed()
+    world.files.put(CONTACTS, b"# Contacts\n\nOrders go to planering@example.se.\n")
+    world.run(_settings("en", ["planering"]))
+    store = world.store()
+    (contact,) = store.passages(document_id(CONTACTS))
+    assert (contact.text, contact.language) == (
+        "Orders go to planering@example.se.",
+        "en",
+    )
+
+    report = world.run(_settings("sv", []))
+
+    assert (report.read, report.unchanged, world.vision.sent) == (2, 0, 1)
+    assert report.passages_embedded == 2
+    (contact,) = store.passages(document_id(CONTACTS))
+    assert (contact.text, contact.language, contact.pii) == (
+        "Orders go to [email_address].",
+        "sv",
+        True,
+    )
+    scanned = [p for p in store.passages(document_id(NOTICE)) if p.origin == SCAN]
+    assert [(p.text, p.pii) for p in scanned] == [
+        ("Returns go to [email_address].", True)
+    ]
+    notice = store.passages(document_id(NOTICE))
+    assert {p.language for p in notice} == {"sv"}
+    assert {row.language for row in store.documents().values()} == {"sv"}
+    assert not any("planering@" in text for text in world.embedder.texts)
+    assert world.run(_settings("sv", [])).unchanged == 2
+
+
+def test_a_new_language_or_role_address_list_is_extracted_again(world) -> None:
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.infra.mysql import store_configured
+    from auto_ontology.jobs.documents import extract_and_write
+
+    if not store_configured():
+        pytest.skip("MYSQL_* not set")
+    world.files.put(CONTACTS, b"# Contacts\n\nOrders go to planering@example.se.\n")
+    entries = _settings("en", ["planering"])[:1]
+    world.run(entries)
+    first = extract_and_write(world.last, oracle_model())
+    assert first["documents"] == 1
+    before = graph.extracted()[document_id(CONTACTS)]
+
+    world.run(_settings("sv", [])[:1])
+    model = oracle_model()
+    second = extract_and_write(world.last, model)
+
+    assert (second["documents"], second["extracted"]) == (1, 1)
+    assert graph.extracted()[document_id(CONTACTS)][0] != before[0]
+    asked = [user for _, _, user in model.asked if "Orders go to" in user]
+    assert asked and all("(sv)" in user for user in asked)
+    assert not any("planering@" in user for _, _, user in model.asked)
 
 
 def test_a_failed_scan_is_counted_and_tried_again(world) -> None:

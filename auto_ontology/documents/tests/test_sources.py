@@ -1,14 +1,19 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 # SPDX-License-Identifier: Apache-2.0
 
-"""Which files belong to which entry, and which changed."""
+"""Which files belong to which entry, which changed, and how the dataset
+API lists and downloads them."""
 
 from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime
 
+import pytest
+
+from auto_ontology.documents.model import DocumentError
 from auto_ontology.documents.sources import (
+    DOWNLOAD_CHUNK,
     SPLIT_VERSION,
     FileInfo,
     covered,
@@ -17,9 +22,10 @@ from auto_ontology.documents.sources import (
     owned,
     relative,
     sha256,
+    split_version,
 )
 from auto_ontology.documents.store import DocumentRow
-from auto_ontology.documents.tests.fakes import Files
+from auto_ontology.documents.tests.fakes import ApiError, Files, dataset_files
 from auto_ontology.hopsworks.config import DocumentsEntry
 
 WHEN = datetime(2026, 12, 1, tzinfo=UTC)
@@ -141,3 +147,80 @@ def test_a_sync_index_hash_decides_without_a_download() -> None:
     assert files.reads == ["Resources/sp/a.pdf"]
     changed = replace(row, content_hash="other")
     assert decide(info, changed, files, index_hash="qx2").action == "read"
+
+
+def test_a_row_made_with_another_language_or_role_addresses_is_read_again() -> None:
+    plain = DocumentsEntry("Resources/docs", ("guide",))
+    english = replace(plain, language="en", role_addresses=("planering", "lager"))
+    assert split_version(plain) == SPLIT_VERSION
+    assert split_version(english) == split_version(
+        replace(english, role_addresses=("lager", "planering", "lager"))
+    )
+    others = {
+        split_version(replace(english, language="sv")),
+        split_version(replace(english, role_addresses=("lager",))),
+        split_version(replace(english, language=None)),
+    }
+    assert len(others | {split_version(english), SPLIT_VERSION}) == 5
+    assert all(0 < version < 2**31 for version in others)
+
+    files = Files()
+    files.put("Resources/docs/a.md", b"one", WHEN)
+    (info,) = files.list("Resources/docs")
+    row = _row(info, b"one", split_version=split_version(english))
+    version = split_version(english)
+    assert decide(info, row, files, version=version).action == "unchanged"
+    sv = split_version(replace(english, language="sv"))
+    assert decide(info, row, files, version=sv).action == "read"
+    assert files.reads == ["Resources/docs/a.md"]
+
+
+def test_a_file_listed_larger_than_the_largest_read_is_not_downloaded() -> None:
+    files = Files()
+    files.put("Resources/docs/a.md", b"x" * 101, WHEN)
+    (info,) = files.list("Resources/docs")
+    with pytest.raises(DocumentError, match="has 101 bytes, more than the 100 read"):
+        decide(info, None, files, max_bytes=100)
+    assert files.reads == []
+    assert decide(info, None, files, max_bytes=101).action == "read"
+
+
+def test_a_download_stops_once_it_passes_the_largest_file_read(monkeypatch) -> None:
+    files = Files()
+    path = "Resources/docs/a.md"
+    files.put(path, b"x" * (5 * DOWNLOAD_CHUNK), WHEN)
+    listed, api = dataset_files(monkeypatch, files)
+    api.sizes[path] = 10
+    (info,) = listed.list(path)
+    assert info.size == 10
+
+    with pytest.raises(DocumentError, match=f"more than the {DOWNLOAD_CHUNK} bytes"):
+        decide(info, None, listed, max_bytes=DOWNLOAD_CHUNK)
+    (download,) = api.downloads
+    assert download.taken <= 2 * DOWNLOAD_CHUNK
+    assert listed.read(path, 5 * DOWNLOAD_CHUNK) == files.files[path][0]
+
+
+def test_a_path_the_dataset_api_finds_nothing_at_lists_no_file(monkeypatch) -> None:
+    files = Files()
+    for name in ("a.md", "sub/b.md", "sub/deeper/c.pdf"):
+        files.put(f"Resources/docs/{name}", b"one", WHEN)
+    listed, api = dataset_files(monkeypatch, files)
+    assert [info.path for info in listed.list("Resources/docs")] == [
+        "Resources/docs/a.md",
+        "Resources/docs/sub/b.md",
+        "Resources/docs/sub/deeper/c.pdf",
+    ]
+    (info,) = listed.list("Resources/docs/a.md")
+    assert (info.size, info.modified) == (3, WHEN)
+
+    assert listed.list("Resources/docs/gone.md") == []
+    api.errors["Resources/docs/sub/deeper"] = ApiError("Resources/docs/sub/deeper")
+    assert [info.path for info in listed.list("Resources/docs")] == [
+        "Resources/docs/a.md",
+        "Resources/docs/sub/b.md",
+    ]
+    for status, code in ((500, 110002), (403, 110000), (404, None)):
+        api.errors["Resources/docs/a.md"] = ApiError("a.md", status, code)
+        with pytest.raises(ApiError):
+            listed.list("Resources/docs/a.md")

@@ -6,14 +6,17 @@ graph (HWORKS-3942 plan D7).
 
 The files of ``ontology.yaml``'s ``documents`` entries are listed as the
 member who runs the job (:mod:`auto_ontology.documents.sources`); each new
-or changed one is read, split, cleared of personal identifiers
+or changed one, and one whose entry's language or role addresses changed,
+is read, split, cleared of personal identifiers
 (:mod:`auto_ontology.pii_detection.text`), embedded in the system's
 embedding mode and upserted into the passages feature group, and its
 passages from before that it no longer has are deleted
 (:mod:`auto_ontology.documents.store`), at most ``--passage-batch`` rows
 before it waits for the vector database to count them. A passage whose
-embedded text did not change keeps its vector. A file that left every entry loses its passages,
-ledger rows and row.
+embedded text did not change keeps its vector; a scanned page's passages
+kept from before are cleared again with the entry's role addresses. A file
+that left every entry, or is no longer there, loses its passages, ledger
+rows and row; one under an entry that could not be listed keeps them.
 
 Pages without a text layer are scanned where the file's entry says
 ``scan: true``, ``--scan`` names the file (its path or document id) or an
@@ -28,9 +31,11 @@ A scanned page's passages are placed by its hash and kept across versions of
 the file that leave the page alone.
 
 One file that cannot be read is that document's error, recorded on its row,
-and its earlier passages are deleted; a file that cannot be downloaded, or
-whose passages cannot be embedded or written, is left as it was for the next
-run. The run's report, :class:`Report`, is logged and written to
+and its earlier passages are deleted: a file larger than ``--max-bytes`` is
+one, told from its listing before a download, or while downloading it when
+the listed size is missing or stale. A file that cannot be downloaded, or
+whose passages cannot be embedded or written, is left as it was for the
+next run. The run's report, :class:`Report`, is logged and written to
 ``documents/runs/`` in the system directory. The exit code is non-zero when
 a document failed, an entry could not be listed, the vision model was
 refused or a model call of a document's extraction failed.
@@ -111,12 +116,12 @@ from auto_ontology.documents.scan import (
     scan_pages,
 )
 from auto_ontology.documents.sources import (
-    SPLIT_VERSION,
     FileInfo,
     Files,
     covered,
     decide,
     owned,
+    split_version,
 )
 from auto_ontology.documents.splitter import split, split_scan
 from auto_ontology.documents.store import (
@@ -278,11 +283,15 @@ class DocumentsRun:
         unlisted: list[DocumentsEntry] = []
         for entry in self.config.documents:
             try:
-                listings.append((entry, self.files.list(entry.path)))
+                listed = self.files.list(entry.path)
             except Exception as error:
                 logger.exception("Could not list %s", entry.path)
                 unlisted.append(entry)
                 report.fail(entry.path, f"not listed: {error}")
+                continue
+            if not listed:
+                logger.warning("No file at %s", entry.path)
+            listings.append((entry, listed))
         chosen = {
             path: (info, self._as_asked(path, entry))
             for path, (info, entry) in covered(listings).items()
@@ -375,7 +384,19 @@ class DocumentsRun:
         report = self.report
         identifier = document_id(info.path)
         started = time.perf_counter()
-        decision = decide(info, row, self.files, index_hash=index_hash)
+        try:
+            decision = decide(
+                info,
+                row,
+                self.files,
+                index_hash=index_hash,
+                version=split_version(entry),
+                max_bytes=self._max_bytes,
+            )
+        except DocumentError as error:
+            report.time("download", started)
+            self._unreadable(info, entry, "", index_hash, ledger, error)
+            return None
         report.time("download", started)
         asked = bool((self._requests.get(identifier) or {}).get("scan"))
         scanning = entry.scan or asked or bool({info.path, identifier} & self._scan)
@@ -463,7 +484,7 @@ class DocumentsRun:
             passages=passages,
             status="failed" if error else "read",
             error=error[:1000],
-            split_version=SPLIT_VERSION,
+            split_version=split_version(entry),
             read_at=self._now(),
         )
 
@@ -476,7 +497,9 @@ class DocumentsRun:
         content_hash: str,
     ) -> DocumentRow:
         """``row`` with what an unchanged file's listing and entry say now,
-        written when that differs."""
+        written when that differs. Its language stays its passages': an
+        entry's other language has the file read again
+        (:func:`~auto_ontology.documents.sources.split_version`)."""
         now = replace(
             row,
             size_bytes=info.size,
@@ -484,7 +507,6 @@ class DocumentsRun:
             source_hash=index_hash or row.source_hash,
             content_hash=content_hash or row.content_hash,
             kinds=",".join(entry.kinds),
-            language=entry.language or "",
         )
         if now != row:
             self.store.write_documents([now])
@@ -507,27 +529,7 @@ class DocumentsRun:
             document = read(info.path, data or b"", max_bytes=self._max_bytes)
         except DocumentError as error:
             report.time("read", started)
-            old = self.store.passages(identifier)
-            report.passages_deleted += self.store.delete_passages(
-                [p.passage_id for p in old]
-            )
-            self.store.delete_pages(identifier, [r.page for r in ledger])
-            self.store.write_documents(
-                [
-                    self._row(
-                        info,
-                        entry,
-                        content_hash=content_hash,
-                        source_hash=index_hash,
-                        document=None,
-                        ledger=(),
-                        passages=0,
-                        error=str(error),
-                    )
-                ]
-            )
-            report.fail(info.path, str(error))
-            self._final_ledgers[identifier] = []
+            self._unreadable(info, entry, content_hash, index_hash, ledger, error)
             return None
         passages = split(document)
         report.time("read", started)
@@ -553,6 +555,40 @@ class DocumentsRun:
             )
 
         return sum(not row.embedding for row in split_rows), finish
+
+    def _unreadable(
+        self,
+        info: FileInfo,
+        entry: DocumentsEntry,
+        content_hash: str,
+        index_hash: str | None,
+        ledger: list[PageRecord],
+        error: DocumentError,
+    ) -> None:
+        """Record ``error`` on the document's row in place of its passages
+        and ledger, which are deleted."""
+        identifier = document_id(info.path)
+        old = self.store.passages(identifier)
+        self.report.passages_deleted += self.store.delete_passages(
+            [p.passage_id for p in old]
+        )
+        self.store.delete_pages(identifier, [r.page for r in ledger])
+        self.store.write_documents(
+            [
+                self._row(
+                    info,
+                    entry,
+                    content_hash=content_hash,
+                    source_hash=index_hash,
+                    document=None,
+                    ledger=(),
+                    passages=0,
+                    error=str(error),
+                )
+            ]
+        )
+        self.report.fail(info.path, str(error))
+        self._final_ledgers[identifier] = []
 
     def _written(
         self,
@@ -582,7 +618,7 @@ class DocumentsRun:
                 text, page=page, page_hash=page_hash, headings=headings.get(page, ())
             )
         rows = rows + self._rows(identifier, info, entry, scanned, old)
-        kept = self._carried(old, records, {row.passage_id for row in rows})
+        kept = self._carried(entry, old, records, {row.passage_id for row in rows})
         self._write(rows + kept, existing=old)
         stale = set(old) - {row.passage_id for row in rows + kept}
         started = time.perf_counter()
@@ -623,7 +659,7 @@ class DocumentsRun:
             return
         if data is None:
             started = time.perf_counter()
-            data = self.files.read(info.path)
+            data = self.files.read(info.path, self._max_bytes)
             self.report.time("download", started)
         records, texts = self._scanned(data, ledger)
         passages = [
@@ -687,50 +723,42 @@ class DocumentsRun:
         with the vector of its old row when what is embedded is unchanged."""
         rows = []
         for passage in passages:
-            text, found = redact(passage.text, entry.role_addresses)
-            heading, in_heading = redact(passage.heading, entry.role_addresses)
-            cleared = replace(passage, text=text, personal=found + in_heading)
-            embedded = f"{heading}\n\n{text}" if heading else text
-            content_hash = key(embedded)
             pid = passage_id(identifier, passage.location)
-            before = old.get(pid)
-            rows.append(
-                PassageRow(
-                    passage_id=pid,
-                    document_id=identifier,
-                    path=info.path,
-                    name=Path(info.path).name,
-                    page=passage.page or 0,
-                    heading=heading,
-                    sheet=passage.sheet or "",
-                    cell_range=passage.cell_range or "",
-                    paragraph=passage.offset,
-                    text=cleared.text,
-                    language=entry.language or "",
-                    content_hash=content_hash,
-                    origin=passage.origin,
-                    page_hash=passage.page_hash or "",
-                    pii=bool(cleared.personal),
-                    embedding=(
-                        before.embedding
-                        if before is not None and before.content_hash == content_hash
-                        else None
-                    ),
-                )
+            row = PassageRow(
+                passage_id=pid,
+                document_id=identifier,
+                path=info.path,
+                name=Path(info.path).name,
+                page=passage.page or 0,
+                heading=passage.heading,
+                sheet=passage.sheet or "",
+                cell_range=passage.cell_range or "",
+                paragraph=passage.offset,
+                text=passage.text,
+                language="",
+                content_hash="",
+                origin=passage.origin,
+                page_hash=passage.page_hash or "",
+                pii=False,
+                embedding=None,
             )
+            rows.append(_cleared(row, entry, old.get(pid)))
         return rows
 
     def _carried(
         self,
+        entry: DocumentsEntry,
         old: dict[str, PassageRow],
         records: Sequence[PageRecord],
         new: set[str],
     ) -> list[PassageRow]:
         """The old scan passages of pages still scanned and not read again,
-        on their page in this version."""
+        on their page in this version and cleared again as ``entry`` says.
+        A role address ``entry`` allows now that their scan replaced stays
+        replaced until the page is scanned again."""
         page_of = {r.page_hash: r.page for r in records if r.state == SCANNED}
         return [
-            replace(row, page=page_of[row.page_hash])
+            _cleared(replace(row, page=page_of[row.page_hash]), entry, row)
             for row in old.values()
             if row.origin == SCAN
             and row.page_hash in page_of
@@ -769,7 +797,9 @@ class DocumentsRun:
         found = self.read_documents.get(row.document_id)
         if found is None:
             document = read(
-                row.path, self.files.read(row.path), max_bytes=self._max_bytes
+                row.path,
+                self.files.read(row.path, self._max_bytes),
+                max_bytes=self._max_bytes,
             )
             found = (document, self.store.passages(row.document_id))
         entry = self.entries.get(row.path)
@@ -790,15 +820,42 @@ class DocumentsRun:
     # endregion
 
 
+def _cleared(
+    row: PassageRow, entry: DocumentsEntry, before: PassageRow | None
+) -> PassageRow:
+    """``row`` with its text and heading cleared of personal identifiers
+    but ``entry``'s role addresses, in ``entry``'s language, and with the
+    vector of ``before`` when what is embedded is unchanged."""
+    text, found = redact(row.text, entry.role_addresses)
+    heading, in_heading = redact(row.heading, entry.role_addresses)
+    content_hash = key(f"{heading}\n\n{text}" if heading else text)
+    return replace(
+        row,
+        text=text,
+        heading=heading,
+        language=entry.language or "",
+        content_hash=content_hash,
+        pii=row.pii or bool(found + in_heading),
+        embedding=(
+            before.embedding
+            if before is not None and before.content_hash == content_hash
+            else None
+        ),
+    )
+
+
 def _kinds(row: DocumentRow) -> tuple[str, ...]:
     return tuple(kind for kind in row.kinds.split(",") if kind)
 
 
 def extraction_key(row: DocumentRow) -> str:
     """The key of the document's passages as its row records them: its
-    file's content, the splitter's version, its pages scanned and its
-    passages. It changes whenever its passages do, a page scanned after its
-    first read included, which leaves the file's content hash as it was."""
+    file's content, what they were made with (the splitter's version and its
+    entry's language and role addresses,
+    :func:`~auto_ontology.documents.sources.split_version`), its pages
+    scanned and its passages. It changes whenever its passages do, a page
+    scanned after its first read included, which leaves the file's content
+    hash as it was."""
     return key(
         row.content_hash,
         str(row.split_version),

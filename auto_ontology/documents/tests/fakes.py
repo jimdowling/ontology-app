@@ -5,7 +5,7 @@
 alias_fakes`) with what the documents store asks of it besides: a filtered
 read of a group from the vector database, a nearest-neighbour search with a
 filter, and SQL with ``WHERE`` and timestamps; and fakes of the project's
-files and of an embedding model."""
+files, of the dataset API that serves them and of an embedding model."""
 
 from __future__ import annotations
 
@@ -13,13 +13,19 @@ import hashlib
 import math
 import re
 import sqlite3
+import sys
+import types
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pandas as pd
+import pytest
 
-from auto_ontology.documents.sources import FileInfo
+from auto_ontology.documents.reader import MAX_BYTES
+from auto_ontology.documents.sources import DatasetFiles, FileInfo, too_large
 from auto_ontology.hopsworks.tests import alias_fakes
 
 
@@ -190,6 +196,118 @@ class Files:
             if name == path or name.startswith(path + "/")
         ]
 
-    def read(self, path: str) -> bytes:
+    def read(self, path: str, max_bytes: int = MAX_BYTES) -> bytes:
         self.reads.append(path)
-        return self.files[path][0]
+        data = self.files[path][0]
+        if len(data) > max_bytes:
+            raise too_large(max_bytes)
+        return data
+
+
+class ApiError(Exception):
+    """An error of the client as it raises one for an answer of the dataset
+    API: by default its 400 with ``PATH_NOT_FOUND``'s code, for a path that
+    holds nothing."""
+
+    def __init__(self, path: str, status: int = 400, code: int = 110018) -> None:
+        super().__init__(f"HTTP code: {status}, error code: {code}, path: {path}")
+        self.response = SimpleNamespace(status_code=status)
+        self.error_code = code
+
+
+@dataclass
+class Download:
+    """A streamed download; ``taken`` counts the bytes read from it."""
+
+    data: bytes
+    taken: int = 0
+
+    def __enter__(self) -> Download:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    @property
+    def content(self) -> bytes:
+        self.taken = len(self.data)
+        return self.data
+
+    def iter_content(self, chunk_size: int) -> Iterator[bytes]:
+        for start in range(0, len(self.data), chunk_size):
+            chunk = self.data[start : start + chunk_size]
+            self.taken += len(chunk)
+            yield chunk
+
+
+@dataclass
+class DatasetApi:
+    """The dataset API of project ``sales`` over ``files``, as the client's
+    ``_send_request`` answers it: a stat, a page of a listing and a streamed
+    download. ``sizes`` are listed sizes other than the files' own, and
+    ``errors`` what a stat or listing of a path raises."""
+
+    files: Files
+    sizes: dict[str, int] = field(default_factory=dict)
+    errors: dict[str, Exception] = field(default_factory=dict)
+    downloads: list[Download] = field(default_factory=list)
+    _project_id: int = 119
+
+    def _send_request(
+        self,
+        method: str,
+        path_params: list[Any],
+        query_params: dict[str, Any] | None = None,
+        stream: bool = False,
+    ) -> Any:
+        assert method == "GET" and path_params[:3] == ["project", 119, "dataset"]
+        if path_params[3:5] == ["download", "with_auth"]:
+            (path,) = path_params[5:]
+            assert stream and query_params == {"type": "DATASET"}
+            if path not in self.files.files:
+                raise ApiError(path)
+            self.files.reads.append(path)
+            self.downloads.append(Download(self.files.files[path][0]))
+            return self.downloads[-1]
+        (path,) = path_params[3:]
+        if path in self.errors:
+            raise self.errors[path]
+        inside = [n for n in self.files.files if n == path or n.startswith(path + "/")]
+        if not inside:
+            raise ApiError(path)
+        if (query_params or {}).get("action") != "listing":
+            return {"attributes": self._attributes(path)}
+        children = sorted(
+            {f"{path}/{n[len(path) + 1 :].split('/')[0]}" for n in inside}
+        )
+        offset, limit = query_params["offset"], query_params["limit"]
+        return {
+            "count": len(children),
+            "items": [
+                {"attributes": self._attributes(child)}
+                for child in children[offset : offset + limit]
+            ],
+        }
+
+    def _attributes(self, path: str) -> dict[str, Any]:
+        if path not in self.files.files:
+            return {"path": f"/Projects/sales/{path}", "dir": True}
+        data, when = self.files.files[path]
+        return {
+            "path": f"/Projects/sales/{path}",
+            "dir": False,
+            "size": self.sizes.get(path, len(data)),
+            "modificationTime": int(when.timestamp() * 1000),
+        }
+
+
+def dataset_files(
+    monkeypatch: pytest.MonkeyPatch, files: Files
+) -> tuple[DatasetFiles, DatasetApi]:
+    """The files of project ``sales`` through its dataset API faked over
+    ``files``, as the client ``hopsworks_common`` hands it out."""
+    api = DatasetApi(files)
+    module = types.ModuleType("hopsworks_common")
+    module.client = SimpleNamespace(_get_instance=lambda: api)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "hopsworks_common", module)
+    return DatasetFiles(SimpleNamespace(name="sales")), api

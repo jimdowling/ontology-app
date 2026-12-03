@@ -12,7 +12,7 @@ dictionary reader of HWORKS-3942 P2 work on that shape alone.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 #: Block kinds. A heading is not a block: it is the heading path of the
 #: blocks below it.
@@ -102,9 +102,6 @@ class Passage:
     offset: int = 0
     origin: str = TEXT
     page_hash: str | None = None
-    #: The kinds of personal identifier taken out of ``text``
-    #: (:mod:`auto_ontology.pii_detection.text`).
-    personal: tuple[str, ...] = field(default=())
 
     @property
     def heading(self) -> str:
