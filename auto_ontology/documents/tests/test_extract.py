@@ -632,15 +632,54 @@ def test_a_glossary_entry_the_model_left_out_is_the_term_a_synonym_names() -> No
             ("Order", "The order desk's short name"),
         ),
         ("Order\nThe order desk's short name\nSynonyms: so.", None),
+        # A colon that labels nothing: a time, a web address, a ratio.
+        (
+            "Order: A request placed after\n17:00 is processed the following morning.",
+            (
+                "Order",
+                "A request placed after 17:00 is processed the following morning.",
+            ),
+        ),
+        (
+            "Order: A request placed through the form at\n"
+            "https://wwi.example/orders on a working day.",
+            (
+                "Order",
+                "A request placed through the form at https://wwi.example/orders on "
+                "a working day.",
+            ),
+        ),
+        (
+            "Order: A request whose cartons and pallets are in the ratio\n"
+            "12:1 when shipped.",
+            (
+                "Order",
+                "A request whose cartons and pallets are in the ratio 12:1 when shipped.",
+            ),
+        ),
+        # A bare name below another that owns the line between them.
+        (
+            "Order\nThe order desk's short name for a sales order.\nInvoice\n"
+            "A bill sent after delivery.",
+            ("Order", "The order desk's short name for a sales order."),
+        ),
         # No entry: a name whose next line is another entry, a definition
         # that ends no sentence, a name that does, and a sentence about the
         # name.
         ("Order\nInvoice: A bill sent after delivery.", None),
         ("Order\n- Invoice: A bill sent after delivery.", None),
         ("Order\n**Invoice**\nA bill sent after delivery.", None),
+        ("Order\nInvoice\nA bill sent after delivery.", None),
         ("Order\nsee the order desk", None),
         ("A customer's request for one\norder.\nSynonyms: so.", None),
         ("Orders are taken by the order desk.", None),
+        # Whose the lines below are cannot be told: a short line that ends no
+        # sentence may be a name of its own or a definition's first words.
+        (
+            "Order: The order desk's short name\nInvoice\nA bill sent after delivery.",
+            None,
+        ),
+        ("Order\nA request placed\nbefore noon.", None),
     ],
 )
 def test_an_entry_is_a_line_of_its_name_and_its_definition(
@@ -671,22 +710,44 @@ _DESK_GLOSSARY = (
 
 
 @pytest.mark.parametrize(
-    "entry, added",
+    "entry, label, added",
     [
         (
             "Order: A request for products that must be\n"
             "filled before the payment deadline.",
+            "Order:",
             "A request for products that must be filled before the payment deadline.",
         ),
-        ("Order\nInvoice: A bill sent after delivery.", None),
+        (
+            "Order: A request placed after\n17:00 is processed the following morning.",
+            "Order:",
+            "A request placed after 17:00 is processed the following morning.",
+        ),
+        (
+            "Order: A request placed through the form at\n"
+            "https://wwi.example/orders on a working day.",
+            "Order:",
+            "A request placed through the form at https://wwi.example/orders on a "
+            "working day.",
+        ),
+        (
+            "Order\nA request for products that a customer places on\none date.\n"
+            "Invoice\nA bill sent after delivery.",
+            "Order",
+            "A request for products that a customer places on one date.",
+        ),
+        ("Order\nInvoice: A bill sent after delivery.", None, None),
+        ("Order\nInvoice\nA bill sent after delivery.", None, None),
     ],
 )
 def test_a_left_out_entry_gives_its_term_its_own_whole_definition(
-    entry: str, added: str | None
+    entry: str, label: str | None, added: str | None
 ) -> None:
     """The model lists Sales order, order among its synonyms, and leaves
-    out Order, which the glossary defines after a colon over two lines, or
-    names with no definition before the next entry, Invoice."""
+    out Order, which the glossary defines after a colon over two lines, the
+    second starting with a time or a web address, or below its name above
+    Invoice's, or names with no definition before the next entry, Invoice,
+    after a colon or on a line of its own."""
     document, passages = wwi("glossary.txt", (_DESK_GLOSSARY + entry).encode())
     path = f"{ROOT}/glossary.txt"
     pending = Pending(
@@ -725,7 +786,7 @@ def test_a_left_out_entry_gives_its_term_its_own_whole_definition(
         assert (recovered, report.recovered) == ([], [])
         assert not any("Invoice" in a.text for a in write.additions)
     else:
-        assert recovered == [(added, f"Order: {added}")]
+        assert recovered == [(added, f"{label} {added}")]
         assert report.recovered == ["Order"]
 
 

@@ -91,8 +91,11 @@ SECTION_CHARS = 6000
 #: writes nothing of a document a model call failed on, where 8 wrote the
 #: sections that had an answer, and makes a term that matched no Term the
 #: one a term of the run that matched lists among its names; 10 reads in
-#: code a glossary's entry the model left out that such a term names.
-EXTRACTION_VERSION = 10
+#: code a glossary's entry the model left out that such a term names; 11
+#: reads no such entry whose lines below may hold a name on a line of its
+#: own, and reads past a colon that labels nothing, a time's or a web
+#: address's.
+EXTRACTION_VERSION = 11
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -821,17 +824,48 @@ def extract(
 
 #: Most lines of a definition below its name, or that continue one after it.
 ENTRY_LINES = 4
+#: Most words of a name a glossary sets apart, on a line of its own or
+#: before a colon.
+NAME_WORDS = 4
 _SENTENCE_END = re.compile(r"[.!?]$")
+# Up to NAME_WORDS words, the first starting with a letter, with no colon
+# and no punctuation that ends or splits a sentence.
+_NAME = rf"[^\W\d_][^\s:.!?,;]*(?: [^\s:.!?,;]+){{0,{NAME_WORDS - 1}}}"
+_LABEL = re.compile(rf"{_NAME}:(?:\s|$)")
+_BARE_NAME = re.compile(_NAME)
 
 
 def _starts_entry(line: str) -> bool:
     """Whether ``line`` starts an entry of its own: a list item, a name in
-    emphasis, or a name and a colon."""
+    emphasis, or a label, a name and a colon at the end of the line or
+    before a space. The colon of a time, a web address or a ratio labels
+    nothing."""
     text = quotes.normalised(line)
-    if _MARKER.match(text) or text.startswith("*"):
-        return True
-    head, colon, _ = text.partition(":")
-    return bool(colon and head) and not _SENTENCE_END.search(head)
+    return bool(_MARKER.match(text) or text.startswith("*") or _LABEL.match(text))
+
+
+def _may_be_name(line: str) -> bool:
+    """Whether ``line`` is as short as a name and ends no sentence: a name
+    on a line of its own, or the first words of a wrapped definition."""
+    return _BARE_NAME.fullmatch(quotes.normalised(line)) is not None
+
+
+def _below(lines: Sequence[str]) -> list[str] | None:
+    """The rest of a definition in ``lines``: those up to the first that
+    ends a sentence. Empty when an empty line or one that starts an entry
+    (:func:`_starts_entry`) comes first, or none ends a sentence; ``None``
+    when one may be a name (:func:`_may_be_name`), whose definition the
+    lines after it may be."""
+    below: list[str] = []
+    for line in lines:
+        if not line or _starts_entry(line):
+            return []
+        if _may_be_name(line):
+            return None
+        below.append(line)
+        if _SENTENCE_END.search(line):
+            return below
+    return []
 
 
 def entries(
@@ -843,12 +877,11 @@ def entries(
     (name keys), the first of each name, read in code: a line that is the
     name, after a list item's marker, in emphasis or not, and its
     definition, after a colon, on the lines below it up to the end of a
-    sentence, or both. The lines below are at most :data:`ENTRY_LINES`,
-    stop at one that starts another entry (:func:`_starts_entry`) and are
-    left out when they end no sentence; a name with no definition of its
-    own before the next entry is none. Each cites its lines, the name's
-    among them; one whose quote cannot stand (:func:`.quotes.problem`) is
-    none."""
+    sentence, or both (:func:`_below`). A name with no definition of its
+    own before the next entry is none, and so is one whose lines below
+    reach, before a sentence ends, a line that may be a name of its own.
+    Each cites its lines, the name's among them; one whose quote cannot
+    stand (:func:`.quotes.problem`) is none."""
     found: dict[str, TermItem] = {}
     for passage in passages:
         texts = {passage.passage_id: passage.text}
@@ -861,17 +894,10 @@ def entries(
             if key not in wanted or key in found or _SENTENCE_END.search(head):
                 continue
             inline = rest.strip()
-            below: list[str] = []
+            below: list[str] | None = []
             if not _SENTENCE_END.search(inline):
-                for more in lines[index + 1 : index + 1 + ENTRY_LINES]:
-                    if not more or _starts_entry(more):
-                        break
-                    below.append(more)
-                    if _SENTENCE_END.search(more):
-                        break
-                if below and not _SENTENCE_END.search(below[-1]):
-                    below = []
-            if not inline and not below:
+                below = _below(lines[index + 1 : index + 1 + ENTRY_LINES])
+            if below is None or (not inline and not below):
                 continue
             quote = _MARKER.sub("", quotes.normalised("\n".join([line, *below])))
             if quotes.problem(quote, passage.passage_id, texts, role_words):
