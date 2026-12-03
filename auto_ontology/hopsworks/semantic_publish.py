@@ -9,7 +9,11 @@ One semantic project per system, in the dbt format, rooted at
 ``ontology.yaml`` says (the system's name made valid by default) and
 ``FOLLOW`` unless it says ``PINNED``. It is created on first use
 (:func:`ensure_project`), with ``dbt_project.yml`` and the day time spine's
-``models:`` entry written once, and recorded in ``system.yaml``.
+``models:`` entry written once, and recorded in ``system.yaml``. A project
+found under its name, or by the id ``system.yaml`` records, is the system's
+only while it is rooted there; one rooted elsewhere, or a recorded id that no
+longer names a project, stops the publication before anything is written or
+recorded (:class:`ProjectConflict`).
 
 Its files, and who writes them:
 
@@ -34,8 +38,10 @@ project is compiled. Its three ways of failing are handled apart:
 In ``PINNED`` nothing is served until a build is promoted, so the first valid
 build is promoted once; after that only people promote. Once the build is
 served, each generated metric must answer one query of one row, and the
-ones that do not are left out by a second publication. Then the suggested
-questions are checked against it and carried as saved queries
+ones the gateway refuses as written, or Trino's analysis refuses, are left
+out by a second publication; a probe that times out, is refused access or
+meets a failing service checks nothing, and the metrics stay. Then the
+suggested questions are checked against it and carried as saved queries
 (:class:`~auto_ontology.hopsworks.semantic_suggest.Suggester`), and the
 graph mirrors the served build
 (:func:`~auto_ontology.hopsworks.semantic_mirror.mirror`).
@@ -47,6 +53,7 @@ hold stops with that message (:class:`TooLarge`).
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -69,6 +76,7 @@ from auto_ontology.hopsworks.semantic_project import (
     FINAL,
     Build,
     FileChanged,
+    ProbeFailed,
     Project,
     status_of,
 )
@@ -123,6 +131,11 @@ class TooLarge(Exception):
     """The generated file would pass what one definition file may hold."""
 
 
+class ProjectConflict(Exception):
+    """The semantic project ``system.yaml`` records no longer exists, or the
+    one found is not rooted at the system's root."""
+
+
 @dataclass
 class Clock:
     sleep: Callable[[float], None] = time.sleep
@@ -144,6 +157,33 @@ class Published:
 
 
 Make = Callable[[Reserved, Previous], Generated]
+
+#: The states of a :class:`Publication`.
+PUBLISHED = "published"
+PUBLICATION_SKIPPED = "skipped"
+PUBLICATION_FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class Publication:
+    """What became of a run's publication of the system's semantic project.
+
+    ``published`` when each publication of the run made a valid build,
+    served or waiting for a person to promote it; ``skipped`` when there was
+    nothing to publish to: the semantic layer is switched off, or the
+    system's feature store was not compiled; ``failed`` otherwise: an error,
+    nothing published, an ``INVALID`` or ``FAILED`` build, or one whose
+    outcome stayed unknown. ``project`` is the system's semantic project
+    once it was found or created.
+    """
+
+    state: str
+    project: Project | None = None
+    report: list[str] = field(default_factory=list)
+
+    @property
+    def failed(self) -> bool:
+        return self.state == PUBLICATION_FAILED
 
 
 def _issues(build: Build, limit: int = 20) -> list[str]:
@@ -375,15 +415,27 @@ def await_serving(project: Project, build: Build, clock: Clock) -> str | None:
         clock.sleep(POLL_SECONDS)
 
 
-def refused_metrics(project: Project, generated: Generated) -> dict[str, str]:
-    """The generated metrics the served build cannot answer one query of,
-    with why."""
-    found = {}
-    for name in generated.metric_names():
-        why = project.refuses(name)
+def refused_metrics(
+    project: Project, generated: Generated
+) -> tuple[dict[str, str], str | None]:
+    """The generated metrics the served build refuses one query of, with
+    why (:meth:`~auto_ontology.hopsworks.semantic_project.Project.refuses`),
+    and a report line when a probe failed. The checks stop at that probe,
+    since the next one would wait as long, and leave the metrics not yet
+    refused as they are."""
+    found: dict[str, str] = {}
+    names = generated.metric_names()
+    for index, name in enumerate(names):
+        try:
+            why = project.refuses(name)
+        except ProbeFailed as failed:
+            return found, (
+                f"the probe of metric {name} failed, so {len(names) - index} of "
+                f"{len(names)} metrics were not checked and stay as they are: {failed}"
+            )
         if why is not None:
             found[name] = why
-    return found
+    return found, None
 
 
 def without_refused(make: Make, refused: Mapping[str, str]) -> Make:
@@ -467,16 +519,50 @@ def _semantic_layer_on(semantic_layer: Any) -> bool:
     return True
 
 
+#: What a semantic project's root starts with before its path in the
+#: Hopsworks project: a scheme and authority, ``/Projects/<project>/``.
+_PROJECT_DIRECTORY = re.compile(r"^(?:hdfs://[^/]*)?/*(?:Projects/[^/]+/)?")
+
+
+def project_relative(root: str | None) -> str:
+    """``root`` as ``Target.root`` names it: relative to the Hopsworks
+    project's directory, without a trailing slash; empty for none."""
+    return _PROJECT_DIRECTORY.sub("", root or "").rstrip("/")
+
+
 def find_project(target: Target) -> Any | None:
     """The system's semantic project as the client has it: the one
     ``system.yaml`` records, else the one of its name; ``None`` before it
-    exists."""
+    exists. Raises :class:`ProjectConflict` when the recorded one no longer
+    exists, or the one found is not rooted at ``target.root``: it is then
+    another project's, which nothing here may write or record."""
     recorded = target.record.semantic_project() or {}
     if recorded.get("id") is not None:
-        for found in target.semantic_layer.get_projects() or ():
-            if found.id == recorded["id"]:
-                return found
-    return target.semantic_layer.get_project(target.name)
+        found = next(
+            (
+                project
+                for project in target.semantic_layer.get_projects() or ()
+                if project.id == recorded["id"]
+            ),
+            None,
+        )
+        if found is None:
+            raise ProjectConflict(
+                f"the semantic project system.yaml records, id {recorded['id']}, no "
+                "longer exists; remove semantic_project from system.yaml to publish "
+                "the system's again"
+            )
+    else:
+        found = target.semantic_layer.get_project(target.name)
+        if found is None:
+            return None
+    root = project_relative(getattr(found, "root_path", None))
+    if root != project_relative(target.root):
+        raise ProjectConflict(
+            f"semantic project {found.name} (id {found.id}) is rooted at "
+            f"{root or 'an unknown root'}, not at the system's {target.root}"
+        )
+    return found
 
 
 def _write_once(path: Path, text: str) -> None:
@@ -490,7 +576,8 @@ def ensure_project(target: Target, report: list[str]) -> Project:
     ``target.root`` in the dbt format, after its first files are written
     there, since the root has to exist; recorded in ``system.yaml``. A
     ``dbt_project.yml`` missing from it is written again: without it the
-    parser reads every YAML file under the root."""
+    parser reads every YAML file under the root. Raises
+    :class:`ProjectConflict` as :func:`find_project` does."""
     found = find_project(target)
     created = found is None
     if found is None:
@@ -540,19 +627,23 @@ def publish_system(
     ask: Ask | None,
     suggester: Suggester | None,
     clock: Clock | None = None,
-) -> tuple[Project | None, list[str]]:
+) -> Publication:
     """Publish the system's semantic project from the bound graph's
-    ``database_name``, the system's feature store; returns the project, when
-    there is one, and the report.
+    ``database_name``, the system's feature store.
 
     Skips with one report line when the semantic layer is switched off.
-    Raises :class:`TooLarge`, and what the client and the graph raise.
+    Raises :class:`TooLarge`, :class:`ProjectConflict`, and what the client
+    and the graph raise.
     """
     from auto_ontology.hopsworks.semantic_generate import read_schema
 
     clock = clock or Clock()
     if not _semantic_layer_on(target.semantic_layer):
-        return None, [f"{SKIPPED}the semantic layer is not switched on in this cluster"]
+        return Publication(
+            PUBLICATION_SKIPPED,
+            None,
+            [f"{SKIPPED}the semantic layer is not switched on in this cluster"],
+        )
     report: list[str] = []
     project = ensure_project(target, report)
     schema = read_schema(database_name)
@@ -574,22 +665,27 @@ def publish_system(
 
         return made
 
+    def ended(state: str, *more: str) -> Publication:
+        return Publication(state, project, [*report, *more])
+
     make = make_with(questions)
     published = publish(project, make, clock)
     report += published.report
     if not published.valid or published.build is None:
-        return project, report
+        return ended(PUBLICATION_FAILED)
     if project.current_build_id != published.build.id:
-        report.append(
+        return ended(
+            PUBLISHED,
             f"build {published.build.id} is not served until a person promotes it; "
-            "its metrics are checked once it is"
+            "its metrics are checked once it is",
         )
-        return project, report
     waited = await_serving(project, published.build, clock)
     if waited is not None:
-        return project, [*report, waited]
+        return ended(PUBLISHED, waited)
     assert published.generated is not None
-    refused = refused_metrics(project, published.generated)
+    refused, unchecked = refused_metrics(project, published.generated)
+    if unchecked is not None:
+        report.append(unchecked)
     if refused:
         report += [
             f"metric {name} does not answer: {why}" for name, why in refused.items()
@@ -598,41 +694,41 @@ def publish_system(
         again = publish(project, make, clock)
         report += again.report
         if not again.valid or again.build is None:
-            return project, report
+            return ended(PUBLICATION_FAILED)
         published = again
         waited = await_serving(project, again.build, clock)
         if waited is not None:
-            return project, [*report, waited]
+            return ended(PUBLISHED, waited)
     if suggester is None:
-        return project, report
+        return ended(PUBLISHED)
     outcome = suggester.run(project.sdk, database_name)
     report += outcome.report
     if [saved_query(q) for q in outcome.published] == [
         saved_query(q) for q in questions
     ]:
-        return project, report
+        return ended(PUBLISHED)
     final = without_refused(make_with(outcome.published), refused)
     last = publish(project, final, clock)
     report += last.report
-    if last.valid and last.build is not None:
-        report.append(f"published again with {len(outcome.published)} saved queries")
-        waited = await_serving(project, last.build, clock)
-        if waited is not None:
-            report.append(waited)
-    return project, report
+    if not last.valid or last.build is None:
+        return ended(PUBLICATION_FAILED)
+    report.append(f"published again with {len(outcome.published)} saved queries")
+    waited = await_serving(project, last.build, clock)
+    return ended(PUBLISHED, *([waited] if waited is not None else []))
 
 
 def publish_compiled(
     databases: Sequence[str], *, suggester: Suggester | None = None
-) -> Project | None:
+) -> Publication:
     """Publish the system's semantic project from the bound graph with the
-    process's Hopsworks login and the strong model, and log the report;
-    returns the project, for :func:`mirror_served`. ``databases`` are the
-    compiled ones; only the system's feature store is a source of the
-    project. Never raises: a failure is logged and the job goes on."""
+    process's Hopsworks login and the strong model, and log the report; the
+    publication's ``project`` is for :func:`mirror_served`. ``databases``
+    are the compiled ones; only the system's feature store is a source of
+    the project, and without it the publication is skipped. Never raises: a
+    failure is logged, and is the publication's state."""
     databases = list(databases)
     if not databases:
-        return None
+        return Publication(PUBLICATION_SKIPPED)
     from auto_ontology.hopsworks.semantic_generate import default_ask
 
     try:
@@ -640,26 +736,28 @@ def publish_compiled(
         store = target.feature_store.name
     except Exception:
         logger.exception("Cannot publish to the semantic layer")
-        return None
+        return Publication(PUBLICATION_FAILED)
     if store not in databases:
         logger.info(
             "Semantic layer: nothing to publish, feature store %s was not compiled",
             store,
         )
-        return None
+        return Publication(PUBLICATION_SKIPPED)
     try:
-        project, report = publish_system(
+        publication = publish_system(
             target, store, ask=default_ask, suggester=suggester
         )
-    except TooLarge as stop:
+    except (TooLarge, ProjectConflict) as stop:
         logger.error("Semantic layer: %s", stop)
-        return None
+        return Publication(PUBLICATION_FAILED)
     except Exception:
         logger.exception("Could not publish to the semantic layer")
-        return None
-    for line in report:
+        return Publication(PUBLICATION_FAILED)
+    for line in publication.report:
         logger.info("Semantic layer: %s", line)
-    return project
+    if publication.failed:
+        logger.error("Semantic layer: the publication failed")
+    return publication
 
 
 def mirror_served(project: Project) -> bool:
@@ -684,7 +782,8 @@ def system_project() -> Project | None:
     """The system's semantic project with the process's login, ``None``
     before it exists; for the app's look at the served build, which reads
     ``system.yaml`` as it is now (:func:`~auto_ontology.hopsworks.
-    system_record.current_record`)."""
+    system_record.current_record`). Raises :class:`ProjectConflict` as
+    :func:`find_project` does: the app reads no other project's build."""
     from auto_ontology.hopsworks.system_record import current_record
 
     target = replace(login_target(), record=current_record())

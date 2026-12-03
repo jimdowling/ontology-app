@@ -25,9 +25,11 @@ For each ``data_source`` entry of ``ontology.yaml``:
    after its columns with Trino's types (``DESCRIBE``, never a preview of rows,
    which fails for a whole table on some column types), no statistics, and an
    event time only for a date or timestamp column.
-   A mount the system created (``system.yaml``) gains the columns the source
-   gained; a changed type or declared key stops the stage, since it needs a
-   new version of the feature group. A mount it found is read as it is.
+   A mount the system created (``system.yaml``, by its feature-group id)
+   gains the columns the source gained; a changed type or declared key stops
+   the stage, since it needs a new version of the feature group. A mount it
+   found, or one made since under the name and version of one it created, is
+   read as it is and recorded as found.
 
 With ``tables: all`` a data source's listing leaves out what ``exclude``
 matches and, in the project's own online database, the tables that hold no
@@ -56,7 +58,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from fnmatch import fnmatchcase
 from dataclasses import dataclass, field
@@ -525,7 +527,7 @@ class SourcesStage:
                 mount = self.mount(
                     entry.data_source, table, relation, columns, declared
                 )
-            is_created = new or (mount.name, mount.version) in created
+            is_created = new or self._owned(mount, created)
             self.record.mount(
                 mount.name,
                 mount.version,
@@ -553,6 +555,27 @@ class SourcesStage:
             )
         outcome.foreign_keys = _foreign_keys(keys, names)
         return outcome
+
+    @staticmethod
+    def _owned(
+        mount: FeatureGroupInfo, created: Mapping[tuple[str, int], int | None]
+    ) -> bool:
+        """Whether ``mount`` is the feature group the system created under
+        its name and version, by the id ``system.yaml`` records."""
+        key = (mount.name, mount.version)
+        if key not in created:
+            return False
+        if created[key] == mount.id:
+            return True
+        logger.warning(
+            "%s version %d is feature group %s, not %s, which the system created: "
+            "it is read as it is and never deleted by the system",
+            mount.name,
+            mount.version,
+            mount.id,
+            created[key],
+        )
+        return False
 
     def online_groups(self, entry: DataSourceEntry) -> dict[str, FeatureGroupInfo]:
         """The cached and stream feature groups of the store with an online

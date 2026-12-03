@@ -24,8 +24,10 @@ system uses, with whether the system created it or found it; under
 Under ``documents``, the feature groups the documents job writes, which
 teardown deletes as it deletes every group a system ``writes``.
 
-Teardown deletes only what was created, and finds the semantic project by its
-id; the stage extends only the mounts it created. The file is changed as every writer of it changes it
+Teardown deletes only what was created, and finds the semantic project and
+each mount by its id; the stage extends only the mounts it created, while
+their feature groups have the recorded ids. A mount replaced under its name
+and version is recorded with the replacement's id as found. The file is changed as every writer of it changes it
 (``hopsworks.cli.system_doc``): under its directory's write lock, read, changed,
 written to a temporary file and renamed only while it is still the version
 read. A system whose ``system.yaml`` is not where ``ontology.yaml`` is, as
@@ -71,10 +73,11 @@ class SystemRecord:
         self._read = read
         self._warned = False
 
-    def created_mounts(self) -> set[tuple[str, int]]:
-        """``(feature group, version)`` of every mount the system created."""
+    def created_mounts(self) -> dict[tuple[str, int], int | None]:
+        """The feature-group id of every mount the system created, by
+        ``(feature group, version)``; ``None`` for one recorded without it."""
         return {
-            (str(mount["feature_group"]), int(mount["version"]))
+            (str(mount["feature_group"]), int(mount["version"])): mount.get("id")
             for mount in self._block().get("mounts") or ()
             if mount.get("created")
         }
@@ -114,6 +117,7 @@ class SystemRecord:
                 "created": created,
             },
             ("feature_group", "version"),
+            same="id",
         )
 
     def documents_groups(self, names: list[str], version: int) -> None:
@@ -181,9 +185,18 @@ class SystemRecord:
             self._warned = True
         return False
 
-    def _keep(self, kind: str, entry: dict[str, Any], key: tuple[str, ...]) -> None:
+    def _keep(
+        self,
+        kind: str,
+        entry: dict[str, Any],
+        key: tuple[str, ...],
+        *,
+        same: str | None = None,
+    ) -> None:
         """Add ``entry`` to the ``kind`` list, or update the one with its
-        ``key``; one that says ``created`` stays created."""
+        ``key``; one that says ``created`` stays created, with ``same`` only
+        while ``entry`` has the stored ``same``: under another, it is
+        something else under the same key."""
         if not self._exists():
             return
 
@@ -191,7 +204,8 @@ class SystemRecord:
             entries = doc.setdefault("sources", {}).setdefault(kind, [])
             for stored in entries:
                 if all(stored.get(part) == entry[part] for part in key):
-                    created = bool(stored.get("created")) or entry["created"]
+                    kept = same is None or stored.get(same) == entry[same]
+                    created = (bool(stored.get("created")) and kept) or entry["created"]
                     stored.update(entry, created=created)
                     return
             entries.append(entry)

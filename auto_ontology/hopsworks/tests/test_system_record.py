@@ -57,8 +57,24 @@ def test_catalogs_and_mounts_are_recorded_and_created_stays_created(
             },
         ],
     }
-    assert record.created_mounts() == {("sales_orders", 1)}
+    assert record.created_mounts() == {("sales_orders", 1): 1043}
     assert not list(tmp_path.glob(".system.yaml*"))
+
+
+def test_a_mount_recorded_under_another_id_is_no_longer_created(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "system.yaml").write_text("name: sales\n")
+    record = SystemRecord(tmp_path)
+    record.mount("sales_orders", 1, 1043, "sales_mysql", "ontmount.sales_orders", True)
+    # The group was replaced under its name and version, and found again.
+    record.mount("sales_orders", 1, 2077, "sales_mysql", "ontmount.sales_orders", False)
+
+    [mount] = yaml.safe_load((tmp_path / "system.yaml").read_text())["sources"][
+        "mounts"
+    ]
+    assert (mount["id"], mount["created"]) == (2077, False)
+    assert record.created_mounts() == {}
 
 
 def test_a_system_without_its_system_yaml_records_nothing(
@@ -67,7 +83,7 @@ def test_a_system_without_its_system_yaml_records_nothing(
     record = SystemRecord(tmp_path)
     record.catalog("c", "d", True)
     record.mount("f", 1, 1, "d", "t", True)
-    assert record.created_mounts() == set()
+    assert record.created_mounts() == {}
     assert not (tmp_path / "system.yaml").exists()
     assert caplog.text.count("are not recorded") == 1
 

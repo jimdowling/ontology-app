@@ -204,8 +204,9 @@ class OntologyConfig:
     semantic_compilation: bool = True
     #: The cluster's Platform Intelligence model describes the features of a
     #: table when it is mounted. It is sent sample rows of the table, before
-    #: personal data has been detected in it.
-    describe_tables: bool = False
+    #: personal data has been detected in it. On unless ``ontology.yaml``
+    #: says ``false``, as the factory's form defaults it.
+    describe_tables: bool = True
     #: Entity resolution may resolve columns tagged as personal data.
     entity_resolution_pii: bool = False
     #: What every feature group of this system is named after: the slug with
@@ -621,7 +622,7 @@ def parse(document: dict[str, Any]) -> OntologyConfig:
             pii_detection=bool(document.get("pii_detection", False)),
             distinct_value_probing=bool(document.get("distinct_value_probing", True)),
             semantic_compilation=bool(document.get("semantic_compilation", True)),
-            describe_tables=bool(document.get("describe_tables", False)),
+            describe_tables=bool(document.get("describe_tables", True)),
             entity_resolution_pii=bool(document.get("entity_resolution_pii", False)),
             feature_group_stem=str(groups.get("data_objects") or "").removesuffix(
                 "_data_objects"

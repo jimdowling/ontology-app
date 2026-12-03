@@ -21,6 +21,11 @@ from typing import Any
 import pytest
 import relate
 
+from auto_ontology.hopsworks.semantic_publish import (
+    PUBLICATION_SKIPPED,
+    PUBLISHED,
+    Publication,
+)
 from auto_ontology.jobs import compile as compile_job
 from auto_ontology.jobs import ingest, reset, runtime
 from auto_ontology.jobs.runtime import JobStore
@@ -328,7 +333,9 @@ def compiling(monkeypatch: pytest.MonkeyPatch, local_store: JobStore) -> list[ob
     monkeypatch.setattr(compile_job, "remember_answered", remember)
     monkeypatch.setattr(reset, "remember_answered", remember)
     monkeypatch.setattr(
-        compile_job, "publish_compiled", lambda names, suggester: mark("suggestions")
+        compile_job,
+        "publish_compiled",
+        lambda names, suggester: mark("suggestions") or Publication(PUBLISHED),
     )
     monkeypatch.setattr(compile_job, "resolve_entities", lambda: seen.append("resolve"))
     monkeypatch.setattr(compile_job, "write_back", lambda name: None)
@@ -374,7 +381,11 @@ def test_a_compile_that_changes_nothing_publishes_nothing(
     )
     monkeypatch.setattr(compile_job, "run_semantic_compilation", lambda name, **_: 0)
     monkeypatch.setattr(compile_job, "replay_rules", lambda stage: None)
-    monkeypatch.setattr(compile_job, "publish_compiled", lambda names, suggester: None)
+    monkeypatch.setattr(
+        compile_job,
+        "publish_compiled",
+        lambda names, suggester: Publication(PUBLICATION_SKIPPED),
+    )
     seed("catalog")
     before = head_generation(local_store)
 
@@ -420,9 +431,9 @@ def test_the_mirror_of_the_served_build_is_a_generation_of_its_own(
     artifact is the one it mirrors already."""
     wrote = [True, False]
 
-    def publish(names: list[str], suggester: object) -> str:
+    def publish(names: list[str], suggester: object) -> Publication:
         mark("suggestions")
-        return "the system's semantic project"
+        return Publication(PUBLISHED, "the system's semantic project")
 
     def mirror(project: str) -> bool:
         if wrote[0]:

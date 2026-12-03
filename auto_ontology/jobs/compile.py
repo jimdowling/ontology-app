@@ -17,16 +17,19 @@ and published to the Hopsworks semantic layer
 (:func:`auto_ontology.hopsworks.semantic_publish.publish_compiled`, plan D40)
 with the questions the ontology suggests as saved queries, and the graph
 mirrors the build it serves
-(:func:`auto_ontology.hopsworks.semantic_publish.mirror_served`, plan D41);
-both log what they did and never change the job's outcome. Then the
-descriptions of the compiled feature groups and their features are written
-from the graph where they are empty or the app's own
+(:func:`auto_ontology.hopsworks.semantic_publish.mirror_served`, plan D41).
+A publication that fails fails the pass; one skipped, since the semantic
+layer is switched off or the system's feature store did not compile, does
+not, and the recorded stage says which. The mirror logs what it did and
+never changes the job's outcome. Then the descriptions of the compiled
+feature groups and their features are written from the graph where they are
+empty or the app's own
 (:func:`auto_ontology.hopsworks.descriptions.write_back`), the pass's
 outcome is recorded, and the entities of the certified entity columns are
 resolved (:func:`auto_ontology.jobs.resolve.run_after_compile`), neither of
 which changes the outcome either. The exit code is non-zero when any
-database failed. The descriptions compile writes are in the system's
-language (:func:`written_language`).
+database or the publication failed. The descriptions compile writes are in
+the system's language (:func:`written_language`).
 
 The job publishes the graph (:mod:`.runtime`) after each database that
 compiled, after the vectors, tagging and entity columns, after the
@@ -39,8 +42,9 @@ recorded outcome names the last generation published.
 ``--publish-only`` compiles nothing and suggests nothing: it publishes the
 semantic project again with the suggested questions members have not
 rejected, which is how a certify or a reject in the app reaches the semantic
-layer. It runs whether or not compilation is switched off, and publishes
-nothing to the graph.
+layer. It runs whether or not compilation is switched off, publishes
+nothing to the graph, records no pass, and exits non-zero when the
+publication failed.
 """
 
 from __future__ import annotations
@@ -53,7 +57,11 @@ from dataclasses import dataclass, field
 from auto_ontology.dal.custom_analyses import list_suggestions
 from auto_ontology.documents import language
 from auto_ontology.hopsworks.descriptions import write_back
-from auto_ontology.hopsworks.semantic_publish import mirror_served, publish_compiled
+from auto_ontology.hopsworks.semantic_publish import (
+    PUBLISHED,
+    mirror_served,
+    publish_compiled,
+)
 from auto_ontology.hopsworks.semantic_suggest import Suggester
 from auto_ontology.ingestion_service.config import is_semantic_compilation_enabled
 from auto_ontology.ingestion_service.history import (
@@ -95,12 +103,17 @@ class Pass:
     #: Its row in ``semantic_compilation_history``; ``None`` when there was
     #: nothing to compile or the row could not be written.
     run_id: int | None
-    #: Whether every database compiled and the vectors were brought up to date.
+    #: Whether every database compiled, the vectors were brought up to date
+    #: and, where the caller publishes, the publication did not fail.
     succeeded: bool
     compiled: list[str] = field(default_factory=list)
     #: The entity columns the pass proposed, for :func:`remember_answered`
     #: once they are published.
     proposals: ProposalReport = field(default_factory=ProposalReport)
+    #: The state of the semantic project's publication after the pass
+    #: (:class:`~auto_ontology.hopsworks.semantic_publish.Publication`);
+    #: ``None`` when the caller publishes none.
+    publication: str | None = None
 
 
 def compile_pass(run: Run = UNPUBLISHED, *, publish_each: bool = True) -> Pass:
@@ -175,10 +188,16 @@ def compile_pass(run: Run = UNPUBLISHED, *, publish_each: bool = True) -> Pass:
 
 def finish_pass(result: Pass, run: Run) -> None:
     """Record ``result``'s outcome, and the generation ``run`` last
-    published, which is what the outcome describes. Call it after the run's
+    published, which is what the outcome describes, and the semantic
+    project's publication when it did not publish. Call it after the run's
     last publication of the pass. Never raises."""
+    stages: list[str] = []
     if run.generation is not None:
-        record_progress(result.run_id, f"published as generation {run.generation}")
+        stages.append(f"published as generation {run.generation}")
+    if result.publication not in (None, PUBLISHED):
+        stages.append(f"semantic layer publication {result.publication}")
+    if stages:
+        record_progress(result.run_id, "; ".join(stages))
     record_run_finish(result.run_id, RUN_SUCCEEDED if result.succeeded else RUN_FAILED)
 
 
@@ -217,8 +236,10 @@ def main(argv: list[str]) -> int:
         pipeline("compile", JOB_LEASE_WAIT_SECONDS) as run,
     ):
         if args.publish_only:
-            publish_compiled(suggested_databases(), suggester=Suggester(generate=False))
-            succeeded = True
+            publication = publish_compiled(
+                suggested_databases(), suggester=Suggester(generate=False)
+            )
+            succeeded = not publication.failed
         elif not args.force and not is_semantic_compilation_enabled():
             logger.info("Semantic compilation is switched off in Settings; skipping")
             return 0
@@ -226,9 +247,13 @@ def main(argv: list[str]) -> int:
             result = compile_pass(run)
             try:
                 start = changes.mark()
-                project = publish_compiled(result.compiled, suggester=Suggester())
+                publication = publish_compiled(result.compiled, suggester=Suggester())
+                result.publication = publication.state
+                result.succeeded = result.succeeded and not publication.failed
                 publish_changes(run, "the suggested questions", start)
-                if project is not None and mirror_served(project):
+                if publication.project is not None and mirror_served(
+                    publication.project
+                ):
                     run.publish("the mirror of the served build")
                 start = changes.mark()
                 for database_name in result.compiled:

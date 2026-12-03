@@ -277,11 +277,24 @@ class FakeSemanticLayerError(Exception):
     gateway's code."""
 
     def __init__(
-        self, status_code: int, message: str = "", error_code: str | None = None
+        self,
+        status_code: int,
+        message: str = "",
+        error_code: str | None = None,
+        usr_msg: str | None = None,
     ) -> None:
         super().__init__(message or f"HTTP {status_code}")
         self.status_code = status_code
         self.error_code = error_code
+        self.usr_msg = usr_msg
+
+
+def engine_failure(message: str) -> FakeSemanticLayerError:
+    """The gateway's answer to a query Trino failed, with Trino's
+    ``message``."""
+    return FakeSemanticLayerError(
+        502, message, "SEMANTIC_LAYER_EXECUTION_FAILED", message
+    )
 
 
 class FakeBuildException(Exception):
@@ -370,7 +383,10 @@ class FakeSemanticProject:
         self.before_save: Callable[[str], None] | None = None
         self.before_compile: Callable[[], None] | None = None
         self.compile_error: Exception | None = None
+        #: Trino's message for a query of each metric it fails.
         self.failing_metrics: dict[str, str] = {}
+        #: What every ``query`` raises, as a gateway that does not answer.
+        self.unanswered: Exception | None = None
         self.served_after: int = 0
         #: ``request -> rows`` of a query, the request as ``execute`` takes it.
         self.rows: Callable[[Mapping[str, Any]], list[dict[str, Any]]] = _one_row
@@ -522,9 +538,11 @@ class FakeSemanticProject:
 
     def query(self, **request: Any) -> list[dict[str, Any]]:
         self.calls.append(("query", request))
+        if self.unanswered is not None:
+            raise self.unanswered
         for metric in request.get("metrics") or ():
             if metric in self.failing_metrics:
-                raise FakeSemanticLayerError(502, self.failing_metrics[metric])
+                raise engine_failure(self.failing_metrics[metric])
         return [{metric: 1 for metric in request.get("metrics") or ()}]
 
     def served_files(self) -> dict[str, str]:
@@ -562,7 +580,7 @@ class FakeSemanticProject:
             raise FakeSemanticLayerError(400, refused)
         for metric in request.get("metrics") or ():
             if metric in self.failing_metrics:
-                raise FakeSemanticLayerError(502, self.failing_metrics[metric])
+                raise engine_failure(self.failing_metrics[metric])
         wanted = {k: v for k, v in request.items() if k != "dataframe_type"}
         return FakeQueryResult(
             rows=self.rows(wanted),

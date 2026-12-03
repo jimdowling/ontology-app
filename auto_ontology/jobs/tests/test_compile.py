@@ -9,9 +9,17 @@ from __future__ import annotations
 import contextlib
 import functools
 from collections.abc import Callable
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
+from auto_ontology.hopsworks import semantic_publish
+from auto_ontology.hopsworks.semantic_publish import (
+    PUBLICATION_SKIPPED,
+    PUBLISHED,
+    Publication,
+)
 from auto_ontology.ingestion_service import history
 from auto_ontology.jobs import compile as compile_job
 from auto_ontology.jobs.runtime import UNPUBLISHED
@@ -57,7 +65,10 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[object]:
     monkeypatch.setattr(
         compile_job,
         "publish_compiled",
-        lambda names, suggester: seen.append(("publish", names, suggester.generate)),
+        lambda names, suggester: (
+            seen.append(("publish", names, suggester.generate))
+            or Publication(PUBLISHED)
+        ),
     )
     return seen
 
@@ -77,6 +88,75 @@ def test_compiled_databases_are_published_then_resolved(
         ("write back", "sales"),
         "resolve",
     ]
+
+
+@pytest.fixture
+def finished(calls: list[object], monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Every database compiles; the real ``publish_compiled`` publishes
+    through ``semantic_publish.publish_system``, which a test replaces.
+    Returns the stages and outcome the pass records."""
+    recorded: list[object] = []
+    monkeypatch.setattr(compile_job.embed, "database_names", lambda: ["sales"])
+    monkeypatch.setattr(
+        compile_job,
+        "list_suggestions",
+        lambda: [{"structured_query": {"database": "sales"}}],
+    )
+    monkeypatch.setattr(
+        compile_job, "record_progress", lambda run_id, stage, *_: recorded.append(stage)
+    )
+    monkeypatch.setattr(
+        compile_job,
+        "record_run_finish",
+        lambda run_id, outcome: recorded.append(("finish", outcome)),
+    )
+    monkeypatch.setattr(
+        compile_job, "publish_compiled", semantic_publish.publish_compiled
+    )
+    monkeypatch.setattr(
+        semantic_publish,
+        "login_target",
+        lambda: SimpleNamespace(feature_store=SimpleNamespace(name="sales")),
+    )
+    return recorded
+
+
+@pytest.mark.parametrize("args", [["--force"], ["--publish-only"]])
+def test_a_publication_that_fails_fails_the_job_and_the_recorded_pass(
+    finished: list[object], monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
+    def times_out(*_: Any, **__: Any) -> Publication:
+        raise TimeoutError("the semantic layer did not answer in 330 s")
+
+    monkeypatch.setattr(semantic_publish, "publish_system", times_out)
+
+    assert compile_job.main(args) == 1
+    if args == ["--force"]:
+        assert finished[-2:] == [
+            "semantic layer publication failed",
+            ("finish", "failed"),
+        ]
+    else:
+        # Publishing alone is no compilation pass: the job's state says it.
+        assert finished == []
+
+
+def test_a_skipped_publication_is_said_and_fails_nothing(
+    finished: list[object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skipped = Publication(
+        PUBLICATION_SKIPPED,
+        None,
+        ["skipped: the semantic layer is not switched on in this cluster"],
+    )
+    monkeypatch.setattr(semantic_publish, "publish_system", lambda *_, **__: skipped)
+
+    assert compile_job.main(["--force"]) == 0
+    assert finished[-2:] == [
+        "semantic layer publication skipped",
+        ("finish", "succeeded"),
+    ]
+    assert compile_job.main(["--publish-only"]) == 0
 
 
 def test_a_pass_that_is_switched_off_publishes_nothing(

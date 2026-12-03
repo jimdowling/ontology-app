@@ -64,8 +64,16 @@ def test_the_contract_example_parses() -> None:
     assert config.semantic_project == SemanticProjectConfig("sales_ontology", "FOLLOW")
     assert config.jobs["compile"] == "sales-ontology-compile"
     assert config.distinct_value_probing is True
-    assert config.describe_tables is False
+    assert config.describe_tables is True
     assert config.entity_resolution_pii is False
+
+
+@pytest.mark.parametrize(("written", "described"), [(True, True), (False, False)])
+def test_describe_tables_is_on_unless_ontology_yaml_turns_it_off(
+    written: bool, described: bool
+) -> None:
+    config = parse({**copy.deepcopy(DOCUMENT), "describe_tables": written})
+    assert config.describe_tables is described
 
 
 def test_the_cheap_llm_role_is_optional() -> None:

@@ -299,8 +299,10 @@ class FakeRecord:
     catalogs: dict[str, dict[str, Any]] = field(default_factory=dict)
     mounts: dict[tuple[str, int], dict[str, Any]] = field(default_factory=dict)
 
-    def created_mounts(self) -> set[tuple[str, int]]:
-        return {key for key, mount in self.mounts.items() if mount["created"]}
+    def created_mounts(self) -> dict[tuple[str, int], int | None]:
+        return {
+            key: mount["id"] for key, mount in self.mounts.items() if mount["created"]
+        }
 
     def recorded_mounts(self) -> set[tuple[str, int]]:
         return set(self.mounts)
@@ -322,11 +324,12 @@ class FakeRecord:
         created: bool,
     ) -> None:
         stored = self.mounts.get((name, version), {})
+        kept = bool(stored.get("created")) and stored.get("id") == feature_group_id
         self.mounts[(name, version)] = {
             "id": feature_group_id,
             "data_source": data_source,
             "table": table,
-            "created": created or bool(stored.get("created")),
+            "created": created or kept,
         }
 
 

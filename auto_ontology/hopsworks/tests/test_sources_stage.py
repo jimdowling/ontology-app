@@ -7,10 +7,13 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import pytest
+import yaml
 
 from auto_ontology.hopsworks.config import (
     DataSourceEntry,
@@ -19,6 +22,7 @@ from auto_ontology.hopsworks.config import (
 )
 from auto_ontology.hopsworks.feature_groups import EXTERNAL, Feature, TableListing
 from auto_ontology.hopsworks.sources_stage import SourcesStage, SourceStopped
+from auto_ontology.hopsworks.system_record import SystemRecord
 from auto_ontology.hopsworks.tests.fakes import (
     PROJECT,
     STORE_ID,
@@ -262,6 +266,41 @@ def test_a_mount_the_system_created_gains_new_columns_and_stops_on_a_changed_typ
         [DataSourceEntry("sales_mysql", ("sales_customers",))]
     )
     assert (outcomes, failed) == ([], ["sales_mysql"])
+
+
+def test_a_created_mount_replaced_under_its_name_and_version_is_not_the_systems(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "system.yaml").write_text("name: wwi\n")
+    record = SystemRecord(tmp_path)
+    store = _store()
+    entry = DataSourceEntry("sales_mysql", ("sales_customers",))
+    _stage(store, _trino(), record=record).run([entry])
+    [created] = yaml.safe_load((tmp_path / "system.yaml").read_text())["sources"][
+        "mounts"
+    ]
+    assert created["created"] is True
+
+    # A member deletes the mount and makes their own under its name and version.
+    mine = store.groups.pop(("sales_customers", 1))
+    store.add(replace(mine, id=mine.id + 500, description="the member's own"))
+    grown = _trino().on(
+        r'DESCRIBE .*"sales_customers"',
+        described(
+            ("customer_id", "bigint"), ("name", "varchar(100)"), ("tier", "varchar(5)")
+        ),
+    )
+    outcomes, failed = _stage(store, grown, record=record).run([entry])
+
+    assert failed == []
+    assert outcomes[0].groups[0].id == mine.id + 500
+    assert not [call for call in store.calls if call[0] == "append_features"]
+    [mount] = yaml.safe_load((tmp_path / "system.yaml").read_text())["sources"][
+        "mounts"
+    ]
+    # What teardown reads: the replacement by its id, not the system's.
+    assert (mount["id"], mount["created"]) == (mine.id + 500, False)
+    assert record.created_mounts() == {}
 
 
 def test_a_mount_the_system_found_is_read_as_it_is() -> None:

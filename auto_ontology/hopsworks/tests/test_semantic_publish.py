@@ -9,6 +9,7 @@ unknown outcome)."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,9 +26,12 @@ from auto_ontology.hopsworks.semantic_generate import (
     Reserved,
     generate,
 )
-from auto_ontology.hopsworks.semantic_project import FileChanged, Project
+from auto_ontology.hopsworks.semantic_project import FileChanged, ProbeFailed, Project
 from auto_ontology.hopsworks.semantic_publish import (
     DBT_PROJECT,
+    PUBLICATION_FAILED,
+    PUBLICATION_SKIPPED,
+    PUBLISHED,
     TIME_SPINE,
     TIME_SPINE_YML,
     Clock,
@@ -44,6 +48,7 @@ from auto_ontology.hopsworks.tests.semantic_fakes import (
     FakeSemanticLayerError,
     FakeSemanticProject,
     build_graph,
+    engine_failure,
     etag_of,
     wwi_model,
     wwi_schema,
@@ -382,6 +387,7 @@ class FakeLayer:
         self.created.append((name, root, format, deployment_mode))
         assert self.directory is not None and (self.directory / DBT_PROJECT).exists()
         project = self.next or FakeSemanticProject(name, mode=deployment_mode)
+        project.root_path = f"/Projects/p/{root}"
         project.files.update(
             {
                 path.relative_to(self.directory).as_posix(): path.read_text()
@@ -432,11 +438,12 @@ def target(tmp_path: Path) -> Target:
 def test_the_project_is_created_with_its_first_files_and_recorded(
     target: Target, tmp_path: Path
 ) -> None:
-    project, report = publish_system(
+    publication = publish_system(
         target, STORE, ask=wwi_model(), suggester=None, clock=_clock()
     )
+    project, report = publication.project, publication.report
 
-    assert project is not None
+    assert (publication.state, project is not None) == (PUBLISHED, True)
     assert target.semantic_layer.created == [
         ("wwi_ontology", "Resources/ontology/wwi/semantic", "DBT", "FOLLOW")
     ]
@@ -465,13 +472,15 @@ def test_the_project_is_created_with_its_first_files_and_recorded(
 def test_a_metric_that_does_not_answer_once_served_leaves_the_project(
     target: Target,
 ) -> None:
+    refusal = "line 1:8: Unexpected parameters (boolean) for function sum"
     fake = FakeSemanticProject("wwi_ontology")
-    fake.failing_metrics = {"units": "Trino refused sum(boolean)"}
+    fake.failing_metrics = {"units": refusal}
     target.semantic_layer.next = fake
 
-    project, report = publish_system(
+    publication = publish_system(
         target, STORE, ask=wwi_model(), suggester=None, clock=_clock()
     )
+    project, report = publication.project, publication.report
 
     assert project is not None
     queried = [call[1]["metrics"] for call in fake.calls if call[0] == "query"]
@@ -483,8 +492,84 @@ def test_a_metric_that_does_not_answer_once_served_leaves_the_project(
     )
     assert "units" not in {m["name"] for m in lines["measures"]}
     assert "units" not in _metrics(fake.files[GENERATED])
-    assert "metric units does not answer: Trino refused sum(boolean)" in report
+    assert f"metric units does not answer: {refusal}" in report
     assert len([b for b in fake.builds if b.status == "VALID"]) == 2
+
+
+def test_a_gateway_that_does_not_answer_the_probes_leaves_every_metric(
+    target: Target,
+) -> None:
+    fake = FakeSemanticProject("wwi_ontology")
+    fake.unanswered = FakeSemanticLayerError(
+        504, "the query ran longer than 300 s", "SEMANTIC_LAYER_TIMEOUT"
+    )
+    target.semantic_layer.next = fake
+
+    publication = publish_system(
+        target, STORE, ask=wwi_model(), suggester=None, clock=_clock()
+    )
+    project, report = publication.project, publication.report
+
+    assert (publication.state, project is not None) == (PUBLISHED, True)
+    published = _metrics(fake.files[GENERATED])
+    assert len(published) >= 4
+    assert published == _metrics(make(Reserved(), Previous()).render())
+    assert len([b for b in fake.builds if b.status == "VALID"]) == 1
+    # The first failed probe ends the checks: the next would wait as long.
+    assert len([call for call in fake.calls if call[0] == "query"]) == 1
+    assert not [line for line in report if "does not answer" in line]
+    assert any(
+        f"so {len(published)} of {len(published)} metrics were not checked" in line
+        and line.endswith("stay as they are: the query ran longer than 300 s")
+        for line in report
+    ), report
+
+
+_TIMEOUT = FakeSemanticLayerError(504, "timed out", "SEMANTIC_LAYER_TIMEOUT")
+
+
+class _ReadTimeout(Exception):
+    """``requests``' read timeout: no status."""
+
+
+@pytest.mark.parametrize(
+    ("error", "refused"),
+    [
+        (
+            FakeSemanticLayerError(400, "no metric x", "SEMANTIC_LAYER_INVALID_QUERY"),
+            True,
+        ),
+        (engine_failure("line 1:8: Column 'qty' cannot be resolved"), True),
+        (engine_failure("Query failed (#1): line 3:5: Cannot apply operator"), True),
+        (engine_failure("Access Denied: Cannot select from columns [qty]"), False),
+        (
+            engine_failure(
+                "line 1:15: Table 'hive.wwi.sales_order_lines' does not exist"
+            ),
+            False,
+        ),
+        (engine_failure("line 1:15: Catalog 'hive' not found"), False),
+        (engine_failure("Encountered too many errors talking to a worker node"), False),
+        (_TIMEOUT, False),
+        (FakeSemanticLayerError(503, "busy", "SEMANTIC_LAYER_BUSY"), False),
+        (FakeSemanticLayerError(403, "no", "SEMANTIC_LAYER_FORBIDDEN"), False),
+        (FakeSemanticLayerError(502, "down", "SEMANTIC_LAYER_UNAVAILABLE"), False),
+        (FakeSemanticLayerError(502, "line 1:1: x"), False),
+        (_ReadTimeout("Read timed out. (read timeout=330)"), False),
+    ],
+)
+def test_only_a_refusal_of_the_metric_itself_is_a_refusal(
+    error: Exception, refused: bool
+) -> None:
+    fake = FakeSemanticProject()
+    fake.unanswered = error
+    project = Project(fake)
+
+    if refused:
+        assert project.refuses("units") == str(error)
+    else:
+        with pytest.raises(ProbeFailed, match=re.escape(str(error))):
+            project.refuses("units")
 
 
 def test_the_suggested_questions_come_in_a_later_publication(target: Target) -> None:
@@ -498,14 +583,41 @@ def test_the_suggested_questions_come_in_a_later_publication(target: Target) -> 
     )
     suggester = FakeSuggester(answered=[question])
 
-    project, report = publish_system(
+    publication = publish_system(
         target, STORE, ask=wwi_model(), suggester=suggester, clock=_clock()
     )
 
     assert suggester.runs == [fake]
     saved = yaml.safe_load(fake.files[GENERATED])["saved_queries"]
     assert [q["name"] for q in saved] == ["revenue_by_status"]
-    assert "published again with 1 saved queries" in report
+    assert "published again with 1 saved queries" in publication.report
+    assert publication.state == PUBLISHED
+
+
+def _broken(files: dict[str, str]) -> list[FakeIssue]:
+    return [
+        FakeIssue("ERROR", "YAML_SYNTAX", "bad", path)
+        for path, text in files.items()
+        if text == "metrics: ["
+    ]
+
+
+def test_a_publication_whose_build_is_invalid_failed(target: Target) -> None:
+    fake = FakeSemanticProject("wwi_ontology", check=_broken)
+    # A member saves a broken file between the validation and the compile.
+    fake.before_compile = lambda: fake.files.update({"models/mine.yml": "metrics: ["})
+    target.semantic_layer.next = fake
+
+    publication = publish_system(
+        target, STORE, ask=wwi_model(), suggester=None, clock=_clock()
+    )
+
+    assert (publication.state, publication.project is not None) == (
+        PUBLICATION_FAILED,
+        True,
+    )
+    assert publication.failed
+    assert any(line.endswith("is INVALID:") for line in publication.report)
 
 
 def test_nothing_is_published_while_the_semantic_layer_is_off(target: Target) -> None:
@@ -514,35 +626,96 @@ def test_nothing_is_published_while_the_semantic_layer_is_off(target: Target) ->
             raise FakeSemanticLayerError(404, "SEMANTIC_LAYER_DISABLED")
 
     off = Off()
-    project, report = publish_system(
+    publication = publish_system(
         Target(**{**vars(target), "semantic_layer": off}),
         STORE,
         ask=None,
         suggester=None,
     )
 
-    assert (project, report) == (
+    assert (publication.state, publication.project, publication.report) == (
+        PUBLICATION_SKIPPED,
         None,
         ["skipped: the semantic layer is not switched on in this cluster"],
     )
+    assert not publication.failed
 
 
 def test_a_recorded_project_is_found_by_its_id_and_its_dbt_project_kept(
     target: Target,
 ) -> None:
     fake = FakeSemanticProject("renamed_since", files={})
+    fake.root_path = f"hdfs:///Projects/p/{target.root}/"
     target.semantic_layer.projects.append(fake)
     target.record.record_semantic_project(7, "renamed_since", target.root, True)
 
-    project, report = publish_system(
+    publication = publish_system(
         target, STORE, ask=None, suggester=None, clock=_clock()
     )
+    project, report = publication.project, publication.report
 
     assert project is not None and project.sdk is fake
     assert target.semantic_layer.created == []
     assert (DBT_PROJECT, None) == (_saves(fake)[0][1], _saves(fake)[0][2])
     assert f"{DBT_PROJECT} was missing and is written again" in report
     assert target.record.semantic_project()["created"] is True
+
+
+def _theirs(project_id: int, root: str) -> FakeSemanticProject:
+    """Another team's semantic project under the system's project name."""
+    theirs = FakeSemanticProject(
+        "wwi_ontology",
+        files={DBT_PROJECT: "name: finance\n", GENERATED: "# finance's own\n"},
+    )
+    theirs.id = project_id
+    theirs.root_path = root
+    return theirs
+
+
+def test_a_project_of_the_systems_name_rooted_elsewhere_is_never_written(
+    target: Target, tmp_path: Path
+) -> None:
+    theirs = _theirs(7, "/Projects/p/Resources/team-finance/semantic")
+    before = dict(theirs.files)
+    target.semantic_layer.projects.append(theirs)
+
+    with pytest.raises(
+        semantic_publish.ProjectConflict,
+        match="rooted at Resources/team-finance/semantic, not at the system's "
+        "Resources/ontology/wwi/semantic",
+    ):
+        publish_system(target, STORE, ask=wwi_model(), suggester=None, clock=_clock())
+
+    assert theirs.files == before
+    assert [call[0] for call in theirs.calls] == []
+    assert target.semantic_layer.created == []
+    assert target.record.semantic_project() is None
+    assert not (tmp_path / "semantic").exists()
+
+
+@pytest.mark.parametrize(
+    ("recorded", "live_root", "match"),
+    [
+        (99, "/Projects/p/Resources/ontology/wwi/semantic", "id 99, no longer exists"),
+        (99, "/Projects/p/Resources/team-finance/semantic", "id 99, no longer exists"),
+        (7, "/Projects/p/Resources/team-finance/semantic", "rooted at Resources/team"),
+        (7, None, "rooted at an unknown root"),
+    ],
+)
+def test_a_stale_recorded_project_or_a_moved_root_stops_the_publication(
+    target: Target, recorded: int, live_root: str | None, match: str
+) -> None:
+    theirs = _theirs(7, live_root)
+    before = dict(theirs.files)
+    target.semantic_layer.projects.append(theirs)
+    target.record.record_semantic_project(recorded, "wwi_ontology", target.root, True)
+
+    with pytest.raises(semantic_publish.ProjectConflict, match=match):
+        publish_system(target, STORE, ask=wwi_model(), suggester=None, clock=_clock())
+
+    assert theirs.files == before
+    assert [call[0] for call in theirs.calls] == []
+    assert target.record.semantic_project()["id"] == recorded
 
 
 def test_the_rest_endpoints_stand_in_for_an_older_client() -> None:

@@ -19,6 +19,7 @@ the client's own call in every version.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -29,6 +30,19 @@ _PRECONDITION_FAILED = 412
 _NOT_FOUND = 404
 _JSON = "application/json"
 _YAML = "application/yaml"
+_BAD_REQUEST = 400
+_ENGINE_FAILED = 502
+#: The gateway's codes of a query it refuses as written and of one Trino
+#: failed (``hopsworks-semantic-gateway`` ``Api``, ``Executor``).
+_INVALID_QUERY = "SEMANTIC_LAYER_INVALID_QUERY"
+_EXECUTION_FAILED = "SEMANTIC_LAYER_EXECUTION_FAILED"
+#: Trino's analysis of a statement places what it refuses in the statement,
+#: ``line 1:8: ...``, and the same statement fails the same way every time.
+#: A missing catalog, schema or table is placed too, but says what the
+#: login reaches, not what the metric computes.
+_ANALYSIS_ERROR = re.compile(
+    r"\bline \d+:\d+: (?!(?:Catalog|Schema|Table) '[^']*' (?:not found|does not exist))"
+)
 
 #: ``(method, path parts, **options) -> response``, as the client's
 #: ``_send_request``.
@@ -37,6 +51,12 @@ Send = Callable[..., Any]
 #: request to the semantic gateway for this project, as the client's
 #: ``SemanticLayerApi._gateway_request`` sends it. Raises for a refused one.
 Gateway = Callable[[str, str, Mapping[str, Any] | None], tuple[Any, Mapping[str, str]]]
+
+
+class ProbeFailed(Exception):
+    """A query of one metric that did not run to an answer about the metric:
+    it timed out, the login was refused or may not read a table, or the
+    gateway or Trino failed. It says nothing of the metric's definition."""
 
 
 class FileChanged(Exception):
@@ -87,6 +107,17 @@ def status_of(error: BaseException) -> int | None:
         if isinstance(code, int):
             return code
     return None
+
+
+def _refuses_the_definition(error: BaseException) -> bool:
+    status = status_of(error)
+    code = getattr(error, "error_code", None)
+    if status == _BAD_REQUEST and code == _INVALID_QUERY:
+        return True
+    if status == _ENGINE_FAILED and code == _EXECUTION_FAILED:
+        engine = getattr(error, "usr_msg", None) or ""
+        return _ANALYSIS_ERROR.search(engine) is not None
+    return False
 
 
 def _field(item: Any, name: str) -> Any:
@@ -286,11 +317,17 @@ class Project:
 
     def refuses(self, metric: str) -> str | None:
         """Why the served build cannot answer one query of ``metric``, at
-        most one row, or ``None`` when it does."""
+        most one row, or ``None`` when it does. Raises :class:`ProbeFailed`
+        for any failure but the gateway's refusal of the query as written
+        and Trino's analysis error, which every later query of the metric
+        meets too."""
         try:
             self.sdk.query(metrics=[metric], limit=1, dataframe_type="python")
         except Exception as error:
-            return str(error) or type(error).__name__
+            why = str(error) or type(error).__name__
+            if not _refuses_the_definition(error):
+                raise ProbeFailed(why) from error
+            return why
         return None
 
     # -- questions ----------------------------------------------------------
