@@ -968,3 +968,19 @@ def test_a_generic_word_the_model_confirms_by_meaning_alone_is_refused() -> None
 
     assert (write.nodes, write.additions) == ([], [])
     assert report.matched == {"new": 1} and report.refused == {GENERIC: 1}
+
+
+def test_the_report_names_every_term_refused() -> None:
+    """A run report that named ten of sixteen generic words refused could
+    not say whether the glossary's Order was one of them."""
+    refusals = vocabulary.Refusals()
+    for n in range(16):
+        refusals.add(GENERIC, f"Word {n}")
+    more = vocabulary.Refusals()
+    more.add(GENERIC, "Word 0")
+    more.add(GENERIC, "Order")
+
+    refusals.update(more)
+
+    assert refusals.counts[GENERIC] == 18
+    assert refusals.examples[GENERIC] == [*(f"Word {n}" for n in range(16)), "Order"]

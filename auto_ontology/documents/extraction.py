@@ -12,7 +12,10 @@ Every document of the run is extracted and matched before any is settled,
 so a term that matched no Term is the one a term of the run that did match
 names as its synonym (:func:`.matching.by_the_run`), a generic word one
 document defines is kept when another document of the run makes a Term of
-it, and a relation's end may be a term of another document of the run.
+it, and a relation's end may be a term of another document of the run. An
+entry of a glossary that the model left out, as it leaves out generic
+words in some runs, is read in code when a term of the run that matched a
+Term gives its name (:func:`_left_out`): it is that Term's too.
 
 The model calls of a run are bounded by a budget. A document is extracted
 whole or not at all: one whose sections would take the run past its budget
@@ -43,18 +46,27 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 
 from auto_ontology.documents import extract, language, vocabulary
 from auto_ontology.documents.dictionary import DictionaryReader
 from auto_ontology.documents.extract import Model, ask_roles
-from auto_ontology.documents.items import Extraction, Snapshot, SystemTerm, TermItem
+from auto_ontology.documents.items import (
+    BY_SYNONYM,
+    GLOSSARY,
+    Extraction,
+    Snapshot,
+    SystemTerm,
+    TermItem,
+    name_key,
+)
 from auto_ontology.documents.matching import (
     Nearest,
     ask_confirm,
     by_the_run,
     match_terms,
+    names_of_the_run,
 )
 from auto_ontology.documents.model import ReadDocument
 from auto_ontology.documents.store import PassageRow
@@ -125,6 +137,9 @@ class ExtractionReport:
     relocated: int = 0
     #: Terms matched to the system's by name, synonym or meaning, and new.
     matched: Counter[str] = field(default_factory=Counter)
+    #: Names of the glossary entries the model left out that were read in
+    #: code as a Term's (:func:`_left_out`), counted in ``matched`` too.
+    recovered: list[str] = field(default_factory=list)
     dictionary_tables: int = 0
     dictionary_columns: int = 0
     #: Dictionary sections, the system's tables or not, and their passages,
@@ -136,7 +151,7 @@ class ExtractionReport:
     unmatched_examples: list[str] = field(default_factory=list)
     #: What the model listed that is no Term, by reason
     #: (:data:`~.vocabulary.REASONS`, and ``relation: <reason>`` for a
-    #: relation an end of which is none), and a few names of each.
+    #: relation an end of which is none), and every name of each.
     refused: Counter[str] = field(default_factory=Counter)
     refused_examples: dict[str, list[str]] = field(default_factory=dict)
 
@@ -202,6 +217,35 @@ def _count(report: ExtractionReport, items: Extraction) -> None:
         ("descriptions", items.descriptions),
     ):
         report.items[kind] += len(found)
+
+
+def _left_out(
+    document: Pending,
+    items: Extraction,
+    identifiers: Identifiers,
+    refused: set[str],
+    names: Mapping[str, str],
+) -> list[TermItem]:
+    """The entries of the glossary ``document`` that the model left out,
+    each named by a name or synonym of a term of the run that matched a
+    Term (``names``, name key to that Term), and then that Term's by
+    synonym (:func:`.extract.entries`): the glossary's Order, which its
+    Sales order lists as a synonym, when the model listed Sales order and
+    no Order. A name the model listed, as a term kept or refused or as an
+    acronym, is not looked for, nor is an entry whose definition a term's
+    quote holds; one :func:`.vocabulary.screen` refuses or leaves without a
+    definition is none."""
+    listed = refused | {name_key(t.name) for t in [*items.terms, *items.acronyms]}
+    quoted = [term.citation.quote for term in items.terms]
+    found = [
+        replace(term, match=names[name_key(term.name)], matched_by=BY_SYNONYM)
+        for term in extract.entries(
+            document.passages, names.keys() - listed, document.role_words
+        )
+        if not any(term.definition in quote for quote in quoted)
+    ]
+    kept, *_ = vocabulary.screen(found, items.acronyms, identifiers)
+    return [term for term in kept if term.definition]
 
 
 @dataclass
@@ -278,8 +322,16 @@ def extract_items(
             report.extracted += 1
         else:
             report.incomplete.append(document.info.path)
-    run = by_the_run([items.terms for _, items, *_ in found_items])
-    for (_, items, *_), terms in zip(found_items, run, strict=True):
+    matched = [items.terms for _, items, *_ in found_items]
+    names = names_of_the_run(matched)
+    run = by_the_run(matched)
+    for (document, items, identifiers, refused, *_), terms in zip(
+        found_items, run, strict=True
+    ):
+        if GLOSSARY in document.info.kinds:
+            recovered = _left_out(document, items, identifiers, refused, names)
+            report.recovered += [term.name for term in recovered]
+            terms += recovered
         items.terms = terms
         report.matched.update(
             f"by_{term.matched_by}" if term.matched_by else "new" for term in terms

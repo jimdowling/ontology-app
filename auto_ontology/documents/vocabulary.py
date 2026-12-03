@@ -99,9 +99,6 @@ REFUSED_TERM = "a refused term"
 #: name, and no document defines it.
 UNDEFINED = "a term no document defines"
 
-#: Names of each refusal the run report keeps.
-EXAMPLES = 10
-
 _ABBREVIATION = re.compile(r"[A-Z0-9&/-]{2,8}s?")
 _WORD = re.compile(r"[^\W_]+")
 #: The function words of every language :mod:`.language` knows.
@@ -121,7 +118,7 @@ def abbreviation(name: str) -> bool:
 
 @dataclass
 class Refusals:
-    """What the rules refused, by reason, with a few names of each."""
+    """What the rules refused, by reason, with every name of each, once."""
 
     counts: Counter[str] = field(default_factory=Counter)
     examples: dict[str, list[str]] = field(default_factory=dict)
@@ -129,14 +126,14 @@ class Refusals:
     def add(self, reason: str, name: str) -> None:
         self.counts[reason] += 1
         names = self.examples.setdefault(reason, [])
-        if len(names) < EXAMPLES and name not in names:
+        if name not in names:
             names.append(name)
 
     def update(self, other: Refusals) -> None:
         self.counts.update(other.counts)
         for reason, names in other.examples.items():
             found = self.examples.setdefault(reason, [])
-            found += [n for n in names if n not in found][: EXAMPLES - len(found)]
+            found += [n for n in names if n not in found]
 
 
 class Identifiers:

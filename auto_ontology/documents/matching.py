@@ -149,12 +149,7 @@ def by_the_run(documents: Sequence[Sequence[TermItem]]) -> list[list[TermItem]]:
     matched one Term, and of none that matched another, it is that Term, by
     synonym. Names that point at two Terms decide nothing, in whatever
     order the term lists them."""
-    found: dict[str, set[str]] = {}
-    for terms in documents:
-        for term in terms:
-            if term.match is not None:
-                for name in _names(term):
-                    found.setdefault(name_key(name), set()).add(term.match)
+    found = _matched_names(documents)
     out: list[list[TermItem]] = []
     for terms in documents:
         kept: list[TermItem] = []
@@ -170,6 +165,27 @@ def by_the_run(documents: Sequence[Sequence[TermItem]]) -> list[list[TermItem]]:
             kept.append(term)
         out.append(kept)
     return out
+
+
+def names_of_the_run(documents: Sequence[Sequence[TermItem]]) -> dict[str, str]:
+    """The names and synonyms of the terms of ``documents``, one run's,
+    that matched a Term, by name key, each to that Term; a name terms
+    matched to two Terms names neither."""
+    return {
+        key: ids.pop()
+        for key, ids in _matched_names(documents).items()
+        if len(ids) == 1
+    }
+
+
+def _matched_names(documents: Sequence[Sequence[TermItem]]) -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {}
+    for terms in documents:
+        for term in terms:
+            if term.match is not None:
+                for name in _names(term):
+                    found.setdefault(name_key(name), set()).add(term.match)
+    return found
 
 
 def _names(term: TermItem) -> tuple[str, ...]:

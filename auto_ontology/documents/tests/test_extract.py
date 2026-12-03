@@ -29,6 +29,7 @@ from auto_ontology.documents.tests.support import (
     FakeModel,
     desk_glossary,
     expected,
+    oracle,
     oracle_model,
     wwi,
     wwi_snapshot,
@@ -551,6 +552,94 @@ def test_a_term_a_matched_term_of_the_run_lists_as_a_synonym_is_its_term() -> No
     assert {a.node_id for a in write.additions if a.label == "Term"} == {sales_order.id}
     assert report.matched["by_synonym"] == 1
     assert "Order" not in report.refused_examples.get(GENERIC, [])
+
+
+def test_a_glossary_entry_the_model_left_out_is_the_term_a_synonym_names() -> None:
+    """The model lists the glossary's Sales order, order among its synonyms,
+    and leaves out the entries Order, Order date, Unit price and User, as
+    gpt-5.4 does in some runs. Order, a name of the Term Sales order matched,
+    is read from the glossary in code and adds its definition to that Term;
+    the generic words no term of the run names stay out."""
+    left_out = {"Order", "Order date", "Unit price", "User"}
+
+    def answer(system: str, user: str) -> dict[str, Any]:
+        found = oracle(system, user)
+        found["terms"] = [t for t in found["terms"] if t["name"] not in left_out]
+        return found
+
+    sales_order = SystemTerm("t-sales-order", "Sales Order", "Generated.", ("SO",))
+
+    (write,), report = extract_documents(
+        [_pending("wwi_glossary.pdf")],
+        wwi_snapshot(terms=(sales_order,)),
+        FakeModel({"GlossaryAnswer": answer}),
+    )
+
+    added = {
+        a.text: (a.matched_by, a.citation.quote)
+        for a in write.additions
+        if a.node_id == sales_order.id
+    }
+    order = "The order desk's short name for a sales order."
+    assert added[order] == ("synonym", f"Order {order}")
+    assert len(added) == 2
+    assert report.recovered == ["Order"]
+    assert report.matched["by_synonym"] == 1
+    made = {n.values["name"] for n in write.nodes if n.label == "Term"}
+    assert not left_out & made
+
+
+@pytest.mark.parametrize(
+    "text, found",
+    [
+        # A PDF's entry: the name on a line, the definition below it.
+        (
+            "Order desk words\nOrder\nThe order desk's short name for a sales "
+            "order.\nOrder date\nThe day a customer places a sales order.",
+            ("Order", "The order desk's short name for a sales order."),
+        ),
+        (
+            "Sales order\nA customer's request for one or more products on one\n"
+            "date, taken by a salesperson.\nSynonyms: order.",
+            (
+                "Sales order",
+                "A customer's request for one or more products on one date, "
+                "taken by a salesperson.",
+            ),
+        ),
+        (
+            "**Order**: The order desk's short name.",
+            ("Order", "The order desk's short name."),
+        ),
+        (
+            "- Order: The order desk's short name.",
+            ("Order", "The order desk's short name."),
+        ),
+        # No entry: a definition that ends no sentence, a name that does,
+        # and a sentence about the name.
+        ("Order\nsee the order desk", None),
+        ("A customer's request for one\norder.\nSynonyms: so.", None),
+        ("Orders are taken by the order desk.", None),
+    ],
+)
+def test_an_entry_is_a_line_of_its_name_and_its_definition(
+    text: str, found: tuple[str, str] | None
+) -> None:
+    # Plain text keeps its lines, as a PDF's text layer does.
+    (passage,) = wwi("glossary.txt", text.encode())[1]
+
+    entries = extract.entries([passage], {"order", "sales order"})
+
+    assert [(e.name, e.definition) for e in entries] == ([found] if found else [])
+    for entry in entries:
+        assert (
+            quotes.problem(
+                entry.citation.quote,
+                passage.passage_id,
+                {passage.passage_id: passage.text},
+            )
+            is None
+        )
 
 
 @pytest.mark.parametrize(

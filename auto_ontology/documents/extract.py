@@ -35,7 +35,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol, TypeVar
 
@@ -90,7 +90,8 @@ SECTION_CHARS = 6000
 #: takes no sentence that lists several terms for the definition of each; 9
 #: writes nothing of a document a model call failed on, where 8 wrote the
 #: sections that had an answer, and makes a term that matched no Term the
-#: one a term of the run that matched lists among its names.
+#: one a term of the run that matched lists among its names, reading in
+#: code a glossary's entry the model left out that such a term names.
 EXTRACTION_VERSION = 9
 
 T = TypeVar("T", bound=BaseModel)
@@ -813,6 +814,64 @@ def extract(
         relocated += result.relocated
     items = merged(found)
     return DocumentResult(items, dropped, relocated, calls)
+
+
+# endregion
+# region An entry the model left out
+
+#: Most lines of a definition below its name.
+ENTRY_LINES = 4
+_SENTENCE_END = re.compile(r"[.!?]$")
+
+
+def entries(
+    passages: Iterable[PassageRow],
+    wanted: Collection[str],
+    role_words: Sequence[str] = (),
+) -> list[TermItem]:
+    """The entries of a glossary's ``passages`` named by one of ``wanted``
+    (name keys), the first of each name, read in code: a line that is the
+    name, after a list item's marker, in emphasis or not, and either a
+    colon and its definition or, on the lines below it, its definition up
+    to the end of a sentence, at most :data:`ENTRY_LINES` of them. Each
+    cites its lines, the name's among them; one whose quote cannot stand
+    (:func:`.quotes.problem`) is none."""
+    found: dict[str, TermItem] = {}
+    for passage in passages:
+        texts = {passage.passage_id: passage.text}
+        lines = [line.strip() for line in passage.text.split("\n")]
+        for index, line in enumerate(lines):
+            head, _, rest = _EMPHASIS.sub("", _clean(line)).partition(":")
+            key = name_key(head)
+            # A line that ends a sentence is the end of another's
+            # definition, wrapped: "... for one\norder."
+            if key not in wanted or key in found or _SENTENCE_END.search(head):
+                continue
+            cited = [line]
+            if rest.strip():
+                definition = rest
+            else:
+                below = []
+                for more in lines[index + 1 : index + 1 + ENTRY_LINES]:
+                    if not more:
+                        break
+                    below.append(more)
+                    if _SENTENCE_END.search(more):
+                        break
+                if not below or not _SENTENCE_END.search(below[-1]):
+                    continue
+                cited += below
+                definition = " ".join(below)
+            quote = _MARKER.sub("", quotes.normalised("\n".join(cited)))
+            if quotes.problem(quote, passage.passage_id, texts, role_words):
+                continue
+            found[key] = TermItem(
+                _clean(head),
+                _EMPHASIS.sub("", quotes.normalised(definition)),
+                (),
+                Citation(passage.passage_id, quote),
+            )
+    return list(found.values())
 
 
 # endregion
