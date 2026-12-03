@@ -16,7 +16,8 @@ before it waits for the vector database to count them. A passage whose
 embedded text did not change keeps its vector; a scanned page's passages
 kept from before are cleared again with the entry's role addresses. A file
 that left every entry, or is no longer there, loses its passages, ledger
-rows and row; one under an entry that could not be listed keeps them.
+rows and row; one under an entry that could not be listed keeps them, and
+is not read under a broader entry that lists it.
 
 Pages without a text layer are scanned where the file's entry says
 ``scan: true``, ``--scan`` names the file (its path or document id) or an
@@ -33,9 +34,10 @@ the file that leave the page alone.
 One file that cannot be read is that document's error, recorded on its row,
 and its earlier passages are deleted: a file larger than ``--max-bytes`` is
 one, told from its listing before a download, or while downloading it when
-the listed size is missing or stale. A file that cannot be downloaded, or
-whose passages cannot be embedded or written, is left as it was for the
-next run. The run's report, :class:`Report`, is logged and written to
+the listed size is missing or stale, and is considered again once
+``--max-bytes`` is larger than when it was refused. A file that cannot be
+downloaded, or whose passages cannot be embedded or written, is left as it
+was for the next run. The run's report, :class:`Report`, is logged and written to
 ``documents/runs/`` in the system directory. The exit code is non-zero when
 a document failed, an entry could not be listed, the vision model was
 refused or a model call of a document's extraction failed.
@@ -120,6 +122,7 @@ from auto_ontology.documents.sources import (
     Files,
     covered,
     decide,
+    entry_of,
     owned,
     split_version,
 )
@@ -292,10 +295,19 @@ class DocumentsRun:
             if not listed:
                 logger.warning("No file at %s", entry.path)
             listings.append((entry, listed))
-        chosen = {
-            path: (info, self._as_asked(path, entry))
-            for path, (info, entry) in covered(listings).items()
-        }
+        chosen: dict[str, tuple[FileInfo, DocumentsEntry]] = {}
+        for path, (info, entry) in covered(listings).items():
+            owner = entry_of(path, self.config.documents)
+            if owner is not None and owner is not entry:
+                # Read under a broader entry, the file would take its
+                # language and role addresses and be rewritten with them.
+                logger.warning(
+                    "%s is left as it is until %s, the entry it belongs to, lists it",
+                    path,
+                    owner.path,
+                )
+                continue
+            chosen[path] = (info, self._as_asked(path, entry))
         self.entries = {path: entry for path, (_, entry) in chosen.items()}
         stored = self.store.documents()
         ledgers: dict[str, list[PageRecord]] = {}

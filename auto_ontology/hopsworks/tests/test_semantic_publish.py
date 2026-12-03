@@ -47,6 +47,7 @@ from auto_ontology.hopsworks.tests.semantic_fakes import (
     FakeIssue,
     FakeSemanticLayerError,
     FakeSemanticProject,
+    FakeServing,
     build_graph,
     engine_failure,
     etag_of,
@@ -525,6 +526,38 @@ def test_a_gateway_that_does_not_answer_the_probes_leaves_every_metric(
     ), report
 
 
+_STORED_VIEW_DENIED = (
+    "line 1:15: Failed analyzing stored view 'hive.wwi.v_order_lines': "
+    "Access Denied: Cannot select from columns [quantity] in table or view "
+    "hive.wwi.sales_order_lines"
+)
+
+
+def test_a_stored_view_trino_cannot_analyze_leaves_every_metric(
+    target: Target,
+) -> None:
+    fake = FakeSemanticProject("wwi_ontology")
+    fake.unanswered = engine_failure(_STORED_VIEW_DENIED)
+    target.semantic_layer.next = fake
+
+    publication = publish_system(
+        target, STORE, ask=wwi_model(), suggester=None, clock=_clock()
+    )
+    report = publication.report
+
+    assert publication.state == PUBLISHED
+    published = _metrics(fake.files[GENERATED])
+    assert len(published) >= 4
+    assert published == _metrics(make(Reserved(), Previous()).render())
+    assert len([b for b in fake.builds if b.status == "VALID"]) == 1
+    assert not [line for line in report if "does not answer" in line]
+    assert any(
+        f"so {len(published)} of {len(published)} metrics were not checked" in line
+        and line.endswith(f"stay as they are: {_STORED_VIEW_DENIED}")
+        for line in report
+    ), report
+
+
 _TIMEOUT = FakeSemanticLayerError(504, "timed out", "SEMANTIC_LAYER_TIMEOUT")
 
 
@@ -549,6 +582,38 @@ class _ReadTimeout(Exception):
             False,
         ),
         (engine_failure("line 1:15: Catalog 'hive' not found"), False),
+        (engine_failure(_STORED_VIEW_DENIED), False),
+        (
+            engine_failure(
+                "Query failed (#1): line 1:15: Failed analyzing stored view "
+                "'hive.wwi.v_order_lines': line 3:8: Column 'qty' cannot be resolved"
+            ),
+            False,
+        ),
+        (
+            engine_failure(
+                "line 1:15: View 'hive.wwi.v_order_lines' is stale or in invalid "
+                "state: column [qty] of type bigint projected from query view at "
+                "position 0 cannot be coerced to column [qty] of type varchar"
+            ),
+            False,
+        ),
+        (engine_failure("line 1:8: Access Denied: Cannot select from columns"), False),
+        (
+            engine_failure(
+                "line 2:3: 'quantity' must be an aggregate expression or appear "
+                "in GROUP BY clause"
+            ),
+            True,
+        ),
+        (engine_failure("line 1:8: Function 'median' not registered"), True),
+        (engine_failure("line 1:12: Cannot cast boolean to date"), True),
+        (
+            engine_failure(
+                "line 1:1: mismatched input 'FROM'. Expecting: <expression>"
+            ),
+            True,
+        ),
         (engine_failure("Encountered too many errors talking to a worker node"), False),
         (_TIMEOUT, False),
         (FakeSemanticLayerError(503, "busy", "SEMANTIC_LAYER_BUSY"), False),
@@ -592,6 +657,78 @@ def test_the_suggested_questions_come_in_a_later_publication(target: Target) -> 
     assert [q["name"] for q in saved] == ["revenue_by_status"]
     assert "published again with 1 saved queries" in publication.report
     assert publication.state == PUBLISHED
+
+
+class _StuckGateway(FakeSemanticProject):
+    """A gateway that answers from at most the first ``serves`` valid
+    builds: the newer ones are current but never served."""
+
+    def __init__(self, serves: int) -> None:
+        super().__init__("wwi_ontology")
+        self.serves = serves
+
+    def serving(self) -> FakeServing:
+        self.calls.append(("serving",))
+        valid = [b.id for b in self.builds if b.status == "VALID"][: self.serves]
+        return FakeServing(valid[-1] if valid else None)
+
+
+@pytest.mark.parametrize(
+    ("serves", "refused", "questions"),
+    [
+        (0, {}, []),
+        (
+            1,
+            {"units": "line 1:8: Unexpected parameters (boolean) for function sum"},
+            [],
+        ),
+        (1, {}, ["revenue_by_status"]),
+    ],
+    ids=["first", "without-refused", "with-saved-queries"],
+)
+def test_a_current_build_the_gateway_never_serves_fails_the_publication(
+    target: Target, serves: int, refused: dict[str, str], questions: list[str]
+) -> None:
+    fake = _StuckGateway(serves)
+    fake.failing_metrics = refused
+    target.semantic_layer.next = fake
+    suggester = FakeSuggester(
+        answered=[
+            Suggestion(name, "Revenue by order status?", ("revenue",))
+            for name in questions
+        ]
+    )
+
+    publication = publish_system(
+        target, STORE, ask=wwi_model(), suggester=suggester, clock=_clock()
+    )
+
+    assert publication.state == PUBLICATION_FAILED
+    valid = [b.id for b in fake.builds if b.status == "VALID"]
+    assert (len(valid), fake.current_build_id) == (serves + 1, valid[-1])
+    assert publication.report[-1] == (
+        f"build {valid[-1]} was not answering after 90 s; its metrics were not checked"
+    )
+
+
+def test_a_pinned_build_awaiting_promotion_is_published(target: Target) -> None:
+    fake = FakeSemanticProject("wwi_ontology", mode="PINNED")
+    promoted = fake.serve({})
+    fake.promote(promoted)
+    target.semantic_layer.next = fake
+
+    publication = publish_system(
+        target, STORE, ask=wwi_model(), suggester=None, clock=_clock()
+    )
+
+    newest = fake.builds[-1]
+    assert (newest.status, fake.current_build_id) == ("VALID", promoted)
+    assert publication.state == PUBLISHED
+    assert publication.report[-1] == (
+        f"build {newest.id} is not served until a person promotes it; its metrics "
+        "are checked once it is"
+    )
+    assert not [call for call in fake.calls if call[0] == "serving"]
 
 
 def _broken(files: dict[str, str]) -> list[FakeIssue]:

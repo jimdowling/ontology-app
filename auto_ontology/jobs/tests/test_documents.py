@@ -198,6 +198,43 @@ def test_a_file_larger_than_the_largest_read_is_its_documents_error_only(
     assert world.store().documents()[document_id(stale)].status == "failed"
 
 
+def test_a_file_too_large_is_read_once_the_largest_read_allows_it(
+    world, monkeypatch
+) -> None:
+    big = f"{ROOT}/wwi_archive.md"
+    world.files.put(big, b"# Archive\n\n" + b"Old orders. " * 5_000)
+    assert world.run(ENTRIES, max_bytes=40_000).failed == 1
+    # Still too large: the listing tells, and nothing is downloaded.
+    again = world.run(ENTRIES, max_bytes=50_000)
+    assert (again.read, again.failed, world.files.reads) == (0, 1, [])
+    row = world.store().documents()[document_id(big)]
+    assert row.error == "the file has 60011 bytes, more than the 50000 read"
+    # The same limit again: the rejection stands, as an unchanged file.
+    same = world.run(ENTRIES, max_bytes=50_000)
+    assert (same.read, same.unchanged, same.failed) == (0, 6, 0)
+
+    report = world.run(ENTRIES, max_bytes=128_000)
+    assert (report.read, report.unchanged, report.failed) == (1, 5, 0)
+    row = world.store().documents()[document_id(big)]
+    assert (row.status, row.error, row.passages > 0) == ("read", "", True)
+    assert world.run(ENTRIES, max_bytes=128_000).unchanged == 6
+
+    # A file found too large while downloading, its listed size stale.
+    listed, api = dataset_files(monkeypatch, world.files)
+    stale = f"{ROOT}/wwi_stale.md"
+    world.files.put(stale, b"# Stale\n\n" + b"Old orders. " * 8_400)
+    api.sizes[stale] = 100
+    report = world.run(ENTRIES, files=listed, max_bytes=80_000)
+    assert report.failures == [
+        {"path": stale, "error": "the file has more than the 80000 bytes read"}
+    ]
+    assert world.run(ENTRIES, files=listed, max_bytes=80_000).failures == []
+    report = world.run(ENTRIES, files=listed, max_bytes=128_000)
+    assert report.failures == []
+    row = world.store().documents()[document_id(stale)]
+    assert (row.status, row.passages > 0) == ("read", True)
+
+
 def test_an_unreadable_file_is_its_documents_error_only(world) -> None:
     world.files.put(f"{ROOT}/broken.pdf", b"%PDF-1.4 truncated")
     report = world.run(ENTRIES)
@@ -357,6 +394,39 @@ def test_a_new_language_or_role_address_list_rewrites_the_passages(world) -> Non
     assert {row.language for row in store.documents().values()} == {"sv"}
     assert not any("planering@" in text for text in world.embedder.texts)
     assert world.run(_settings("sv", [])).unchanged == 2
+
+
+def test_a_file_whose_own_entry_cannot_be_listed_waits_for_it(world) -> None:
+    world.files.put(CONTACTS, b"# Contacts\n\nOrders go to planering@example.se.\n")
+    entries = [
+        {
+            "path": f"{ROOT}/contacts",
+            "kinds": ["guide"],
+            "language": "en",
+            "role_addresses": ["planering"],
+        },
+        {"path": CONTACTS, "kinds": ["guide"], "language": "sv"},
+    ]
+    world.run(entries)
+    store = world.store()
+    (contact,) = store.passages(document_id(CONTACTS))
+    assert (contact.text, contact.language) == ("Orders go to [email_address].", "sv")
+    row = store.documents()[document_id(CONTACTS)]
+
+    world.files.unlistable.add(CONTACTS)
+    report = world.run(entries)
+
+    assert (report.read, report.removed, report.passages_written) == (0, 0, 0)
+    assert world.files.reads == [] and world.embedder.texts == []
+    assert report.failures == [
+        {"path": CONTACTS, "error": f"not listed: listing {CONTACTS} failed"}
+    ]
+    (contact,) = store.passages(document_id(CONTACTS))
+    assert (contact.text, contact.language) == ("Orders go to [email_address].", "sv")
+    assert store.documents()[document_id(CONTACTS)] == row
+
+    world.files.unlistable.clear()
+    assert world.run(entries).unchanged == 1
 
 
 def test_a_new_language_or_role_address_list_is_extracted_again(world) -> None:

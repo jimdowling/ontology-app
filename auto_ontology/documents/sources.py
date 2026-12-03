@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from typing import Any, Protocol
 
-from auto_ontology.documents.model import DocumentError, key
+from auto_ontology.documents.model import key, rejected_at, too_large
 from auto_ontology.documents.reader import MAX_BYTES, format_of
 from auto_ontology.documents.store import DocumentRow
 from auto_ontology.hopsworks.config import DocumentsEntry
@@ -84,14 +84,6 @@ class Files(Protocol):
         for one of more than ``max_bytes`` bytes, before holding much more
         than that."""
         ...
-
-
-def too_large(max_bytes: int, size: int | None = None) -> DocumentError:
-    """The error of a file of ``size`` bytes, or of an unknown size found
-    larger while downloaded, against the largest read."""
-    if size is None:
-        return DocumentError(f"the file has more than the {max_bytes} bytes read")
-    return DocumentError(f"the file has {size} bytes, more than the {max_bytes} read")
 
 
 def sha256(data: bytes) -> str:
@@ -197,11 +189,17 @@ def decide(
     version: int = SPLIT_VERSION,
     max_bytes: int = MAX_BYTES,
 ) -> Decision:
-    """Whether the file ``info`` changed since ``row`` was written, or was
-    made with another ``version`` (:func:`split_version`). Raises
+    """Whether the file ``info`` changed since ``row`` was written, was
+    made with another ``version`` (:func:`split_version`), or was refused
+    for its size under a smaller ``max_bytes``. Raises
     :class:`DocumentError` for a file larger than ``max_bytes`` as its
     listing tells, without downloading it, and what ``files.read`` raises."""
-    current = row is not None and row.split_version == version
+    refused_at = rejected_at(row.error) if row is not None else None
+    current = (
+        row is not None
+        and row.split_version == version
+        and (refused_at is None or refused_at >= max_bytes)
+    )
     if current and index_hash:
         if row.source_hash == index_hash:
             return Decision("unchanged")

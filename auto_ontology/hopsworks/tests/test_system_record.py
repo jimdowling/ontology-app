@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import get_type_hints
 
 import pytest
 import yaml
 
+from auto_ontology.hopsworks.sources_stage import Record
 from auto_ontology.hopsworks.system_record import SystemRecord
 
 
@@ -114,3 +116,12 @@ def test_without_its_system_yaml_no_semantic_project_is_recorded(
     record.record_semantic_project(1, "p", "Resources/ontology/p/semantic", True)
     assert record.semantic_project() is None
     assert not (tmp_path / "system.yaml").exists()
+
+
+@pytest.mark.parametrize(
+    "name", ["created_mounts", "recorded_mounts", "catalog", "mount"]
+)
+def test_the_record_is_what_the_sources_stage_takes_it_for(name: str) -> None:
+    assert get_type_hints(getattr(SystemRecord, name)) == get_type_hints(
+        getattr(Record, name)
+    )

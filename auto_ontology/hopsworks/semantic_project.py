@@ -36,13 +36,30 @@ _ENGINE_FAILED = 502
 #: failed (``hopsworks-semantic-gateway`` ``Api``, ``Executor``).
 _INVALID_QUERY = "SEMANTIC_LAYER_INVALID_QUERY"
 _EXECUTION_FAILED = "SEMANTIC_LAYER_EXECUTION_FAILED"
-#: Trino's analysis of a statement places what it refuses in the statement,
-#: ``line 1:8: ...``, and the same statement fails the same way every time.
-#: A missing catalog, schema or table is placed too, but says what the
-#: login reaches, not what the metric computes.
-_ANALYSIS_ERROR = re.compile(
-    r"\bline \d+:\d+: (?!(?:Catalog|Schema|Table) '[^']*' (?:not found|does not exist))"
+#: Trino's analysis errors that a metric's own SQL causes, and the same
+#: statement meets every time, placed in the statement (``line 1:8: ...``)
+#: right after the JDBC driver's ``Query failed (#id): ``. Any other placed
+#: error is not one: a missing catalog, schema or table, a denied column or
+#: a view Trino could not analyze say what the login reaches or how a source
+#: is defined, and a view's own error comes wrapped
+#: (``Failed analyzing stored view '...': line 3:8: ...``).
+_DEFINITION_ERROR = re.compile(
+    r"(?:Query failed \(#[^)]*\): )?line \d+:\d+: (?:"
+    r"Column '[^']*' (?:cannot be resolved|is ambiguous)"
+    r"|Function '[^']*' not registered"
+    r"|Unexpected parameters \("
+    r"|Cannot apply operator"
+    r"|Cannot cast "
+    r"|Cannot nest aggregations"
+    r"|'.*' must be an aggregate expression or appear in GROUP BY clause"
+    r"|(?:WHERE|HAVING) clause must evaluate to a boolean"
+    r"|All \w+ (?:results|operands) must be the same type"
+    r"|Unknown type"
+    r"|mismatched input"
+    r"|extraneous input"
+    r")"
 )
+_PLACED = re.compile(r"\bline \d+:\d+: ")
 
 #: ``(method, path parts, **options) -> response``, as the client's
 #: ``_send_request``.
@@ -55,8 +72,9 @@ Gateway = Callable[[str, str, Mapping[str, Any] | None], tuple[Any, Mapping[str,
 
 class ProbeFailed(Exception):
     """A query of one metric that did not run to an answer about the metric:
-    it timed out, the login was refused or may not read a table, or the
-    gateway or Trino failed. It says nothing of the metric's definition."""
+    it timed out, the login was refused or may not read a table or view, or
+    the gateway or Trino failed. It says nothing of the metric's
+    definition."""
 
 
 class FileChanged(Exception):
@@ -116,7 +134,10 @@ def _refuses_the_definition(error: BaseException) -> bool:
         return True
     if status == _ENGINE_FAILED and code == _EXECUTION_FAILED:
         engine = getattr(error, "usr_msg", None) or ""
-        return _ANALYSIS_ERROR.search(engine) is not None
+        return (
+            _DEFINITION_ERROR.match(engine) is not None
+            and len(_PLACED.findall(engine)) == 1
+        )
     return False
 
 
@@ -319,8 +340,8 @@ class Project:
         """Why the served build cannot answer one query of ``metric``, at
         most one row, or ``None`` when it does. Raises :class:`ProbeFailed`
         for any failure but the gateway's refusal of the query as written
-        and Trino's analysis error, which every later query of the metric
-        meets too."""
+        and a known Trino analysis error of the metric's own SQL, which every
+        later query of the metric meets too."""
         try:
             self.sdk.query(metrics=[metric], limit=1, dataframe_type="python")
         except Exception as error:

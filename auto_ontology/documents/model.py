@@ -12,6 +12,7 @@ dictionary reader of HWORKS-3942 P2 work on that shape alone.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 
 #: Block kinds. A heading is not a block: it is the heading path of the
@@ -30,6 +31,26 @@ SCAN = "scan"
 class DocumentError(Exception):
     """One file cannot be read: too large, encrypted, broken or of a format
     the reader does not take. The message says which, for the documents row."""
+
+
+_TOO_LARGE = re.compile(
+    r"the file has (?:\d+ bytes, more than the (\d+) read|more than the (\d+) bytes read)"
+)
+
+
+def too_large(max_bytes: int, size: int | None = None) -> DocumentError:
+    """The error of a file of ``size`` bytes, or of an unknown size found
+    larger while downloaded, against the largest read."""
+    if size is None:
+        return DocumentError(f"the file has more than the {max_bytes} bytes read")
+    return DocumentError(f"the file has {size} bytes, more than the {max_bytes} read")
+
+
+def rejected_at(error: str) -> int | None:
+    """The largest size read when ``error``, as a documents row records it,
+    is :func:`too_large`'s; ``None`` for any other error."""
+    found = _TOO_LARGE.fullmatch(error)
+    return int(found[1] or found[2]) if found else None
 
 
 @dataclass(frozen=True)

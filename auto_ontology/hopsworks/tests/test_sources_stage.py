@@ -526,6 +526,99 @@ def test_described_features_carry_the_models_descriptions_with_describe_tables()
     assert store.inference_requests[0][1]["values"] == ["A", ""]
 
 
+def test_array_map_and_null_cells_of_the_description_preview_reach_the_model() -> None:
+    def inferred(columns: list[dict[str, Any]]) -> dict[str, Any]:
+        return {
+            "features": [
+                {"originalName": c["name"], "description": f"About {c['name']}"}
+                for c in columns
+            ],
+            "suggestedDescription": "Customers",
+        }
+
+    trino = (
+        _trino()
+        .on(
+            r'DESCRIBE .*"sales_customers"',
+            described(
+                ("customer_id", "bigint"),
+                ("colours", "array(varchar)"),
+                ("labels", "map(varchar, varchar)"),
+                ("credit", "double"),
+            ),
+        )
+        .on(
+            r" LIMIT 50$",
+            pd.DataFrame(
+                {
+                    "customer_id": [1, 2, 3],
+                    "colours": [["red", "blue"], [], None],
+                    "labels": [{"tier": "gold"}, None, {}],
+                    "credit": [10.5, float("nan"), None],
+                }
+            ),
+        )
+    )
+    store = _store(inferred=inferred)
+    outcomes, failed = _stage(store, trino, describe=True).run(
+        [DataSourceEntry("sales_mysql", ("sales_customers",))]
+    )
+    assert failed == []
+    assert [g.name for g in outcomes[0].groups] == ["sales_customers"]
+    sent = {c["name"]: c["values"] for c in store.inference_requests[0]}
+    assert sent == {
+        "customer_id": ["1", "2", "3"],
+        "colours": ["['red', 'blue']", "[]", ""],
+        "labels": ["{'tier': 'gold'}", "", "{}"],
+        "credit": ["10.5", "", ""],
+    }
+    assert store.groups[("sales_customers", 1)].description == "Customers"
+
+
+def test_a_description_preview_that_does_not_read_leaves_the_sources_comments() -> None:
+    def inferred(columns: list[dict[str, Any]]) -> dict[str, Any]:
+        return {
+            "features": [
+                {"originalName": c["name"], "description": f"About {c['name']}"}
+                for c in columns
+            ],
+            "suggestedPrimaryKey": ["customer_id"],
+            "suggestedDescription": "Customers",
+        }
+
+    trino = (
+        _trino()
+        .on(r"system\.query", RuntimeError("PERMISSION_DENIED"))
+        .on(
+            r'DESCRIBE .*"sales_customers"',
+            described(
+                ("customer_id", "bigint", "The customer's number"),
+                ("name", "varchar(100)"),
+            ),
+        )
+        .on(
+            r" LIMIT 50$",
+            RuntimeError("EXCEEDED_TIME_LIMIT: Query exceeded the maximum time"),
+        )
+    )
+    store = _store(inferred=inferred)
+    outcomes, failed = _stage(store, trino, describe=True).run(
+        [DataSourceEntry("sales_mysql", ("sales_customers",))]
+    )
+    assert failed == []
+    assert [g.name for g in outcomes[0].groups] == ["sales_customers"]
+    customers = store.groups[("sales_customers", 1)]
+    # The model still proposes the key, from names and types alone, and
+    # describes nothing: the columns keep the source's comments.
+    assert all(column["values"] == [] for column in store.inference_requests[0])
+    assert customers.primary_key == ("customer_id",)
+    assert [f.description for f in customers.features] == [
+        "The customer's number",
+        None,
+    ]
+    assert customers.description is None
+
+
 def test_the_feature_type_of_a_created_mount_is_recorded_as_trino_names_it() -> None:
     store = _store()
     trino = _trino().on(

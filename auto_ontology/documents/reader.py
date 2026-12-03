@@ -43,6 +43,7 @@ from auto_ontology.documents.model import (
     DocumentError,
     ReadDocument,
     UnreadPage,
+    too_large,
 )
 
 #: The largest file read, in bytes. Larger files are refused before they are
@@ -81,9 +82,7 @@ def read(name: str, data: bytes, *, max_bytes: int = MAX_BYTES) -> ReadDocument:
     if found is None:
         raise DocumentError(f"{PurePosixPath(name).suffix or 'no suffix'} is not read")
     if len(data) > max_bytes:
-        raise DocumentError(
-            f"the file has {len(data)} bytes, more than the {max_bytes} read"
-        )
+        raise too_large(max_bytes, len(data))
     reader = {
         "pdf": _pdf,
         "docx": _docx,

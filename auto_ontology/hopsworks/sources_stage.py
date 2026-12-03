@@ -24,7 +24,10 @@ For each ``data_source`` entry of ``ontology.yaml``:
 4. The mount: a table without a feature group gets one, its features named
    after its columns with Trino's types (``DESCRIBE``, never a preview of rows,
    which fails for a whole table on some column types), no statistics, and an
-   event time only for a date or timestamp column.
+   event time only for a date or timestamp column. With ``describe_tables``
+   the Platform Intelligence model describes it from a preview of up to
+   :data:`DESCRIBE_SAMPLE_ROWS` rows; without one that reads, its columns
+   keep the source's comments.
    A mount the system created (``system.yaml``, by its feature-group id)
    gains the columns the source gained; a changed type or declared key stops
    the stage, since it needs a new version of the feature group. A mount it
@@ -152,7 +155,7 @@ class Statements(Protocol):
 
 
 class Record(Protocol):
-    def created_mounts(self) -> set[tuple[str, int]]: ...
+    def created_mounts(self) -> dict[tuple[str, int], int | None]: ...
 
     def recorded_mounts(self) -> set[tuple[str, int]]: ...
 
@@ -811,13 +814,15 @@ class SourcesStage:
                     column,
                     feature,
                 )
-        inferred = self.infer(data_source, relation, columns, needed=not declared)
+        sample = self.preview(relation, columns)
+        inferred = self.infer(data_source, columns, sample, needed=not declared)
         suggested = _suggested_key(inferred)
         key = self.primary_key(relation, table, columns, declared, suggested)
         descriptions = {
             found.get("originalName"): found.get("description")
             for found in (inferred or {}).get("features") or ()
         }
+        described = sample is not None
         event_time = _event_time(inferred, columns)
         name = feature_group_name(
             Table(schema=table.schema, name=table.table, columns=()), self.store.taken()
@@ -831,7 +836,7 @@ class SourcesStage:
                     name=names[column],
                     type=column_type,
                     description=cut(
-                        (descriptions.get(column) if self.describe else None) or comment
+                        (descriptions.get(column) if described else None) or comment
                     ),
                     column_name=column,
                     primary=column in key,
@@ -839,7 +844,7 @@ class SourcesStage:
                 for column, column_type, comment in columns
             ],
             cut(inferred.get("suggestedDescription"))
-            if self.describe and inferred
+            if described and inferred
             else None,
             names[event_time] if event_time else None,
         )
@@ -852,35 +857,56 @@ class SourcesStage:
         )
         return mounted
 
+    def preview(
+        self, relation: str, columns: list[tuple[str, str, str | None]]
+    ) -> dict[str, list[str]] | None:
+        """Up to :data:`DESCRIBE_SAMPLE_ROWS` rows of each column of the table
+        at ``relation``, as the model is sent them, with ``describe_tables``
+        while Platform Intelligence is on; ``None`` otherwise, or when they do
+        not read, and the table then keeps its source's comments."""
+        if not (self.describe and self._platform_intelligence):
+            return None
+        values: dict[str, list[str]] = {column: [] for column, _, _ in columns}
+        listed = ", ".join(quoted_identifier(c, DIALECT) for c in values)
+        try:
+            sample = self.trino.execute(
+                f"SELECT {listed} FROM {relation} LIMIT {DESCRIBE_SAMPLE_ROWS}"
+            )
+        except Exception as failed:
+            logger.warning(
+                "The rows of %s to describe it did not read (%s); its columns keep "
+                "the source's comments",
+                relation,
+                failed,
+            )
+            return None
+        for column, series in zip(values, sample.columns, strict=False):
+            values[column] = [_preview_cell(value) for value in sample[series].tolist()]
+        return values
+
     def infer(
         self,
         data_source: str,
-        relation: str,
         columns: list[tuple[str, str, str | None]],
+        sample: dict[str, list[str]] | None,
         *,
         needed: bool,
     ) -> dict[str, Any] | None:
         """The Platform Intelligence model's answer for a new table, asked
-        when a key is ``needed`` or with ``describe_tables``; ``None`` when it
-        is off or fails. Only with ``describe_tables`` is it sent rows."""
-        if not self._platform_intelligence or not (needed or self.describe):
+        when a key is ``needed`` or with a ``sample`` of its rows from
+        :meth:`preview`; ``None`` when it is off or fails."""
+        if not self._platform_intelligence or not (needed or sample is not None):
             return None
-        values: dict[str, list[str]] = {column: [] for column, _, _ in columns}
-        if self.describe:
-            listed = ", ".join(quoted_identifier(c, DIALECT) for c in values)
-            sample = self.trino.execute(
-                f"SELECT {listed} FROM {relation} LIMIT {DESCRIBE_SAMPLE_ROWS}"
-            )
-            for column, series in zip(values, sample.columns, strict=False):
-                values[column] = [
-                    "" if pd.isna(value) else str(value)[:120]
-                    for value in sample[series].tolist()
-                ]
+        values = sample or {}
         try:
             return self.store.infer_metadata(
                 data_source,
                 [
-                    {"name": column, "type": column_type, "values": values[column]}
+                    {
+                        "name": column,
+                        "type": column_type,
+                        "values": values.get(column, []),
+                    }
                     for column, column_type, _ in columns
                 ],
             )
@@ -937,6 +963,14 @@ class SourcesStage:
         return self.store.feature_group(info.name, info.version) or info
 
     # endregion
+
+
+def _preview_cell(value: Any) -> str:
+    """A cell of the description preview as the model is sent it, cut to
+    120 characters: empty for a null, an array, map or row as its text."""
+    if pd.api.types.is_scalar(value) and pd.isna(value):
+        return ""
+    return str(value)[:120]
 
 
 def _chosen_mounts(

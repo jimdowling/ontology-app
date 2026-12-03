@@ -36,7 +36,9 @@ project is compiled. Its three ways of failing are handled apart:
                       project's builds are read before anything is decided
 
 In ``PINNED`` nothing is served until a build is promoted, so the first valid
-build is promoted once; after that only people promote. Once the build is
+build is promoted once; after that only people promote. A build the project
+makes current, which the gateway does not answer from within
+:data:`SERVING_WAIT_SECONDS`, fails the publication. Once the build is
 served, each generated metric must answer one query of one row, and the
 ones the gateway refuses as written, or Trino's analysis refuses, are left
 out by a second publication; a probe that times out, is refused access or
@@ -172,9 +174,10 @@ class Publication:
     served or waiting for a person to promote it; ``skipped`` when there was
     nothing to publish to: the semantic layer is switched off, or the
     system's feature store was not compiled; ``failed`` otherwise: an error,
-    nothing published, an ``INVALID`` or ``FAILED`` build, or one whose
-    outcome stayed unknown. ``project`` is the system's semantic project
-    once it was found or created.
+    nothing published, an ``INVALID`` or ``FAILED`` build, one whose outcome
+    stayed unknown, or a build the project made current that the gateway did
+    not answer from within :data:`SERVING_WAIT_SECONDS`. ``project`` is the
+    system's semantic project once it was found or created.
     """
 
     state: str
@@ -681,7 +684,7 @@ def publish_system(
         )
     waited = await_serving(project, published.build, clock)
     if waited is not None:
-        return ended(PUBLISHED, waited)
+        return ended(PUBLICATION_FAILED, waited)
     assert published.generated is not None
     refused, unchecked = refused_metrics(project, published.generated)
     if unchecked is not None:
@@ -698,7 +701,7 @@ def publish_system(
         published = again
         waited = await_serving(project, again.build, clock)
         if waited is not None:
-            return ended(PUBLISHED, waited)
+            return ended(PUBLICATION_FAILED, waited)
     if suggester is None:
         return ended(PUBLISHED)
     outcome = suggester.run(project.sdk, database_name)
@@ -714,7 +717,9 @@ def publish_system(
         return ended(PUBLICATION_FAILED)
     report.append(f"published again with {len(outcome.published)} saved queries")
     waited = await_serving(project, last.build, clock)
-    return ended(PUBLISHED, *([waited] if waited is not None else []))
+    if waited is not None:
+        return ended(PUBLICATION_FAILED, waited)
+    return ended(PUBLISHED)
 
 
 def publish_compiled(
