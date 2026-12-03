@@ -15,9 +15,10 @@ passages from before that it no longer has are deleted
 before it waits for the vector database to count them. A passage whose
 embedded text did not change keeps its vector; a scanned page's passages
 kept from before are cleared again with the entry's role addresses. A file
-that left every entry, or is no longer there, loses its passages, ledger
-rows and row; one under an entry that could not be listed keeps them, and
-is not read under a broader entry that lists it.
+that left every entry, or that no listing names any more, loses its
+passages, ledger rows and row; one under an entry that could not be listed,
+or that its own entry does not list while a broader one does, keeps them,
+and is not read under the broader entry.
 
 Pages without a text layer are scanned where the file's entry says
 ``scan: true``, ``--scan`` names the file (its path or document id) or an
@@ -296,6 +297,7 @@ class DocumentsRun:
                 logger.warning("No file at %s", entry.path)
             listings.append((entry, listed))
         chosen: dict[str, tuple[FileInfo, DocumentsEntry]] = {}
+        deferred: set[str] = set()
         for path, (info, entry) in covered(listings).items():
             owner = entry_of(path, self.config.documents)
             if owner is not None and owner is not entry:
@@ -306,6 +308,7 @@ class DocumentsRun:
                     path,
                     owner.path,
                 )
+                deferred.add(path)
                 continue
             chosen[path] = (info, self._as_asked(path, entry))
         self.entries = {path: entry for path, (_, entry) in chosen.items()}
@@ -350,7 +353,7 @@ class DocumentsRun:
 
         started = time.perf_counter()
         for identifier, row in stored.items():
-            if row.path in chosen or owned(row.path, unlisted):
+            if row.path in chosen or row.path in deferred or owned(row.path, unlisted):
                 continue
             report.passages_deleted += self.store.delete_document(identifier)
             report.removed += 1

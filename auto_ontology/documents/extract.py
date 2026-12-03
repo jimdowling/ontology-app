@@ -90,9 +90,9 @@ SECTION_CHARS = 6000
 #: takes no sentence that lists several terms for the definition of each; 9
 #: writes nothing of a document a model call failed on, where 8 wrote the
 #: sections that had an answer, and makes a term that matched no Term the
-#: one a term of the run that matched lists among its names, reading in
+#: one a term of the run that matched lists among its names; 10 reads in
 #: code a glossary's entry the model left out that such a term names.
-EXTRACTION_VERSION = 9
+EXTRACTION_VERSION = 10
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -819,9 +819,19 @@ def extract(
 # endregion
 # region An entry the model left out
 
-#: Most lines of a definition below its name.
+#: Most lines of a definition below its name, or that continue one after it.
 ENTRY_LINES = 4
 _SENTENCE_END = re.compile(r"[.!?]$")
+
+
+def _starts_entry(line: str) -> bool:
+    """Whether ``line`` starts an entry of its own: a list item, a name in
+    emphasis, or a name and a colon."""
+    text = quotes.normalised(line)
+    if _MARKER.match(text) or text.startswith("*"):
+        return True
+    head, colon, _ = text.partition(":")
+    return bool(colon and head) and not _SENTENCE_END.search(head)
 
 
 def entries(
@@ -831,11 +841,14 @@ def entries(
 ) -> list[TermItem]:
     """The entries of a glossary's ``passages`` named by one of ``wanted``
     (name keys), the first of each name, read in code: a line that is the
-    name, after a list item's marker, in emphasis or not, and either a
-    colon and its definition or, on the lines below it, its definition up
-    to the end of a sentence, at most :data:`ENTRY_LINES` of them. Each
-    cites its lines, the name's among them; one whose quote cannot stand
-    (:func:`.quotes.problem`) is none."""
+    name, after a list item's marker, in emphasis or not, and its
+    definition, after a colon, on the lines below it up to the end of a
+    sentence, or both. The lines below are at most :data:`ENTRY_LINES`,
+    stop at one that starts another entry (:func:`_starts_entry`) and are
+    left out when they end no sentence; a name with no definition of its
+    own before the next entry is none. Each cites its lines, the name's
+    among them; one whose quote cannot stand (:func:`.quotes.problem`) is
+    none."""
     found: dict[str, TermItem] = {}
     for passage in passages:
         texts = {passage.passage_id: passage.text}
@@ -847,24 +860,23 @@ def entries(
             # definition, wrapped: "... for one\norder."
             if key not in wanted or key in found or _SENTENCE_END.search(head):
                 continue
-            cited = [line]
-            if rest.strip():
-                definition = rest
-            else:
-                below = []
+            inline = rest.strip()
+            below: list[str] = []
+            if not _SENTENCE_END.search(inline):
                 for more in lines[index + 1 : index + 1 + ENTRY_LINES]:
-                    if not more:
+                    if not more or _starts_entry(more):
                         break
                     below.append(more)
                     if _SENTENCE_END.search(more):
                         break
-                if not below or not _SENTENCE_END.search(below[-1]):
-                    continue
-                cited += below
-                definition = " ".join(below)
-            quote = _MARKER.sub("", quotes.normalised("\n".join(cited)))
+                if below and not _SENTENCE_END.search(below[-1]):
+                    below = []
+            if not inline and not below:
+                continue
+            quote = _MARKER.sub("", quotes.normalised("\n".join([line, *below])))
             if quotes.problem(quote, passage.passage_id, texts, role_words):
                 continue
+            definition = " ".join(part for part in (inline, *below) if part)
             found[key] = TermItem(
                 _clean(head),
                 _EMPHASIS.sub("", quotes.normalised(definition)),

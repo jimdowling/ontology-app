@@ -615,8 +615,29 @@ def test_a_glossary_entry_the_model_left_out_is_the_term_a_synonym_names() -> No
             "- Order: The order desk's short name.",
             ("Order", "The order desk's short name."),
         ),
-        # No entry: a definition that ends no sentence, a name that does,
-        # and a sentence about the name.
+        # A definition after the colon that wraps.
+        (
+            "Order: A request for products that must be\n"
+            "filled before the payment deadline.\nInvoice: A bill.",
+            (
+                "Order",
+                "A request for products that must be filled before the payment "
+                "deadline.",
+            ),
+        ),
+        # The next entry ends a definition: one after the colon that ends no
+        # sentence stays as it is, one below the name is none.
+        (
+            "Order: The order desk's short name\nInvoice: A bill sent after delivery.",
+            ("Order", "The order desk's short name"),
+        ),
+        ("Order\nThe order desk's short name\nSynonyms: so.", None),
+        # No entry: a name whose next line is another entry, a definition
+        # that ends no sentence, a name that does, and a sentence about the
+        # name.
+        ("Order\nInvoice: A bill sent after delivery.", None),
+        ("Order\n- Invoice: A bill sent after delivery.", None),
+        ("Order\n**Invoice**\nA bill sent after delivery.", None),
         ("Order\nsee the order desk", None),
         ("A customer's request for one\norder.\nSynonyms: so.", None),
         ("Orders are taken by the order desk.", None),
@@ -632,6 +653,7 @@ def test_an_entry_is_a_line_of_its_name_and_its_definition(
 
     assert [(e.name, e.definition) for e in entries] == ([found] if found else [])
     for entry in entries:
+        assert entry.definition in entry.citation.quote
         assert (
             quotes.problem(
                 entry.citation.quote,
@@ -640,6 +662,71 @@ def test_an_entry_is_a_line_of_its_name_and_its_definition(
             )
             is None
         )
+
+
+_DESK_GLOSSARY = (
+    "Order desk words\nSales order\nA customer's request for one or more "
+    "products on one date.\nSynonyms: order.\n"
+)
+
+
+@pytest.mark.parametrize(
+    "entry, added",
+    [
+        (
+            "Order: A request for products that must be\n"
+            "filled before the payment deadline.",
+            "A request for products that must be filled before the payment deadline.",
+        ),
+        ("Order\nInvoice: A bill sent after delivery.", None),
+    ],
+)
+def test_a_left_out_entry_gives_its_term_its_own_whole_definition(
+    entry: str, added: str | None
+) -> None:
+    """The model lists Sales order, order among its synonyms, and leaves
+    out Order, which the glossary defines after a colon over two lines, or
+    names with no definition before the next entry, Invoice."""
+    document, passages = wwi("glossary.txt", (_DESK_GLOSSARY + entry).encode())
+    path = f"{ROOT}/glossary.txt"
+    pending = Pending(
+        DocumentInfo(document_id(path), path, "glossary.txt", (GLOSSARY,), "h"),
+        document,
+        tuple(passages),
+    )
+    sales_order = SystemTerm("t-sales-order", "Sales Order", "Generated.")
+    quote = "Sales order\nA customer's request for one or more products on one date."
+
+    def answer(system: str, user: str) -> dict[str, Any]:
+        term = {
+            "passage": _quoted(user, "A customer's request"),
+            "quote": quote,
+            "name": "Sales order",
+            "definition": "A customer's request for one or more products on one date.",
+            "synonyms": [{"text": "order", "language": None}],
+            "codes": [],
+            "generic": False,
+            "reason": "the order desk's word",
+        }
+        return {"terms": [term], "acronyms": [], "relations": []}
+
+    (write,), report = extract_documents(
+        [pending],
+        wwi_snapshot(terms=(sales_order,)),
+        FakeModel({"GlossaryAnswer": answer}),
+    )
+
+    recovered = [
+        (a.text, a.citation.quote)
+        for a in write.additions
+        if a.node_id == sales_order.id and a.matched_by == "synonym"
+    ]
+    if added is None:
+        assert (recovered, report.recovered) == ([], [])
+        assert not any("Invoice" in a.text for a in write.additions)
+    else:
+        assert recovered == [(added, f"Order: {added}")]
+        assert report.recovered == ["Order"]
 
 
 @pytest.mark.parametrize(

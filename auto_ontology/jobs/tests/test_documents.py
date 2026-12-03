@@ -172,6 +172,36 @@ def test_a_named_file_that_is_gone_leaves_the_graph(world, monkeypatch) -> None:
     assert graph.list_items() == []
 
 
+def test_a_file_only_a_broader_entry_lists_keeps_its_documents_until_both_agree(
+    world, monkeypatch
+) -> None:
+    """While the handbook is replaced, the dataset API finds nothing at its
+    own entry's path and the listing of its directory still names it."""
+    listed, api = dataset_files(monkeypatch, world.files)
+    entries = [*ENTRIES, NAMED[0]]
+    assert world.run(entries, files=listed).read == 5
+    store = world.store()
+    row = store.documents()[document_id(HANDBOOK)]
+    passages = store.passages(document_id(HANDBOOK))
+    api.errors[HANDBOOK] = ApiError(HANDBOOK)
+
+    report = world.run(entries, files=listed)
+
+    assert (report.removed, report.passages_deleted, report.read) == (0, 0, 0)
+    assert (report.documents, report.failures) == (4, [])
+    assert store.documents()[document_id(HANDBOOK)] == row
+    assert store.passages(document_id(HANDBOOK)) == passages
+    assert world.files.reads == [] and world.embedder.texts == []
+
+    del api.errors[HANDBOOK]
+    assert world.run(entries, files=listed).unchanged == 5
+
+    del world.files.files[HANDBOOK]
+    report = world.run(entries, files=listed)
+    assert report.removed == 1 and report.passages_deleted == len(passages)
+    assert document_id(HANDBOOK) not in store.documents()
+
+
 def test_a_file_larger_than_the_largest_read_is_its_documents_error_only(
     world, monkeypatch
 ) -> None:
@@ -626,6 +656,56 @@ def test_a_document_extracted_by_an_older_version_is_extracted_again(
     assert "Stock on hand column" not in terms
     assert terms["Unit price column"] == "certified"
     assert "Backorder" in terms
+
+
+def test_a_glossary_version_9_extracted_whole_is_extracted_again(
+    world, sales, monkeypatch
+) -> None:
+    """Version 9 read no glossary entry the model left out, and completed the
+    glossary without Order; the next run extracts every document again,
+    though none changed, and reads Order into the Sales Order Term."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents import extraction
+    from auto_ontology.documents.extract import EXTRACTION_VERSION
+    from auto_ontology.documents.tests.support import FakeModel, oracle
+    from auto_ontology.jobs import documents as job
+
+    def without_order(system: str, user: str) -> dict:
+        found = oracle(system, user)
+        if "terms" in found:
+            found["terms"] = [t for t in found["terms"] if t["name"] != "Order"]
+        return found
+
+    def model() -> FakeModel:
+        kinds = ("GlossaryAnswer", "GuideAnswer", "BothAnswer")
+        return FakeModel({kind: without_order for kind in kinds})
+
+    def sales_order() -> set[str]:
+        return {
+            i["text"]
+            for i in graph.list_items()
+            if i["kind"] == "addition" and i["target"]["name"] == "Sales Order"
+        }
+
+    order = "The order desk's short name for a sales order."
+    world.run(ENTRIES)
+    with monkeypatch.context() as earlier:
+        earlier.setattr(job, "EXTRACTION_VERSION", 9)
+        earlier.setattr(extraction, "_left_out", lambda *_: [])
+        first = job.extract_and_write(world.last, model())
+    assert (first["incomplete"], first["held"], first["recovered"]) == ([], [], [])
+    assert {version for _, version, _ in graph.extracted().values()} == {9}
+    assert order not in sales_order()
+
+    assert world.run(ENTRIES).unchanged == 5
+    second = job.extract_and_write(world.last, model())
+
+    assert (second["documents"], second["extracted"]) == (5, 5)
+    assert second["calls"] == first["calls"]
+    assert second["recovered"] == ["Order"]
+    versions = {version for _, version, _ in graph.extracted().values()}
+    assert versions == {EXTRACTION_VERSION}
+    assert order in sales_order()
 
 
 def test_a_page_scanned_after_the_first_read_is_extracted(world) -> None:
