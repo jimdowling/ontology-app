@@ -208,6 +208,34 @@ def test_person_token_in_table_name_is_not_enough(table_name: str) -> None:
     assert PiiDetector().detect(column).status is PiiStatus.REVIEW
 
 
+@pytest.mark.parametrize(
+    ("table_name", "status"),
+    [
+        ("sales_products", PiiStatus.NOT_PII),
+        ("warehouse_stock_catalog", PiiStatus.NOT_PII),
+        ("sales_customers", PiiStatus.PII),
+        ("application_people", PiiStatus.PII),
+    ],
+)
+def test_a_table_is_what_its_last_words_name(
+    table_name: str, status: PiiStatus
+) -> None:
+    """Schema or subject words before a table's own name do not hide it."""
+    decision = evaluate_rules(ColumnInput(column_name="name", table_name=table_name))
+
+    assert decision is not None
+    assert decision.status is status
+
+
+@pytest.mark.parametrize("table_name", ["products_sales", "customer_orders"])
+def test_a_table_named_for_something_else_is_left_to_the_model(
+    table_name: str,
+) -> None:
+    assert (
+        evaluate_rules(ColumnInput(column_name="name", table_name=table_name)) is None
+    )
+
+
 def test_exact_name_on_a_person_table_is_pii() -> None:
     decision = PiiDetector().detect(
         ColumnInput(column_name="name", table_name="customers")

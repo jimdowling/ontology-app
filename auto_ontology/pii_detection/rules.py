@@ -172,14 +172,16 @@ CONDITIONAL_PII_PATTERNS = (
     ),
 )
 
+# A table is named for what its last words name, after any schema or
+# subject words before them: sales_products holds products.
 PERSON_TABLE_PATTERN = re.compile(
-    r"^(?:persons?|people|customers?|clients?|contacts?|users?|employees?|"
+    r"(?:^| )(?:persons?|people|customers?|clients?|contacts?|users?|employees?|"
     r"patients?|applicants?|members?|students?|advisors?|"
     r"representatives?|households?|account holders?)$"
 )
 
 NON_PERSON_TABLE_PATTERN = re.compile(
-    r"^(?:products?|assets?|strateg(?:y|ies)|platforms?|transaction types?|"
+    r"(?:^| )(?:products?|assets?|strateg(?:y|ies)|platforms?|transaction types?|"
     r"business lines?|configurations?|audits?|metrics?|aggregates?|"
     r"inventor(?:y|ies)|catalogs?)$"
 )
@@ -236,7 +238,7 @@ def evaluate_rules(column: ColumnInput) -> PiiDecision | None:
     for pattern in CONDITIONAL_PII_PATTERNS:
         if not _matches(pattern, column_name, compact_column_name):
             continue
-        if PERSON_TABLE_PATTERN.fullmatch(table_name):
+        if PERSON_TABLE_PATTERN.search(table_name):
             return PiiDecision(
                 PiiStatus.PII,
                 pattern.category,
@@ -244,7 +246,7 @@ def evaluate_rules(column: ColumnInput) -> PiiDecision | None:
                 "Sensitive field appears in a table representing individuals.",
                 "rules",
             )
-        if NON_PERSON_TABLE_PATTERN.fullmatch(table_name):
+        if NON_PERSON_TABLE_PATTERN.search(table_name):
             return PiiDecision(
                 PiiStatus.NOT_PII,
                 None,
