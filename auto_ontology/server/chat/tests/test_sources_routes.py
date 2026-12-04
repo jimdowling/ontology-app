@@ -31,10 +31,15 @@ from auto_ontology.server.models import AnswerSources, SourceModels
 KEY = "app-secret"
 SCIENTIST, OTHER = "scientist", "other_scientist"
 
-ANSWER_SQL = (
-    "WITH recent AS (SELECT * FROM public.rental) SELECT c.first_name, count(*) "
-    "FROM recent JOIN customer c ON c.customer_id = recent.customer_id GROUP BY 1"
-)
+ANSWER_SQL = 'SELECT first_name, count(*) AS rentals FROM "pagila"."rental" GROUP BY 1'
+SEMANTIC_QUERY = {
+    "project": "pagila_ontology",
+    "build": 12,
+    "kind": "metric_query",
+    "request": {"metrics": ["rentals"], "group_by": ["customer__first_name"]},
+    "sql": ANSWER_SQL,
+    "rows": 1,
+}
 
 
 def _signed(username: str) -> dict[str, str]:
@@ -52,7 +57,7 @@ def _signed(username: str) -> dict[str, str]:
 
 
 class Worker:
-    """A chat worker whose run ran ``ANSWER_SQL`` and answered."""
+    """A chat worker whose run asked the semantic project and answered."""
 
     # The record names the worker's generation.
     generation = "checkpoint-gen-1"
@@ -65,33 +70,18 @@ class Worker:
         "type": worker.SOURCES_EVENT,
         "entity_resolutions": [],
         "entity_resolution_skipped": None,
-        "connections": {"pagila": "pagila_pg"},
     }
 
     def events(self) -> Iterator[dict[str, Any]]:
         yield self.sources
-        yield {"type": "step", "phase": "start", "node": "react_sql_agent"}
-        yield {"type": "sql", "node": "react_sql_agent", "sql": ANSWER_SQL}
+        yield {"type": "step", "phase": "start", "node": "semantic_query"}
         yield {
             "type": "result",
             "answer": {
                 "response": "Mary rented most.",
                 "sql_code": ANSWER_SQL,
-                "custom_analyses_used": [],
+                "semantic_query": SEMANTIC_QUERY,
             },
-            "sql_runs": [
-                {
-                    "sql": ANSWER_SQL,
-                    "database": "pagila",
-                    "engine": "postgres",
-                    "kind": "chat SQL",
-                    "started_at": "2026-11-29T10:00:05+00:00",
-                    "finished_at": "2026-11-29T10:00:06+00:00",
-                    "rows": 1,
-                    "error": None,
-                    "answer": True,
-                }
-            ],
         }
 
 
@@ -121,11 +111,6 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setattr(identity.member_roles, "role", lambda _user: "editor")
     monkeypatch.setattr(chat, "semantic_layer_calculated", lambda: True)
     monkeypatch.setattr(chat, "get_pool", Pool)
-    monkeypatch.setattr(
-        sources,
-        "mounts",
-        lambda _source, schema, name: ("rental", 2) if name == "rental" else None,
-    )
     monkeypatch.setattr(
         sources, "configured_models", lambda: SourceModels(reasoning_llm="r-model")
     )
@@ -157,20 +142,16 @@ def test_the_final_event_and_the_history_carry_the_answers_sources(
 
     assert response.status_code == 200
     [result] = [event for event in _events(response.text) if event["type"] == "result"]
-    assert "sql_runs" not in result
     record = AnswerSources.model_validate(result["sources"])
     assert record.question == "Who rented most?"
     assert record.ontology_generation == "checkpoint-gen-1"
-    [statement] = record.statements
-    assert (statement.role, statement.database, statement.connection) == (
-        "answer",
-        "pagila",
-        "pagila_pg",
+    assert record.semantic_query is not None
+    assert (record.semantic_query.project, record.semantic_query.build) == (
+        "pagila_ontology",
+        12,
     )
-    assert {
-        (t.schema_name, t.name, t.mount, t.feature_group and t.feature_group.version)
-        for t in statement.tables
-    } == {("public", "rental", "mounted", 2), (None, "customer", "not_mounted", None)}
+    assert record.semantic_query.sql == ANSWER_SQL
+    assert record.models.reasoning_llm == "r-model"
 
     history = client.get(
         f"/api/conversations/{conversation_id}", headers=_signed(SCIENTIST)
@@ -228,7 +209,7 @@ def test_a_stateless_question_gets_its_sources_on_the_event_only(
 
     assert response.status_code == 200
     [result] = [event for event in _events(response.text) if event["type"] == "result"]
-    assert result["sources"]["statements"][0]["sql"] == ANSWER_SQL
+    assert result["sources"]["semantic_query"]["sql"] == ANSWER_SQL
 
 
 RESOLUTION = {
@@ -253,12 +234,7 @@ RESOLUTION = {
 
 
 class ResolvingWorker(Worker):
-    """A run whose first phase resolved a name, and records what it was asked."""
-
-    asked: list[dict[str, Any]] = []
-
-    def submit(self, *_args: Any, **kwargs: Any) -> None:
-        ResolvingWorker.asked.append(kwargs)
+    """A run whose first phase resolved a name."""
 
     sources = {**Worker.sources, "entity_resolutions": [RESOLUTION]}
 
@@ -271,7 +247,6 @@ def test_the_entities_resolved_before_the_agent_are_in_the_sources_only(
             return ResolvingWorker()
 
     monkeypatch.setattr(chat, "get_pool", ResolvingPool)
-    ResolvingWorker.asked.clear()
     conversation_id = str(uuid.uuid4())
 
     response = client.post(
@@ -291,8 +266,6 @@ def test_the_entities_resolved_before_the_agent_are_in_the_sources_only(
         RESOLUTION
     ]
     assert record.entity_resolution_skipped is None
-    # A Data scientist may not read the values of a column tagged PII.
-    assert ResolvingWorker.asked[0]["read_personal"] is False
     history = client.get(
         f"/api/conversations/{conversation_id}", headers=_signed(SCIENTIST)
     ).json()["messages"]

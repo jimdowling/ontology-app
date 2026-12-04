@@ -15,6 +15,27 @@ pd.options.mode.chained_assignment = None
 
 logger = logging.getLogger(__name__)
 
+#: What a table read from a feature group carries beyond a source table's
+#: columns (plan D33), and what a column read from a feature carries.
+FEATURE_GROUP_COLUMNS = (
+    "feature_group",
+    "feature_group_version",
+    "feature_group_id",
+    "feature_store",
+)
+FEATURE_COLUMNS = ("source_column",)
+
+
+def _present(row: pd.Series, names: tuple[str, ...]) -> dict:
+    """The values of ``names`` that ``row`` holds and are not missing. A
+    frame from a source database has none of them."""
+    found = {}
+    for name in names:
+        if name in row.index and not pd.isna(row[name]):
+            value = row[name]
+            found[name] = value.item() if hasattr(value, "item") else value
+    return found
+
 
 class Schema:
     def __init__(
@@ -113,6 +134,7 @@ class Schema:
                 "created": None if pd.isna(x["created"]) else x["created"],
                 "description": None if pd.isna(x["description"]) else x["description"],
                 "id": x.id,
+                **_present(x, FEATURE_GROUP_COLUMNS),
             },
             axis=1,
         )
@@ -143,6 +165,7 @@ class Schema:
                 ),
                 "description": None if pd.isna(x["description"]) else x["description"],
                 "id": x.id,
+                **_present(x, FEATURE_COLUMNS),
             },
             axis=1,
         )
@@ -246,10 +269,11 @@ class Schema:
         description=None,
         is_nullable=None,
         ordinal_position=None,
+        feature_props: dict | None = None,
     ):
         column_name_lower = column_name.lower()
         table_name_lower = table_name.lower()
-        props = {"name": column_name}
+        props = {"name": column_name, **(feature_props or {})}
         match_props = {"id": id}
         props = self.update_column_props_by_arguments(
             props,
@@ -320,6 +344,7 @@ class Schema:
                 description=description,
                 is_nullable=is_nullable,
                 ordinal_position=ordinal_position,
+                feature_props=_present(row, FEATURE_COLUMNS),
             )
             column_node = self.get_column_node(
                 column_df.iloc[0]["column_name"], table_name
@@ -346,9 +371,10 @@ class Schema:
         table_type=None,
         created=None,
         description=None,
+        feature_props: dict | None = None,
     ):
         table_name_lower = table_name.lower()
-        props = {"name": table_name}
+        props = {"name": table_name, **(feature_props or {})}
         match_props = {"id": id}
         props = self.update_table_props_by_arguments(
             props,
@@ -431,6 +457,7 @@ class Schema:
                 node_table_type,
                 created,
                 description,
+                feature_props=_present(row, FEATURE_GROUP_COLUMNS),
             )
         return self.table_nodes[table_name_lower]
 

@@ -208,6 +208,86 @@ def test_person_token_in_table_name_is_not_enough(table_name: str) -> None:
     assert PiiDetector().detect(column).status is PiiStatus.REVIEW
 
 
+@pytest.mark.parametrize(
+    ("table_name", "status"),
+    [
+        ("sales_products", PiiStatus.NOT_PII),
+        ("warehouse_stock_catalog", PiiStatus.NOT_PII),
+        ("sales_customers", PiiStatus.PII),
+        ("application_people", PiiStatus.PII),
+    ],
+)
+def test_a_table_is_what_its_last_words_name(
+    table_name: str, status: PiiStatus
+) -> None:
+    """Schema or subject words before a table's own name do not hide it."""
+    decision = evaluate_rules(ColumnInput(column_name="name", table_name=table_name))
+
+    assert decision is not None
+    assert decision.status is status
+
+
+@pytest.mark.parametrize("table_name", ["products_sales", "customer_orders"])
+def test_a_table_named_for_something_else_is_left_to_the_model(
+    table_name: str,
+) -> None:
+    assert (
+        evaluate_rules(ColumnInput(column_name="name", table_name=table_name)) is None
+    )
+
+
+_PER_EMPLOYEE = "One row per individual employee, named in full."
+
+
+@pytest.mark.parametrize(
+    ("table_name", "column_name", "description"),
+    [
+        ("employee_performance_metrics", "employee_id", None),
+        ("employee_performance_metrics", "full_name", None),
+        ("employee_performance_metrics", "employee_id", _PER_EMPLOYEE),
+        ("employee_performance_metrics", "full_name", _PER_EMPLOYEE),
+        ("employee_performance_metrics", "name", None),
+        ("products", "full_name", None),
+        ("products", "customer_id", None),
+        ("products", "customerid", None),
+        ("sales_products", "name", "The salesperson who listed the product."),
+        ("sales_products", "address", "Where the customer collects it."),
+    ],
+)
+def test_a_non_person_table_says_nothing_when_anything_points_at_a_person(
+    table_name: str, column_name: str, description: str | None
+) -> None:
+    """A table's last words, here metrics or products, decide nothing when
+    a word of its name, the column or its description points at a person:
+    the column reaches the classifier."""
+    backend = StubBackend()
+    column = ColumnInput(column_name, table_name, description)
+
+    decision = PiiDetector(backend).detect(column)
+
+    assert evaluate_rules(column) is None
+    assert (decision.source, backend.calls) == ("stub", 1)
+
+
+@pytest.mark.parametrize(
+    ("table_name", "column_name", "description", "status"),
+    [
+        ("sales_products", "name", None, PiiStatus.NOT_PII),
+        ("sales_products", "name", "The name printed on the label.", PiiStatus.NOT_PII),
+        ("metrics", "age", None, PiiStatus.NOT_PII),
+        ("sales_customers", "name", None, PiiStatus.PII),
+        ("sales_customers", "name", "The name printed on the label.", PiiStatus.PII),
+    ],
+)
+def test_the_table_still_decides_when_nothing_else_points_at_a_person(
+    table_name: str, column_name: str, description: str | None, status: PiiStatus
+) -> None:
+    decision = evaluate_rules(ColumnInput(column_name, table_name, description))
+
+    assert decision is not None
+    assert (decision.status, decision.source) == (status, "rules")
+
+
 def test_exact_name_on_a_person_table_is_pii() -> None:
     decision = PiiDetector().detect(
         ColumnInput(column_name="name", table_name="customers")

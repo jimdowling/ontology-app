@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -23,10 +25,12 @@ from auto_ontology.dal.tags import (
 )
 from auto_ontology.dal.pii import (
     mark_columns_pii_processed,
+    pii_removed_column_ids,
     tag_attributes_of_tagged_columns,
 )
 from auto_ontology.pii_detection.detector import LlmPiiClassifier, PiiDetector
 from auto_ontology.pii_detection.models import ColumnInput, PiiStatus
+from auto_ontology.pii_detection.rules import RULES_VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +52,8 @@ class PiiTaggingResult:
     review: int = 0
     tagged: int = 0
     already_tagged: int = 0
+    #: Decided PII and left untagged, because a person took the tag off.
+    kept_off: int = 0
 
 
 def _optional_text(value: Any) -> str | None:
@@ -59,10 +65,28 @@ def _optional_text(value: Any) -> str | None:
     return text or None
 
 
-def _is_processed(value: Any) -> bool:
-    """Interpret a persisted PII marker, treating missing values as false."""
+def fingerprint(column: ColumnInput) -> str:
+    """A digest of what a decision on *column* is made from."""
 
-    return value is not None and not pd.isna(value) and bool(value)
+    inputs = [column.column_name, column.table_name, column.description]
+    return hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+
+
+def _decided(row: dict[str, Any], column: ColumnInput) -> bool:
+    """Whether *row*'s stored decision was made from *column* as it is now,
+    under :data:`~auto_ontology.pii_detection.rules.RULES_VERSION`."""
+
+    processed = row.get("pii_processed")
+    version = row.get("pii_rules_version")
+    return (
+        processed is not None
+        and not pd.isna(processed)
+        and bool(processed)
+        and version is not None
+        and not pd.isna(version)
+        and int(version) == RULES_VERSION
+        and row.get("pii_fingerprint") == fingerprint(column)
+    )
 
 
 def _add_results(left: PiiTaggingResult, right: PiiTaggingResult) -> PiiTaggingResult:
@@ -76,6 +100,7 @@ def _add_results(left: PiiTaggingResult, right: PiiTaggingResult) -> PiiTaggingR
         review=left.review + right.review,
         tagged=left.tagged + right.tagged,
         already_tagged=left.already_tagged + right.already_tagged,
+        kept_off=left.kept_off + right.kept_off,
     )
 
 
@@ -101,6 +126,11 @@ def _apply_batch(
         if decision.source != "fallback" and decision.should_auto_tag(threshold)
     ]
 
+    # A decision only adds the tag: a column classified again keeps the one
+    # an earlier decision or a person gave it, whatever this one says, and
+    # stays without the one a person took off.
+    removed = pii_removed_column_ids(candidates)
+    candidates = [column_id for column_id in candidates if column_id not in removed]
     tagged = 0
     already_tagged = 0
     if candidates:
@@ -125,7 +155,11 @@ def _apply_batch(
                 )
             tagged += 1
 
-    processed = mark_columns_pii_processed(processed_ids)
+    processed = mark_columns_pii_processed(
+        processed_ids,
+        {column_id: fingerprint(column) for column_id, column in records},
+        RULES_VERSION,
+    )
     return PiiTaggingResult(
         scanned=len(records),
         processed=processed,
@@ -134,6 +168,7 @@ def _apply_batch(
         review=review,
         tagged=tagged,
         already_tagged=already_tagged,
+        kept_off=len(removed),
     )
 
 
@@ -148,6 +183,11 @@ def detect_and_tag_pii(
     ``columns_df`` is the frame returned by catalog ingestion, so every row is
     expected to carry its stable catalog-column id. Detection sees metadata
     only; sample values are deliberately not part of :class:`ColumnInput`.
+    A column is classified unless it is marked processed with the
+    :func:`fingerprint` of its metadata as the row holds it now and the
+    current :data:`~auto_ontology.pii_detection.rules.RULES_VERSION`. A
+    column a person took the tag off is classified and marked as any other,
+    and never tagged.
 
     Work is applied in batches of :data:`PII_COLUMN_BATCH`: each chunk is
     classified, tagged, and marked processed before the next one starts. A
@@ -161,8 +201,6 @@ def detect_and_tag_pii(
 
     records: list[tuple[str, ColumnInput]] = []
     for row in columns_df.to_dict(orient="records"):
-        if _is_processed(row.get("pii_processed")):
-            continue
         column_id = _optional_text(row.get("id"))
         column_name = _optional_text(row.get("column_name"))
         if column_id is None or column_name is None:
@@ -170,16 +208,13 @@ def detect_and_tag_pii(
                 "Skipping PII detection for a catalog column without id/name"
             )
             continue
-        records.append(
-            (
-                column_id,
-                ColumnInput(
-                    column_name=column_name,
-                    table_name=_optional_text(row.get("table_name")),
-                    description=_optional_text(row.get("description")),
-                ),
-            )
+        column = ColumnInput(
+            column_name=column_name,
+            table_name=_optional_text(row.get("table_name")),
+            description=_optional_text(row.get("description")),
         )
+        if not _decided(row, column):
+            records.append((column_id, column))
 
     if not records:
         return PiiTaggingResult()
@@ -200,7 +235,8 @@ def detect_and_tag_pii(
             if batch_count > 1:
                 logger.info(
                     "PII detection batch %d/%d: %d scanned, %d processed, "
-                    "%d rules, %d LLM, %d review, %d tagged, %d already tagged",
+                    "%d rules, %d LLM, %d review, %d tagged, %d already tagged, "
+                    "%d kept off",
                     batch_index,
                     batch_count,
                     part.scanned,
@@ -210,6 +246,7 @@ def detect_and_tag_pii(
                     part.review,
                     part.tagged,
                     part.already_tagged,
+                    part.kept_off,
                 )
     except Exception:
         logger.warning(
@@ -223,7 +260,7 @@ def detect_and_tag_pii(
 
     logger.info(
         "PII detection finished: %d scanned, %d processed, %d rules, %d LLM, "
-        "%d review, %d tagged, %d already tagged",
+        "%d review, %d tagged, %d already tagged, %d kept off",
         total.scanned,
         total.processed,
         total.rules_decided,
@@ -231,6 +268,7 @@ def detect_and_tag_pii(
         total.review,
         total.tagged,
         total.already_tagged,
+        total.kept_off,
     )
     return total
 
@@ -240,16 +278,14 @@ class PiiPropagationResult:
     """Attributes newly labelled ``PII`` because a column they use is PII."""
 
     column_attributes: int = 0
-    sql_attributes: int = 0
 
 
 def propagate_pii_to_attributes() -> PiiPropagationResult:
     """Label the attributes built from PII columns with the shared ``PII`` tag.
 
-    A ColumnAttribute is tagged when one of its columns is, and a SqlAttribute
-    when its SQL reads one. Driven by the labels already on the columns rather
-    than by detector output, so hand-applied PII tags propagate too and the
-    pass is idempotent.
+    A ColumnAttribute is tagged when one of its columns is. Driven by the
+    labels already on the columns rather than by detector output, so
+    hand-applied PII tags propagate too and the pass is idempotent.
 
     Run it after PII detection **and** after semantic compilation: attributes
     are created by the latter, so on a first ingest there is nothing to label
@@ -263,16 +299,7 @@ def propagate_pii_to_attributes() -> PiiPropagationResult:
     if pii_tag is None:
         return PiiPropagationResult()
 
-    column_attributes, sql_attributes = tag_attributes_of_tagged_columns(
-        str(pii_tag["id"])
-    )
-    result = PiiPropagationResult(
-        column_attributes=column_attributes, sql_attributes=sql_attributes
-    )
-    if column_attributes or sql_attributes:
-        logger.info(
-            "PII propagation: %d column attribute(s) and %d SQL attribute(s) tagged",
-            column_attributes,
-            sql_attributes,
-        )
-    return result
+    column_attributes = tag_attributes_of_tagged_columns(str(pii_tag["id"]))
+    if column_attributes:
+        logger.info("PII propagation: %d column attribute(s) tagged", column_attributes)
+    return PiiPropagationResult(column_attributes=column_attributes)

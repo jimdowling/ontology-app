@@ -311,8 +311,7 @@ def _reading(service: GraphService, vectors: Any) -> _AsyncBlock:
     async def leave(error: BaseException | None) -> None:
         bound.close()
         # The last pin of a generation no longer served closes its handles,
-        # which holds the interpreter lock for a third of a second: not on the
-        # event loop.
+        # which blocks for as long as the closes take: not on the event loop.
         with anyio.CancelScope(shield=True):
             await anyio.to_thread.run_sync(pin.close)
 
@@ -392,10 +391,14 @@ def _writing(request: Request, service: GraphService) -> _AsyncBlock:
 
 
 @contextmanager
-def writing(request: Request) -> Iterator[None]:
+def writing(request: Request, *, as_app: bool = False) -> Iterator[None]:
     """Make the block one write of the app's graph service, for a ``manual``
     route: published when the block ends, nothing when it raises; what the
     block defers with :func:`after_commit` runs before this returns.
+
+    What the block writes is stamped by the caller, or with ``as_app`` by the
+    write's operation, as the app's own writes are (its semantic watch): for
+    facts the request causes but no member states.
 
     For a sync route or a worker thread, never the event loop: it waits up to
     the write deadline. Raises as :func:`bind_graph` does for a write. In SQL
@@ -408,7 +411,10 @@ def writing(request: Request) -> Iterator[None]:
     writes = _writes(request, service)
     _refuse_if_held(writes)
     with context.writing(
-        service, new_id(), by=_username(request), vectors=writes.vectors
+        service,
+        new_id(),
+        by=None if as_app else _username(request),
+        vectors=writes.vectors,
     ):
         yield
 

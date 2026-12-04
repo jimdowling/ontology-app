@@ -7,23 +7,19 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-# Re-exported so the router (and any other server-side consumer) can keep
-# importing NODE_LABELS from here. The dict itself now lives next to the
-# pipeline definition (``auto_ontology.retrieval.text_to_sql.node_labels``) so the agent
-# pipeline can also use it — e.g. when building the final run's ``thoughts``
-# summary in ``stream_agent_response`` — without the retrieval layer having
-# to depend on the server layer.
-from auto_ontology.retrieval.text_to_sql.node_labels import NODE_LABELS
+from auto_ontology.retrieval.semantic_chat.chat import NODE_LABELS
 
 __all__ = [
     "NODE_LABELS",
     "ChatRequest",
     "build_result_message",
+    "chart_in",
     "charts_to_fenced_content",
     "stringify_sql_response",
 ]
@@ -48,19 +44,6 @@ class ChatRequest(BaseModel):
             "conversation; one owned by another user is rejected with 404. "
             "Omitting it runs the question statelessly, with no history and no "
             "chart step."
-        ),
-    )
-    # Control prediction routing while preserving information classification:
-    # True  -> force the KumoRFM prediction flow
-    # False -> exclude prediction; classify as information or calculation
-    # None  -> classify among all intents (default)
-    prediction: bool | None = None
-    # Scope retrieval/SQL to one connected database. When omitted (and more
-    # than one connector is loaded), the pipeline does not pin a database.
-    target_db: str | None = Field(
-        default=None,
-        description=(
-            "Catalog database UUID or database name used to scope retrieval and SQL."
         ),
     )
 
@@ -92,6 +75,22 @@ def stringify_sql_response(value: Any) -> str | None:
 def charts_to_fenced_content(charts: list[dict[str, Any]]) -> str:
     """Embed each chart spec in a ```chart fenced block the UI knows to render."""
     return "\n\n".join(f"```chart\n{json.dumps(spec)}\n```" for spec in charts)
+
+
+_CHART_FENCE = re.compile(r"(?:^|\n)```chart\n(.*?)\n```", re.DOTALL)
+
+
+def chart_in(content: str) -> dict[str, Any] | None:
+    """The first chart spec ``content`` fences, as
+    :func:`charts_to_fenced_content` writes it; ``None`` without one."""
+    fenced = _CHART_FENCE.search(content)
+    if fenced is None:
+        return None
+    try:
+        spec = json.loads(fenced.group(1))
+    except ValueError:
+        return None
+    return spec if isinstance(spec, dict) else None
 
 
 def build_result_message(

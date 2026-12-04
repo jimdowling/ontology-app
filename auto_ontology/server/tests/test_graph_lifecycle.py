@@ -2,8 +2,9 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The app's first start on the graph store, and its refusal of a system
-built with the earlier layout (switch design 5)."""
+"""The app's first start on the graph store, its refusal of a system built
+with the earlier layout (switch design 5), and its start on a system relate
+1.4.0 wrote."""
 
 from __future__ import annotations
 
@@ -11,24 +12,25 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+import relate
 
 from auto_ontology.server import graph_lifecycle
 from auto_ontology.store import graph_schema, history, legacy
 from auto_ontology.store.errors import LegacyStoreError
-from auto_ontology.store.files import LocalFileStore
+from auto_ontology.store.files import CHECKPOINT_PREFIX, LocalFileStore
 from auto_ontology.store.lineage import Lineage
 from auto_ontology.store.testing import earlier_rondb_ontology
 
 STORE = "graph-lifecycle-test"
 
 
-def _forget() -> None:
+def _forget(store_name: str = STORE) -> None:
     from auto_ontology.dal import schema as s
     from auto_ontology.dal.session import store
 
     checkpoint, lease = s.ontology_checkpoint, s.job_lease
-    store().query_write(checkpoint.delete().where(checkpoint.c.store == STORE))
-    store().query_write(lease.delete().where(lease.c.name == STORE))
+    store().query_write(checkpoint.delete().where(checkpoint.c.store == store_name))
+    store().query_write(lease.delete().where(lease.c.name == store_name))
 
 
 @pytest.fixture
@@ -103,46 +105,108 @@ def test_rondb_holds_the_earlier_ontology_when_its_tables_hold_a_database(
     assert legacy.legacy_rondb_ontology() is None
 
 
-def test_a_removal_whose_reset_start_was_lost_starts_it_at_the_next_start(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+VECTORS = "vectors-lifecycle-test"
+
+
+def test_a_system_relate_1_4_0_wrote_is_published_again_and_served(
+    lineage: Lineage, tmp_path: Path
 ) -> None:
-    from types import SimpleNamespace
+    """The graph's head and the vectors relate-db 1.4.0 wrote, served by the
+    app on the installed relate: the graph published again before it is
+    served, the vectors at their next publication, with nothing embedded
+    again, and the project's copy built from the new generation."""
+    from auto_ontology.graph import reader
+    from auto_ontology.store import context, manifest, project_copy
+    from auto_ontology.store.allowlist import ALLOWLIST
+    from auto_ontology.store.tests import support
+    from auto_ontology.vectors import schema
+    from auto_ontology.vectors.serving import VectorsService
+    from auto_ontology.vectors.tests.support import SPACE, FakeEmbedder
 
-    from auto_ontology.connectors import sources
-    from auto_ontology.infra.mysql import store_configured
-    from auto_ontology.server.ingestion import proxy
-    from auto_ontology.store.serving import GraphService
-    from auto_ontology.store.testing import app_graph
+    def checkpoint(root: Path, head: history.Head) -> manifest.Manifest:
+        directory = root / f"{CHECKPOINT_PREFIX}{head.id}"
+        assert support.opens_read_only(directory)
+        return manifest.verify(directory, head.manifest_digest)
 
-    if not store_configured():
-        pytest.skip("MYSQL_* not set: the history is in RonDB")
-    monkeypatch.setattr(
-        sources.hopsworks, "connection_string", lambda source: source["data_source"]
+    _forget(VECTORS)
+    history.ensure_generation_zero(VECTORS)
+    vectors = Lineage(
+        system=lineage.system,
+        store=VECTORS,
+        files=LocalFileStore(tmp_path / "vectors-store"),
+        model=schema.VECTORS_MODEL,
     )
-    monkeypatch.setattr(
-        sources,
-        "create_connector",
-        lambda name: SimpleNamespace(database_name="sales", close=lambda: None),
+    old_graph = support.publish_as_written(
+        lineage, support.RELATE_1_4 / "graph", tmp_path / "old", lease_name=STORE
     )
-    started: list[tuple[str, str | None]] = []
-    monkeypatch.setattr(
-        proxy, "_start", lambda step, args=None: started.append((step, args))
+    old_vectors = support.publish_as_written(
+        vectors, support.RELATE_1_4 / "vectors", tmp_path / "old", lease_name=STORE
     )
+    embedder = FakeEmbedder()
 
-    with app_graph(tmp_path) as app:
-        with app.seed():
-            sources.add_source("sales_mysql")
-        graph_lifecycle.sweep_pending_removals(app.service)
-        assert started == []
-        # The removal is accepted; its job start, deferred to after the
-        # commit, is lost with the process.
-        with app.seed():
-            sources.remove_source("sales_mysql")
+    service = graph_lifecycle.open_service(
+        lineage,
+        tmp_path / "app",
+        holder="app",
+        lease_name=STORE,
+        legacy_store=tmp_path / "relate.db",
+        wait_seconds=1.0,
+    )
+    kept = VectorsService(
+        vectors,
+        tmp_path / "app",
+        service,
+        space=SPACE,
+        embed=embedder,
+        holder="app",
+        lease_name=STORE,
+        debounce_seconds=0.3,
+        follow_seconds=0.05,
+        poll_seconds=0.05,
+    )
+    copies = project_copy.Follower(
+        service,
+        tmp_path / "copies",
+        ALLOWLIST,
+        system=lineage.system,
+        model=lineage.model,
+        accepted=project_copy.accepted_in(STORE),
+        scratch=tmp_path / "copy-scratch",
+    )
+    try:
+        kept.start()
+        copies.start()
+        graph = service.head
+        assert graph.generation == old_graph.generation + 1
+        assert history.row(graph.id)["parent_id"] == old_graph.id
+        root = tmp_path / "store"
+        assert checkpoint(root, graph).relate_version == relate.__version__
+        with context.reading(service, vectors=kept):
+            found = context.graph().read("MATCH (t:Term) RETURN t.name AS name")
+        assert sorted(row["name"] for row in found) == [
+            "Customer",
+            "Product",
+            "Sales Order",
+            "Sales Order Line",
+        ]
 
-        restarted = GraphService(
-            app.lineage, tmp_path / "restarted", holder="app", lease_name=app.lease_name
+        support.wait_for(
+            lambda: history.head(VECTORS).generation > old_vectors.generation
         )
-        with restarted:
-            graph_lifecycle.sweep_pending_removals(restarted)
+        published = checkpoint(tmp_path / "vectors-store", history.head(VECTORS))
+        assert published.relate_version == relate.__version__
+        assert (
+            published.counts == manifest.read(support.RELATE_1_4 / "vectors")[0].counts
+        )
+        assert kept.ready()
+        assert embedder.calls == []
 
-    assert started == [("reset", "--all --database sales")]
+        support.wait_for(lambda: project_copy.latest(tmp_path / "copies") is not None)
+        copy = reader.project_copy(tmp_path / "copies", store=STORE)
+        assert copy.head == graph
+        assert support.opens_read_only(copy.path)
+    finally:
+        copies.stop()
+        kept.stop()
+        service.stop()
+        _forget(VECTORS)

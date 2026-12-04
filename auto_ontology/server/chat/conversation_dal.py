@@ -26,10 +26,11 @@ so the order of the steps is what keeps the two consistent:
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
 from typing import Any
 
 from sqlalchemy import select
@@ -38,6 +39,8 @@ from auto_ontology.dal import schema as s
 from auto_ontology.dal.session import store, write_transaction
 from auto_ontology.dal.types import new_id, utcnow
 from auto_ontology.infra import chat_files
+from auto_ontology.retrieval.visualization.chart_specs import shown_rows
+from auto_ontology.server.chat.helpers import chart_in
 
 logger = logging.getLogger(__name__)
 
@@ -61,12 +64,32 @@ class ConversationAccessError(Exception):
 
 
 @dataclass(frozen=True)
+class ShownResult:
+    """What the member was shown of an answer's rows, in the message kept
+    after it: ``shown`` is ``table`` or the chart's type, and the columns
+    and rows are the table's, or those the chart draws
+    (:func:`~auto_ontology.retrieval.visualization.chart_specs.shown_rows`)."""
+
+    shown: str
+    columns: tuple[str, ...]
+    rows: tuple[dict[str, Any], ...]
+    #: The chart's title.
+    title: str | None = None
+
+
+@dataclass(frozen=True)
 class ConversationTurn:
     """One completed user/assistant exchange suitable for LLM context."""
 
     question: str
     response: str
     sql_code: str | None = None
+    #: What the answer asked of the semantic layer.
+    semantic_query: dict[str, Any] | None = None
+    #: The id the answer's message is kept under.
+    message_id: str | None = None
+    #: What the member was shown of its rows; ``None`` when it showed none.
+    shown: ShownResult | None = None
 
 
 @dataclass(frozen=True)
@@ -91,14 +114,19 @@ def _is_context_assistant(row: dict) -> bool:
 
 
 def _turns(rows: Iterable[dict]) -> list[ConversationTurn]:
-    """The completed exchanges in ``rows``, which are oldest first."""
+    """The completed exchanges in ``rows``, which are oldest first, each
+    with what the message kept right after its answer showed of its rows."""
     turns: list[ConversationTurn] = []
     pending_question: str | None = None
+    # The turn whose answer is the last message read, which the message
+    # that shows its rows follows.
+    answered: int | None = None
 
     for row in rows:
         role = row["role"]
         if role == "user":
             pending_question = (row["content"] or "").strip()
+            answered = None
             continue
         if pending_question and _is_context_assistant(row):
             turns.append(
@@ -106,17 +134,78 @@ def _turns(rows: Iterable[dict]) -> list[ConversationTurn]:
                     question=pending_question[:_MAX_QUESTION_CHARS],
                     response=(row["content"] or "").strip()[:_MAX_RESPONSE_CHARS],
                     sql_code=(row["sql_code"] or "")[:_MAX_SQL_CHARS] or None,
+                    semantic_query=_request_of(row.get("semantic_query")),
+                    message_id=row.get("id"),
                 )
             )
             pending_question = None
+            answered = len(turns) - 1
+            continue
+        if answered is not None:
+            shown = _shown(row, turns[answered].semantic_query)
+            if shown is not None:
+                turns[answered] = replace(turns[answered], shown=shown)
+            answered = None
     return turns
+
+
+def _shown(row: Mapping[str, Any], semantic_query: Any) -> ShownResult | None:
+    """What ``row``, the message kept after an answer, showed of the
+    answer's rows: the table's, or those its chart draws; ``None`` for a
+    message that shows no rows."""
+    if row["role"] != "assistant" or row.get("semantic_query"):
+        return None
+    request = (semantic_query or {}).get("request") or {}
+    columns = [*(request.get("group_by") or ()), *(request.get("metrics") or ())]
+    if row["sql_response"]:
+        try:
+            rows = json.loads(row["sql_response"])
+            # As the router keeps a table: the answer's rows, one JSON text
+            # in a list.
+            if isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], str):
+                rows = json.loads(rows[0])
+        except ValueError:
+            return None
+        if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+            return None
+        return ShownResult(
+            "table", tuple(map(str, rows[0]) if rows else columns), tuple(rows)
+        )
+    spec = chart_in(str(row["content"] or ""))
+    found = shown_rows(spec, columns) if spec is not None else None
+    if spec is None or found is None:
+        return None
+    return ShownResult(
+        str(spec.get("type") or "kpi"),
+        tuple(found[0]),
+        tuple(found[1]),
+        str(spec["title"]) if spec.get("title") else None,
+    )
+
+
+def _request_of(semantic_query: Any) -> dict[str, Any] | None:
+    """What a turn's semantic query asked, without what the gateway said of
+    the run."""
+    if not isinstance(semantic_query, dict):
+        return None
+    kept = {
+        key: semantic_query.get(key)
+        for key in ("kind", "request", "missing", "refers_to")
+        if semantic_query.get(key) is not None
+    }
+    return kept or None
 
 
 def _rows_to_history(rows: list[dict]) -> list[ConversationTurn]:
     selected: list[ConversationTurn] = []
     used_chars = 0
     for turn in reversed(_turns(rows)):
-        turn_chars = len(turn.question) + len(turn.response) + len(turn.sql_code or "")
+        turn_chars = (
+            len(turn.question)
+            + len(turn.response)
+            + len(turn.sql_code or "")
+            + len(json.dumps(turn.semantic_query) if turn.semantic_query else "")
+        )
         if selected and used_chars + turn_chars > _MAX_HISTORY_CHARS:
             break
         selected.append(turn)
@@ -261,30 +350,36 @@ def persist_assistant_result(
     response: str,
     sql_code: str | None,
     sources: dict[str, Any] | None = None,
-) -> None:
-    """Persist one final assistant turn and complete its analytics.
+    semantic_query: dict[str, Any] | None = None,
+) -> str:
+    """Persist one final assistant turn and complete its analytics; returns
+    the id the turn's message is kept under.
 
     ``sources`` is the answer's
-    :class:`~auto_ontology.server.models.AnswerSources` as JSON-ready values,
-    stored with the turn and read back by :func:`get_conversation`.
+    :class:`~auto_ontology.server.models.AnswerSources` and
+    ``semantic_query`` what it asked of the semantic layer, both as
+    JSON-ready values, stored with the turn and read back by
+    :func:`get_conversation`; ``sql_code`` is the SQL the gateway planned.
 
     Raises :class:`ConversationAccessError` when the user owns no such
     conversation, and what writing the turn raises. The turn is persisted
     once its message is: analytics that cannot be completed after it are
     logged, since a caller told of a failure persists the turn again.
     """
-    _append(
+    written = _append(
         str(conversation_id),
         user_id,
         role="assistant",
         content=response,
         sql_code=sql_code,
         sources=sources,
+        semantic_query=semantic_query,
     )
     try:
         _complete_analytics(analytics_id, user_id, response, sql_code)
     except Exception:
         logger.exception("Could not complete the analytics of a persisted turn")
+    return str(written["id"])
 
 
 def persist_result_message(
@@ -366,7 +461,8 @@ def create_conversation(user_id: str, title: str = "") -> dict[str, Any]:
 def get_conversation(conversation_id: str, user_id: str) -> dict[str, Any] | None:
     """The conversation with its messages oldest first, or ``None`` when the
     user owns no conversation with that id. An answer's message carries its
-    ``sources``; every other message carries ``None`` there."""
+    ``sources`` and ``semantic_query``; every other message carries ``None``
+    there, or lacks the second when it was written before it existed."""
     rows = store().query_read(
         select(*_CONVERSATION_COLUMNS).where(
             s.conversations.c.id == conversation_id,
@@ -415,6 +511,7 @@ def add_message(
     content: str = "",
     sql_code: str | None = None,
     sql_response: str | None = None,
+    semantic_query: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Append a message; ``None`` when the user owns no such conversation."""
     try:
@@ -425,6 +522,7 @@ def add_message(
             content=content,
             sql_code=sql_code,
             sql_response=sql_response,
+            semantic_query=semantic_query,
         )
     except ConversationAccessError:
         return None
@@ -438,10 +536,24 @@ def conversation_owner(conversation_id: str) -> str | None:
     return rows[0]["user_id"] if rows else None
 
 
+def owned(conversation_ids: Iterable[str], user_id: str) -> set[str]:
+    """Those of ``conversation_ids`` that exist and belong to ``user_id``."""
+    ids = sorted(set(conversation_ids))
+    if not ids:
+        return set()
+    rows = store().query_read(
+        select(s.conversations.c.id).where(
+            s.conversations.c.user_id == user_id, s.conversations.c.id.in_(ids)
+        )
+    )
+    return {row["id"] for row in rows}
+
+
 __all__ = [
     "ConversationAccessError",
     "ConversationTurn",
     "PreparedConversation",
+    "ShownResult",
     "add_message",
     "conversation_owner",
     "create_conversation",
@@ -449,6 +561,7 @@ __all__ = [
     "delete_conversation",
     "get_conversation",
     "list_conversations",
+    "owned",
     "persist_analytics_result",
     "persist_assistant_result",
     "persist_result_message",

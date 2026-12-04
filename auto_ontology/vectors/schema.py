@@ -8,8 +8,7 @@ One ``Vector`` node per object that has a vector, keyed by the object's id:
 
   id              the object's id in the graph (a Term, a Column, ...)
   collection      ``data_objects_layer`` (Table, Column) or ``semantic_layer``
-                  (Term, ColumnAttribute, SqlAttribute, CustomAnalysis,
-                  PqlAnalysis)
+                  (Term, ColumnAttribute, CustomAnalysis, Metric)
   label           the object's kind
   database_name   its database scope; absent for an unscoped object
   name, schema_name, term_name, table_id, table_name, source_column,
@@ -26,12 +25,13 @@ the vectors were built for (``graph_checkpoint``, ``graph_generation``,
 ``graph_epoch``), the embedding space (``model``, ``dimension``, ``prefix``),
 :data:`VECTORS_MODEL` and the steps applied.
 
-The vector is a string and not relate's ``VECTOR`` type. Measured on relate
-1.4.0 with 36,000 vectors of 1,024 dimensions: as ``VECTOR FLOAT32`` the store
-took 645 MB on disk, 1.8 GB of memory and 15 s to open read-only (47 s with
-one load thread, the interpreter lock held throughout), and a filtered
-``SEARCH`` 60 to 134 ms; as strings, 205 MB, 0.3 GB and 1.2 s. The search
-runs on an index the process builds from the store
+The vector is a string and not relate's ``VECTOR`` type. Measured with
+36,000 vectors of 1,024 dimensions: as ``VECTOR FLOAT32`` the store took
+645 MB on disk, 1.8 GB of memory and 15 s to open read-only (47 s with one
+load thread), and a filtered ``SEARCH`` 60 to 134 ms on relate 1.4.0; relate
+1.5.0 holds those vectors in 0.2 GB and still takes 21 s to open them with
+one load thread. As strings, 205 MB, 0.3 GB and 1.2 s. The search runs on an
+index the process builds from the store
 (:class:`~auto_ontology.vectors.store.VectorsStore`).
 """
 

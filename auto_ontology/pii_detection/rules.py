@@ -9,6 +9,14 @@ from dataclasses import dataclass
 
 from auto_ontology.pii_detection.models import ColumnInput, PiiDecision, PiiStatus
 
+#: The version of these rules and of what the classifier is asked; a column
+#: decided under another is classified again on the next ingest. 1 is every
+#: decision kept without a version; 2 asks the classifier about a column of a
+#: non-person table when anything else points at a person
+#: (:func:`_points_at_person`), where 1 could decide it not PII from the
+#: table alone, and keeps with each decision the inputs it was made from.
+RULES_VERSION = 2
+
 
 def normalize(value: str | None) -> str:
     """Normalize SQL identifiers into words suitable for rule matching."""
@@ -135,12 +143,14 @@ DIRECT_PII_PATTERNS = (
     ),
 )
 
+PERSON_NAME_PATTERN = _pattern(
+    r"first name|last name|full name|middle name|maiden name|preferred name",
+    "person_name",
+    compact=(r"firstname|lastname|fullname|middlename|maidenname|preferredname"),
+)
+
 CONDITIONAL_PII_PATTERNS = (
-    _pattern(
-        r"first name|last name|full name|middle name|maiden name|preferred name",
-        "person_name",
-        compact=(r"firstname|lastname|fullname|middlename|maidenname|preferredname"),
-    ),
+    PERSON_NAME_PATTERN,
     _pattern(
         r"name",
         "person_name",
@@ -172,16 +182,26 @@ CONDITIONAL_PII_PATTERNS = (
     ),
 )
 
+# A table is named for what its last words name, after any schema or
+# subject words before them: sales_products holds products.
 PERSON_TABLE_PATTERN = re.compile(
-    r"^(?:persons?|people|customers?|clients?|contacts?|users?|employees?|"
+    r"(?:^| )(?:persons?|people|customers?|clients?|contacts?|users?|employees?|"
     r"patients?|applicants?|members?|students?|advisors?|"
     r"representatives?|households?|account holders?)$"
 )
 
 NON_PERSON_TABLE_PATTERN = re.compile(
-    r"^(?:products?|assets?|strateg(?:y|ies)|platforms?|transaction types?|"
+    r"(?:^| )(?:products?|assets?|strateg(?:y|ies)|platforms?|transaction types?|"
     r"business lines?|configurations?|audits?|metrics?|aggregates?|"
     r"inventor(?:y|ies)|catalogs?)$"
+)
+
+# Words that point at a person anywhere in a table's name, a column's name
+# or its description. Matched inside words too (salesperson, employeeid,
+# accounts): a false hit only leaves the column to the classifier.
+_PERSON_WORD = re.compile(
+    r"person|people|individual|customer|client|contact|user|employee|patient|"
+    r"applicant|member|student|advisor|representative|household|account"
 )
 
 NON_PII_COLUMN_PATTERN = re.compile(
@@ -236,7 +256,7 @@ def evaluate_rules(column: ColumnInput) -> PiiDecision | None:
     for pattern in CONDITIONAL_PII_PATTERNS:
         if not _matches(pattern, column_name, compact_column_name):
             continue
-        if PERSON_TABLE_PATTERN.fullmatch(table_name):
+        if PERSON_TABLE_PATTERN.search(table_name):
             return PiiDecision(
                 PiiStatus.PII,
                 pattern.category,
@@ -244,7 +264,9 @@ def evaluate_rules(column: ColumnInput) -> PiiDecision | None:
                 "Sensitive field appears in a table representing individuals.",
                 "rules",
             )
-        if NON_PERSON_TABLE_PATTERN.fullmatch(table_name):
+        if NON_PERSON_TABLE_PATTERN.search(table_name) and not _points_at_person(
+            table_name, column_name, compact_column_name, column.description
+        ):
             return PiiDecision(
                 PiiStatus.NOT_PII,
                 None,
@@ -254,3 +276,20 @@ def evaluate_rules(column: ColumnInput) -> PiiDecision | None:
             )
 
     return None
+
+
+def _points_at_person(
+    table_name: str,
+    column_name: str,
+    compact_column_name: str,
+    description: str | None,
+) -> bool:
+    """Whether anything besides the table's last words points at a person:
+    a word of the table's name, a column that names a person outright
+    (``full_name``) or holds a person word (``employee_id``), or the
+    column's description."""
+
+    return _matches(PERSON_NAME_PATTERN, column_name, compact_column_name) or any(
+        _PERSON_WORD.search(text)
+        for text in (table_name, compact_column_name, normalize(description))
+    )
