@@ -735,6 +735,18 @@ def test_a_glossary_entry_the_model_left_out_is_the_term_a_synonym_names() -> No
             "fraction of items returned within thirty days.",
             None,
         ),
+        # Nor, below a name whose definition has not started, a line with a
+        # colon that labels in any case, punctuation or number of words.
+        (
+            "Order\npercentage of orders delivered on or before the promised "
+            "date: The share of orders delivered on time.",
+            None,
+        ),
+        (
+            "Order\non-time, in-full: Orders delivered complete on the promised date.",
+            None,
+        ),
+        ("Order:\non-time, in-full: Orders delivered complete.", None),
     ],
 )
 def test_an_entry_is_a_line_of_its_name_and_its_definition(
@@ -808,6 +820,17 @@ _DESK_GLOSSARY = (
         (
             "Order\nPercentage of orders delivered on or before the promised "
             "date: The share of orders delivered on time.",
+            None,
+            None,
+        ),
+        (
+            "Order\npercentage of orders delivered on or before the promised "
+            "date: The share of orders delivered on time.",
+            None,
+            None,
+        ),
+        (
+            "Order\non-time, in-full: Orders delivered complete on the promised date.",
             None,
             None,
         ),

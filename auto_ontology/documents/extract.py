@@ -100,8 +100,11 @@ SECTION_CHARS = 6000
 #: colon; 13 reads no entry whose lines below hold, on a line that starts
 #: with no lowercase letter, a colon that labels after any words, where 12
 #: read on past the label of a name that starts with a digit or has more
-#: than eight words.
-EXTRACTION_VERSION = 13
+#: than eight words; 14 reads no entry whose name stands alone with its
+#: definition not started when the next line holds a colon that labels,
+#: whatever its case, punctuation or words, where 13 read a lowercase or
+#: punctuated label there as the definition.
+EXTRACTION_VERSION = 14
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -925,6 +928,16 @@ def entries(
             if key not in wanted or key in found or _SENTENCE_END.search(head):
                 continue
             inline = rest.strip()
+            # A name whose definition has not started, above a line with a
+            # colon that labels, may be one entry's name above another's
+            # label in any case or punctuation: whose the lines are cannot be
+            # told.
+            if (
+                not inline
+                and index + 1 < len(lines)
+                and _ANY_LABEL.match(quotes.normalised(lines[index + 1]))
+            ):
+                continue
             below: list[str] | None = []
             if not _SENTENCE_END.search(inline):
                 below = _below(lines[index + 1 : index + 1 + ENTRY_LINES])

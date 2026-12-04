@@ -658,12 +658,12 @@ def test_a_document_extracted_by_an_older_version_is_extracted_again(
     assert "Backorder" in terms
 
 
-def test_a_glossary_version_12_extracted_whole_is_extracted_again(
+def test_a_glossary_version_13_extracted_whole_is_extracted_again(
     world, sales, monkeypatch
 ) -> None:
-    """Version 12 could read a glossary entry the model left out with the
-    next entry's definition after the label of a name that starts with a
-    digit or has more than eight words; a glossary it completed, here
+    """Version 13 could read a glossary entry the model left out, a name on
+    a line of its own, with the next entry's definition after a lowercase or
+    punctuated label; a glossary it completed, here
     without Order, is extracted again by the next run, with every other
     document, though none changed, and Order is read into the Sales Order
     Term."""
@@ -693,11 +693,11 @@ def test_a_glossary_version_12_extracted_whole_is_extracted_again(
     order = "The order desk's short name for a sales order."
     world.run(ENTRIES)
     with monkeypatch.context() as earlier:
-        earlier.setattr(job, "EXTRACTION_VERSION", 12)
+        earlier.setattr(job, "EXTRACTION_VERSION", 13)
         earlier.setattr(extraction, "_left_out", lambda *_: [])
         first = job.extract_and_write(world.last, model())
     assert (first["incomplete"], first["held"], first["recovered"]) == ([], [], [])
-    assert {version for _, version, _ in graph.extracted().values()} == {12}
+    assert {version for _, version, _ in graph.extracted().values()} == {13}
     assert order not in sales_order()
 
     assert world.run(ENTRIES).unchanged == 5
