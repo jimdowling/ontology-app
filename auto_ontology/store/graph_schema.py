@@ -337,6 +337,9 @@ _CATALOG_MODELS = (
             # (``pii_detection.service``).
             Property("pii_fingerprint"),
             Property("pii_rules_version", encode=_integer),
+            # True when a person took the PII tag off it, which detection
+            # then never puts back (``dal.pii.mark_pii_removed``).
+            Property("pii_removed", encode=_boolean),
         ),
     ),
 )

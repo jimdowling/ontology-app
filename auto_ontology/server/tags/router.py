@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from auto_ontology.dal import tags as dal
-from auto_ontology.dal.pii import untag_attributes_of_column
+from auto_ontology.dal.pii import mark_pii_removed, untag_attributes_of_column
 from auto_ontology.ingestion_service.pii import withhold_pii_in_request
 from auto_ontology.store.context import graph_transaction
 from auto_ontology.server.identity import resolve_internal_user
@@ -289,6 +289,9 @@ def attach_tag(request: Request, tag_id: str, body: TagTarget) -> dict:
     exists, so a 404 would be a lie, but it is unreachable — every list of
     attributes goes through the term that owns them — and a tag on it could
     never be seen or taken off again.
+
+    Putting ``PII`` on a column clears the record, which taking it off
+    writes, that a person took it off.
     """
     enforce_edit_of(request, body.id, f"{body.type.value} {body.id!r} not found")
     try:
@@ -305,9 +308,10 @@ def attach_tag(request: Request, tag_id: str, body: TagTarget) -> dict:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if tags is None:
         raise _target_or_tag_missing(tag_id, body.type, body.id)
-    if body.type.value == dal.TARGET_COLUMN and any(
-        dal.is_protected_tag(tag) for tag in tags
-    ):
+    pii = next((tag for tag in tags if dal.is_protected_tag(tag)), None)
+    if body.type.value == dal.TARGET_COLUMN and pii is not None:
+        if pii["id"] == tag_id:
+            mark_pii_removed(body.id, False)
         withhold_pii_in_request("tags", [body.id])
     return _chips(tags)
 
@@ -322,8 +326,9 @@ def detach_tag(
     """Take this tag off one object.
 
     Taking ``PII`` off a column also takes it off that column's
-    ColumnAttributes. The column detach and that cleanup share one
-    transaction.
+    ColumnAttributes, and records on the column that a person took it off,
+    so PII detection never puts it back. The column detach, that cleanup and
+    the record share one transaction.
 
     404 when the object was not carrying it — including when either side no
     longer exists. The page removed a chip it had just rendered, so all three
@@ -345,6 +350,7 @@ def detach_tag(
                     detail=f"Tag {tag_id!r} is not on {target_type.value} {item_id!r}",
                 )
             untag_attributes_of_column(item_id, tag_id)
+            mark_pii_removed(item_id, True)
         return _chips(tags)
 
     tags = dal.detach_tag(tag_id=tag_id, kind=target_type, item_id=item_id)

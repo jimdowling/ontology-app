@@ -159,6 +159,10 @@ def _reads(
             lambda: pii.pii_tagged_column_ids(columns),
         ),
         (
+            "pii_removed_column_ids(1,000)",
+            lambda: pii.pii_removed_column_ids(columns),
+        ),
+        (
             "fetch_attributes_of_pii_columns()",
             lambda: pii.fetch_attributes_of_pii_columns(),
         ),
@@ -199,6 +203,7 @@ THRESHOLDS_MS: dict[str, float] = {
     "list_rules(search tag name)": 5.0,
     "count_rules": 5.0,
     "pii_tagged_column_ids(1,000)": 36,
+    "pii_removed_column_ids(1,000)": 31,
     "fetch_attributes_of_pii_columns()": 38,
     "fetch_attributes_of_pii_columns(100)": 12,
 }

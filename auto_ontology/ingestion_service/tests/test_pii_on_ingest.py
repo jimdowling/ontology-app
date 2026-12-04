@@ -7,7 +7,8 @@
 A column is classified again when what its decision was made from changed
 (its name, its table's name, its description) or the rules it was made
 under did, and otherwise left out of the scan. A new decision may add the
-``PII`` tag and never takes it off.
+``PII`` tag and never takes it off, and never puts back a ``PII`` tag a person
+took off the column.
 """
 
 from __future__ import annotations
@@ -22,6 +23,9 @@ from auto_ontology.hopsworks.sources_stage import SourceOutcome
 from auto_ontology.hopsworks.tests.fakes import STORE, cached_group
 from auto_ontology.pii_detection.models import ColumnInput, PiiDecision, PiiStatus
 from auto_ontology.pii_detection.service import PiiTaggingResult
+from auto_ontology.server.models import TagTargetType
+from auto_ontology.server.tags import router as tags
+from auto_ontology.server.tags.router import TagTarget
 from auto_ontology.store import cypher
 
 EMPLOYEE = "Full name of the employee who listed the product."
@@ -164,3 +168,105 @@ def test_a_tagged_column_stays_tagged_when_a_new_decision_says_not_pii(
 
     assert (again.scanned, again.rules_decided, again.tagged) == (1, 1, 0)
     assert _tagged() == {"name"}
+
+
+def _name_and_pii() -> tuple[str, str]:
+    """The ids of ``sales_products.name`` and of the ``PII`` tag."""
+    [row] = cypher.read(
+        "MATCH (t:Table {name: 'sales_products'})\n"
+        "MATCH (t)-[:CONTAINS]->(c:Column {name: 'name'})\n"
+        "MATCH (g:Tag {name: 'PII'})\n"
+        "RETURN c.id AS column, g.id AS tag"
+    )
+    return row["column"], row["tag"]
+
+
+def _taken_off() -> set[str]:
+    return {
+        row["name"]
+        for row in cypher.read(
+            "MATCH (c:Column) WHERE c.pii_removed RETURN c.name AS name"
+        )
+    }
+
+
+@pytest.fixture
+def person(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """``take_off()`` and ``put_back()`` the ``PII`` tag of
+    ``sales_products.name``, as a person does it: through the tags routes."""
+    monkeypatch.setattr(tags, "enforce_edit_of", lambda *_args: None)
+    request = SimpleNamespace(state=SimpleNamespace())
+
+    def take_off() -> None:
+        column, tag = _name_and_pii()
+        tags.detach_tag(request, tag, TagTargetType.COLUMN, column)  # type: ignore[arg-type]
+
+    def put_back() -> None:
+        column, tag = _name_and_pii()
+        tags.attach_tag(
+            request,  # type: ignore[arg-type]
+            tag,
+            TagTarget(type=TagTargetType.COLUMN, id=column),
+        )
+
+    return SimpleNamespace(take_off=take_off, put_back=put_back)
+
+
+def _described_again() -> SourceOutcome:
+    return _products(f"{EMPLOYEE} Kept by the order desk.")
+
+
+def _decided_under_older_rules() -> SourceOutcome:
+    cypher.write(
+        "MATCH (c:Column {name: 'name'})\n"
+        "SET c.pii_rules_version = c.pii_rules_version - 1"
+    )
+    return _products(EMPLOYEE)
+
+
+@pytest.mark.parametrize(
+    "again",
+    [_described_again, _decided_under_older_rules],
+    ids=["changed description", "older rules"],
+)
+def test_a_pii_tag_a_person_took_off_stays_off_when_the_column_is_classified_again(
+    ingest: Ingest,
+    classifier: _Classifier,
+    person: SimpleNamespace,
+    again: Callable[[], SourceOutcome],
+) -> None:
+    ingest(_products(EMPLOYEE))
+    person.take_off()
+    assert _tagged() == set()
+
+    outcome = again()
+    second = ingest(outcome)
+
+    assert _tagged() == set()
+    assert [column.column_name for column in classifier.asked] == ["name"]
+    assert (second.scanned, second.processed, second.tagged, second.kept_off) == (
+        1,
+        1,
+        0,
+        1,
+    )
+    assert ingest(outcome) == PiiTaggingResult()
+
+
+def test_a_person_putting_pii_back_clears_the_record_and_a_later_removal_is_recorded(
+    ingest: Ingest, person: SimpleNamespace
+) -> None:
+    ingest(_products(EMPLOYEE))
+    person.take_off()
+    assert _taken_off() == {"name"}
+
+    person.put_back()
+
+    assert _taken_off() == set()
+    assert _tagged() == {"name"}
+
+    person.take_off()
+    assert _taken_off() == {"name"}
+    again = ingest(_described_again())
+    assert (again.tagged, again.kept_off) == (0, 1)
+    assert _tagged() == set()

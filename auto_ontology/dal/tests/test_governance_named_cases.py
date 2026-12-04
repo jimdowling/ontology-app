@@ -607,6 +607,8 @@ def test_a_read_or_write_by_id_name_or_key_scans_no_label(
         ),
         "clear_values_of_pii_columns": lambda: pii.clear_values_of_pii_columns(),
         "mark_columns_pii_processed": lambda: pii.mark_columns_pii_processed([email]),
+        "mark_pii_removed": lambda: pii.mark_pii_removed(email, True),
+        "pii_removed_column_ids": lambda: pii.pii_removed_column_ids([email, note]),
         "tag_attributes_of_tagged_columns": lambda: (
             pii.tag_attributes_of_tagged_columns(pii_tag)
         ),

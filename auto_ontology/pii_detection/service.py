@@ -25,6 +25,7 @@ from auto_ontology.dal.tags import (
 )
 from auto_ontology.dal.pii import (
     mark_columns_pii_processed,
+    pii_removed_column_ids,
     tag_attributes_of_tagged_columns,
 )
 from auto_ontology.pii_detection.detector import LlmPiiClassifier, PiiDetector
@@ -51,6 +52,8 @@ class PiiTaggingResult:
     review: int = 0
     tagged: int = 0
     already_tagged: int = 0
+    #: Decided PII and left untagged, because a person took the tag off.
+    kept_off: int = 0
 
 
 def _optional_text(value: Any) -> str | None:
@@ -97,6 +100,7 @@ def _add_results(left: PiiTaggingResult, right: PiiTaggingResult) -> PiiTaggingR
         review=left.review + right.review,
         tagged=left.tagged + right.tagged,
         already_tagged=left.already_tagged + right.already_tagged,
+        kept_off=left.kept_off + right.kept_off,
     )
 
 
@@ -122,10 +126,13 @@ def _apply_batch(
         if decision.source != "fallback" and decision.should_auto_tag(threshold)
     ]
 
+    # A decision only adds the tag: a column classified again keeps the one
+    # an earlier decision or a person gave it, whatever this one says, and
+    # stays without the one a person took off.
+    removed = pii_removed_column_ids(candidates)
+    candidates = [column_id for column_id in candidates if column_id not in removed]
     tagged = 0
     already_tagged = 0
-    # A decision only adds the tag: a column classified again keeps the one
-    # an earlier decision or a person gave it, whatever this one says.
     if candidates:
         pii_tag = get_or_create_tag(name=PII_TAG_NAME)
         tag_id = str(pii_tag["id"])
@@ -161,6 +168,7 @@ def _apply_batch(
         review=review,
         tagged=tagged,
         already_tagged=already_tagged,
+        kept_off=len(removed),
     )
 
 
@@ -177,7 +185,9 @@ def detect_and_tag_pii(
     only; sample values are deliberately not part of :class:`ColumnInput`.
     A column is classified unless it is marked processed with the
     :func:`fingerprint` of its metadata as the row holds it now and the
-    current :data:`~auto_ontology.pii_detection.rules.RULES_VERSION`.
+    current :data:`~auto_ontology.pii_detection.rules.RULES_VERSION`. A
+    column a person took the tag off is classified and marked as any other,
+    and never tagged.
 
     Work is applied in batches of :data:`PII_COLUMN_BATCH`: each chunk is
     classified, tagged, and marked processed before the next one starts. A
@@ -225,7 +235,8 @@ def detect_and_tag_pii(
             if batch_count > 1:
                 logger.info(
                     "PII detection batch %d/%d: %d scanned, %d processed, "
-                    "%d rules, %d LLM, %d review, %d tagged, %d already tagged",
+                    "%d rules, %d LLM, %d review, %d tagged, %d already tagged, "
+                    "%d kept off",
                     batch_index,
                     batch_count,
                     part.scanned,
@@ -235,6 +246,7 @@ def detect_and_tag_pii(
                     part.review,
                     part.tagged,
                     part.already_tagged,
+                    part.kept_off,
                 )
     except Exception:
         logger.warning(
@@ -248,7 +260,7 @@ def detect_and_tag_pii(
 
     logger.info(
         "PII detection finished: %d scanned, %d processed, %d rules, %d LLM, "
-        "%d review, %d tagged, %d already tagged",
+        "%d review, %d tagged, %d already tagged, %d kept off",
         total.scanned,
         total.processed,
         total.rules_decided,
@@ -256,6 +268,7 @@ def detect_and_tag_pii(
         total.review,
         total.tagged,
         total.already_tagged,
+        total.kept_off,
     )
     return total
 

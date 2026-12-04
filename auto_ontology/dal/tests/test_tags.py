@@ -66,6 +66,8 @@ from auto_ontology.dal.pii import (
     clear_values_of_pii_columns,
     fetch_attributes_of_pii_columns,
     mark_columns_pii_processed,
+    mark_pii_removed,
+    pii_removed_column_ids,
     pii_tagged_column_ids,
     tag_attributes_of_tagged_columns,
     untag_attributes_of_column,
@@ -929,6 +931,17 @@ def test_a_pii_mark_changes_with_its_fingerprint_or_rules_version(tagged) -> Non
     assert mark_columns_pii_processed([column], {column: "b"}, 2) == 1
     assert mark_columns_pii_processed([column], {column: "b"}, 3) == 1
     assert stored() == ("b", 3)
+
+
+def test_a_person_s_pii_removal_is_recorded_and_cleared(tagged) -> None:
+    taken_off = tagged.new_column("listed_by")
+
+    mark_pii_removed(taken_off, True)
+    assert pii_removed_column_ids([taken_off, tagged.column, "absent"]) == {taken_off}
+
+    mark_pii_removed(taken_off, False)
+    assert pii_removed_column_ids([taken_off]) == set()
+    assert pii_removed_column_ids([]) == set()
 
 
 def test_pii_tagged_column_ids_returns_only_labelled_columns(

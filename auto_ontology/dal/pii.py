@@ -10,6 +10,8 @@ The source of truth is the label on the column, whoever applied it. A
 ColumnAttribute is built from a column by ``HAS_ATTRIBUTE``, takes part only
 as a property of a Term (``PROPERTY_OF``), and is handled once: its
 ``pii_processed`` says so, and is cleared again when the column loses the tag.
+A column a person took the tag off says so in ``pii_removed``
+(:func:`mark_pii_removed`), and detection never tags it again.
 """
 
 from __future__ import annotations
@@ -59,6 +61,33 @@ def mark_columns_pii_processed(
         version=rules_version,
     )
     return sum(int(row["marked"]) for row in rows)
+
+
+def mark_pii_removed(column_id: str, removed: bool) -> None:
+    """Record on the column *column_id* whether a person took the ``PII``
+    tag off it, or clear that with *removed* ``False``. Nothing happens for a
+    column that is not there."""
+    cypher.write(
+        "MATCH (c:Column {id: $id})\n"
+        + cypher.changing("c", "SET c.pii_removed = $removed"),
+        id=column_id,
+        removed=True if removed else None,
+    )
+
+
+def pii_removed_column_ids(column_ids: list[str]) -> set[str]:
+    """The subset of *column_ids* a person took the ``PII`` tag off
+    (:func:`mark_pii_removed`)."""
+    ids = [column_id for column_id in dict.fromkeys(column_ids) if column_id]
+    if not ids:
+        return set()
+    rows = cypher.read_rows(
+        "UNWIND $rows AS id\n"
+        "MATCH (c:Column {id: id})\n"
+        "RETURN c.id AS id, c.pii_removed AS removed",
+        ids,
+    )
+    return {str(row["id"]) for row in rows if row["removed"]}
 
 
 def pii_tagged_column_ids(column_ids: list[str]) -> set[str]:
