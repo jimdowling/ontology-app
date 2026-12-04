@@ -139,14 +139,17 @@ def get_table_ids(tables_df: pd.DataFrame, database_name: str) -> pd.DataFrame:
 
 
 def get_column_ids(columns_df: pd.DataFrame, database_name: str) -> pd.DataFrame:
-    """Add ``id`` and ``pii_processed`` columns carrying each column's stored
-    values, or None. Unchanged when empty or the database holds no column."""
+    """Add ``id``, ``pii_processed``, ``pii_fingerprint`` and
+    ``pii_rules_version`` columns carrying each column's stored values, or
+    None. Unchanged when empty or the database holds no column."""
     if columns_df is None or columns_df.empty:
         return columns_df
 
     rows = cypher.read(
         _COLUMNS_OF_DATABASE + "RETURN s.name AS table_schema, t.name AS table_name,\n"
-        "  c.name AS column_name, c.id AS id, c.pii_processed AS pii_processed",
+        "  c.name AS column_name, c.id AS id, c.pii_processed AS pii_processed,\n"
+        "  c.pii_fingerprint AS pii_fingerprint,\n"
+        "  c.pii_rules_version AS pii_rules_version",
         database_name=database_name,
     )
     if not rows:

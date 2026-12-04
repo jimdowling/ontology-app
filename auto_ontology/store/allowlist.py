@@ -245,6 +245,8 @@ WITHHELD_PROPERTIES: MappingProxyType[str, MappingProxyType[str, str]] = (
                     "distinct_ratio": _NO_ROUTE,
                     "is_nullable": _NO_ROUTE,
                     "pii_processed": _NO_ROUTE,
+                    "pii_fingerprint": _NO_ROUTE,
+                    "pii_rules_version": _NO_ROUTE,
                     "imported_id": _NO_ROUTE,
                 },
                 "Term": {

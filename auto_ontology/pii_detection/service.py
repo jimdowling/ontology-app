@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -27,6 +29,7 @@ from auto_ontology.dal.pii import (
 )
 from auto_ontology.pii_detection.detector import LlmPiiClassifier, PiiDetector
 from auto_ontology.pii_detection.models import ColumnInput, PiiStatus
+from auto_ontology.pii_detection.rules import RULES_VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -59,10 +62,28 @@ def _optional_text(value: Any) -> str | None:
     return text or None
 
 
-def _is_processed(value: Any) -> bool:
-    """Interpret a persisted PII marker, treating missing values as false."""
+def fingerprint(column: ColumnInput) -> str:
+    """A digest of what a decision on *column* is made from."""
 
-    return value is not None and not pd.isna(value) and bool(value)
+    inputs = [column.column_name, column.table_name, column.description]
+    return hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+
+
+def _decided(row: dict[str, Any], column: ColumnInput) -> bool:
+    """Whether *row*'s stored decision was made from *column* as it is now,
+    under :data:`~auto_ontology.pii_detection.rules.RULES_VERSION`."""
+
+    processed = row.get("pii_processed")
+    version = row.get("pii_rules_version")
+    return (
+        processed is not None
+        and not pd.isna(processed)
+        and bool(processed)
+        and version is not None
+        and not pd.isna(version)
+        and int(version) == RULES_VERSION
+        and row.get("pii_fingerprint") == fingerprint(column)
+    )
 
 
 def _add_results(left: PiiTaggingResult, right: PiiTaggingResult) -> PiiTaggingResult:
@@ -103,6 +124,8 @@ def _apply_batch(
 
     tagged = 0
     already_tagged = 0
+    # A decision only adds the tag: a column classified again keeps the one
+    # an earlier decision or a person gave it, whatever this one says.
     if candidates:
         pii_tag = get_or_create_tag(name=PII_TAG_NAME)
         tag_id = str(pii_tag["id"])
@@ -125,7 +148,11 @@ def _apply_batch(
                 )
             tagged += 1
 
-    processed = mark_columns_pii_processed(processed_ids)
+    processed = mark_columns_pii_processed(
+        processed_ids,
+        {column_id: fingerprint(column) for column_id, column in records},
+        RULES_VERSION,
+    )
     return PiiTaggingResult(
         scanned=len(records),
         processed=processed,
@@ -148,6 +175,9 @@ def detect_and_tag_pii(
     ``columns_df`` is the frame returned by catalog ingestion, so every row is
     expected to carry its stable catalog-column id. Detection sees metadata
     only; sample values are deliberately not part of :class:`ColumnInput`.
+    A column is classified unless it is marked processed with the
+    :func:`fingerprint` of its metadata as the row holds it now and the
+    current :data:`~auto_ontology.pii_detection.rules.RULES_VERSION`.
 
     Work is applied in batches of :data:`PII_COLUMN_BATCH`: each chunk is
     classified, tagged, and marked processed before the next one starts. A
@@ -161,8 +191,6 @@ def detect_and_tag_pii(
 
     records: list[tuple[str, ColumnInput]] = []
     for row in columns_df.to_dict(orient="records"):
-        if _is_processed(row.get("pii_processed")):
-            continue
         column_id = _optional_text(row.get("id"))
         column_name = _optional_text(row.get("column_name"))
         if column_id is None or column_name is None:
@@ -170,16 +198,13 @@ def detect_and_tag_pii(
                 "Skipping PII detection for a catalog column without id/name"
             )
             continue
-        records.append(
-            (
-                column_id,
-                ColumnInput(
-                    column_name=column_name,
-                    table_name=_optional_text(row.get("table_name")),
-                    description=_optional_text(row.get("description")),
-                ),
-            )
+        column = ColumnInput(
+            column_name=column_name,
+            table_name=_optional_text(row.get("table_name")),
+            description=_optional_text(row.get("description")),
         )
+        if not _decided(row, column):
+            records.append((column_id, column))
 
     if not records:
         return PiiTaggingResult()

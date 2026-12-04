@@ -9,6 +9,14 @@ from dataclasses import dataclass
 
 from auto_ontology.pii_detection.models import ColumnInput, PiiDecision, PiiStatus
 
+#: The version of these rules and of what the classifier is asked; a column
+#: decided under another is classified again on the next ingest. 1 is every
+#: decision kept without a version; 2 asks the classifier about a column of a
+#: non-person table when anything else points at a person
+#: (:func:`_points_at_person`), where 1 could decide it not PII from the
+#: table alone, and keeps with each decision the inputs it was made from.
+RULES_VERSION = 2
+
 
 def normalize(value: str | None) -> str:
     """Normalize SQL identifiers into words suitable for rule matching."""

@@ -910,6 +910,27 @@ def test_mark_columns_pii_processed_is_a_no_op_on_an_empty_list() -> None:
     assert mark_columns_pii_processed([]) == 0
 
 
+def test_a_pii_mark_changes_with_its_fingerprint_or_rules_version(tagged) -> None:
+    column = tagged.new_column("listed_by")
+
+    def stored() -> tuple[Any, Any]:
+        from auto_ontology.store import cypher
+
+        [row] = cypher.read(
+            "MATCH (c:Column {id: $id})\n"
+            "RETURN c.pii_fingerprint AS fingerprint, c.pii_rules_version AS version",
+            id=column,
+        )
+        return row["fingerprint"], row["version"]
+
+    assert mark_columns_pii_processed([column], {column: "a"}, 2) == 1
+    assert mark_columns_pii_processed([column], {column: "a"}, 2) == 0
+    assert stored() == ("a", 2)
+    assert mark_columns_pii_processed([column], {column: "b"}, 2) == 1
+    assert mark_columns_pii_processed([column], {column: "b"}, 3) == 1
+    assert stored() == ("b", 3)
+
+
 def test_pii_tagged_column_ids_returns_only_labelled_columns(
     tagged, monkeypatch: pytest.MonkeyPatch
 ) -> None:

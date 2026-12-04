@@ -14,6 +14,7 @@ as a property of a Term (``PROPERTY_OF``), and is handled once: its
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from auto_ontology.dal.datasources import VALUE_PROFILE_COLUMNS
@@ -29,17 +30,33 @@ from auto_ontology.store import cypher
 from auto_ontology.store.context import graph_transaction
 
 
-def mark_columns_pii_processed(column_ids: list[str]) -> int:
-    """Mark classified columns as processed and return how many were not
-    already. Each batch of :data:`~auto_ontology.store.cypher.BATCH` ids is
-    one statement."""
+def mark_columns_pii_processed(
+    column_ids: list[str],
+    fingerprints: Mapping[str, str] | None = None,
+    rules_version: int | None = None,
+) -> int:
+    """Mark classified columns as processed, each with its fingerprint in
+    *fingerprints*, none when it has none there, and *rules_version*; return
+    how many marks changed. Each batch of
+    :data:`~auto_ontology.store.cypher.BATCH` ids is one statement."""
+    given = fingerprints or {}
     rows = cypher.write_rows(
-        "UNWIND $rows AS id\n"
-        "MATCH (c:Column {id: id})\n"
+        "UNWIND $rows AS row\n"
+        "MATCH (c:Column {id: row.id})\n"
         "WHERE NOT coalesce(c.pii_processed, false)\n"
-        + cypher.changing("c", "SET c.pii_processed = true")
+        "  OR coalesce(c.pii_fingerprint, '') <> coalesce(row.fingerprint, '')\n"
+        "  OR coalesce(c.pii_rules_version, 0) <> coalesce($version, 0)\n"
+        + cypher.changing(
+            "c",
+            "SET c.pii_processed = true, c.pii_fingerprint = row.fingerprint,\n"
+            "  c.pii_rules_version = $version",
+        )
         + "\nRETURN count(c) AS marked",
-        dict.fromkeys(column_ids),
+        [
+            {"id": column_id, "fingerprint": given.get(column_id)}
+            for column_id in dict.fromkeys(column_ids)
+        ],
+        version=rules_version,
     )
     return sum(int(row["marked"]) for row in rows)
 

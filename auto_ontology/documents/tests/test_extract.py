@@ -716,6 +716,25 @@ def test_a_glossary_entry_the_model_left_out_is_the_term_a_synonym_names() -> No
             "agent replies.",
             None,
         ),
+        # Nor a line that starts with no lowercase letter and holds a colon
+        # before a space ahead of its first sentence end: the label of an
+        # entry whose name starts with a digit or has more words than a
+        # label has.
+        (
+            "Order\n30-day return rate: The fraction of items returned within "
+            "thirty days.",
+            None,
+        ),
+        (
+            "Order\nPercentage of orders delivered on or before the promised "
+            "date: The share of orders delivered on time.",
+            None,
+        ),
+        (
+            "Order: The order desk's short name\n30-day return rate: The "
+            "fraction of items returned within thirty days.",
+            None,
+        ),
     ],
 )
 def test_an_entry_is_a_line_of_its_name_and_its_definition(
@@ -780,6 +799,18 @@ _DESK_GLOSSARY = (
             None,
             None,
         ),
+        (
+            "Order\n30-day return rate: The fraction of items returned within "
+            "thirty days.",
+            None,
+            None,
+        ),
+        (
+            "Order\nPercentage of orders delivered on or before the promised "
+            "date: The share of orders delivered on time.",
+            None,
+            None,
+        ),
     ],
 )
 def test_a_left_out_entry_gives_its_term_its_own_whole_definition(
@@ -789,7 +820,9 @@ def test_a_left_out_entry_gives_its_term_its_own_whole_definition(
     out Order, which the glossary defines after a colon over two lines, the
     second starting with a time or a web address, or below its name above
     Invoice's, or names with no definition before the next entry, Invoice,
-    after a colon or on a line of its own, or a label of five words."""
+    after a colon or on a line of its own, or a label of five words, or a
+    line that may be a label of another kind: one that starts with a digit
+    or has more words than a label has."""
     document, passages = wwi("glossary.txt", (_DESK_GLOSSARY + entry).encode())
     path = f"{ROOT}/glossary.txt"
     pending = Pending(

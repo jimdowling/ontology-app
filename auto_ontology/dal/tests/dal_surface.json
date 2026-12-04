@@ -184,7 +184,7 @@
     "clear_values_of_pii_columns": "(column_ids: 'list[str] | None' = None) -> 'int'",
     "fetch_attributes_of_pii_columns": "(column_ids: 'list[str] | None' = None) -> 'list[dict[str, Any]]'",
     "fetch_pii_column_ids": "(column_ids: 'list[str] | None' = None) -> 'list[str]'",
-    "mark_columns_pii_processed": "(column_ids: 'list[str]') -> 'int'",
+    "mark_columns_pii_processed": "(column_ids: 'list[str]', fingerprints: 'Mapping[str, str] | None' = None, rules_version: 'int | None' = None) -> 'int'",
     "pii_tagged_column_ids": "(column_ids: 'list[str]') -> 'set[str]'",
     "tag_attributes_of_tagged_columns": "(tag_id: 'str') -> 'int'",
     "untag_attributes_of_column": "(column_id: 'str', tag_id: 'str') -> 'None'",

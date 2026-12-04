@@ -97,8 +97,11 @@ SECTION_CHARS = 6000
 #: address's; 12 ends a definition at a label of up to eight words, where
 #: 11 read on past one of five or more, and reads no entry whose lines
 #: below hold a label in lowercase, which may be a sentence going on past a
-#: colon.
-EXTRACTION_VERSION = 12
+#: colon; 13 reads no entry whose lines below hold, on a line that starts
+#: with no lowercase letter, a colon that labels after any words, where 12
+#: read on past the label of a name that starts with a digit or has more
+#: than eight words.
+EXTRACTION_VERSION = 13
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -842,6 +845,10 @@ def _name(words: int) -> str:
 
 _LABEL = re.compile(rf"{_name(LABEL_WORDS)}:(?:\s|$)")
 _BARE_NAME = re.compile(_name(NAME_WORDS))
+#: A colon before a space or the line's end, ahead of the line's first
+#: sentence end, after any words. The colon of a time, a web address or a
+#: ratio has no space after it.
+_ANY_LABEL = re.compile(r"(?:[^.!?:]|[.!?:](?=\S))*:(?:\s|$)")
 
 
 def _starts_entry(line: str) -> bool:
@@ -860,12 +867,17 @@ def _starts_entry(line: str) -> bool:
 def _may_be_name(line: str) -> bool:
     """Whether ``line`` may hold a name of another entry: as short as a
     name and ending no sentence, which may also be the first words of a
-    wrapped definition, or a label in lowercase, which may also be a
-    sentence going on past a colon."""
+    wrapped definition; a label in lowercase, which may also be a sentence
+    going on past a colon; or, starting with no lowercase letter, words of
+    any number before a colon that labels (:data:`_ANY_LABEL`), which may
+    be a label :func:`_starts_entry` does not read as one, of a name that
+    starts with a digit or has more words than a label has."""
     text = quotes.normalised(line)
-    return bool(
-        _BARE_NAME.fullmatch(text) or (_LABEL.match(text) and text[0].islower())
-    )
+    if _BARE_NAME.fullmatch(text):
+        return True
+    if text[:1].islower():
+        return bool(_LABEL.match(text))
+    return bool(_ANY_LABEL.match(text))
 
 
 def _below(lines: Sequence[str]) -> list[str] | None:

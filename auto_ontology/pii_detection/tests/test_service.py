@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import Any
 
 import pandas as pd
@@ -13,6 +14,7 @@ import pytest
 from auto_ontology.pii_detection.detector import PiiDetector
 from auto_ontology.pii_detection.models import ColumnInput, PiiDecision, PiiStatus
 from auto_ontology.pii_detection import service
+from auto_ontology.pii_detection.rules import RULES_VERSION
 
 
 class _RecordingBackend:
@@ -59,7 +61,9 @@ def _frame() -> pd.DataFrame:
 @pytest.fixture(autouse=True)
 def persist_processed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        service, "mark_columns_pii_processed", lambda column_ids: len(column_ids)
+        service,
+        "mark_columns_pii_processed",
+        lambda column_ids, *_marks: len(column_ids),
     )
 
 
@@ -156,11 +160,61 @@ def test_processed_column_is_not_classified_or_retagged(
         raise AssertionError("processed column must not touch the tag vocabulary")
 
     monkeypatch.setattr(service, "get_or_create_tag", unexpected)
-    frame = _frame().iloc[[0]].assign(pii_processed=True)
+    email = ColumnInput("email_address", "customers", "Customer email")
+    frame = (
+        _frame()
+        .iloc[[0]]
+        .assign(
+            pii_processed=True,
+            pii_fingerprint=service.fingerprint(email),
+            pii_rules_version=RULES_VERSION,
+        )
+    )
 
     result = service.detect_and_tag_pii(frame)
 
     assert result == service.PiiTaggingResult()
+
+
+@pytest.mark.parametrize(
+    "mark",
+    [
+        {"pii_fingerprint": None, "pii_rules_version": None},
+        {"pii_rules_version": RULES_VERSION - 1},
+        {"description": "Customer email, verified"},
+    ],
+    ids=["no fingerprint", "older rules", "new description"],
+)
+def test_a_processed_column_is_classified_again_when_its_decision_is_stale(
+    monkeypatch: pytest.MonkeyPatch, mark: dict[str, Any]
+) -> None:
+    marked: list[tuple[list[str], dict[str, str], int]] = []
+    monkeypatch.setattr(
+        service, "get_or_create_tag", lambda **_kwargs: {"id": "pii-tag"}
+    )
+    monkeypatch.setattr(service, "fetch_tags_map", lambda _kind, _ids: {})
+    monkeypatch.setattr(service, "attach_tag", lambda **_kwargs: [])
+    monkeypatch.setattr(
+        service,
+        "mark_columns_pii_processed",
+        lambda *args: marked.append(args) or len(args[0]),
+    )
+    email = ColumnInput("email_address", "customers", "Customer email")
+    row = {
+        "pii_processed": True,
+        "pii_fingerprint": service.fingerprint(email),
+        "pii_rules_version": RULES_VERSION,
+        **mark,
+    }
+    frame = _frame().iloc[[0]].assign(**row)
+
+    result = service.detect_and_tag_pii(frame, detector=PiiDetector())
+
+    assert (result.scanned, result.rules_decided, result.tagged) == (1, 1, 1)
+    again = replace(email, description=frame.iloc[0]["description"])
+    assert marked == [
+        (["email-id"], {"email-id": service.fingerprint(again)}, RULES_VERSION)
+    ]
 
 
 def test_marks_negative_decision_as_processed(
@@ -170,7 +224,7 @@ def test_marks_negative_decision_as_processed(
     monkeypatch.setattr(
         service,
         "mark_columns_pii_processed",
-        lambda column_ids: processed.extend(column_ids) or len(column_ids),
+        lambda column_ids, *_marks: processed.extend(column_ids) or len(column_ids),
     )
 
     result = service.detect_and_tag_pii(_frame().iloc[[2]], detector=PiiDetector())
@@ -191,7 +245,7 @@ def test_classifier_failure_remains_unprocessed(
     monkeypatch.setattr(
         service,
         "mark_columns_pii_processed",
-        lambda column_ids: processed.extend(column_ids) or len(column_ids),
+        lambda column_ids, *_marks: processed.extend(column_ids) or len(column_ids),
     )
 
     result = service.detect_and_tag_pii(
@@ -266,7 +320,9 @@ def test_each_batch_is_marked_before_the_next(
     monkeypatch.setattr(
         service,
         "mark_columns_pii_processed",
-        lambda column_ids: processed.append(list(column_ids)) or len(column_ids),
+        lambda column_ids, *_marks: (
+            processed.append(list(column_ids)) or len(column_ids)
+        ),
     )
 
     result = service.detect_and_tag_pii(_non_pii_frame(), detector=PiiDetector())
@@ -283,7 +339,7 @@ def test_a_failed_batch_keeps_earlier_processed_marks(
     monkeypatch.setattr(service, "PII_COLUMN_BATCH", 1)
     processed: list[list[str]] = []
 
-    def mark(column_ids: list[str]) -> int:
+    def mark(column_ids: list[str], *_marks: object) -> int:
         if processed:
             raise RuntimeError("bind limit")
         processed.append(list(column_ids))
@@ -307,7 +363,9 @@ def test_a_tag_failure_does_not_mark_that_batch(
     monkeypatch.setattr(
         service,
         "mark_columns_pii_processed",
-        lambda column_ids: processed.append(list(column_ids)) or len(column_ids),
+        lambda column_ids, *_marks: (
+            processed.append(list(column_ids)) or len(column_ids)
+        ),
     )
     monkeypatch.setattr(
         service, "get_or_create_tag", lambda **_kwargs: {"id": "pii-tag"}

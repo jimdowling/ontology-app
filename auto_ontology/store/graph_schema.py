@@ -332,6 +332,11 @@ _CATALOG_MODELS = (
             Property("dimension"),
             *_DESCRIBED,
             _WRITTEN,
+            # What its PII decision was made from: a digest of the column's
+            # name, its table's and its description, and the rules version
+            # (``pii_detection.service``).
+            Property("pii_fingerprint"),
+            Property("pii_rules_version", encode=_integer),
         ),
     ),
 )
