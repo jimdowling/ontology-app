@@ -94,8 +94,11 @@ SECTION_CHARS = 6000
 #: code a glossary's entry the model left out that such a term names; 11
 #: reads no such entry whose lines below may hold a name on a line of its
 #: own, and reads past a colon that labels nothing, a time's or a web
-#: address's.
-EXTRACTION_VERSION = 11
+#: address's; 12 ends a definition at a label of up to eight words, where
+#: 11 read on past one of five or more, and reads no entry whose lines
+#: below hold a label in lowercase, which may be a sentence going on past a
+#: colon.
+EXTRACTION_VERSION = 12
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -824,38 +827,53 @@ def extract(
 
 #: Most lines of a definition below its name, or that continue one after it.
 ENTRY_LINES = 4
-#: Most words of a name a glossary sets apart, on a line of its own or
-#: before a colon.
+#: Most words of a name a glossary sets apart on a line of its own.
 NAME_WORDS = 4
+#: Most words of a name a glossary sets apart before a colon, a label.
+LABEL_WORDS = 8
 _SENTENCE_END = re.compile(r"[.!?]$")
-# Up to NAME_WORDS words, the first starting with a letter, with no colon
-# and no punctuation that ends or splits a sentence.
-_NAME = rf"[^\W\d_][^\s:.!?,;]*(?: [^\s:.!?,;]+){{0,{NAME_WORDS - 1}}}"
-_LABEL = re.compile(rf"{_NAME}:(?:\s|$)")
-_BARE_NAME = re.compile(_NAME)
+
+
+def _name(words: int) -> str:
+    """Up to ``words`` words, the first starting with a letter, with no
+    colon and no punctuation that ends or splits a sentence."""
+    return rf"[^\W\d_][^\s:.!?,;]*(?: [^\s:.!?,;]+){{0,{words - 1}}}"
+
+
+_LABEL = re.compile(rf"{_name(LABEL_WORDS)}:(?:\s|$)")
+_BARE_NAME = re.compile(_name(NAME_WORDS))
 
 
 def _starts_entry(line: str) -> bool:
     """Whether ``line`` starts an entry of its own: a list item, a name in
     emphasis, or a label, a name and a colon at the end of the line or
-    before a space. The colon of a time, a web address or a ratio labels
-    nothing."""
+    before a space, starting with a capital or a letter that has no case.
+    The colon of a time, a web address or a ratio labels nothing."""
     text = quotes.normalised(line)
-    return bool(_MARKER.match(text) or text.startswith("*") or _LABEL.match(text))
+    return bool(
+        _MARKER.match(text)
+        or text.startswith("*")
+        or (_LABEL.match(text) and not text[0].islower())
+    )
 
 
 def _may_be_name(line: str) -> bool:
-    """Whether ``line`` is as short as a name and ends no sentence: a name
-    on a line of its own, or the first words of a wrapped definition."""
-    return _BARE_NAME.fullmatch(quotes.normalised(line)) is not None
+    """Whether ``line`` may hold a name of another entry: as short as a
+    name and ending no sentence, which may also be the first words of a
+    wrapped definition, or a label in lowercase, which may also be a
+    sentence going on past a colon."""
+    text = quotes.normalised(line)
+    return bool(
+        _BARE_NAME.fullmatch(text) or (_LABEL.match(text) and text[0].islower())
+    )
 
 
 def _below(lines: Sequence[str]) -> list[str] | None:
     """The rest of a definition in ``lines``: those up to the first that
     ends a sentence. Empty when an empty line or one that starts an entry
     (:func:`_starts_entry`) comes first, or none ends a sentence; ``None``
-    when one may be a name (:func:`_may_be_name`), whose definition the
-    lines after it may be."""
+    when one may hold another entry's name (:func:`_may_be_name`), whose
+    definition the lines after it or the rest of it may be."""
     below: list[str] = []
     for line in lines:
         if not line or _starts_entry(line):
@@ -879,7 +897,8 @@ def entries(
     definition, after a colon, on the lines below it up to the end of a
     sentence, or both (:func:`_below`). A name with no definition of its
     own before the next entry is none, and so is one whose lines below
-    reach, before a sentence ends, a line that may be a name of its own.
+    reach, before a sentence ends, a line that may hold another entry's
+    name (:func:`_may_be_name`).
     Each cites its lines, the name's among them; one whose quote cannot
     stand (:func:`.quotes.problem`) is none."""
     found: dict[str, TermItem] = {}

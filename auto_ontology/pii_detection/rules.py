@@ -135,12 +135,14 @@ DIRECT_PII_PATTERNS = (
     ),
 )
 
+PERSON_NAME_PATTERN = _pattern(
+    r"first name|last name|full name|middle name|maiden name|preferred name",
+    "person_name",
+    compact=(r"firstname|lastname|fullname|middlename|maidenname|preferredname"),
+)
+
 CONDITIONAL_PII_PATTERNS = (
-    _pattern(
-        r"first name|last name|full name|middle name|maiden name|preferred name",
-        "person_name",
-        compact=(r"firstname|lastname|fullname|middlename|maidenname|preferredname"),
-    ),
+    PERSON_NAME_PATTERN,
     _pattern(
         r"name",
         "person_name",
@@ -184,6 +186,14 @@ NON_PERSON_TABLE_PATTERN = re.compile(
     r"(?:^| )(?:products?|assets?|strateg(?:y|ies)|platforms?|transaction types?|"
     r"business lines?|configurations?|audits?|metrics?|aggregates?|"
     r"inventor(?:y|ies)|catalogs?)$"
+)
+
+# Words that point at a person anywhere in a table's name, a column's name
+# or its description. Matched inside words too (salesperson, employeeid,
+# accounts): a false hit only leaves the column to the classifier.
+_PERSON_WORD = re.compile(
+    r"person|people|individual|customer|client|contact|user|employee|patient|"
+    r"applicant|member|student|advisor|representative|household|account"
 )
 
 NON_PII_COLUMN_PATTERN = re.compile(
@@ -246,7 +256,9 @@ def evaluate_rules(column: ColumnInput) -> PiiDecision | None:
                 "Sensitive field appears in a table representing individuals.",
                 "rules",
             )
-        if NON_PERSON_TABLE_PATTERN.search(table_name):
+        if NON_PERSON_TABLE_PATTERN.search(table_name) and not _points_at_person(
+            table_name, column_name, compact_column_name, column.description
+        ):
             return PiiDecision(
                 PiiStatus.NOT_PII,
                 None,
@@ -256,3 +268,20 @@ def evaluate_rules(column: ColumnInput) -> PiiDecision | None:
             )
 
     return None
+
+
+def _points_at_person(
+    table_name: str,
+    column_name: str,
+    compact_column_name: str,
+    description: str | None,
+) -> bool:
+    """Whether anything besides the table's last words points at a person:
+    a word of the table's name, a column that names a person outright
+    (``full_name``) or holds a person word (``employee_id``), or the
+    column's description."""
+
+    return _matches(PERSON_NAME_PATTERN, column_name, compact_column_name) or any(
+        _PERSON_WORD.search(text)
+        for text in (table_name, compact_column_name, normalize(description))
+    )

@@ -658,14 +658,14 @@ def test_a_document_extracted_by_an_older_version_is_extracted_again(
     assert "Backorder" in terms
 
 
-def test_a_glossary_version_10_extracted_whole_is_extracted_again(
+def test_a_glossary_version_11_extracted_whole_is_extracted_again(
     world, sales, monkeypatch
 ) -> None:
-    """Version 10 could read a glossary entry the model left out with the
-    next entry's name and definition, or up to a time's colon; a glossary it
-    completed, here without Order, is extracted again by the next run, with
-    every other document, though none changed, and Order is read into the
-    Sales Order Term."""
+    """Version 11 could read a glossary entry the model left out with the
+    next entry's definition after a label of five words or more; a glossary
+    it completed, here without Order, is extracted again by the next run,
+    with every other document, though none changed, and Order is read into
+    the Sales Order Term."""
     from auto_ontology.dal import documents as graph
     from auto_ontology.documents import extraction
     from auto_ontology.documents.extract import EXTRACTION_VERSION
@@ -692,11 +692,11 @@ def test_a_glossary_version_10_extracted_whole_is_extracted_again(
     order = "The order desk's short name for a sales order."
     world.run(ENTRIES)
     with monkeypatch.context() as earlier:
-        earlier.setattr(job, "EXTRACTION_VERSION", 10)
+        earlier.setattr(job, "EXTRACTION_VERSION", 11)
         earlier.setattr(extraction, "_left_out", lambda *_: [])
         first = job.extract_and_write(world.last, model())
     assert (first["incomplete"], first["held"], first["recovered"]) == ([], [], [])
-    assert {version for _, version, _ in graph.extracted().values()} == {10}
+    assert {version for _, version, _ in graph.extracted().values()} == {11}
     assert order not in sales_order()
 
     assert world.run(ENTRIES).unchanged == 5

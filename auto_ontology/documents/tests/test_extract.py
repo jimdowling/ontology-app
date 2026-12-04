@@ -657,6 +657,25 @@ def test_a_glossary_entry_the_model_left_out_is_the_term_a_synonym_names() -> No
                 "A request whose cartons and pallets are in the ratio 12:1 when shipped.",
             ),
         ),
+        # A sentence going on past a colon after more words than a label has.
+        (
+            "Order: A request whose lines are packed\n"
+            "by the desk in the same order as the customer listed them: "
+            "the first line first.",
+            (
+                "Order",
+                "A request whose lines are packed by the desk in the same order as "
+                "the customer listed them: the first line first.",
+            ),
+        ),
+        # A label of more words than a name on a line of its own ends a
+        # definition after its colon.
+        (
+            "Order: The order desk's short name\n"
+            "Average time to first response: The elapsed time until an agent "
+            "replies.",
+            ("Order", "The order desk's short name"),
+        ),
         # A bare name below another that owns the line between them.
         (
             "Order\nThe order desk's short name for a sales order.\nInvoice\n"
@@ -670,6 +689,11 @@ def test_a_glossary_entry_the_model_left_out_is_the_term_a_synonym_names() -> No
         ("Order\n- Invoice: A bill sent after delivery.", None),
         ("Order\n**Invoice**\nA bill sent after delivery.", None),
         ("Order\nInvoice\nA bill sent after delivery.", None),
+        (
+            "Order\nAverage time to first response: The elapsed time until an "
+            "agent replies.",
+            None,
+        ),
         ("Order\nsee the order desk", None),
         ("A customer's request for one\norder.\nSynonyms: so.", None),
         ("Orders are taken by the order desk.", None),
@@ -680,6 +704,18 @@ def test_a_glossary_entry_the_model_left_out_is_the_term_a_synonym_names() -> No
             None,
         ),
         ("Order\nA request placed\nbefore noon.", None),
+        # Nor can a lowercase label be told from a sentence going on past a
+        # colon.
+        (
+            "Order: A request that lists its parts\nin this order: lines, dates "
+            "and the total.",
+            None,
+        ),
+        (
+            "Order\naverage time to first response: the elapsed time until an "
+            "agent replies.",
+            None,
+        ),
     ],
 )
 def test_an_entry_is_a_line_of_its_name_and_its_definition(
@@ -738,6 +774,12 @@ _DESK_GLOSSARY = (
         ),
         ("Order\nInvoice: A bill sent after delivery.", None, None),
         ("Order\nInvoice\nA bill sent after delivery.", None, None),
+        (
+            "Order\nAverage time to first response: The elapsed time until an "
+            "agent replies.",
+            None,
+            None,
+        ),
     ],
 )
 def test_a_left_out_entry_gives_its_term_its_own_whole_definition(
@@ -747,7 +789,7 @@ def test_a_left_out_entry_gives_its_term_its_own_whole_definition(
     out Order, which the glossary defines after a colon over two lines, the
     second starting with a time or a web address, or below its name above
     Invoice's, or names with no definition before the next entry, Invoice,
-    after a colon or on a line of its own."""
+    after a colon or on a line of its own, or a label of five words."""
     document, passages = wwi("glossary.txt", (_DESK_GLOSSARY + entry).encode())
     path = f"{ROOT}/glossary.txt"
     pending = Pending(
@@ -783,8 +825,12 @@ def test_a_left_out_entry_gives_its_term_its_own_whole_definition(
         if a.node_id == sales_order.id and a.matched_by == "synonym"
     ]
     if added is None:
+        next_entry = entry.split("\n")[1].partition(":")[0]
         assert (recovered, report.recovered) == ([], [])
-        assert not any("Invoice" in a.text for a in write.additions)
+        assert [a.text for a in write.additions if a.node_id == sales_order.id] == [
+            "A customer's request for one or more products on one date."
+        ]
+        assert not any(next_entry in a.text for a in write.additions)
     else:
         assert recovered == [(added, f"{label} {added}")]
         assert report.recovered == ["Order"]
