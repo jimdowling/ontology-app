@@ -937,6 +937,43 @@ def test_an_adopted_project_another_system_writes_or_that_is_gone_is_refused(
     assert target.semantic_layer.created == []
 
 
+FINANCE = "# Generated from the ontology of system finance. Each publication\n"
+
+
+def test_an_adopted_file_another_system_saves_first_is_left_to_it(
+    target: Target,
+) -> None:
+    """Two systems adopting a project without a generated file both pass the
+    first look; the one whose save meets the other's file stops on reading
+    it again."""
+    adopting = _adopting(target)
+    (theirs,) = [p for p in target.semantic_layer.projects if p.id == 2052]
+
+    def finance_publishes(path: str) -> None:
+        theirs.files[GENERATED] = FINANCE
+
+    theirs.before_save = finance_publishes
+
+    with pytest.raises(
+        semantic_publish.ProjectConflict, match="not generated from system wwi"
+    ):
+        publish_system(adopting, STORE, ask=wwi_model(), suggester=None, clock=_clock())
+
+    assert theirs.files[GENERATED] == FINANCE
+    assert _saves(theirs) == [("save_file", GENERATED, None)]
+
+
+def test_a_later_publication_checks_the_owner_of_the_file_it_reads() -> None:
+    fake = FakeSemanticProject(files={GENERATED: FINANCE})
+
+    with pytest.raises(
+        semantic_publish.ProjectConflict, match="not generated from system wwi"
+    ):
+        publish(Project(fake), make, _clock(), owner="wwi")
+
+    assert fake.files[GENERATED] == FINANCE and _saves(fake) == []
+
+
 def test_the_rest_endpoints_stand_in_for_an_older_client() -> None:
     """A client from before HWORKS-3965 has none of the file calls."""
 
