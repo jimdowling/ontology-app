@@ -7,6 +7,7 @@ check and route permissions, against the session's store."""
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 
 import pytest
 from fastapi import Depends, FastAPI
@@ -14,6 +15,8 @@ from fastapi.testclient import TestClient
 
 from auto_ontology.dal import commands
 from auto_ontology.dal import documents as graph
+from auto_ontology.dal import schema as s
+from auto_ontology.dal.session import store
 from auto_ontology.documents.items import (
     Citation,
     Extraction,
@@ -35,9 +38,13 @@ PATH = "Resources/docs/guide.md"
 
 
 @pytest.fixture(autouse=True)
-def require_store() -> None:
+def require_store() -> Iterator[None]:
+    """The requests a test makes are RonDB rows, which outlive its graph:
+    they go after it, so no later documents job reads them."""
     if not os.environ.get("MYSQL_USER"):
         pytest.skip("MYSQL_* not set")
+    yield
+    store().query_write(s.document_requests.delete())
 
 
 @pytest.fixture
