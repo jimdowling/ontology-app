@@ -138,7 +138,8 @@ def check(statement: str) -> str:
     """The statement as it is run: without a trailing ``;``. Raises
     :class:`Refused` for ``LOAD CSV`` and for a call of a procedure not in
     :data:`READ_PROCEDURES`, wherever they are; what a comment or a string
-    literal holds is not read."""
+    literal holds is not read, and a ``call`` in an expression, where no
+    clause starts, is a variable's name."""
     tokens = list(_tokens(statement))
     for at, (kind, text) in enumerate(tokens):
         if kind != _KEYWORD or (
@@ -150,7 +151,7 @@ def check(statement: str) -> str:
             raise Refused(
                 "LOAD CSV is not run here: the Cypher tab only reads the ontology graph"
             )
-        if word == "CALL":
+        if word == "CALL" and not (at and _in_expression(tokens[at - 1])):
             name = _procedure(tokens, at + 1)
             if name is not None and name not in READ_PROCEDURES:
                 raise Refused(
@@ -163,17 +164,49 @@ def check(statement: str) -> str:
 _KEYWORD = "word"
 _NAME = "name"
 _SYMBOL = "symbol"
+_LITERAL = "literal"
 #: A word right after one of these, or after ``AS``, is a name: of a
 #: property, a label, a parameter or a variable.
 _QUALIFIERS = {(_SYMBOL, "."), (_SYMBOL, ":"), (_SYMBOL, "$")}
+#: The symbols and words an expression follows and no clause ends with, so
+#: that a ``CALL`` after one is a variable. ``*`` is not one: ``WITH *``
+#: ends a clause.
+_BEFORE_EXPRESSION = {(_SYMBOL, char) for char in ",([+-/%^=<>|!"}
+_BEFORE_EXPRESSION_WORDS = frozenset(
+    {
+        "AND",
+        "BY",
+        "CASE",
+        "CONTAINS",
+        "DISTINCT",
+        "ELSE",
+        "ENDS",
+        "IN",
+        "IS",
+        "LIMIT",
+        "NOT",
+        "OFFSET",
+        "OR",
+        "RETURN",
+        "SKIP",
+        "STARTS",
+        "THEN",
+        "UNWIND",
+        "WHEN",
+        "WHERE",
+        "WITH",
+        "XOR",
+    }
+)
 
 
 def _tokens(statement: str) -> Iterator[tuple[str, str]]:
-    """The words, quoted names and symbols of ``statement`` as relate 1.5.0
-    splits it, without comments and string literals: a ``//`` comment ends
-    at a newline only, a ``/* */`` one does not nest, a backslash escapes
-    the next character of a string, and a doubled backtick is one backtick
-    of a quoted name."""
+    """The words, quoted names, string literals and symbols of
+    ``statement`` as relate 1.5.0 splits it, without comments, and each
+    string literal as an empty one: a ``//`` comment ends at a newline
+    only, a ``/* */`` one does not nest, a backslash escapes the next
+    character of a string, and a doubled backtick is one backtick of a
+    quoted name."""
     at, end = 0, len(statement)
     while at < end:
         char = statement[at]
@@ -190,6 +223,7 @@ def _tokens(statement: str) -> Iterator[tuple[str, str]]:
             while at < end and statement[at] != char:
                 at += 2 if statement[at] == "\\" else 1
             at += 1
+            yield _LITERAL, ""
         elif char == "`":
             name: list[str] = []
             at += 1
@@ -214,6 +248,14 @@ def _tokens(statement: str) -> Iterator[tuple[str, str]]:
 
 def _is(token: tuple[str, str], word: str) -> bool:
     return token[0] == _KEYWORD and token[1].upper() == word
+
+
+def _in_expression(before: tuple[str, str]) -> bool:
+    """Whether a word right after ``before`` is in an expression, where no
+    clause starts, as ``call`` is in ``RETURN call AS desk``."""
+    return before in _BEFORE_EXPRESSION or (
+        before[0] == _KEYWORD and before[1].upper() in _BEFORE_EXPRESSION_WORDS
+    )
 
 
 def _procedure(tokens: list[tuple[str, str]], at: int) -> str | None:

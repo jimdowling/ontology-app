@@ -234,6 +234,24 @@ def test_a_refused_statement_answers_400_with_the_reason(
             "CALL db.labels() YIELD label CALL db.checkpoint() RETURN label",
             "db.checkpoint",
         ),
+        (
+            "MATCH (t:Term) WITH * CALL db.createLabel('Secret') RETURN t",
+            "db.createLabel",
+        ),
+        (
+            "MATCH (t:Term) WHERE t.name = 'Order' CALL db.createLabel('x') RETURN t",
+            "db.createLabel",
+        ),
+        (
+            "MATCH (t:Term) WHERE t.rank = 1 CALL db.createLabel('x') RETURN t",
+            "db.createLabel",
+        ),
+        ("UNWIND [1] AS call CALL db.createLabel('x') RETURN call", "db.createLabel"),
+        (
+            "MATCH (t:Term) WITH collect(t) AS terms CALL db.createLabel('x') "
+            "RETURN terms",
+            "db.createLabel",
+        ),
     ],
 )
 def test_no_comment_or_quoting_hides_load_csv_or_a_procedure_call(
@@ -255,6 +273,10 @@ def test_no_comment_or_quoting_hides_load_csv_or_a_procedure_call(
         "RETURN 'it\\'s LOAD CSV' AS said, 2 AS n",
         "UNWIND [1] AS call WITH call + 1 AS n RETURN n",
         "MATCH (t:Term) WITH count(t) AS n CALL (n) { RETURN n AS m } RETURN m AS n",
+        "UNWIND [2] AS call RETURN call AS desk",
+        "UNWIND [2] AS call WITH call WHERE call > 1 RETURN DISTINCT call",
+        "UNWIND [1] AS call RETURN [x IN [call] | x + call][0] AS n, call AS desk, 2",
+        "UNWIND [2] AS call RETURN CASE WHEN call = 2 THEN call ELSE 0 END AS n",
     ],
 )
 def test_a_read_that_only_mentions_them_runs(ask, statement: str) -> None:
