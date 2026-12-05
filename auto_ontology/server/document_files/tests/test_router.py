@@ -621,14 +621,15 @@ def test_the_picker_counts_what_it_shows_when_hidden_items_span_pages(
             params={"path": "Users", "limit": limit},
             headers=owner,
         ).json()
-        assert ([i["path"] for i in users["data"]], users["count"]) == (
-            ["Users/meb10000"],
-            1,
-        ), limit
+        assert (
+            [i["path"] for i in users["data"]],
+            users["count"],
+            users["has_more"],
+        ) == (["Users/meb10000"], 1, False), limit
     later = client.get(
         "/api/project-files", params={"path": "Users", "offset": 1}, headers=owner
     ).json()
-    assert (later["data"], later["count"]) == ([], 1)
+    assert (later["data"], later["count"], later["has_more"]) == ([], 1, False)
 
     # The home lists handbooks, the system directory (hidden) and zz_orders.md.
     first = client.get(
@@ -636,19 +637,21 @@ def test_the_picker_counts_what_it_shows_when_hidden_items_span_pages(
         params={"path": "Users/meb10000", "limit": 1},
         headers=owner,
     ).json()
-    assert ([i["path"] for i in first["data"]], first["count"]) == (
-        ["Users/meb10000/handbooks"],
-        2,
-    )
+    assert (
+        [i["path"] for i in first["data"]],
+        first["count"],
+        first["has_more"],
+    ) == (["Users/meb10000/handbooks"], 2, True)
     every = client.get(
         "/api/project-files",
         params={"path": "Users/meb10000", "limit": 2},
         headers=owner,
     ).json()
-    assert ([i["path"] for i in every["data"]], every["count"]) == (
-        ["Users/meb10000/handbooks", "Users/meb10000/zz_orders.md"],
-        2,
-    )
+    assert (
+        [i["path"] for i in every["data"]],
+        every["count"],
+        every["has_more"],
+    ) == (["Users/meb10000/handbooks", "Users/meb10000/zz_orders.md"], 2, False)
     second = client.get(
         "/api/project-files",
         params={"path": "Users/meb10000", "offset": 1, "limit": 5},
@@ -664,6 +667,31 @@ def test_the_picker_counts_what_it_shows_when_hidden_items_span_pages(
         headers=owner,
     ).json()
     assert [i["name"] for i in documents["data"]] == ["wwi_handbook.md"]
+
+
+def test_the_picker_claims_no_count_past_the_pages_it_read(
+    client, files: Files, monkeypatch
+) -> None:
+    """A wwi directory whose first page holds ordinary files and whose
+    second a name the guard hides: the first answer stops reading before
+    it sees the hidden one, so it cannot know how many are shown."""
+    picker = "Resources/wwi_picker"
+    for name in ("a_orders.md", "b_orders.md", "c_orders.md", "zz%-draft.md"):
+        files.put(f"{picker}/{name}", b"# Orders\n", WHEN)
+    monkeypatch.setattr(files_router, "PAGE", 2)
+    owner = _signed(OWNER)
+
+    def page(offset: int, limit: int) -> tuple[list[str], int | None, bool]:
+        found = client.get(
+            "/api/project-files",
+            params={"path": picker, "offset": offset, "limit": limit},
+            headers=owner,
+        ).json()
+        return [i["name"] for i in found["data"]], found["count"], found["has_more"]
+
+    assert page(0, 1) == (["a_orders.md"], None, True)
+    assert page(0, 3) == (["a_orders.md", "b_orders.md", "c_orders.md"], 3, False)
+    assert page(2, 1) == (["c_orders.md"], 3, False)
 
 
 def test_the_systems_own_documents_directory_is_an_entry_like_any_other(

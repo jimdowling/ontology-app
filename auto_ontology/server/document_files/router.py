@@ -119,7 +119,11 @@ class ProjectFile(BaseModel):
 
 class ProjectFileList(BaseModel):
     data: list[ProjectFile]
-    count: int
+    #: How many items the guard shows; ``None`` when the listing was not
+    #: read to its end.
+    count: int | None
+    #: Whether the guard shows items after this page.
+    has_more: bool
 
 
 class Selection(BaseModel):
@@ -320,13 +324,14 @@ def _project_file(info: FileInfo) -> dict[str, Any]:
 
 def _shown(
     files: Any, guard: Guard, directory: str, offset: int, limit: int
-) -> tuple[list[FileInfo], int]:
+) -> tuple[list[FileInfo], int | None, bool]:
     """Items ``offset`` to ``offset + limit`` of what the guard shows of
-    ``directory``, and how many it shows: exact once its listing was read
-    to the end, else counting the items not read as shown. 404 for nothing
-    there."""
+    ``directory``, how many it shows, and whether it shows items after
+    them. The listing is read only until an item after them is shown, and
+    then how many it shows is ``None``: the pages not read may hold items
+    the guard hides. 404 for nothing there."""
     shown: list[FileInfo] = []
-    hidden = read = total = 0
+    read = 0
     while True:
         page = files.children(directory, read, PAGE)
         if page is None:
@@ -334,17 +339,16 @@ def _shown(
                 raise HTTPException(
                     status_code=404, detail=f"Nothing is at {directory}"
                 )
+            ended = True
             break
         items, total = page
-        for info in items:
-            if guard.listed(directory, info.path):
-                shown.append(info)
-            else:
-                hidden += 1
+        shown += [info for info in items if guard.listed(directory, info.path)]
         read += len(items)
-        if not items or read >= total or len(shown) > offset + limit:
+        ended = not items or read >= total
+        if ended or len(shown) > offset + limit:
             break
-    return shown[offset : offset + limit], total - hidden
+    more = len(shown) > offset + limit
+    return shown[offset : offset + limit], len(shown) if ended else None, more
 
 
 @router.get("/project-files", response_model=ProjectFileList)
@@ -355,9 +359,11 @@ def list_project_files(
 ) -> dict:
     """One page of a directory of the project, as the app's login lists it,
     to choose documents from: files and directories, the project's root
-    for an empty path, and ``count``, how many it shows. A path the guard
-    refuses is left out of a listing, and ``Users`` lists the owner's home
-    alone. 403 for such a path, 404 for nothing there."""
+    for an empty path; ``has_more``, whether items follow the page, and
+    ``count``, how many it shows, null when the listing stopped before its
+    end once it found an item after the page. A path the guard refuses is
+    left out of a listing, and ``Users`` lists the owner's home alone. 403
+    for such a path, 404 for nothing there."""
     guard = _guard()
     try:
         directory = guard.browsable(path)
@@ -370,9 +376,14 @@ def list_project_files(
         return {
             "data": [_project_file(info) for info in homes[offset : offset + limit]],
             "count": len(homes),
+            "has_more": offset + limit < len(homes),
         }
-    shown, total = _shown(files, guard, directory, offset, limit)
-    return {"data": [_project_file(info) for info in shown], "count": total}
+    shown, total, more = _shown(files, guard, directory, offset, limit)
+    return {
+        "data": [_project_file(info) for info in shown],
+        "count": total,
+        "has_more": more,
+    }
 
 
 @router.post("/documents/files/count", response_model=FileCountResponse)

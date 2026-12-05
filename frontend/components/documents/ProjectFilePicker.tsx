@@ -40,7 +40,7 @@ const Directory = ({
 		queryFn: async () => {
 			const res = await documentsApi.projectFiles(path, 0, limit);
 			if (res.error) throw new Error(res.message ?? 'Could not list this directory.');
-			return { items: res.data ?? [], count: res.count ?? 0 };
+			return { items: res.data ?? [], count: res.count ?? null, more: !!res.has_more };
 		},
 	});
 	const note = (text: string, alert = false) => (
@@ -108,7 +108,7 @@ const Directory = ({
 				</li>
 			))}
 			{data.items.length === 0 && note('Empty')}
-			{data.items.length < data.count &&
+			{data.more &&
 				(limit < MOST ? (
 					<li style={indent(depth + 1)}>
 						<Button
@@ -117,12 +117,14 @@ const Directory = ({
 							type="button"
 							onClick={() => setLimit((current) => Math.min(current + PAGE, MOST))}
 						>
-							Show more ({data.count - data.items.length} left)
+							{data.count == null
+								? 'Show more'
+								: `Show more (${data.count - data.items.length} left)`}
 						</Button>
 					</li>
 				) : (
 					note(
-						`The first ${MOST} of ${data.count}: choose the directory to read every file in it.`,
+						`The first ${MOST}${data.count == null ? '' : ` of ${data.count}`}: choose the directory to read every file in it.`,
 					)
 				))}
 		</ul>

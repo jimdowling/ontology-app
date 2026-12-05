@@ -5323,8 +5323,15 @@
       "ProjectFileList": {
         "properties": {
           "count": {
-            "title": "Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count"
           },
           "data": {
             "items": {
@@ -5332,11 +5339,16 @@
             },
             "title": "Data",
             "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
           }
         },
         "required": [
           "data",
-          "count"
+          "count",
+          "has_more"
         ],
         "title": "ProjectFileList",
         "type": "object"
@@ -11812,7 +11824,7 @@
     },
     "/api/project-files": {
       "get": {
-        "description": "One page of a directory of the project, as the app's login lists it,\nto choose documents from: files and directories, the project's root\nfor an empty path, and ``count``, how many it shows. A path the guard\nrefuses is left out of a listing, and ``Users`` lists the owner's home\nalone. 403 for such a path, 404 for nothing there.",
+        "description": "One page of a directory of the project, as the app's login lists it,\nto choose documents from: files and directories, the project's root\nfor an empty path; ``has_more``, whether items follow the page, and\n``count``, how many it shows, null when the listing stopped before its\nend once it found an item after the page. A path the guard refuses is\nleft out of a listing, and ``Users`` lists the owner's home alone. 403\nfor such a path, 404 for nothing there.",
         "operationId": "list_project_files_api_project_files_get",
         "parameters": [
           {

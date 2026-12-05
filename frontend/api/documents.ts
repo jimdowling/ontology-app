@@ -16,7 +16,7 @@ import type {
 	FileCount,
 	FilePatterns,
 	FileSelection,
-	ProjectFile,
+	ProjectFileList,
 } from '@/types/documents';
 
 /** The system's documents, what they state, and an owner's review and requests (HWORKS-3942). */
@@ -64,7 +64,7 @@ export const documentsApi = {
 
 	/** One page of a directory of the project, `''` for its root; 403 for a guarded path. */
 	projectFiles: (path: string, offset = 0, limit = 200) =>
-		requests.get<ResponseWithCount<ProjectFile[]>>('project-files', { path, offset, limit }),
+		requests.get<ProjectFileList>('project-files', { path, offset, limit }),
 
 	countFiles: (selection: FileSelection) =>
 		requests.post<{ data: FileCount }>('documents/files/count', selection),

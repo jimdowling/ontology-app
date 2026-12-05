@@ -46,6 +46,7 @@ const mocked = ({ notices = [3, 7] as [number, number] } = {}) => {
 	vi.spyOn(documentsApi, 'projectFiles').mockImplementation(async (path) => ({
 		data: LISTINGS[path] ?? [],
 		count: (LISTINGS[path] ?? []).length,
+		has_more: false,
 	}));
 	const count = vi.spyOn(documentsApi, 'countFiles').mockImplementation(async (selection) => ({
 		data: selection.path.endsWith('notices')

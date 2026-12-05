@@ -118,7 +118,11 @@ describe('the documents of the Data section', () => {
 			job: { ...JOB, started: true },
 		});
 		const remove = vi.spyOn(documentsApi, 'removeEntry').mockResolvedValue({ data: [] });
-		vi.spyOn(documentsApi, 'projectFiles').mockResolvedValue({ data: [], count: 0 });
+		vi.spyOn(documentsApi, 'projectFiles').mockResolvedValue({
+			data: [],
+			count: 0,
+			has_more: false,
+		});
 		renderWithMe(<DocumentsDataView />, ADMIN);
 
 		fireEvent.click(await screen.findByRole('button', { name: 'Index now' }));

@@ -94,6 +94,15 @@ export type ProjectFile = {
 	modified: string | null;
 };
 
+/** One page of a directory of the project, as `GET api/project-files` answers it. */
+export type ProjectFileList = {
+	data: ProjectFile[];
+	/** How many items the directory shows; null when the app stopped reading it after the page. */
+	count: number | null;
+	/** Whether items follow the page. */
+	has_more: boolean;
+};
+
 /**
  * A file, or a directory read with its subdirectories unless not `recursive`,
  * and the shell patterns matched against a file's path below it (`*` also
