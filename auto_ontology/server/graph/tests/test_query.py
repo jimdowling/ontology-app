@@ -168,23 +168,34 @@ def test_before_a_copy_is_built_a_member_is_told_so(ask) -> None:
 
 
 @pytest.mark.parametrize(
-    "statement",
+    ("statement", "says"),
     [
-        "CREATE (:Rule {id: 'rule-2'})",
-        "MERGE (t:Term {id: 't-new', name: 'New', source: 'manual'}) RETURN t",
-        "MATCH (t:Term {id: 't-order'}) SET t.name = 'Purchase' RETURN t",
-        "MATCH (t:Term {id: 't-line'}) DETACH DELETE t",
+        ("CREATE (:Rule {id: 'rule-2'})", "write a statement that reads"),
+        (
+            "MERGE (t:Term {id: 't-new', name: 'New', source: 'manual'}) RETURN t",
+            "No write operations are allowed",
+        ),
+        (
+            "MATCH (t:Term {id: 't-order'}) SET t.name = 'Purchase' RETURN t",
+            "No write operations are allowed",
+        ),
+        (
+            "MATCH (t:Term {id: 't-line'}) DETACH DELETE t",
+            "write a statement that reads",
+        ),
     ],
 )
 def test_nothing_writes_on_either_store(
-    ask, app_graph: AppGraph, copied: Path, statement: str
+    ask, app_graph: AppGraph, copied: Path, statement: str, says: str
 ) -> None:
+    """relate refuses a write on a store opened read-only; one that does not
+    end with RETURN cannot take the appended LIMIT and is not run."""
     head = history.head(app_graph.lineage.store)
 
     for who in (OWNER, ANNA):
         refused = ask(who, statement)
         assert refused.status_code == 400, refused.text
-        assert "No write operations are allowed" in refused.json()["detail"]
+        assert says in refused.json()["detail"]
 
     assert history.head(app_graph.lineage.store) == head
     names = ask(OWNER, "MATCH (t:Term) RETURN t.name AS name ORDER BY name").json()
@@ -484,8 +495,12 @@ def test_the_rows_stop_at_the_answers_bytes_column_names_included(
 def test_a_statement_with_its_own_limit_runs_under_the_deadline(
     ask, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    own = ask(OWNER, "UNWIND range(1, 500) AS n RETURN n LIMIT 300", limit=10).json()
-    assert (len(own["rows"]), own["truncated"]) == (10, True)
+    own = ask(OWNER, "UNWIND range(1, 500) AS n RETURN n LIMIT 10", limit=10).json()
+    assert (len(own["rows"]), own["truncated"]) == (10, False)
+
+    above = ask(OWNER, "UNWIND range(1, 500) AS n RETURN n LIMIT 300", limit=10)
+    assert above.status_code == 400, above.text
+    assert "LIMIT 300 is above the 10 rows asked for" in above.json()["detail"]
 
     monkeypatch.setattr(query, "TIMEOUT_SECONDS", 0.2)
     slow = ask(
@@ -494,6 +509,78 @@ def test_a_statement_with_its_own_limit_runs_under_the_deadline(
         "UNWIND range(1, 50) AS c RETURN count(*) AS n LIMIT 1",
     )
     assert slow.status_code == 408, slow.text
+
+
+class _Seen:
+    """A read-only connection that keeps each statement it is given."""
+
+    def __init__(self, db: relate.Connection) -> None:
+        self._db = db
+        self.statements: list[str] = []
+
+    @property
+    def statement_timeout(self) -> float | None:
+        return self._db.statement_timeout
+
+    @statement_timeout.setter
+    def statement_timeout(self, seconds: float | None) -> None:
+        self._db.statement_timeout = seconds
+
+    def execute(self, statement: str, parameters: dict[str, Any]) -> relate.Cursor:
+        self.statements.append(statement)
+        return self._db.execute(statement, parameters)
+
+
+@pytest.fixture
+def seen(tmp_path: Path) -> Iterator[_Seen]:
+    relate.connect(str(tmp_path / "store")).close()
+    db = relate.connect(str(tmp_path / "store"), read_only=True)
+    try:
+        yield _Seen(db)
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize(
+    ("statement", "says"),
+    [
+        (
+            "UNWIND range(1, 2000) AS a UNWIND range(1, 2000) AS b "
+            "RETURN a, b LIMIT 4000000",
+            "LIMIT 4000000 is above the 10 rows asked for",
+        ),
+        ("CALL db.labels()", "give a procedure call YIELD and RETURN"),
+        ("CALL () { UNWIND range(1, 10) AS n RETURN n }", "ends with RETURN"),
+        ("MATCH (t:Term) RETURN t LIMIT $rows", "without a LIMIT of its own"),
+    ],
+)
+def test_a_statement_that_cannot_take_the_limit_is_refused_unrun(
+    seen: _Seen, statement: str, says: str
+) -> None:
+    """relate builds every row of a statement before the first is read:
+    run as written, the first would build four million of them."""
+    with pytest.raises(query.Refused, match=says):
+        query.run(seen, statement, {"rows": 5}, 10)
+
+    assert seen.statements == [f"{statement}\nLIMIT 11", f"EXPLAIN\n{statement}"]
+
+
+def test_a_statement_with_a_limit_of_its_own_within_the_rows_asked_runs_as_written(
+    seen: _Seen,
+) -> None:
+    statement = "UNWIND range(1, 500) AS n RETURN n ORDER BY n DESC LIMIT 4"
+
+    answer = query.run(seen, statement, None, 10)
+
+    assert seen.statements == [f"{statement}\nLIMIT 11", statement]
+    assert (answer.rows, answer.truncated) == ([[500], [499], [498], [497]], False)
+
+
+def test_a_statement_relate_cannot_read_answers_its_own_error(seen: _Seen) -> None:
+    with pytest.raises(relate.ProgrammingError, match="expected RightParen") as error:
+        query.run(seen, "MATCH (t:Term RETURN t", None, 10)
+
+    assert "EXPLAIN" not in str(error.value)
 
 
 class _Records:

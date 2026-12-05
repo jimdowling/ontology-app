@@ -297,16 +297,23 @@ def query_graph(request: Request, body: CypherQuery) -> dict[str, Any]:
     ``store``, ``generation`` and ``checkpoint_id`` say what was read,
     ``ms`` how long the statement took.
 
+    The statement runs with ``LIMIT <limit + 1>`` appended, which stops
+    relate at the rows asked for; one that ends with a ``LIMIT`` of its
+    own runs as written when that is at most ``limit``.
+
     400 with relate's message for a statement it refuses or fails, for
     ``LOAD CSV`` and for a call of a procedure other than those that read
     the graph (``db.labels``, ``db.propertyKeys``,
     ``db.relationshipTypes``, ``db.schema.*``, ``db.index.fulltext.*``,
     ``db.index.vector.*``, ``db.info``, ``db.ping``, ``dbms.components``,
     ``dbms.info``), wherever they are in the statement; a comment or a
-    string literal is not read. 403 for ``graph`` from any member but the
-    owner; 408 past the time limit; 409 before a job has built the
-    project's copy; 429 while the pod runs two statements, or one on the
-    graph store; 503 when the app serves no graph.
+    string literal is not read. 400 too for a statement relate cannot take
+    the appended ``LIMIT`` after, such as one with a ``LIMIT`` of its own
+    above ``limit`` or a procedure call without ``YIELD``. 403 for
+    ``graph`` from any member but the owner; 408 past the time limit; 409
+    before a job has built the project's copy; 429 while the pod runs two
+    statements, or one on the graph store; 503 when the app serves no
+    graph.
     """
     store = body.store or (
         cypher_query.GRAPH if _is_owner(request) else cypher_query.COPY
@@ -337,6 +344,8 @@ def query_graph(request: Request, body: CypherQuery) -> dict[str, Any]:
                 with _copies(request).reading() as (copy, snapshot):
                     answer = snapshot.call(work)
                     head = copy.head
+    except cypher_query.Refused as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except cypher_query.Busy as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
     except cypher_query.TimedOut as exc:

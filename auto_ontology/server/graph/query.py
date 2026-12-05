@@ -14,12 +14,12 @@ are not offered.
 
 relate 1.5.0 materialises every row of a statement before the first is
 fetched, and a statement wrapped as ``CALL () { ... } RETURN * LIMIT n`` too,
-inside the subquery. So a statement runs with ``LIMIT <limit + 1>`` appended
-when relate takes that, which stops the work at the rows asked for when the
-plan streams, and as written when it does not (a statement with its own
-``LIMIT``, a procedure call without ``YIELD``). One deadline bounds the
-statement and the conversion of its rows; the rows a statement materialises
-are bounded by it alone, and each value by relate's own limit of 256 MiB.
+inside the subquery. So a statement runs with ``LIMIT <limit + 1>``
+appended, which stops the work at the rows asked for when the plan
+streams, or as written when it ends with a ``LIMIT`` of its own of at most
+``limit`` rows; any other, such as one whose own ``LIMIT`` is larger or a
+procedure call without ``YIELD``, is refused (:func:`_execute`). One
+deadline bounds the statement and the conversion of its rows.
 
 relate 1.5.0 refuses ``LOAD CSV`` of a local file unless
 ``RELATE_LOAD_CSV_DIR`` names a directory, and of a remote source, which
@@ -271,6 +271,21 @@ def _procedure(tokens: list[tuple[str, str]], at: int) -> str | None:
     return ".".join(parts) if parts else None
 
 
+_DIGITS = frozenset("0123456789")
+
+
+def _own_limit(statement: str) -> int | None:
+    """The rows of the ``LIMIT`` that ends ``statement``, written as a
+    number; ``None`` when it ends otherwise."""
+    tokens = list(_tokens(statement))
+    digits: list[str] = []
+    while tokens and tokens[-1][0] == _SYMBOL and tokens[-1][1] in _DIGITS:
+        digits.append(tokens.pop()[1])
+    if digits and tokens and _is(tokens[-1], "LIMIT"):
+        return int("".join(reversed(digits)))
+    return None
+
+
 def _execute(
     db: relate.Connection,
     statement: str,
@@ -278,14 +293,41 @@ def _execute(
     limit: int,
     deadline: float,
 ) -> relate.Cursor:
+    """``statement`` run with ``LIMIT <limit + 1>`` appended, or as written
+    when relate cannot take that after it and it ends with a ``LIMIT`` of
+    its own of at most ``limit`` rows. Raises :class:`Refused` for any
+    other statement relate compiles, and relate's error for one it does
+    not."""
     db.statement_timeout = TIMEOUT_SECONDS
     try:
+        # What relate holds before the limit stops it, the rows of a
+        # subquery, a union, a WITH that sorts or deduplicates, or an
+        # aggregation's list, it builds as one value: its own limit stops
+        # that at 256 MiB, and the deadline at 10 s.
         return db.execute(f"{statement}\nLIMIT {limit + 1}", parameters)
     except relate.ProgrammingError as error:
         if error.stage != "compile":
             raise
-    db.statement_timeout = _left(deadline)
-    return db.execute(statement, parameters)
+    own = _own_limit(statement)
+    if own is not None and own <= limit:
+        db.statement_timeout = _left(deadline)
+        return db.execute(statement, parameters)
+    # Compiled only, so that a statement relate cannot read answers its
+    # own error rather than this one.
+    db.execute(f"EXPLAIN\n{statement}", parameters)
+    if own is not None:
+        raise Refused(
+            f"The statement's LIMIT {own} is above the {limit} rows asked for, "
+            "and relate would build every one of them: lower it to at most "
+            f"{limit}, or leave it out and the Cypher tab appends LIMIT {limit + 1}"
+        )
+    raise Refused(
+        f"The Cypher tab runs a statement with LIMIT {limit + 1} appended, which "
+        "stops relate at the rows asked for, and relate cannot take it after "
+        "this one: write a statement that reads and ends with RETURN, without "
+        "a LIMIT of its own, and give a procedure call YIELD and RETURN, as in "
+        "CALL db.labels() YIELD label RETURN label"
+    )
 
 
 def _left(deadline: float) -> float:
