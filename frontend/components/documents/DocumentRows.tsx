@@ -23,7 +23,7 @@ const STATE_CLASS: Record<DocumentState, string> = {
 	[DocumentState.Removing]: 'border-warning/40 bg-warning/10 text-warning-foreground',
 };
 
-const StateBadge = ({ state }: { state: DocumentState | null | undefined }) =>
+export const StateBadge = ({ state }: { state: DocumentState | null | undefined }) =>
 	state == null ? null : (
 		<span
 			className={`rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${STATE_CLASS[state]}`}
@@ -32,23 +32,42 @@ const StateBadge = ({ state }: { state: DocumentState | null | undefined }) =>
 		</span>
 	);
 
-const FileCell = ({ document }: { document: DocumentSummary }) => {
+type FileCellProps = {
+	document: DocumentSummary;
+	selected: boolean;
+	onOpen?: (document: DocumentSummary) => void;
+};
+
+const FileCell = ({ document, selected, onOpen }: FileCellProps) => {
 	const name = document.name ?? fileName(document.path);
 	return (
 		<>
-			{document.link ? (
-				<a
-					href={document.link}
-					target="_blank"
-					rel="noopener noreferrer"
-					className="inline-flex items-center gap-1 font-medium text-primary-strong underline-offset-2 hover:underline"
-				>
-					{name}
-					<Icon name={IconName.ExternalLink} className="size-3 shrink-0" />
-				</a>
-			) : (
-				<span className="font-medium text-foreground">{name}</span>
-			)}
+			<span className="inline-flex items-center gap-1">
+				{onOpen != null ? (
+					<button
+						type="button"
+						aria-pressed={selected}
+						onClick={() => onOpen(document)}
+						className="rounded-sm text-left font-medium text-primary-strong underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:underline"
+					>
+						{name}
+					</button>
+				) : (
+					<span className="font-medium text-foreground">{name}</span>
+				)}
+				{document.link && (
+					<a
+						href={document.link}
+						target="_blank"
+						rel="noopener noreferrer"
+						aria-label={`Open ${name} in the file browser`}
+						title="Open in the file browser"
+						className="rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+					>
+						<Icon name={IconName.ExternalLink} className="size-3 shrink-0" />
+					</a>
+				)}
+			</span>
 			<span className="block font-mono text-[11px] text-muted-foreground">
 				{document.path}
 			</span>
@@ -56,8 +75,16 @@ const FileCell = ({ document }: { document: DocumentSummary }) => {
 	);
 };
 
+type DocumentRowsProps = {
+	documents: DocumentSummary[];
+	/** Opens a file's details from its name. */
+	onOpen?: (document: DocumentSummary) => void;
+	/** The file whose details are open. */
+	selectedId?: string | null;
+};
+
 /** The documents' files in a table: name and path, kind, state, pages, passages and extraction. */
-export const DocumentRows = ({ documents }: { documents: DocumentSummary[] }) => (
+export const DocumentRows = ({ documents, onOpen, selectedId = null }: DocumentRowsProps) => (
 	<table className="w-full text-left text-xs">
 		<thead className="text-muted-foreground">
 			<tr>
@@ -71,9 +98,18 @@ export const DocumentRows = ({ documents }: { documents: DocumentSummary[] }) =>
 		</thead>
 		<tbody>
 			{documents.map((document) => (
-				<tr key={document.id} className="border-t border-border align-top">
+				<tr
+					key={document.id}
+					className={`border-t border-border align-top ${
+						document.id === selectedId ? 'bg-muted' : ''
+					}`}
+				>
 					<td className="py-1 pr-3 wrap-anywhere">
-						<FileCell document={document} />
+						<FileCell
+							document={document}
+							selected={document.id === selectedId}
+							onOpen={onOpen}
+						/>
 						{document.error && (
 							<span className="block text-destructive-foreground">
 								{document.error}

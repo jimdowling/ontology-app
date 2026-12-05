@@ -12,6 +12,7 @@ const Passage = ({ passage }: { passage: SourcePassage }) => (
 	<li>
 		<PassageCitation
 			name={passage.name}
+			documentId={passage.document_id}
 			page={passage.page}
 			heading={passage.heading}
 			sheet={passage.sheet}

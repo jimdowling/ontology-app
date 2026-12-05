@@ -8,28 +8,29 @@ import { Permission } from '@/enums/auth';
 import { ADMIN, EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
 import { SettingsNav } from './SettingsNav';
 
-const links = () => screen.getAllByRole('link').map((link) => link.textContent);
+const links = () => screen.queryAllByRole('link').map((link) => link.textContent);
 
 afterEach(cleanup);
 
 describe('SettingsNav', () => {
-	it('lists Documents after Sources for an admin', () => {
+	it('has no Documents, which are under Data', () => {
 		renderWithMe(<SettingsNav />, ADMIN);
-		expect(links().slice(0, 2)).toEqual(['Sources', 'Documents']);
+		expect(links().slice(0, 2)).toEqual(['Sources', 'Tags']);
+		expect(links()).not.toContain('Documents');
 	});
 
 	it('marks the page shown as the current tab', () => {
-		renderWithMe(<SettingsNav />, ADMIN, '/settings/documents');
+		renderWithMe(<SettingsNav />, ADMIN, '/settings/tags');
 		const current = screen
 			.getAllByRole('link')
 			.filter((link) => link.getAttribute('aria-current'));
-		expect(current.map((link) => link.textContent)).toEqual(['Documents']);
+		expect(current.map((link) => link.textContent)).toEqual(['Tags']);
 	});
 
-	it('lists only Documents for a Data scientist or an Observer', () => {
+	it('lists nothing for a Data scientist or an Observer', () => {
 		for (const me of [EDITOR, READER]) {
 			renderWithMe(<SettingsNav />, me);
-			expect(links()).toEqual(['Documents']);
+			expect(links()).toEqual([]);
 			cleanup();
 		}
 	});
@@ -41,7 +42,7 @@ describe('SettingsNav', () => {
 			permissions: [...EDITOR.permissions, Permission.CypherQuery],
 		};
 		renderWithMe(<SettingsNav />, owner);
-		expect(links()).toEqual(['Documents', 'Cypher']);
+		expect(links()).toEqual(['Cypher']);
 	});
 
 	it('lists Cypher last for an admin', () => {

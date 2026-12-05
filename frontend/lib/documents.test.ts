@@ -4,9 +4,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { item } from '@/test/documents';
-import { DocumentClass } from '@/enums/documents';
+import { DOCUMENTS, ENTRIES } from '@/test/documentsData';
+import { DocumentClass, DocumentsTab, KindFilter } from '@/enums/documents';
 import {
 	classOf,
+	documentsHref,
+	filterByKind,
+	matchesKind,
 	itemTitle,
 	kindsOf,
 	passagePlace,
@@ -77,5 +81,35 @@ describe('what a member says a file is, and the warning of a large selection', (
 		expect(strong?.strong).toBe(true);
 		expect(strong?.text).toContain("Passages live in the cluster's OpenSearch");
 		expect(selectionWarning(10, 30_001)?.strong).toBe(true);
+	});
+});
+
+describe('the kind filter of the documents views', () => {
+	it('shows a glossary and guide under both, and Other alone', () => {
+		const both = ['glossary', 'guide'];
+		expect(matchesKind(both, KindFilter.Glossary)).toBe(true);
+		expect(matchesKind(both, KindFilter.Guide)).toBe(true);
+		expect(matchesKind(both, KindFilter.Other)).toBe(false);
+		expect(matchesKind(['other'], KindFilter.Other)).toBe(true);
+		expect(matchesKind(['other'], KindFilter.All)).toBe(true);
+	});
+
+	it('keeps an entry that owns a file of the kind, without the files waiting under it', () => {
+		const [documents] = ENTRIES;
+		const guideOnly = { ...documents, kinds: ['guide'] };
+		const shown = filterByKind([guideOnly, ENTRIES[1]], DOCUMENTS, KindFilter.Glossary);
+		expect(shown.documents.map((document) => document.id)).toEqual([
+			'doc-glossary',
+			'doc-handbook',
+		]);
+		expect(shown.entries).toEqual([{ ...guideOnly, available: [] }]);
+		expect(filterByKind(ENTRIES, DOCUMENTS, KindFilter.All).entries).toEqual(ENTRIES);
+	});
+
+	it('links to a tab, a kind and a file of Data > Documents', () => {
+		expect(documentsHref({})).toBe('/data?view=documents');
+		expect(
+			documentsHref({ tab: DocumentsTab.Files, kind: KindFilter.Guide, file: 'doc a&b' }),
+		).toBe('/data?view=documents&tab=files&kind=guide&file=doc+a%26b');
 	});
 });

@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import { DocumentClass, DocumentKind, DocumentState } from '@/enums/documents';
+import {
+	DocumentClass,
+	DocumentKind,
+	DocumentState,
+	DocumentsTab,
+	KindFilter,
+} from '@/enums/documents';
 import type {
 	DocumentItem,
 	DocumentSummary,
@@ -115,6 +121,57 @@ export const statementText = (kind: string, name: string | null): string => {
 
 /** The Data section's view of the documents, beside the catalog. */
 export const DOCUMENTS_VIEW = '/data?view=documents';
+
+/** Data > Documents at a tab, with a kind filter and a file open; what is left out the view decides. */
+export const documentsHref = ({
+	tab,
+	kind,
+	file,
+}: {
+	tab?: DocumentsTab;
+	kind?: KindFilter;
+	file?: string | null;
+}): string => {
+	const params = new URLSearchParams({ view: 'documents' });
+	if (tab != null) params.set('tab', tab);
+	if (kind != null) params.set('kind', kind);
+	if (file) params.set('file', file);
+	return `/data?${params}`;
+};
+
+/** A document's details, in the Files tab of Data > Documents. */
+export const documentHref = (documentId: string): string =>
+	documentsHref({ tab: DocumentsTab.Files, file: documentId });
+
+/** Whether a document of `kinds` shows under `filter`: one of a glossary and a guide shows under both. */
+export const matchesKind = (kinds: readonly string[], filter: KindFilter): boolean =>
+	filter === KindFilter.All || kinds.includes(filter);
+
+/**
+ * The entries and documents a kind filter shows: an entry whose kinds match
+ * or that owns a document that does, with only those documents and, when its
+ * own kinds match, the files available under it.
+ */
+export const filterByKind = (
+	entries: readonly DocumentsEntryView[],
+	documents: readonly DocumentSummary[],
+	filter: KindFilter,
+) => {
+	const shown = documents.filter((document) => matchesKind(document.kinds, filter));
+	const ids = new Set(shown.map((document) => document.id));
+	return {
+		documents: shown,
+		entries: entries
+			.filter(
+				(entry) =>
+					matchesKind(entry.kinds, filter) ||
+					entry.document_ids.some((id) => ids.has(id)),
+			)
+			.map((entry) =>
+				matchesKind(entry.kinds, filter) ? entry : { ...entry, available: [] },
+			),
+	};
+};
 
 /** What a request that set the documents job up and asked it to start says of its `error`. */
 export const jobErrorTitle = (job: DocumentsJob): string =>

@@ -44,3 +44,17 @@ export enum PassageOrigin {
 	Text = 'text',
 	Scan = 'scan',
 }
+
+/** Which documents the documents views show, by what they are read as; `all` leaves none out. */
+export enum KindFilter {
+	All = 'all',
+	Glossary = 'glossary',
+	Guide = 'guide',
+	Other = 'other',
+}
+
+export enum DocumentsTab {
+	Files = 'files',
+	Entries = 'entries',
+	Items = 'items',
+}

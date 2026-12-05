@@ -2,16 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from 'react';
+import { Link } from 'react-router';
 
 import { Badge } from '@/common/Badge';
 import { Icon, IconName } from '@/common/icons';
 import { BadgeVariant } from '@/enums/badge';
 import { PassageOrigin } from '@/enums/documents';
-import { passagePlace } from '@/lib/documents';
+import { documentHref, passagePlace } from '@/lib/documents';
 
 type PassageCitationProps = {
 	/** The document's file name. */
 	name: string;
+	/** Makes the name open the document's details in Data > Documents. */
+	documentId?: string | null;
 	page?: number | null;
 	heading?: string | null;
 	sheet?: string | null;
@@ -28,6 +31,7 @@ type PassageCitationProps = {
 /** A passage a statement or an answer cites: its document, where in it, the quote, and the link to the file. */
 export const PassageCitation = ({
 	name,
+	documentId,
 	page,
 	heading,
 	sheet,
@@ -43,7 +47,16 @@ export const PassageCitation = ({
 		<div className="min-w-0 space-y-1.5 text-xs leading-relaxed">
 			<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
 				{marker}
-				<span className="font-medium text-foreground">{name}</span>
+				{documentId ? (
+					<Link
+						to={documentHref(documentId)}
+						className="font-medium text-foreground underline-offset-2 hover:text-primary-strong hover:underline"
+					>
+						{name}
+					</Link>
+				) : (
+					<span className="font-medium text-foreground">{name}</span>
+				)}
 				{place && <span className="text-muted-foreground">{place}</span>}
 				{origin === PassageOrigin.Scan && (
 					<Badge variant={BadgeVariant.Notice}>Read from a scan</Badge>

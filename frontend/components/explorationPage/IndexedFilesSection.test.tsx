@@ -9,6 +9,7 @@ import { DocumentState } from '@/enums/documents';
 import { summary } from '@/test/documents';
 import { ADMIN, READER, renderWithMe } from '@/test/renderWithMe';
 import type { DocumentsEntryView, DocumentsJob } from '@/types/documents';
+import { KIND_FILTER_KEY } from '@/hooks/useKindFilter';
 import { FILES_OPEN_KEY, IndexedFilesSection } from './IndexedFilesSection';
 
 const DOCS = 'Resources/wwi_documents';
@@ -147,15 +148,57 @@ describe('the indexed files under the Data view', () => {
 		expect(none.textContent).toContain('Leaves at the next run');
 	});
 
-	it('opens a file from its name, as its link says', async () => {
+	it("opens a file's details beside the list from its name, and the file browser from its link", async () => {
 		mocked();
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
 		renderWithMe(<IndexedFilesSection />, READER);
 
-		const link = await screen.findByRole('link', { name: 'wwi_order_guide.docx' });
+		const link = await screen.findByRole('link', {
+			name: 'Open wwi_order_guide.docx in the file browser',
+		});
 		expect(link.getAttribute('href')).toBe(fileLink(`${DOCS}/orders`, 'wwi_order_guide.docx'));
 		expect(link.getAttribute('target')).toBe('_blank');
-		expect(screen.queryByRole('link', { name: 'wwi_old_notice.pdf' })).toBeNull();
-		expect(screen.getByText('wwi_old_notice.pdf')).toBeTruthy();
+		expect(
+			screen.queryByRole('link', { name: 'Open wwi_old_notice.pdf in the file browser' }),
+		).toBeNull();
+
+		const name = screen.getByRole('button', { name: 'wwi_order_guide.docx' });
+		fireEvent.click(name);
+		expect(name.getAttribute('aria-pressed')).toBe('true');
+		const details = screen.getByRole('region', { name: 'Details of wwi_order_guide.docx' });
+		expect(within(details).getByRole('link', { name: DOCS }).getAttribute('href')).toBe(
+			'/data?view=documents&tab=entries',
+		);
+		fireEvent.click(
+			within(details).getByRole('button', {
+				name: 'Close the details of wwi_order_guide.docx',
+			}),
+		);
+		expect(screen.queryByRole('region', { name: /^Details of/ })).toBeNull();
+	});
+
+	it('shows the kind filter of Data > Documents, remembered by the browser', async () => {
+		mocked();
+		localStorage.setItem(KIND_FILTER_KEY, 'other');
+		renderWithMe(<IndexedFilesSection />, READER);
+
+		await screen.findByRole('button', { name: 'Indexed files (1)' });
+		const filter = screen.getByRole('group', { name: 'Show the documents read as' });
+		expect(
+			within(filter).getByRole('button', { name: 'Other' }).getAttribute('aria-pressed'),
+		).toBe('true');
+		const headings = () =>
+			within(screen.getByRole('list', { name: 'Indexed files by entry' }))
+				.getAllByRole('heading')
+				.map((heading) => heading.textContent);
+		expect(headings()).toEqual([NOTICES]);
+
+		fireEvent.click(within(filter).getByRole('button', { name: 'Glossary' }));
+		expect(screen.getByRole('button', { name: 'Indexed files (1)' })).toBeTruthy();
+		expect(headings()).toEqual([DOCS]);
+		expect(screen.getByText('wwi_glossary.pdf')).toBeTruthy();
+		expect(screen.queryByText('wwi_order_guide.docx')).toBeNull();
+		expect(localStorage.getItem(KIND_FILTER_KEY)).toBe('glossary');
 	});
 
 	it('shows nothing the reads leave out', async () => {

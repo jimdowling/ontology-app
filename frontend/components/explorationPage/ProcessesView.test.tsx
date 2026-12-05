@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { renderInRouter } from '@/test/renderWithMe';
 import { commandsApi } from '@/api/commands';
 import { ReviewState } from '@/enums/documents';
 import { item } from '@/test/documents';
@@ -183,7 +184,7 @@ describe('the process groups', () => {
 
 describe('the Processes view', () => {
 	it('shows each process with its steps, systems and rules, read-only for a member', () => {
-		render(
+		renderInRouter(
 			<ProcessesView
 				processes={[taking]}
 				rules={[cancelled]}
@@ -208,7 +209,7 @@ describe('the Processes view', () => {
 	it('gives an owner certify and reject, and shows the decision at once', () => {
 		const resolve = (found: typeof taking.item) =>
 			found.id === 's1' ? { ...found, state: ReviewState.Rejected } : found;
-		render(
+		renderInRouter(
 			<ProcessesView
 				processes={[taking]}
 				rules={[cancelled]}
@@ -243,7 +244,7 @@ describe('the Processes view', () => {
 			item: { ...taking.item, id: 'p-close', name: 'Closing a month' },
 		};
 		const closed = rule('b-2', 'A month is closed on its third working day.', ['d-handbook']);
-		render(
+		renderInRouter(
 			<ProcessesView
 				processes={[taking, returning, closing]}
 				rules={[cancelled, closed]}
@@ -261,7 +262,7 @@ describe('the Processes view', () => {
 	});
 
 	it("draws each lane's header as wide as the layout's header column, by its class", () => {
-		render(
+		renderInRouter(
 			<ProcessesView
 				processes={[taking]}
 				rules={[]}
@@ -284,7 +285,7 @@ describe('the Processes view', () => {
 			canDecide: false,
 			onDecided: vi.fn(),
 		};
-		const { rerender } = render(<ProcessesView processes={[taking]} {...props} />);
+		const { rerender } = renderInRouter(<ProcessesView processes={[taking]} {...props} />);
 		fireEvent.click(screen.getByRole('button', { name: /The order system checks/ }));
 
 		const renamed: DocumentProcess = {
@@ -305,7 +306,9 @@ describe('the Processes view', () => {
 
 	it('says there is no process yet and where processes come from', () => {
 		const props = { processes: [], rules: [], graph: null, resolve: (f: DocumentItem) => f };
-		const { container } = render(<ProcessesView {...props} canDecide onDecided={vi.fn()} />);
+		const { container } = renderInRouter(
+			<ProcessesView {...props} canDecide onDecided={vi.fn()} />,
+		);
 		expect(container.querySelectorAll('section')).toHaveLength(0);
 		expect(
 			screen.getByText(
@@ -314,7 +317,7 @@ describe('the Processes view', () => {
 		).toBeTruthy();
 		cleanup();
 
-		render(<ProcessesView {...props} canDecide={false} onDecided={vi.fn()} />);
+		renderInRouter(<ProcessesView {...props} canDecide={false} onDecided={vi.fn()} />);
 		expect(
 			screen.getByText(
 				'No process yet: the documents job adds the processes your documents describe.',

@@ -3,6 +3,7 @@
 
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router';
 
 import { documentsApi } from '@/api/documents';
 import { Button } from '@/common/Button';
@@ -11,14 +12,20 @@ import { EmptyState } from '@/common/EmptyState';
 import { ConfirmModal } from '@/common/modal/ConfirmModal';
 import { notify } from '@/common/notifier';
 import { SkeletonRows } from '@/common/Skeleton';
+import { Tab, TabList } from '@/common/Tabs';
 import { AddDocumentsDialog } from '@/components/documents/AddDocumentsDialog';
 import { DOCUMENT_TIME, DocumentRows } from '@/components/documents/DocumentRows';
+import { ExtractedItemsView } from '@/components/documents/ExtractedItemsView';
+import { FilesView } from '@/components/documents/FilesView';
+import { KindFilterControl } from '@/components/documents/KindFilterControl';
 import { Permission } from '@/enums/auth';
 import { ButtonTheme, Size } from '@/enums/button';
-import { FileChange } from '@/enums/documents';
+import { DocumentsTab, FileChange, KindFilter } from '@/enums/documents';
 import { EmptyStateVariant } from '@/enums/emptyState';
+import { TabsVariant } from '@/enums/tabs';
+import { useKindFilter } from '@/hooks/useKindFilter';
 import { useMe } from '@/hooks/useMe';
-import { documentsByEntry, jobErrorTitle, kindsLabel } from '@/lib/documents';
+import { documentsByEntry, filterByKind, jobErrorTitle, kindsLabel } from '@/lib/documents';
 import { documentQueries } from '@/lib/queries/documents';
 import type { DocumentSummary, DocumentsEntryView, DocumentsJob } from '@/types/documents';
 
@@ -37,9 +44,10 @@ type EntryCardProps = {
 	owned: DocumentSummary[];
 	canManage: boolean;
 	onRemove: (entry: DocumentsEntryView) => void;
+	onOpen: (document: DocumentSummary) => void;
 };
 
-const EntryCard = ({ entry, owned, canManage, onRemove }: EntryCardProps) => {
+const EntryCard = ({ entry, owned, canManage, onRemove, onOpen }: EntryCardProps) => {
 	const chips = [
 		...entry.include.map((pattern) => `only ${pattern}`),
 		...entry.exclude.map((pattern) => `not ${pattern}`),
@@ -80,7 +88,7 @@ const EntryCard = ({ entry, owned, canManage, onRemove }: EntryCardProps) => {
 				</p>
 			)}
 			{owned.length > 0 ? (
-				<DocumentRows documents={owned} />
+				<DocumentRows documents={owned} onOpen={onOpen} />
 			) : (
 				<p className="text-xs text-muted-foreground">No file of it is indexed yet.</p>
 			)}
@@ -112,21 +120,51 @@ const EntryCard = ({ entry, owned, canManage, onRemove }: EntryCardProps) => {
 	);
 };
 
+const TAB_LABEL: Record<DocumentsTab, string> = {
+	[DocumentsTab.Files]: 'Files',
+	[DocumentsTab.Entries]: 'Entries',
+	[DocumentsTab.Items]: 'Extracted items',
+};
+
+const tabOf = (value: string | null): DocumentsTab =>
+	Object.values(DocumentsTab).includes(value as DocumentsTab)
+		? (value as DocumentsTab)
+		: DocumentsTab.Files;
+
 /**
- * The documents of the Data section: each `documents` entry of `ontology.yaml`
- * with the files indexed from it and the files waiting to be, and, for a
- * Data owner, adding files, removing an entry and starting the documents job.
+ * The documents of the Data section: the indexed files as folders and
+ * files with the details of the one selected, each `documents` entry of
+ * `ontology.yaml` with the files indexed from it and the files waiting to
+ * be, and what the documents state, with its review; all under one kind
+ * filter, which the URL and the browser keep. A Data owner adds files,
+ * removes an entry and starts the documents job.
  */
 export const DocumentsDataView = () => {
 	const queryClient = useQueryClient();
 	const { can } = useMe();
 	const canManage = can(Permission.DocumentManage);
+	const canDecide = can(Permission.CatalogEdit);
+	const [searchParams, setSearchParams] = useSearchParams();
+	const tab = tabOf(searchParams.get('tab'));
+	const fileId = searchParams.get('file');
+	const [kind, setKind] = useKindFilter({ inUrl: true });
 	const [adding, setAdding] = useState(false);
 	const [removing, setRemoving] = useState<DocumentsEntryView | null>(null);
 	const [removeError, setRemoveError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const entries = useQuery(documentQueries.entries());
 	const documents = useQuery(documentQueries.list());
+
+	const show = (next: { tab?: DocumentsTab; file?: string | null }) =>
+		setSearchParams((current) => {
+			const params = new URLSearchParams(current);
+			if (next.tab != null) params.set('tab', next.tab);
+			if (next.file !== undefined) {
+				if (next.file == null) params.delete('file');
+				else params.set('file', next.file);
+			}
+			return params;
+		});
 
 	const refresh = () => {
 		void queryClient.invalidateQueries({ queryKey: ['document-entries'] });
@@ -162,17 +200,24 @@ export const DocumentsDataView = () => {
 		refresh();
 	};
 
-	const { groups, orphans } = documentsByEntry(entries.data?.entries ?? [], documents.data ?? []);
+	const allEntries = entries.data?.entries ?? [];
+	const allDocuments = documents.data ?? [];
+	const shown = filterByKind(allEntries, allDocuments, kind);
+	const { groups, orphans } = documentsByEntry(shown.entries, shown.documents);
+	const open = (document: DocumentSummary) =>
+		show({ tab: DocumentsTab.Files, file: document.id });
+	const nothing = allEntries.length === 0 && allDocuments.length === 0;
 
 	return (
-		<div className="w-full max-w-5xl space-y-4 px-5 py-5">
+		<div className="w-full max-w-6xl space-y-4 px-5 py-5">
 			<div className="flex flex-wrap items-start gap-3">
 				<div className="min-w-0 flex-1">
 					<h2 className="text-base font-semibold text-foreground">Documents</h2>
 					<p className="mt-1 text-sm text-muted-foreground">
-						The files and directories of the system&apos;s documents entries. Every file
-						is indexed for search; glossaries and guides are also read for terms,
-						processes, roles and rules.
+						The files of the system&apos;s documents entries, set in its{' '}
+						<code>ontology.yaml</code>. Every file is indexed for search; glossaries and
+						guides are also read for terms, processes, roles and rules, which are used
+						at once, with their citation, until a person certifies or rejects them.
 					</p>
 				</div>
 				{canManage && (
@@ -198,18 +243,39 @@ export const DocumentsDataView = () => {
 					</div>
 				)}
 			</div>
+			<div className="flex flex-wrap items-center gap-3">
+				<KindFilterControl value={kind} onChange={setKind} />
+				<TabList label="Documents views" variant={TabsVariant.Segmented}>
+					{Object.values(DocumentsTab).map((value) => (
+						<Tab
+							key={value}
+							variant={TabsVariant.Segmented}
+							selected={tab === value}
+							onClick={() => show({ tab: value })}
+						>
+							{TAB_LABEL[value]}
+						</Tab>
+					))}
+				</TabList>
+			</div>
 			{entries.isPending || documents.isPending ? (
 				<SkeletonRows rows={4} />
-			) : entries.error != null ? (
+			) : entries.error != null || documents.error != null ? (
 				<EmptyState
 					variant={EmptyStateVariant.Inline}
-					title="Could not load the documents entries"
-					description={entries.error.message}
+					title="Could not load the documents"
+					description={(entries.error ?? documents.error)?.message}
 				/>
 			) : (
 				<>
 					<p className="text-xs text-muted-foreground">{jobText(entries.data?.job)}</p>
-					{groups.length === 0 ? (
+					{tab === DocumentsTab.Items ? (
+						<ExtractedItemsView
+							shown={kind === KindFilter.All ? null : shown.documents}
+							documents={allDocuments}
+							canDecide={canDecide}
+						/>
+					) : nothing ? (
 						<EmptyState
 							variant={EmptyStateVariant.Inline}
 							title="No documents yet"
@@ -219,28 +285,50 @@ export const DocumentsDataView = () => {
 									: 'A Data owner adds the files to index.'
 							}
 						/>
+					) : tab === DocumentsTab.Files ? (
+						<FilesView
+							documents={shown.documents}
+							entries={shown.entries}
+							allDocuments={allDocuments}
+							allEntries={allEntries}
+							fileId={fileId}
+							onOpenFile={(id) => {
+								if (id !== fileId) show({ file: id });
+							}}
+						/>
 					) : (
-						<ul aria-label="Documents entries" className="space-y-3">
-							{groups.map(({ entry, documents: owned }) => (
-								<EntryCard
-									key={entry.path}
-									entry={entry}
-									owned={owned}
-									canManage={canManage}
-									onRemove={setRemoving}
-								/>
-							))}
-						</ul>
-					)}
-					{orphans.length > 0 && (
-						<section className="space-y-2 rounded-lg border border-border bg-card p-4">
-							<h3 className="text-sm font-semibold text-foreground">In no entry</h3>
-							<p className="text-xs text-muted-foreground">
-								The next documents run takes these out of the search and the
-								ontology.
-							</p>
-							<DocumentRows documents={orphans} />
-						</section>
+						<>
+							{groups.length === 0 ? (
+								<p className="text-sm text-muted-foreground">
+									No entry holds a file of this kind.
+								</p>
+							) : (
+								<ul aria-label="Documents entries" className="space-y-3">
+									{groups.map(({ entry, documents: owned }) => (
+										<EntryCard
+											key={entry.path}
+											entry={entry}
+											owned={owned}
+											canManage={canManage}
+											onRemove={setRemoving}
+											onOpen={open}
+										/>
+									))}
+								</ul>
+							)}
+							{orphans.length > 0 && (
+								<section className="space-y-2 rounded-lg border border-border bg-card p-4">
+									<h3 className="text-sm font-semibold text-foreground">
+										In no entry
+									</h3>
+									<p className="text-xs text-muted-foreground">
+										The next documents run takes these out of the search and the
+										ontology.
+									</p>
+									<DocumentRows documents={orphans} onOpen={open} />
+								</section>
+							)}
+						</>
 					)}
 				</>
 			)}

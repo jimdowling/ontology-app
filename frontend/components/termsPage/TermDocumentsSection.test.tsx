@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { renderInRouter } from '@/test/renderWithMe';
 import { documentsApi } from '@/api/documents';
 import { item } from '@/test/documents';
 import { TermDocumentsSection } from './TermDocumentsSection';
@@ -57,7 +58,7 @@ describe("a Term's documents section", () => {
 	it('shows the definition with its translations and the broader, narrower and related Terms', async () => {
 		const items = vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: STATED, count: 4 });
 		const onOpenTerm = vi.fn();
-		render(
+		renderInRouter(
 			<TermDocumentsSection
 				termId={ORDER_LINE.id}
 				canDecide={false}
@@ -86,7 +87,9 @@ describe("a Term's documents section", () => {
 
 	it('gives an owner certify and reject on each statement', async () => {
 		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: STATED, count: 4 });
-		render(<TermDocumentsSection termId={ORDER_LINE.id} canDecide onOpenTerm={vi.fn()} />);
+		renderInRouter(
+			<TermDocumentsSection termId={ORDER_LINE.id} canDecide onOpenTerm={vi.fn()} />,
+		);
 
 		expect(await screen.findByRole('button', { name: 'Certify Order line' })).toBeTruthy();
 		expect(
@@ -96,7 +99,7 @@ describe("a Term's documents section", () => {
 
 	it('is not shown for a Term no document mentions', async () => {
 		const items = vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
-		const { container } = render(
+		const { container } = renderInRouter(
 			<TermDocumentsSection termId="term-x" canDecide onOpenTerm={vi.fn()} />,
 		);
 		await vi.waitFor(() => expect(items).toHaveBeenCalled());

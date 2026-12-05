@@ -39,3 +39,6 @@ export const renderWithMe = (ui: ReactElement, me: Me, path = '/') => {
 		</QueryClientProvider>,
 	);
 };
+
+/** Renders `ui` under a router, for a component whose links need one. */
+export const renderInRouter = (ui: ReactElement) => render(ui, { wrapper: MemoryRouter });

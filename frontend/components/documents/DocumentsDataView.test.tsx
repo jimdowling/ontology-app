@@ -2,110 +2,392 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useLocation } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { documentsApi } from '@/api/documents';
-import { DocumentState, FileChange } from '@/enums/documents';
-import { summary } from '@/test/documents';
-import { ADMIN, EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
-import type { DocumentsEntryView, DocumentsJob } from '@/types/documents';
+import { KIND_FILTER_KEY } from '@/hooks/useKindFilter';
 import { jobErrorTitle } from '@/lib/documents';
+import { item } from '@/test/documents';
+import { DOCS, DOCUMENTS, JOB, mockDocuments, NOTICES } from '@/test/documentsData';
+import { ADMIN, EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
+import type { Me } from '@/types/auth';
 import { DocumentsDataView, jobText } from './DocumentsDataView';
 
-const ROOT = 'Resources/wwi_documents';
-
-const JOB: DocumentsJob = {
-	name: 'sales-ontology-documents',
-	exists: true,
-	created: false,
-	started: false,
-	schedule: '0 30 2 * * ?',
-	next_run: '2026-12-06T02:30:00Z',
-	error: null,
+const Where = () => {
+	const { search } = useLocation();
+	return <output aria-label="Location">{search}</output>;
 };
 
-const ENTRY: DocumentsEntryView = {
-	path: ROOT,
-	kinds: ['glossary', 'guide'],
-	recursive: true,
-	include: [],
-	exclude: ['*draft*'],
-	scan: false,
-	language: null,
-	role_addresses: [],
-	document_ids: ['doc-glossary', 'doc-guide'],
-	available: [
-		{ path: `${ROOT}/wwi_codes.xlsx`, size: 8_621, modified: null, change: FileChange.New },
-		{
-			path: `${ROOT}/wwi_handbook.md`,
-			size: 4_305,
-			modified: null,
-			change: FileChange.Changed,
-		},
-	],
-	files: 7,
-	truncated: false,
-	error: null,
-};
+const at = (path: string, me: Me = READER) =>
+	renderWithMe(
+		<>
+			<DocumentsDataView />
+			<Where />
+		</>,
+		me,
+		path,
+	);
 
-const DOCUMENTS = [
-	summary({
-		id: 'doc-glossary',
-		path: `${ROOT}/wwi_glossary.pdf`,
-		name: 'wwi_glossary.pdf',
-		kinds: ['glossary'],
-		state: DocumentState.Indexed,
-		passages: 4,
-		extracted_at: '2026-12-01T15:00:00Z',
-		extraction_version: 17,
-		link: `/p/119/settings/fb/path/${ROOT}?file=wwi_glossary.pdf`,
-	}),
-	summary({
-		id: 'doc-guide',
-		path: `${ROOT}/wwi_order_guide.docx`,
-		name: 'wwi_order_guide.docx',
-		kinds: ['guide'],
-		state: DocumentState.Pending,
-	}),
-	summary({
-		id: 'doc-gone',
-		path: 'Resources/old/wwi_old_notice.pdf',
-		name: 'wwi_old_notice.pdf',
-		state: DocumentState.Removing,
-	}),
-];
+const params = () =>
+	new URLSearchParams(screen.getByRole('status', { name: 'Location' }).textContent ?? '');
 
-const mocked = () => {
-	vi.spyOn(documentsApi, 'entries').mockResolvedValue({ data: [ENTRY], job: JOB });
-	vi.spyOn(documentsApi, 'list').mockResolvedValue({ data: DOCUMENTS, count: 3 });
-};
+const tree = () => screen.findByRole('tree', { name: 'Indexed files' });
+const shown = () => screen.getAllByRole('treeitem').map((row) => row.getAttribute('aria-label'));
+const row = (name: string | RegExp) => screen.getByRole('treeitem', { name });
+const pressed = (name: string) =>
+	within(screen.getByRole('group', { name: 'Show the documents read as' }))
+		.getByRole('button', { name })
+		.getAttribute('aria-pressed');
+
+beforeEach(() => localStorage.clear());
 
 afterEach(() => {
 	cleanup();
 	vi.restoreAllMocks();
 });
 
-describe('the documents of the Data section', () => {
+describe('the files of Data > Documents', () => {
+	it('shows the indexed files as folders of the project, each with its count', async () => {
+		mockDocuments();
+		at('/data?view=documents');
+
+		await tree();
+		expect(shown()).toEqual([
+			'Resources, 4 indexed files, 2 available for indexing',
+			'wwi_documents, 3 indexed files, 1 available for indexing',
+			'wwi_notices, 1 indexed file, 1 available for indexing',
+			'Users, 1 indexed file',
+			'owner, 1 indexed file',
+		]);
+		const documents = row(/^wwi_documents/);
+		expect(documents.getAttribute('aria-level')).toBe('2');
+		expect(documents.getAttribute('aria-expanded')).toBe('false');
+		expect(screen.getByRole('tab', { name: 'Files' }).getAttribute('aria-selected')).toBe(
+			'true',
+		);
+	});
+
+	it('opens and closes a folder, its folders first and its files by name', async () => {
+		mockDocuments();
+		at('/data?view=documents');
+
+		await tree();
+		fireEvent.click(row(/^wwi_documents/));
+		expect(row(/^wwi_documents/).getAttribute('aria-expanded')).toBe('true');
+		expect(shown().slice(2, 6)).toEqual([
+			'orders, 1 indexed file',
+			'wwi_codes.xlsx, available for indexing',
+			'wwi_glossary.pdf',
+			'wwi_handbook.md, changed since indexed',
+		]);
+		expect(row('orders, 1 indexed file').getAttribute('aria-level')).toBe('3');
+		expect(row('wwi_glossary.pdf').getAttribute('aria-posinset')).toBe('3');
+		expect(row('wwi_glossary.pdf').getAttribute('aria-setsize')).toBe('4');
+
+		fireEvent.click(row(/^wwi_documents/));
+		expect(row(/^wwi_documents/).getAttribute('aria-expanded')).toBe('false');
+		expect(screen.queryByRole('treeitem', { name: 'wwi_glossary.pdf' })).toBeNull();
+	});
+
+	it('shows the files Index now would add, greyed and labelled', async () => {
+		mockDocuments();
+		at('/data?view=documents');
+
+		await tree();
+		fireEvent.click(row(/^wwi_notices/));
+		const waiting = row('wwi_recall_notice.pdf, available for indexing');
+		expect(waiting.textContent).toContain('Available for indexing');
+		expect(waiting.className).toContain('text-muted-foreground');
+		expect(row('wwi_returns_notice.pdf').className).not.toContain('text-muted-foreground');
+
+		fireEvent.click(waiting);
+		const details = screen.getByRole('region', { name: 'Details of wwi_recall_notice.pdf' });
+		expect(details.textContent).toContain(
+			'Available for indexing: the documents job reads it at its next run, or at once with Index now.',
+		);
+		expect(details.textContent).toContain(`In the entry ${NOTICES}, 51,200 bytes.`);
+		expect(params().get('file')).toBeNull();
+	});
+
+	it('finds files by name, opening the folders that hold them', async () => {
+		mockDocuments();
+		at('/data?view=documents');
+
+		await tree();
+		fireEvent.change(
+			screen.getByRole('textbox', { name: 'Search the indexed files by name' }),
+			{
+				target: { value: 'GUIDE' },
+			},
+		);
+		expect(shown()).toEqual([
+			'Resources, 1 indexed file',
+			'wwi_documents, 1 indexed file',
+			'orders, 1 indexed file',
+			'wwi_order_guide.docx',
+		]);
+		fireEvent.change(
+			screen.getByRole('textbox', { name: 'Search the indexed files by name' }),
+			{
+				target: { value: 'invoice' },
+			},
+		);
+		expect(screen.queryByRole('tree')).toBeNull();
+		expect(screen.getByText('No file name holds "invoice".')).toBeTruthy();
+	});
+
+	it('names the folder in view in a breadcrumb that goes back up', async () => {
+		mockDocuments();
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
+		at(`/data?view=documents&file=doc-guide`);
+
+		await tree();
+		const crumbs = screen.getByRole('navigation', { name: 'Folder in view' });
+		expect(crumbs.textContent).toBe('ProjectResourceswwi_documentsorders');
+		expect(within(crumbs).getByText('orders').getAttribute('aria-current')).toBe('location');
+		expect(row('wwi_order_guide.docx').getAttribute('aria-selected')).toBe('true');
+
+		fireEvent.click(within(crumbs).getByRole('button', { name: 'wwi_documents' }));
+		expect(crumbs.textContent).toBe('ProjectResourceswwi_documents');
+		expect(params().get('file')).toBeNull();
+		const folder = row(/^wwi_documents/);
+		expect(folder.getAttribute('aria-selected')).toBe('true');
+		await waitFor(() => expect(document.activeElement).toBe(folder));
+		expect(screen.getByRole('region', { name: `Details of ${DOCS}` }).textContent).toContain(
+			'3 indexed files, 1 file available for indexing',
+		);
+
+		fireEvent.click(within(crumbs).getByRole('button', { name: 'Project' }));
+		expect(crumbs.textContent).toBe('Project');
+		expect(screen.getByText('Select a file to see its details.')).toBeTruthy();
+	});
+
+	it('moves with the arrow keys and opens a file with Enter', async () => {
+		mockDocuments();
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
+		at('/data?view=documents');
+
+		await tree();
+		const first = row(/^Resources/);
+		expect(first.tabIndex).toBe(0);
+		expect(row(/^wwi_documents/).tabIndex).toBe(-1);
+		first.focus();
+		const press = (key: string) =>
+			fireEvent.keyDown(document.activeElement as Element, { key });
+		const focused = () => document.activeElement?.getAttribute('aria-label');
+
+		press('ArrowDown');
+		await waitFor(() => expect(focused()).toMatch(/^wwi_documents/));
+		press('ArrowRight');
+		expect(row(/^wwi_documents/).getAttribute('aria-expanded')).toBe('true');
+		press('ArrowRight');
+		await waitFor(() => expect(focused()).toBe('orders, 1 indexed file'));
+		press('ArrowLeft');
+		await waitFor(() => expect(focused()).toMatch(/^wwi_documents/));
+		press('ArrowLeft');
+		expect(row(/^wwi_documents/).getAttribute('aria-expanded')).toBe('false');
+		press('ArrowLeft');
+		await waitFor(() => expect(focused()).toMatch(/^Resources/));
+		press('End');
+		await waitFor(() => expect(focused()).toBe('owner, 1 indexed file'));
+		press('Home');
+		await waitFor(() => expect(focused()).toMatch(/^Resources/));
+
+		press('ArrowDown');
+		await waitFor(() => expect(focused()).toMatch(/^wwi_documents/));
+		press('Enter');
+		press('ArrowDown');
+		press('ArrowDown');
+		press('ArrowDown');
+		await waitFor(() => expect(focused()).toBe('wwi_glossary.pdf'));
+		press('Enter');
+		expect(params().get('file')).toBe('doc-glossary');
+		expect(
+			await screen.findByRole('region', { name: 'Details of wwi_glossary.pdf' }),
+		).toBeTruthy();
+	});
+});
+
+describe('the details beside the files', () => {
+	it("show an owner's request at once", async () => {
+		mockDocuments();
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
+		const [notice] = DOCUMENTS.filter((document) => document.id === 'doc-notice');
+		vi.spyOn(documentsApi, 'scan').mockResolvedValue({
+			data: { ...notice, scan_requested: true, scan_requested_by: 'scientist' },
+		});
+		at('/data?view=documents&file=doc-notice', EDITOR);
+
+		const details = await screen.findByRole('region', {
+			name: 'Details of wwi_returns_notice.pdf',
+		});
+		fireEvent.click(
+			within(details).getByRole('button', {
+				name: 'Ask for a scan of wwi_returns_notice.pdf',
+			}),
+		);
+		await waitFor(() =>
+			expect(
+				screen.getByRole('region', { name: 'Details of wwi_returns_notice.pdf' })
+					.textContent,
+			).toContain('Asked for by scientist'),
+		);
+	});
+
+	it('open the file a link names, whatever the filter', async () => {
+		mockDocuments();
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
+		at('/data?view=documents&kind=other&file=doc-glossary');
+
+		expect(
+			await screen.findByRole('region', { name: 'Details of wwi_glossary.pdf' }),
+		).toBeTruthy();
+		expect(screen.queryByRole('treeitem', { name: 'wwi_glossary.pdf' })).toBeNull();
+	});
+});
+
+describe('the kind filter of Data > Documents', () => {
+	it('counts only the files of the kind chosen, a glossary and guide under both', async () => {
+		mockDocuments();
+		at('/data?view=documents');
+
+		await tree();
+		fireEvent.click(screen.getByRole('button', { name: 'Glossary' }));
+		expect(shown()).toEqual([
+			'Resources, 2 indexed files, 1 available for indexing',
+			'wwi_documents, 2 indexed files, 1 available for indexing',
+		]);
+		fireEvent.click(screen.getByRole('button', { name: 'Guide' }));
+		expect(shown()).toEqual([
+			'Resources, 2 indexed files, 1 available for indexing',
+			'wwi_documents, 2 indexed files, 1 available for indexing',
+			'Users, 1 indexed file',
+			'owner, 1 indexed file',
+		]);
+		fireEvent.click(screen.getByRole('button', { name: 'Other' }));
+		expect(shown()).toEqual([
+			'Resources, 1 indexed file, 1 available for indexing',
+			'wwi_notices, 1 indexed file, 1 available for indexing',
+		]);
+	});
+
+	it('keeps the filter in the URL and in the browser', async () => {
+		mockDocuments();
+		at('/data?view=documents');
+
+		await tree();
+		await waitFor(() => expect(params().get('kind')).toBe('all'));
+		fireEvent.click(screen.getByRole('button', { name: 'Other' }));
+		await waitFor(() => expect(params().get('kind')).toBe('other'));
+		expect(localStorage.getItem(KIND_FILTER_KEY)).toBe('other');
+		cleanup();
+
+		at('/data?view=documents&tab=entries');
+		await screen.findByRole('list', { name: 'Documents entries' });
+		expect(pressed('Other')).toBe('true');
+		await waitFor(() => expect(params().get('kind')).toBe('other'));
+		cleanup();
+
+		at('/data?view=documents&kind=glossary');
+		await tree();
+		expect(pressed('Glossary')).toBe('true');
+		await waitFor(() => expect(localStorage.getItem(KIND_FILTER_KEY)).toBe('glossary'));
+	});
+
+	it('filters the entries and their files', async () => {
+		mockDocuments();
+		at('/data?view=documents&tab=entries&kind=glossary');
+
+		const list = await screen.findByRole('list', { name: 'Documents entries' });
+		const cards = [...list.children] as HTMLElement[];
+		expect(cards).toHaveLength(1);
+		expect(cards[0].textContent).toContain(DOCS);
+		const files = within(cards[0])
+			.getAllByRole('row')
+			.slice(1)
+			.map((tableRow) => within(tableRow).getAllByRole('cell')[0].textContent);
+		expect(files).toEqual([
+			`wwi_glossary.pdf${DOCS}/wwi_glossary.pdf`,
+			`wwi_handbook.md${DOCS}/wwi_handbook.md`,
+		]);
+		expect(
+			within(cards[0]).getByRole('list', { name: `Available for indexing in ${DOCS}` })
+				.textContent,
+		).toContain('wwi_codes.xlsx');
+		expect(screen.queryByText(/In no entry/)).toBeNull();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Other' }));
+		const [notices] = [
+			...screen.getByRole('list', { name: 'Documents entries' }).children,
+		] as HTMLElement[];
+		expect(notices.textContent).toContain(NOTICES);
+		expect(notices.textContent).toContain('wwi_returns_notice.pdf');
+	});
+
+	it('filters what the documents state by the documents stating it', async () => {
+		mockDocuments();
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({
+			data: [
+				item({ documents: ['doc-glossary'] }),
+				item({
+					kind: 'BusinessRule',
+					id: 'rule-returns',
+					name: 'A return is credited within 30 days.',
+					text: null,
+					synonyms: [],
+					languages: {},
+					documents: ['doc-notice'],
+					citations: [],
+				}),
+			],
+			count: 2,
+		});
+		at('/data?view=documents&tab=items&kind=glossary');
+
+		const list = await screen.findByRole('list', { name: 'Extracted items' });
+		expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+		expect(list.textContent).toContain('Backorder');
+		const document = screen.getByRole('combobox', { name: 'Document' });
+		expect(
+			within(document)
+				.getAllByRole('option')
+				.map((option) => option.textContent),
+		).toEqual(['Every document', 'wwi_glossary.pdf', 'wwi_handbook.md']);
+
+		fireEvent.click(screen.getByRole('button', { name: 'All' }));
+		await waitFor(() =>
+			expect(
+				within(screen.getByRole('list', { name: 'Extracted items' })).getAllByRole(
+					'listitem',
+				),
+			).toHaveLength(2),
+		);
+		expect(screen.getByText('From wwi_returns_notice.pdf')).toBeTruthy();
+	});
+});
+
+describe('the entries of Data > Documents', () => {
 	it('shows a member each entry, its indexed files and what waits to be indexed', async () => {
-		mocked();
-		renderWithMe(<DocumentsDataView />, READER);
+		mockDocuments();
+		at('/data?view=documents&tab=entries');
 
 		const list = await screen.findByRole('list', { name: 'Documents entries' });
 		const [card] = within(list).getAllByRole('listitem');
-		expect(card.textContent).toContain(ROOT);
+		expect(card.textContent).toContain(DOCS);
 		expect(card.textContent).toContain('Both');
-		expect(card.textContent).toContain('7 files listed, with subdirectories · not *draft*');
+		expect(card.textContent).toContain('6 files listed, with subdirectories · not *draft*');
 		const rows = within(card).getAllByRole('row');
 		expect(rows[1].textContent).toContain('wwi_glossary.pdf');
-		expect(rows[1].textContent).toContain('Indexed');
 		expect(rows[1].textContent).toContain('(version 17)');
 		expect(
-			within(rows[1]).getByRole('link', { name: 'wwi_glossary.pdf' }).getAttribute('href'),
-		).toBe(`/p/119/settings/fb/path/${ROOT}?file=wwi_glossary.pdf`);
-		expect(within(rows[2]).queryByRole('link')).toBeNull();
+			within(rows[1])
+				.getByRole('link', { name: 'Open wwi_glossary.pdf in the file browser' })
+				.getAttribute('href'),
+		).toBe(`/p/119/settings/fb/path/${DOCS}?file=wwi_glossary.pdf`);
 		expect(rows[2].textContent).toContain('Indexed; extraction pending');
 		const waiting = within(card).getByRole('list', {
-			name: `Available for indexing in ${ROOT}`,
+			name: `Available for indexing in ${DOCS}`,
 		});
 		expect(waiting.textContent).toContain('Newwwi_codes.xlsx');
 		expect(waiting.textContent).toContain('Changedwwi_handbook.md');
@@ -114,11 +396,26 @@ describe('the documents of the Data section', () => {
 		expect(screen.getByText(/at its next run, Dec 06 2026/)).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Add files for indexing' })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Index now' })).toBeNull();
-		expect(screen.queryByRole('button', { name: `Remove ${ROOT}` })).toBeNull();
+		expect(screen.queryByRole('button', { name: `Remove ${DOCS}` })).toBeNull();
+	});
+
+	it("opens a file's details in the Files tab from its name", async () => {
+		mockDocuments();
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
+		at('/data?view=documents&tab=entries');
+
+		await screen.findByRole('list', { name: 'Documents entries' });
+		fireEvent.click(screen.getByRole('button', { name: 'wwi_order_guide.docx' }));
+		expect(params().get('tab')).toBe('files');
+		expect(params().get('file')).toBe('doc-guide');
+		expect(
+			await screen.findByRole('region', { name: 'Details of wwi_order_guide.docx' }),
+		).toBeTruthy();
+		expect(row('wwi_order_guide.docx').getAttribute('aria-selected')).toBe('true');
 	});
 
 	it('lets a Data owner index now, remove an entry and open the add dialog', async () => {
-		mocked();
+		mockDocuments();
 		const run = vi.spyOn(documentsApi, 'run').mockResolvedValue({
 			job: { ...JOB, started: true },
 		});
@@ -128,24 +425,24 @@ describe('the documents of the Data section', () => {
 			count: 0,
 			has_more: false,
 		});
-		renderWithMe(<DocumentsDataView />, ADMIN);
+		at('/data?view=documents&tab=entries', ADMIN);
 
 		fireEvent.click(await screen.findByRole('button', { name: 'Index now' }));
 		await waitFor(() => expect(run).toHaveBeenCalled());
 
-		fireEvent.click(screen.getByRole('button', { name: `Remove ${ROOT}` }));
+		fireEvent.click(await screen.findByRole('button', { name: `Remove ${DOCS}` }));
 		const dialog = await screen.findByRole('dialog');
 		expect(dialog.textContent).toContain('unless another entry covers them');
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
-		await waitFor(() => expect(remove).toHaveBeenCalledWith(ROOT));
+		await waitFor(() => expect(remove).toHaveBeenCalledWith(DOCS));
 
 		fireEvent.click(screen.getByRole('button', { name: 'Add files for indexing' }));
 		expect(await screen.findByRole('heading', { name: 'Add files for indexing' })).toBeTruthy();
 	});
 
 	it('gives a Data scientist no add or index', async () => {
-		mocked();
-		renderWithMe(<DocumentsDataView />, EDITOR);
+		mockDocuments();
+		at('/data?view=documents&tab=entries', EDITOR);
 		await screen.findByRole('list', { name: 'Documents entries' });
 		expect(screen.queryByRole('button', { name: 'Index now' })).toBeNull();
 	});

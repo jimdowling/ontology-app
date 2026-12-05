@@ -58,6 +58,7 @@ export const DocumentItemView = ({
 				<PassageCitation
 					key={`${citation.document_id}-${citation.passage_id}`}
 					name={fileName(citation.path) || citation.document_id}
+					documentId={citation.document_id}
 					page={citation.page}
 					heading={citation.heading}
 					sheet={citation.sheet}

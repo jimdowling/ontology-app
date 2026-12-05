@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { renderInRouter } from '@/test/renderWithMe';
 import { commandsApi } from '@/api/commands';
 import { link, node } from '@/test/documents';
 import type { DocumentGraph, DocumentItem } from '@/types/documents';
@@ -87,7 +88,7 @@ describe('the taxonomy layout', () => {
 
 describe('the Taxonomy view', () => {
 	it('shows the selected Term with its broader, narrower and related Terms', () => {
-		render(
+		renderInRouter(
 			<TaxonomyView
 				graph={graph}
 				resolve={(item) => item}
@@ -111,7 +112,7 @@ describe('the Taxonomy view', () => {
 	});
 
 	it('gives an owner certify and reject on the Term and its relationships', () => {
-		render(
+		renderInRouter(
 			<TaxonomyView
 				graph={graph}
 				resolve={(item) => item}
@@ -134,7 +135,7 @@ describe('the Taxonomy view', () => {
 			onDecided: vi.fn(),
 			onOpenTerm: vi.fn(),
 		};
-		render(<TaxonomyView {...props} canDecide />);
+		renderInRouter(<TaxonomyView {...props} canDecide />);
 		expect(
 			screen.getByText(
 				'No IS_A or PART_OF yet: ask in Commands, such as Backorder is a kind of Order line.',
@@ -143,7 +144,7 @@ describe('the Taxonomy view', () => {
 		expect(screen.queryByRole('button', { name: /^Sales order/ })).toBeNull();
 		cleanup();
 
-		render(<TaxonomyView {...props} canDecide={false} />);
+		renderInRouter(<TaxonomyView {...props} canDecide={false} />);
 		expect(screen.getByText('No IS_A or PART_OF yet.')).toBeTruthy();
 		expect(screen.queryByRole('complementary', { name: 'Commands' })).toBeNull();
 	});

@@ -3,12 +3,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { lazy, type ReactNode } from 'react';
-import { createHashRouter, Navigate, useSearchParams } from 'react-router';
+import { createHashRouter, Navigate, useParams, useSearchParams } from 'react-router';
 
 import { AppShell } from '@/components/AppShell';
 import { SettingsPanelLayout } from '@/components/settings/SettingsPanelLayout';
 import { Permission } from '@/enums/auth';
+import { DocumentsTab, KindFilter } from '@/enums/documents';
 import { useMe } from '@/hooks/useMe';
+import { DOCUMENTS_VIEW, documentsHref } from '@/lib/documents';
 
 const ChatView = lazy(() =>
 	import('@/components/chatPage/ChatView').then((m) => ({ default: m.ChatView })),
@@ -37,11 +39,6 @@ const DataWorkspaceView = lazy(() =>
 );
 const AnalyticsView = lazy(() =>
 	import('@/components/analyticsPage/AnalyticsView').then((m) => ({ default: m.AnalyticsView })),
-);
-const DocumentsSettingsPage = lazy(() =>
-	import('@/pages/settings/documents/DocumentsSettingsPage').then((m) => ({
-		default: m.DocumentsSettingsPage,
-	})),
 );
 const SourcesSettingsPage = lazy(() =>
 	import('@/pages/settings/sources/SourcesSettingsPage').then((m) => ({
@@ -82,10 +79,40 @@ const CypherSettingsPage = lazy(() =>
 	})),
 );
 
-/** Every member reads the Documents page; the other settings are an admin's. */
-const SettingsIndex = () => {
-	const { isAdmin } = useMe();
-	return <Navigate to={isAdmin ? 'sources' : 'documents'} replace />;
+/**
+ * The settings are an admin's, and Cypher its holders'. A member with
+ * neither lands on Data > Documents, which this index once opened.
+ */
+export const SettingsIndex = () => {
+	const { isAdmin, can } = useMe();
+	if (isAdmin) return <Navigate to="sources" replace />;
+	if (can(Permission.CypherQuery)) return <Navigate to="cypher" replace />;
+	return <Navigate to={DOCUMENTS_VIEW} replace />;
+};
+
+const asKind = (value: string | null): KindFilter | undefined =>
+	Object.values(KindFilter).find((kind) => kind === value);
+
+/**
+ * Settings > Documents moved to Data > Documents: a link to it, to its
+ * Extracted items tab or to one of its documents, opens the same there.
+ */
+export const SettingsDocumentsRedirect = () => {
+	const [searchParams] = useSearchParams();
+	const { documentId } = useParams();
+	const file = documentId ?? searchParams.get('document') ?? searchParams.get('file');
+	const tab =
+		searchParams.get('tab') === 'items'
+			? DocumentsTab.Items
+			: file
+				? DocumentsTab.Files
+				: undefined;
+	return (
+		<Navigate
+			to={documentsHref({ tab, kind: asKind(searchParams.get('kind')), file })}
+			replace
+		/>
+	);
 };
 
 const admin = (page: ReactNode) => <RequireAdmin>{page}</RequireAdmin>;
@@ -167,7 +194,8 @@ export const router = createHashRouter([
 				children: [
 					{ index: true, element: <SettingsIndex /> },
 					{ path: 'sources', element: admin(<SourcesSettingsPage />) },
-					{ path: 'documents', element: <DocumentsSettingsPage /> },
+					{ path: 'documents', element: <SettingsDocumentsRedirect /> },
+					{ path: 'documents/:documentId', element: <SettingsDocumentsRedirect /> },
 					{ path: 'tags', element: admin(<TagsSettingsView />) },
 					{ path: 'rules', element: admin(<RulesSettingsPage />) },
 					{ path: 'pii', element: admin(<PiiSettingsPage />) },

@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { renderInRouter } from '@/test/renderWithMe';
 import { toMessage } from '@/api/conversations';
 import { ReviewState } from '@/enums/documents';
 import type { AnswerSources, SourcePassage } from '@/types/answerSources';
@@ -42,7 +43,7 @@ const answered = (passages?: SourcePassage[]): AnswerSources => ({
 });
 
 const bubble = (sources: AnswerSources) =>
-	render(
+	renderInRouter(
 		<MessageBubble
 			message={toMessage({
 				id: 'm-2',
@@ -119,6 +120,9 @@ describe('citations under an answer', () => {
 		);
 		expect(link.getAttribute('target')).toBe('_blank');
 		expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+		expect(
+			within(first).getByRole('link', { name: 'wwi_handbook.md' }).getAttribute('href'),
+		).toBe('/data?view=documents&tab=files&file=d1');
 	});
 
 	it('lists a passage only the query used apart, without a number', () => {

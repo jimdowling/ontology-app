@@ -27,7 +27,6 @@ const SECTION_LABELS: Record<string, string> = {
 
 const SETTINGS_SECTION_LABELS: Record<string, string> = {
 	sources: 'Sources',
-	documents: 'Documents',
 	tags: 'Tags',
 	rules: 'Rules',
 	'semantic-input': 'Semantic input',

@@ -35,7 +35,13 @@ const navItems: NavItem[] = [
 	{ icon: IconName.Exploration, href: '/exploration', label: 'Exploration' },
 	{ icon: IconName.Database, href: '/data', label: 'Data' },
 	{ icon: IconName.ChartLine, href: '/analytics', label: 'Analytics', adminOnly: true },
-	{ icon: IconName.Settings, href: '/settings', label: 'Settings' },
+	// A member who is not an admin has only the Cypher tab there, if that.
+	{
+		icon: IconName.Settings,
+		href: '/settings',
+		label: 'Settings',
+		permission: Permission.CypherQuery,
+	},
 ];
 
 const COLLAPSED_KEY = 'ontology.nav.collapsed';
