@@ -18,7 +18,9 @@ inside the subquery. So a statement runs with ``LIMIT <limit + 1>``
 appended, which stops the work at the rows asked for when the plan
 streams, or as written when it ends with a ``LIMIT`` of its own of at most
 ``limit`` rows; any other, such as one whose own ``LIMIT`` is larger or a
-procedure call without ``YIELD``, is refused (:func:`_execute`). One
+procedure call without ``YIELD``, is refused (:func:`_execute`). A
+``UNION`` of the statement's own branches is refused before it runs
+(:func:`check`): a ``LIMIT`` at its end caps the last branch only. One
 deadline bounds the statement and the conversion of its rows.
 
 relate 1.5.0 refuses ``LOAD CSV`` of a local file unless
@@ -137,9 +139,10 @@ class Answer:
 def check(statement: str) -> str:
     """The statement as it is run: without a trailing ``;``. Raises
     :class:`Refused` for ``LOAD CSV`` and for a call of a procedure not in
-    :data:`READ_PROCEDURES`, wherever they are; what a comment or a string
-    literal holds is not read, and a ``call`` in an expression, where no
-    clause starts, is a variable's name."""
+    :data:`READ_PROCEDURES`, wherever they are, and for a ``UNION`` of the
+    statement's own branches, outside every ``{ }``; what a comment or a
+    string literal holds is not read, and a ``call`` in an expression,
+    where no clause starts, is a variable's name."""
     tokens = list(_tokens(statement))
     for at, (kind, text) in enumerate(tokens):
         if kind != _KEYWORD or (
@@ -158,7 +161,16 @@ def check(statement: str) -> str:
                     f"CALL {name} is not run here: the Cypher tab calls only the "
                     f"procedures that read the graph: {', '.join(sorted(READ_PROCEDURES))}"
                 )
+    if _unioned(tokens):
+        raise Refused(_UNION_REFUSED)
     return statement.strip().rstrip(";").rstrip()
+
+
+_UNION_REFUSED = (
+    "UNION is not run here: the Cypher tab bounds a statement by the LIMIT it "
+    "appends, which caps only the last branch of a union, and relate builds "
+    "every row of the others; run each branch on its own"
+)
 
 
 _KEYWORD = "word"
@@ -270,6 +282,27 @@ def _in_expression(tokens: list[tuple[str, str]], at: int) -> bool:
     )
 
 
+def _unioned(tokens: list[tuple[str, str]]) -> bool:
+    """Whether a ``UNION`` joins branches of the statement itself, outside
+    every ``{ }``."""
+    depth = 0
+    for at, token in enumerate(tokens):
+        if token == (_SYMBOL, "{"):
+            depth += 1
+        elif token == (_SYMBOL, "}"):
+            depth -= 1
+        elif (
+            depth == 0
+            and _is(token, "UNION")
+            and not (
+                at and (tokens[at - 1] in _QUALIFIERS or _is(tokens[at - 1], "AS"))
+            )
+            and not _in_expression(tokens, at)
+        ):
+            return True
+    return False
+
+
 def _procedure(tokens: list[tuple[str, str]], at: int) -> str | None:
     """The name of the procedure the ``CALL`` before ``tokens[at]`` calls,
     its parts joined by dots; ``None`` for a ``CALL { }`` subquery."""
@@ -307,15 +340,21 @@ def _execute(
 ) -> relate.Cursor:
     """``statement`` run with ``LIMIT <limit + 1>`` appended, or as written
     when relate cannot take that after it and it ends with a ``LIMIT`` of
-    its own of at most ``limit`` rows. Raises :class:`Refused` for any
-    other statement relate compiles, and relate's error for one it does
-    not."""
+    its own of at most ``limit`` rows. Raises :class:`Refused` for a
+    ``UNION`` of its own branches before anything runs, and for any other
+    statement relate compiles; relate's error for one it does not."""
+    if _unioned(list(_tokens(statement))):
+        raise Refused(_UNION_REFUSED)
     db.statement_timeout = TIMEOUT_SECONDS
     try:
-        # What relate holds before the limit stops it, the rows of a
-        # subquery, a union, a WITH that sorts or deduplicates, or an
-        # aggregation's list, it builds as one value: its own limit stops
-        # that at 256 MiB, and the deadline at 10 s.
+        # The LIMIT bounds the rows a statement of one branch answers;
+        # nothing bounds what relate holds at once on the way. Each value
+        # it builds, a subquery's rows, the input of a sort or DISTINCT, an
+        # aggregation's list or the answer's rows, stops at its own
+        # 256 MiB, and the statement at the deadline, 10 s; several values
+        # under 256 MiB each may be held together, as by a subquery run per
+        # row: five of 240 MB peaked at 750 MiB on relate 1.5.0, under a
+        # RELATE_CONCURRENT_LOGICAL_WORKSPACE_LIMIT of 512 MiB too.
         return db.execute(f"{statement}\nLIMIT {limit + 1}", parameters)
     except relate.ProgrammingError as error:
         if error.stage != "compile":

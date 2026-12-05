@@ -594,6 +594,63 @@ def test_a_statement_with_a_limit_of_its_own_within_the_rows_asked_runs_as_writt
     assert (answer.rows, answer.truncated) == ([[500], [499], [498], [497]], False)
 
 
+#: The wwi order desk's four rows as a union, each branch of one row.
+FOUR_ROWS = (
+    "RETURN 'order' AS desk UNION ALL RETURN 'line' AS desk "
+    "UNION ALL RETURN 'pick' AS desk UNION ALL RETURN 'ship' AS desk"
+)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        FOUR_ROWS,
+        f"{FOUR_ROWS} LIMIT 1",
+        "MATCH (t:Term) RETURN t.name AS n union MATCH (r:Rule) RETURN r.name AS n",
+        "RETURN {desk: 'wwi'} AS m UNION RETURN {desk: 'order'} AS m",
+        "RETURN count(*) AS n /* the desk */ UNION ALL RETURN 2 AS n",
+        "CALL () { RETURN 1 AS n } RETURN n UNION RETURN 2 AS n",
+    ],
+)
+def test_a_union_of_the_statements_own_branches_is_refused(
+    ask, seen: _Seen, statement: str
+) -> None:
+    """relate puts an appended LIMIT on the last branch alone: LIMIT 1
+    after the four branches of the wwi union answers all four rows."""
+    with pytest.raises(query.Refused, match="UNION is not run here"):
+        query.check(statement)
+    with pytest.raises(query.Refused, match="UNION is not run here"):
+        query.run(seen, statement, None, 1)
+    assert seen.statements == []
+
+    refused = ask(OWNER, statement, limit=1)
+    assert refused.status_code == 400, refused.text
+    assert "caps only the last branch of a union" in refused.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("statement", "rows"),
+    [
+        (
+            "CALL () { RETURN 'order' AS desk UNION ALL RETURN 'line' AS desk } "
+            "RETURN desk ORDER BY desk",
+            [["line"], ["order"]],
+        ),
+        ("UNWIND [2] AS union RETURN union AS n", [[2]]),
+        ("UNWIND [2] AS union WITH union RETURN 1 + union AS n", [[3]]),
+        ("WITH {union: 2} AS m RETURN m.union AS n", [[2]]),
+        ("RETURN 'one UNION two' AS said // UNION ALL", [["one UNION two"]]),
+    ],
+)
+def test_a_union_inside_a_subquery_or_a_name_union_runs(
+    ask, statement: str, rows: list[list[Any]]
+) -> None:
+    answer = ask(OWNER, statement)
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["rows"] == rows
+
+
 def test_a_statement_relate_cannot_read_answers_its_own_error(seen: _Seen) -> None:
     with pytest.raises(relate.ProgrammingError, match="expected RightParen") as error:
         query.run(seen, "MATCH (t:Term RETURN t", None, 10)

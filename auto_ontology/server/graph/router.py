@@ -309,7 +309,9 @@ def query_graph(request: Request, body: CypherQuery) -> dict[str, Any]:
     ``dbms.info``), wherever they are in the statement; a comment or a
     string literal is not read. 400 too for a statement relate cannot take
     the appended ``LIMIT`` after, such as one with a ``LIMIT`` of its own
-    above ``limit`` or a procedure call without ``YIELD``. 403 for
+    above ``limit`` or a procedure call without ``YIELD``, and for a
+    ``UNION`` of the statement's own branches, the last of which alone the
+    appended ``LIMIT`` caps. 403 for
     ``graph`` from any member but the owner; 408 past the time limit; 409
     before a job has built the project's copy; 429 while the pod runs two
     statements, or one on the graph store; 503 when the app serves no
