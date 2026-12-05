@@ -29,7 +29,7 @@ from auto_ontology.hopsworks.tests.system_files import (
 )
 from auto_ontology.server import authz
 from auto_ontology.server.document_files import router as files_router
-from auto_ontology.server.document_files.guard import Guard, PathRefused
+from auto_ontology.server.document_files.guard import Guard, PathRefused, owner_of
 from auto_ontology.server.entities.tests.test_router import KEY, _signed
 
 OWNER, SCIENTIST, OBSERVER = "meb10000", "scientist", "observer"
@@ -37,7 +37,7 @@ SYSTEM = "Users/meb10000/sales-ontology"
 ROOT = "Resources/wwi_documents"
 FIXTURES = Path(__file__).parents[3] / "documents" / "tests" / "fixtures" / "wwi"
 WHEN = datetime(2026, 12, 1, tzinfo=UTC)
-GUARD = Guard(SYSTEM)
+GUARD = Guard(SYSTEM, OWNER)
 
 
 class Model:
@@ -115,12 +115,14 @@ def test_the_guard_keeps_other_homes_and_the_system_directory_out() -> None:
         GUARD.entry("Users/meb10000")
     with pytest.raises(PathRefused, match="every member's home"):
         GUARD.entry("Users", recursive=False)
+    assert owner_of(SYSTEM) == OWNER
+    assert owner_of("Resources/sales-ontology") is None
     assert GUARD.browsable("") == ""
     assert GUARD.listed("Users", "Users/meb10000")
     assert not GUARD.listed("Users", "Users/colleague")
     assert not GUARD.listed("Users/meb10000", SYSTEM)
     with pytest.raises(PathRefused, match="a member's home"):
-        Guard(None).readable("Users/meb10000/handbooks")
+        Guard(None, None).readable("Users/meb10000/handbooks")
 
 
 def test_a_data_owner_browses_the_project_behind_the_guard(client) -> None:

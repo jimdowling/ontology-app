@@ -28,16 +28,17 @@ class PathRefused(ValueError):
 @dataclass(frozen=True)
 class Guard:
     """The guard of a system whose directory is ``system`` in the project,
-    such as ``Users/meb10000/sales-ontology``; ``None`` when it is not on
-    HopsFS, which leaves no member's home open."""
+    such as ``Users/meb10000/sales-ontology``, and whose owner is the
+    member ``owner``; either ``None`` when it is not known, which leaves
+    no member's home open."""
 
     system: str | None
+    owner: str | None
 
     @property
     def owner_home(self) -> str | None:
-        """``Users/<owner>``, the home the system directory is in."""
-        parts = (self.system or "").split("/")
-        return "/".join(parts[:2]) if len(parts) > 2 and parts[0] == USERS else None
+        """``Users/<owner>``."""
+        return f"{USERS}/{self.owner}" if self.owner else None
 
     def browsable(self, path: str) -> str:
         """``path`` normalised, a directory the app may list, the project's
@@ -116,9 +117,17 @@ def normalised(path: str, *, root: bool = False) -> str:
     return found
 
 
+def owner_of(system: str | None) -> str | None:
+    """The member whose home holds the system directory ``system``, the
+    system's owner, whose login the app runs with."""
+    parts = (system or "").split("/")
+    return parts[1] if len(parts) > 2 and parts[0] == USERS else None
+
+
 def configured() -> Guard:
     """The guard of the system the process runs for."""
     from auto_ontology.hopsworks.config import system_directory
     from auto_ontology.hopsworks.current_files import project_path
 
-    return Guard(project_path(system_directory()))
+    system = project_path(system_directory())
+    return Guard(system, owner_of(system))
