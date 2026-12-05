@@ -191,7 +191,7 @@ def _entries() -> tuple[Any, ...]:
 
 def _kinds(
     request: dict[str, Any],
-    path: str | None,
+    path: str,
     row: Any,
     node: dict[str, Any],
     entries: tuple[Any, ...],
@@ -202,7 +202,7 @@ def _kinds(
 
     if request.get("kinds"):
         return list(request["kinds"])
-    entry = entry_of(path, entries) if path else None
+    entry = entry_of(path, entries)
     if entry is not None:
         return list(entry.kinds)
     if row is not None:
@@ -212,7 +212,7 @@ def _kinds(
 
 def _state(
     row: Any,
-    path: str | None,
+    path: str,
     extracted: tuple[Any, ...] | None,
     entries: tuple[Any, ...],
 ) -> str:
@@ -226,7 +226,7 @@ def _state(
     from auto_ontology.documents.sources import entry_of
     from auto_ontology.jobs.documents import extraction_key
 
-    if row is None or path is None or entry_of(path, entries) is None:
+    if row is None or entry_of(path, entries) is None:
         return "removing"
     if row.status != "read":
         return "failed"
@@ -238,8 +238,18 @@ def _state(
     return "pending"
 
 
+def _guard() -> Any:
+    from auto_ontology.documents.guard import configured
+
+    return configured()
+
+
 def _summaries(store: Any) -> list[dict[str, Any]]:
-    """Every document the job read or the graph holds, by path."""
+    """Every document the job read or the graph holds, by path, that the
+    path guard lets the app read now with the entry it belongs to
+    (:func:`~auto_ontology.documents.sources.guarded`)."""
+    from auto_ontology.documents.sources import guarded
+
     found = {row["id"]: row for row in graph.documents()}
     done = graph.extracted()
     rows: dict[str, Any] = {}
@@ -252,12 +262,15 @@ def _summaries(store: Any) -> list[dict[str, Any]]:
             logger.warning("Cannot read the documents feature group", exc_info=True)
     asked = document_requests.requests()
     entries = _entries()
+    guard = _guard()
     out = []
     for document_id in sorted(set(found) | set(rows)):
         node = found.get(document_id) or {}
         row = rows.get(document_id)
         request = asked.get(document_id) or {}
         path = row.path if row else node.get("path")
+        if not path or guarded(path, entries, guard) is not None:
+            continue
         extracted = done.get(document_id)
         summary: dict[str, Any] = {
             "id": document_id,
@@ -294,7 +307,7 @@ def _summaries(store: Any) -> list[dict[str, Any]]:
                 "read_at": row.read_at,
             }
         out.append(summary)
-    return sorted(out, key=lambda summary: (summary["path"] or "", summary["id"]))
+    return sorted(out, key=lambda summary: (summary["path"], summary["id"]))
 
 
 def _one(document_id: str, store: Any) -> dict[str, Any]:
@@ -308,15 +321,17 @@ def _one(document_id: str, store: Any) -> dict[str, Any]:
 def list_documents(request: Request) -> dict:
     """The system's documents: each one the documents job read, from the
     documents feature group, and each one the graph holds statements of,
-    by path. A document has its kinds (an owner's, ``kinds_set_by``, or its
-    ``documents`` entry's), its status and error, its pages with text,
-    scanned, skipped and failed, its passages, whether a scan of it is
-    asked for, and how many of its statements are extracted, certified and,
-    for a caller with ``catalog:edit``, rejected; its ``state`` (``indexed``,
-    ``pending`` extraction, ``failed``, or ``removing`` from the ontology at
-    the next run), and when its statements were extracted, at which
-    extraction version. The page counts and the state are null when the
-    feature group cannot be read."""
+    by path, but none the path guard refuses now, or whose entry it
+    refuses, which the other routes answer 404 for. A document has its
+    kinds (an owner's, ``kinds_set_by``, or its ``documents`` entry's), its
+    status and error, its pages with text, scanned, skipped and failed, its
+    passages, whether a scan of it is asked for, and how many of its
+    statements are extracted, certified and, for a caller with
+    ``catalog:edit``, rejected; its ``state`` (``indexed``, ``pending``
+    extraction, ``failed``, or ``removing`` from the ontology at the next
+    run), and when its statements were extracted, at which extraction
+    version. The page counts and the state are null when the feature group
+    cannot be read."""
     rows = _summaries(_store())
     if not _decides(request):
         for row in rows:

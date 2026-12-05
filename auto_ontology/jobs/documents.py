@@ -139,6 +139,7 @@ from auto_ontology.documents.sources import (
     covered,
     decide,
     entry_of,
+    guarded,
     owned,
     split_version,
 )
@@ -424,19 +425,12 @@ class DocumentsRun:
 
     def stored_refusal(self, path: str) -> str | None:
         """Why the file of a stored document at ``path`` may not be read
-        now: no entry selects it, the guard refuses the entry it belongs to
-        (:func:`~auto_ontology.documents.sources.entry_of`), or the path
-        itself; ``None`` when it may. A row outlives a listing that failed,
-        so the listing's own checks may never have seen it under the guard
-        as it is now."""
-        owner = entry_of(path, self.config.documents)
-        if owner is None:
+        now: no entry selects it, or
+        :func:`~auto_ontology.documents.sources.guarded` refuses it; ``None``
+        when it may."""
+        if entry_of(path, self.config.documents) is None:
             return "no documents entry selects it"
-        try:
-            self._guard.entry(owner.path, owner.recursive)
-        except PathRefused as refused:
-            return f"its entry {owner.path} is refused: {refused}"
-        return self._guard.refusal(path)
+        return guarded(path, self.config.documents, self._guard)
 
     def _document(
         self,

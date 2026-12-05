@@ -39,6 +39,7 @@ from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from typing import Any, Protocol
 
+from auto_ontology.documents.guard import Guard, PathRefused
 from auto_ontology.documents.model import key, rejected_at, too_large
 from auto_ontology.documents.reader import MAX_BYTES, format_of
 from auto_ontology.documents.store import DocumentRow, same_modified
@@ -179,6 +180,21 @@ def entry_of(path: str, entries: Iterable[DocumentsEntry]) -> DocumentsEntry | N
         if found is None or len(entry.path) > len(found.path):
             found = entry
     return found
+
+
+def guarded(path: str, entries: Iterable[DocumentsEntry], guard: Guard) -> str | None:
+    """Why a stored document at ``path`` may not be read or shown now: the
+    guard refuses the entry it belongs to (:func:`entry_of`), or the path
+    itself; ``None`` when it may. One no entry covers is judged by its path
+    alone. A row outlives a listing that failed, so the listing's own
+    checks may never have seen it under the guard as it is now."""
+    owner = entry_of(path, entries)
+    if owner is not None:
+        try:
+            guard.entry(owner.path, owner.recursive)
+        except PathRefused as refused:
+            return f"its entry {owner.path} is refused: {refused}"
+    return guard.refusal(path)
 
 
 def owned(path: str, entries: Iterable[DocumentsEntry]) -> bool:

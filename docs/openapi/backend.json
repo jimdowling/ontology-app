@@ -10235,7 +10235,7 @@
     },
     "/api/documents": {
       "get": {
-        "description": "The system's documents: each one the documents job read, from the\ndocuments feature group, and each one the graph holds statements of,\nby path. A document has its kinds (an owner's, ``kinds_set_by``, or its\n``documents`` entry's), its status and error, its pages with text,\nscanned, skipped and failed, its passages, whether a scan of it is\nasked for, and how many of its statements are extracted, certified and,\nfor a caller with ``catalog:edit``, rejected; its ``state`` (``indexed``,\n``pending`` extraction, ``failed``, or ``removing`` from the ontology at\nthe next run), and when its statements were extracted, at which\nextraction version. The page counts and the state are null when the\nfeature group cannot be read.",
+        "description": "The system's documents: each one the documents job read, from the\ndocuments feature group, and each one the graph holds statements of,\nby path, but none the path guard refuses now, or whose entry it\nrefuses, which the other routes answer 404 for. A document has its\nkinds (an owner's, ``kinds_set_by``, or its ``documents`` entry's), its\nstatus and error, its pages with text, scanned, skipped and failed, its\npassages, whether a scan of it is asked for, and how many of its\nstatements are extracted, certified and, for a caller with\n``catalog:edit``, rejected; its ``state`` (``indexed``, ``pending``\nextraction, ``failed``, or ``removing`` from the ontology at the next\nrun), and when its statements were extracted, at which extraction\nversion. The page counts and the state are null when the feature group\ncannot be read.",
         "operationId": "list_documents_api_documents_get",
         "responses": {
           "200": {
