@@ -201,4 +201,33 @@ describe('the compact Terms', () => {
 
 		await waitFor(() => expect(list.mock.calls.at(-1)?.[0]?.certified).toBe(false));
 	});
+
+	it('keeps the totals of the Terms not certified when a list of all of them answers late', async () => {
+		let late: (answer: ReturnType<typeof page>) => void = () => {};
+		const list = vi.spyOn(termsApi, 'list').mockImplementation(async (params) => {
+			if (params?.certified === false) return page(desk, 2, 1);
+			if (list.mock.calls.length === 1) return page(desk, 7, 4);
+			return new Promise((resolve) => {
+				late = resolve;
+			});
+		});
+		renderTerms();
+		const glossaryTab = () => screen.getByRole('tab', { name: /Glossary/ });
+
+		expect(await screen.findByText('Backorder')).toBeTruthy();
+		expect(glossaryTab().textContent).toContain('7');
+		const notCertified = screen.getByRole('switch', { name: 'Not certified' });
+		fireEvent.click(notCertified);
+		await waitFor(() => expect(glossaryTab().textContent).toContain('2'));
+		fireEvent.click(notCertified);
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+		fireEvent.click(notCertified);
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(4));
+		await waitFor(() => expect(screen.getByText('Backorder')).toBeTruthy());
+
+		late(page(desk, 7, 4));
+		await new Promise((settle) => setTimeout(settle, 0));
+		expect(glossaryTab().textContent).toContain('2');
+		expect(glossaryTab().textContent).not.toContain('7');
+	});
 });

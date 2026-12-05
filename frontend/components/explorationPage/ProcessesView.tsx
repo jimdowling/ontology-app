@@ -35,7 +35,10 @@ export type PlacedStep = { step: DocumentProcessStep; lane: number; x: number; y
 export type ProcessLayout = {
 	lanes: ProcessLane[];
 	steps: PlacedStep[];
-	/** One SVG path per step after the first, from the step before it. */
+	/**
+	 * One SVG path per `NEXT` to the following step. A step without `next`, as
+	 * an older response sends it, leads to the following step by position.
+	 */
 	arrows: string[];
 	/** One SVG path per `NEXT` to a step other than the following one, arched above the steps. */
 	jumps: string[];
@@ -70,8 +73,11 @@ export const processLayout = (process: DocumentProcess): ProcessLayout => {
 			y: lane * LANE_H + (LANE_H - STEP_H) / 2,
 		};
 	});
-	const arrows = placed.slice(1).map((to, index) => {
+	const linked = placed.slice(1).flatMap((to, index) => {
 		const from = placed[index];
+		return from.step.next == null || from.step.next.includes(to.step.id) ? [{ from, to }] : [];
+	});
+	const arrows = linked.map(({ from, to }) => {
 		const x1 = from.x + STEP_W;
 		const y1 = from.y + STEP_H / 2;
 		const x2 = to.x;
@@ -108,13 +114,20 @@ type Selected =
 	| { kind: 'actor'; label: 'Role' | 'System'; actor: DocumentProcessActor }
 	| { kind: 'rule'; rule: DocumentItem };
 
+/** What is open, by id: its card follows each read of the processes, as after a command. */
+type Selection =
+	| { kind: 'process'; processId: string }
+	| { kind: 'step'; processId: string; stepId: string }
+	| { kind: 'actor'; label: 'Role' | 'System'; actorId: string }
+	| { kind: 'rule'; ruleId: string };
+
 const CHIP =
 	'max-w-full truncate rounded-full border border-(--node-system)/50 bg-(--node-system)/15 px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-(--node-system)/25';
 
 type ProcessFlowProps = {
 	process: DocumentProcess;
 	documentName: (id: string) => string;
-	onSelect: (selected: Selected) => void;
+	onSelect: (selection: Selection) => void;
 	selectedId: string | null;
 };
 
@@ -129,7 +142,7 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 			<header className="flex flex-wrap items-center gap-2">
 				<button
 					type="button"
-					onClick={() => onSelect({ kind: 'process', process })}
+					onClick={() => onSelect({ kind: 'process', processId: process.id })}
 					className="text-sm font-semibold text-foreground hover:text-primary-strong"
 				>
 					{process.name}
@@ -162,7 +175,7 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 											onSelect({
 												kind: 'actor',
 												label: 'Role',
-												actor: lane.actor,
+												actorId: lane.actor.id,
 											})
 										}
 										className={`text-left text-xs font-semibold text-(--node-role) hover:underline ${
@@ -234,7 +247,13 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 						>
 							<button
 								type="button"
-								onClick={() => onSelect({ kind: 'step', process, step })}
+								onClick={() =>
+									onSelect({
+										kind: 'step',
+										processId: process.id,
+										stepId: step.id,
+									})
+								}
 								title={step.text ?? ''}
 								className="flex min-h-0 flex-1 items-start gap-1.5 text-left"
 							>
@@ -259,7 +278,7 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 												onSelect({
 													kind: 'actor',
 													label: 'System',
-													actor: system,
+													actorId: system.id,
 												})
 											}
 											className={`${CHIP} ${
@@ -316,7 +335,7 @@ export const processGroups = (
 type RuleListProps = {
 	rules: DocumentItem[];
 	documents: string;
-	onSelect: (selected: Selected) => void;
+	onSelect: (selection: Selection) => void;
 };
 
 const RuleList = ({ rules, documents, onSelect }: RuleListProps) => (
@@ -330,7 +349,7 @@ const RuleList = ({ rules, documents, onSelect }: RuleListProps) => (
 				<li key={rule.id} className="flex items-start gap-2 text-xs">
 					<button
 						type="button"
-						onClick={() => onSelect({ kind: 'rule', rule })}
+						onClick={() => onSelect({ kind: 'rule', ruleId: rule.id })}
 						className={`text-left text-foreground hover:text-primary-strong ${
 							rule.state === ReviewState.Rejected ? 'line-through' : ''
 						}`}
@@ -343,6 +362,27 @@ const RuleList = ({ rules, documents, onSelect }: RuleListProps) => (
 		</ul>
 	</section>
 );
+
+/** `selection` as `groups` state it, `null` once it is gone from them. */
+const selectedIn = (groups: ProcessGroup[], selection: Selection): Selected | null => {
+	const processes = groups.flatMap((group) => group.processes);
+	if (selection.kind === 'rule') {
+		const rule = groups.flatMap((group) => group.rules).find((r) => r.id === selection.ruleId);
+		return rule == null ? null : { kind: 'rule', rule };
+	}
+	if (selection.kind === 'actor') {
+		const actor = processes
+			.flatMap((process) => process.steps)
+			.flatMap((step) => (selection.label === 'Role' ? step.roles : step.systems))
+			.find((found) => found.id === selection.actorId);
+		return actor == null ? null : { kind: 'actor', label: selection.label, actor };
+	}
+	const process = processes.find((p) => p.id === selection.processId);
+	if (process == null) return null;
+	if (selection.kind === 'process') return { kind: 'process', process };
+	const step = process.steps.find((s) => s.id === selection.stepId);
+	return step == null ? null : { kind: 'step', process, step };
+};
 
 type ProcessesViewProps = {
 	processes: DocumentProcess[];
@@ -371,7 +411,7 @@ export const ProcessesView = ({
 	onDecided,
 	onChanged,
 }: ProcessesViewProps) => {
-	const [selected, setSelected] = useState<Selected | null>(null);
+	const [selection, setSelection] = useState<Selection | null>(null);
 	const nodes = useMemo(
 		() => new Map((graph?.nodes ?? []).map((node) => [node.id, node])),
 		[graph],
@@ -402,13 +442,14 @@ export const ProcessesView = ({
 		);
 	}, [processes, rules, nodes, resolve]);
 	const documentName = (id: string) => nodes.get(id)?.name ?? id;
+	const selected = selection == null ? null : selectedIn(shown, selection);
 
 	let card = null;
 	if (selected != null) {
 		const common = {
 			canDecide,
 			onDecided,
-			onClose: () => setSelected(null),
+			onClose: () => setSelection(null),
 			className: PANEL_CARD_CLASS,
 		};
 		if (selected.kind === 'process') {
@@ -487,7 +528,7 @@ export const ProcessesView = ({
 									key={process.id}
 									process={process}
 									documentName={documentName}
-									onSelect={setSelected}
+									onSelect={setSelection}
 									selectedId={selectedId}
 								/>
 							))}
@@ -495,7 +536,7 @@ export const ProcessesView = ({
 								<RuleList
 									rules={group.rules}
 									documents={group.documents.map(documentName).join(', ')}
-									onSelect={setSelected}
+									onSelect={setSelection}
 								/>
 							)}
 						</div>

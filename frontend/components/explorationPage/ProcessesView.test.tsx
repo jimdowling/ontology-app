@@ -102,13 +102,30 @@ describe('the process layout', () => {
 		expect(layout.height).toBe(3 * LANE_H);
 	});
 
-	it('draws an arrow from each step to the next, turning between columns across lanes', () => {
+	it('draws an arrow from each step to the following one when no step carries next, turning between columns across lanes', () => {
 		const { arrows, steps } = processLayout(taking);
 		expect(arrows).toHaveLength(3);
 		expect(arrows[0]).toMatch(/^M \S+ \S+ H \S+ V \S+ H \S+$/);
 		const sameLane = processLayout({ ...taking, steps: [taking.steps[1], taking.steps[2]] });
 		expect(sameLane.arrows[0]).toMatch(/^M \S+ \S+ H \S+$/);
 		expect(steps[0].y).toBe(steps[2].y);
+	});
+
+	it('draws a forward arrow only for a NEXT to the following step', () => {
+		const [first, second, third, fourth] = [...taking.steps].sort(
+			(a, b) => a.position - b.position,
+		);
+		const positional = processLayout(taking).arrows;
+		const { arrows } = processLayout({
+			...taking,
+			steps: [
+				{ ...first, next: [second.id] },
+				{ ...second, next: [] },
+				{ ...third, next: [fourth.id] },
+				{ ...fourth, next: [] },
+			],
+		});
+		expect(arrows).toEqual([positional[0], positional[2]]);
 	});
 
 	it('arches a NEXT that loops back or skips a step above the steps, and no other', () => {
@@ -243,6 +260,33 @@ describe('the Processes view', () => {
 		const header = screen.getByText('No role').parentElement as HTMLElement;
 		expect(header.getAttribute('style')).toBeNull();
 		expect(header.classList).toContain(`w-[${LANE_HEADER_W}px]`);
+	});
+
+	it('shows the open statement as the processes read after a command state it', () => {
+		const props = {
+			rules: [cancelled],
+			graph: null,
+			resolve: (found: typeof taking.item) => found,
+			canDecide: false,
+			onDecided: vi.fn(),
+		};
+		const { rerender } = render(<ProcessesView processes={[taking]} {...props} />);
+		fireEvent.click(screen.getByRole('button', { name: /The order system checks/ }));
+
+		const renamed: DocumentProcess = {
+			...taking,
+			name: 'Entering a sales order',
+			steps: taking.steps.map((s) =>
+				s.id === 's2' ? { ...s, text: 'The order system checks the credit terms.' } : s,
+			),
+		};
+		rerender(<ProcessesView processes={[renamed]} {...props} />);
+		const card = screen.getByRole('region', { name: 'Step Entering a sales order, step 2' });
+		expect(card.textContent).toContain('The order system checks the credit terms.');
+
+		const without = { ...renamed, steps: renamed.steps.filter((s) => s.id !== 's2') };
+		rerender(<ProcessesView processes={[without]} {...props} />);
+		expect(screen.queryByRole('region', { name: /^Step / })).toBeNull();
 	});
 
 	it('is not offered without processes', () => {

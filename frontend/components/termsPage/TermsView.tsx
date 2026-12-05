@@ -268,15 +268,13 @@ export const TermsView = () => {
 	const debouncedSearchQuery = useDebouncedValue(searchQuery.trim(), 1000);
 	const [compact, setCompact] = useState(false);
 	const [notCertified, setNotCertified] = useState(false);
-	// Read inside `fetchTermsPage` to tell a response for a query that has
-	// since been superseded apart from one that still describes what's on
-	// screen — `useInfiniteList` already discards a stale `items`/`total`
-	// response by its own request id, but the badge counts below are a side
-	// effect of that same callback and need the same guard applied by hand.
-	const debouncedSearchQueryRef = useRef(debouncedSearchQuery);
+	// The search, view and filter of the list on screen, which a response in
+	// `fetchTermsPage` compares with its own.
+	const listKey = JSON.stringify([debouncedSearchQuery, view, notCertified]);
+	const listKeyRef = useRef(listKey);
 	useEffect(() => {
-		debouncedSearchQueryRef.current = debouncedSearchQuery;
-	}, [debouncedSearchQuery]);
+		listKeyRef.current = listKey;
+	}, [listKey]);
 	/**
 	 * The focused term as the single-term endpoint returned it. A term opened by
 	 * link isn't necessarily on the pages the list has loaded, so the detail
@@ -326,6 +324,7 @@ export const TermsView = () => {
 	const fetchTermsPage = useCallback(
 		async (skip: number, limit: number) => {
 			const query = debouncedSearchQuery;
+			const key = listKey;
 			const res = await termsApi.list({
 				...(query ? { query } : {}),
 				view,
@@ -335,12 +334,12 @@ export const TermsView = () => {
 			});
 			if (res.error) return { error: res.message ?? 'Failed to load terms' };
 
-			// A newer search may have started while this request was in flight.
-			// `useInfiniteList` already drops a late `items`/`total` response by
-			// request id; the badge counts have no such guard of their own, so a
-			// stale response merged in here would show counts for a search that
-			// is no longer on screen.
-			if (debouncedSearchQueryRef.current === query) {
+			// A newer search, view or filter may have started while this request
+			// was in flight. `useInfiniteList` already drops a late `items`/`total`
+			// response by request id; the totals and badge counts have no such
+			// guard of their own, so a stale response merged in here would show
+			// counts for a list that is no longer on screen.
+			if (listKeyRef.current === key) {
 				if (res.view_totals) setViewTotals(res.view_totals);
 				setBadgeCounts((held) => {
 					const base = skip === 0 ? EMPTY_BADGE_COUNTS : held;
@@ -357,7 +356,7 @@ export const TermsView = () => {
 			setHasLoadedTerms(true);
 			return { items: res.terms ?? [], total: res.total ?? 0 };
 		},
-		[debouncedSearchQuery, view, notCertified],
+		[debouncedSearchQuery, view, notCertified, listKey],
 	);
 
 	const {
