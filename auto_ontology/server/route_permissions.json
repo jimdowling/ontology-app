@@ -208,6 +208,12 @@
   "POST /api/chat/completions": [
     "chat:use"
   ],
+  "POST /api/commands/apply": [
+    "catalog:edit"
+  ],
+  "POST /api/commands/interpret": [
+    "catalog:edit"
+  ],
   "POST /api/conversations": [
     "conversation:write"
   ],

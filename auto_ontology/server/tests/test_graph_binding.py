@@ -124,6 +124,10 @@ EXCEPTIONS: dict[str, str] = {
     "GET /api/graph/stores": (
         "pins the served generation for the owner and finds the project's copy"
     ),
+    "POST /api/commands/interpret": (
+        "reads what the view shows and proposes the command's operations, writing "
+        "nothing"
+    ),
     "POST /api/graph/query": (
         "reads the served generation or the project's copy on a reader thread, "
         "never writes"

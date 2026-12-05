@@ -1039,6 +1039,8 @@ class DocumentProcessStep(ApiModel):
     item: DocumentItem
     roles: list[DocumentProcessActor] = Field(default_factory=list)
     systems: list[DocumentProcessActor] = Field(default_factory=list)
+    #: The steps a ``NEXT`` leads to, none rejected.
+    next: list[str] = Field(default_factory=list)
 
 
 class DocumentProcess(ApiModel):

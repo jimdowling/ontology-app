@@ -5,6 +5,7 @@ import { useId, useMemo, useState } from 'react';
 
 import { IconName } from '@/common/icons';
 import { ReviewStateChip } from '@/components/documents/ReviewStateChip';
+import { CommandTab } from '@/enums/commands';
 import { ReviewState } from '@/enums/documents';
 import type {
 	DocumentGraph,
@@ -13,6 +14,7 @@ import type {
 	DocumentProcessActor,
 	DocumentProcessStep,
 } from '@/types/documents';
+import { CommandPanel } from './CommandPanel';
 import { PANEL_CARD_CLASS, StatementCard } from './StatementCard';
 
 // Pixels: a header column naming each lane, a column per step.
@@ -24,6 +26,7 @@ export const COL_W = 236;
 export const STEP_W = 204;
 export const STEP_H = 136;
 export const LANE_H = 164;
+const JUMP_LIFT = 12;
 
 const NO_ROLE = '';
 
@@ -34,6 +37,8 @@ export type ProcessLayout = {
 	steps: PlacedStep[];
 	/** One SVG path per step after the first, from the step before it. */
 	arrows: string[];
+	/** One SVG path per `NEXT` to a step other than the following one, arched above the steps. */
+	jumps: string[];
 	width: number;
 	height: number;
 };
@@ -75,10 +80,23 @@ export const processLayout = (process: DocumentProcess): ProcessLayout => {
 		const middle = (x1 + x2) / 2;
 		return `M ${x1} ${y1} H ${middle} V ${y2} H ${x2}`;
 	});
+	const column = new Map(placed.map((at, index) => [at.step.id, index]));
+	const jumps = placed.flatMap((from, index) =>
+		(from.step.next ?? [])
+			.filter((id) => column.has(id) && column.get(id) !== index + 1)
+			.map((id) => {
+				const to = placed[column.get(id) as number];
+				const x1 = from.x + STEP_W / 2;
+				const x2 = to.x + STEP_W / 2;
+				const top = Math.max(Math.min(from.y, to.y) - JUMP_LIFT, 2);
+				return `M ${x1} ${from.y} C ${x1} ${top} ${x2} ${top} ${x2} ${to.y}`;
+			}),
+	);
 	return {
 		lanes,
 		steps: placed,
 		arrows,
+		jumps,
 		width: LANE_HEADER_W + steps.length * COL_W,
 		height: lanes.length * LANE_H,
 	};
@@ -189,6 +207,17 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 								fill="none"
 								className="stroke-primary"
 								strokeWidth={1.5}
+								markerEnd={`url(#${marker})`}
+							/>
+						))}
+						{layout.jumps.map((path) => (
+							<path
+								key={path}
+								d={path}
+								fill="none"
+								className="stroke-primary"
+								strokeWidth={1.5}
+								strokeDasharray="4 3"
 								markerEnd={`url(#${marker})`}
 							/>
 						))}
@@ -325,6 +354,8 @@ type ProcessesViewProps = {
 	resolve: (item: DocumentItem) => DocumentItem;
 	canDecide: boolean;
 	onDecided: (item: DocumentItem) => void;
+	/** After a command changed the ontology. */
+	onChanged?: () => void;
 };
 
 /**
@@ -338,6 +369,7 @@ export const ProcessesView = ({
 	resolve,
 	canDecide,
 	onDecided,
+	onChanged,
 }: ProcessesViewProps) => {
 	const [selected, setSelected] = useState<Selected | null>(null);
 	const nodes = useMemo(
@@ -438,33 +470,44 @@ export const ProcessesView = ({
 		}
 	}
 	const selectedId = selected?.kind === 'step' ? selected.step.id : null;
+	const openProcessId =
+		selected?.kind === 'process' || selected?.kind === 'step' ? selected.process.id : null;
 
 	return (
 		<div className="flex h-full min-h-0 gap-4 px-4 pb-4 pt-20">
-			<div
-				className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto"
-				aria-label="Processes"
-			>
-				{shown.map((group) => (
-					<div key={group.documents.join('\n')} className="space-y-4">
-						{group.processes.map((process) => (
-							<ProcessFlow
-								key={process.id}
-								process={process}
-								documentName={documentName}
-								onSelect={setSelected}
-								selectedId={selectedId}
-							/>
-						))}
-						{group.rules.length > 0 && (
-							<RuleList
-								rules={group.rules}
-								documents={group.documents.map(documentName).join(', ')}
-								onSelect={setSelected}
-							/>
-						)}
-					</div>
-				))}
+			<div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+				<div
+					className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto"
+					aria-label="Processes"
+				>
+					{shown.map((group) => (
+						<div key={group.documents.join('\n')} className="space-y-4">
+							{group.processes.map((process) => (
+								<ProcessFlow
+									key={process.id}
+									process={process}
+									documentName={documentName}
+									onSelect={setSelected}
+									selectedId={selectedId}
+								/>
+							))}
+							{group.rules.length > 0 && (
+								<RuleList
+									rules={group.rules}
+									documents={group.documents.map(documentName).join(', ')}
+									onSelect={setSelected}
+								/>
+							)}
+						</div>
+					))}
+				</div>
+				{canDecide && processes.length > 0 && (
+					<CommandPanel
+						tab={CommandTab.Processes}
+						processId={openProcessId}
+						onApplied={onChanged}
+					/>
+				)}
 			</div>
 			{card}
 		</div>

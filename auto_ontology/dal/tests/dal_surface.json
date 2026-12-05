@@ -23,6 +23,24 @@
     "store_attribute_descriptions": "(descriptions: 'dict[str, str]') -> 'int'",
     "update_column_attribute": "(attr_id: 'str', term_id: 'str', *, name: 'str | None' = None, description: 'str | None' = None, certified: 'bool | None' = None, modified_by: 'str | None' = None, touch: 'bool' = False) -> 'dict[str, Any] | None'"
   },
+  "commands": {
+    "add_link": "(kind: 'str', source: 'tuple[str, str]', target: 'tuple[str, str]', *, by: 'str | None') -> 'str | None'",
+    "add_rule": "(document_id: 'str | None', text: 'str', *, by: 'str | None') -> 'str'",
+    "add_step": "(process: 'dict[str, Any]', text: 'str', *, by: 'str | None') -> 'str'",
+    "decide_links": "(kind: 'str', ids: 'Iterable[str]', state: 'str', *, by: 'str | None') -> 'list[str]'",
+    "decide_nodes": "(label: 'str', ids: 'Iterable[str]', state: 'str', *, by: 'str | None') -> 'list[str]'",
+    "fingerprints": "(objects: 'Iterable[tuple[str, str]]') -> 'dict[str, str]'",
+    "hierarchy": "() -> 'list[dict[str, Any]]'",
+    "links_between": "(kind: 'str', source: 'tuple[str, str]', target: 'tuple[str, str]') -> 'list[dict[str, Any]]'",
+    "place_steps": "(process_id: 'str', order: 'list[str]') -> 'None'",
+    "processes": "() -> 'list[dict[str, Any]]'",
+    "remove_links": "(kind: 'str', ids: 'Iterable[str]', *, by: 'str | None') -> 'dict[str, str]'",
+    "remove_node": "(label: 'str', node_id: 'str', *, by: 'str | None') -> 'str | None'",
+    "rewrite": "(label: 'str', node_id: 'str', values: 'dict[str, Any]', *, by: 'str | None') -> 'bool'",
+    "roles": "() -> 'list[dict[str, Any]]'",
+    "rules": "() -> 'list[dict[str, Any]]'",
+    "terms": "() -> 'list[dict[str, Any]]'"
+  },
   "custom_analyses": {
     "CustomAnalysisNameConflict": "class(Exception)",
     "count_custom_analyses": "(*, search: 'str | None' = None) -> 'int'",

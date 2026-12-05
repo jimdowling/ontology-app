@@ -110,6 +110,24 @@ describe('the process layout', () => {
 		expect(sameLane.arrows[0]).toMatch(/^M \S+ \S+ H \S+$/);
 		expect(steps[0].y).toBe(steps[2].y);
 	});
+
+	it('arches a NEXT that loops back or skips a step above the steps, and no other', () => {
+		const [first, second, third, fourth] = [...taking.steps].sort(
+			(a, b) => a.position - b.position,
+		);
+		const { jumps } = processLayout({
+			...taking,
+			steps: [
+				{ ...first, next: [second.id] },
+				{ ...second, next: [third.id] },
+				third,
+				{ ...fourth, next: [second.id] },
+			],
+		});
+		expect(jumps).toHaveLength(1);
+		expect(jumps[0]).toMatch(/^M \S+ \S+ C \S+ \S+ \S+ \S+ \S+ \S+$/);
+		expect(processLayout(taking).jumps).toEqual([]);
+	});
 });
 
 describe('the process groups', () => {

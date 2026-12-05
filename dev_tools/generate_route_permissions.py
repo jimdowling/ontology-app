@@ -36,6 +36,8 @@ EXTRA: dict[str, list[str]] = {
     "GET /api/graph/stores": ["catalog:read"],
     "POST /api/graph/query": ["catalog:read"],
     "POST /api/terms/bulk": ["catalog:edit"],
+    "POST /api/commands/interpret": ["catalog:edit"],
+    "POST /api/commands/apply": ["catalog:edit"],
     "GET /api/custom-analyses/suggestions": ["chat:use"],
     "POST /api/custom-analyses/{}/run": ["chat:use"],
     "POST /api/custom-analyses/{}/certify": ["analysis:manage"],

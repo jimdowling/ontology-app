@@ -128,6 +128,8 @@ export type DocumentProcessStep = {
 	item: DocumentItem;
 	roles: DocumentProcessActor[];
 	systems: DocumentProcessActor[];
+	/** The steps a `NEXT` leads to. */
+	next?: string[];
 };
 
 export type DocumentProcess = {

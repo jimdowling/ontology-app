@@ -96,6 +96,9 @@ _DOCUMENT = graph_schema.node(graph_schema.DOCUMENT)
 _TEXT = {w.STEP: "text", w.BUSINESS_RULE: "text"}
 #: Its state as stored, ``extracted`` when a document wrote it without one.
 _STATE = "coalesce({}.state, 'extracted')"
+#: A relationship ``r`` a document states, or a person stated through a
+#: command (:mod:`auto_ontology.dal.commands`), which no document holds.
+_STATED = "(r.document_id IS NOT NULL OR r.decided_by IS NOT NULL)"
 
 
 @dataclass
@@ -1226,7 +1229,7 @@ def broader_and_narrower(term_ids: Iterable[str]) -> list[dict[str, Any]]:
         return []
     rows = cypher.read(
         "MATCH (a:Term)-[r:IS_A]->(b:Term)\n"
-        "WHERE (a.id IN $ids OR b.id IN $ids) AND r.document_id IS NOT NULL\n"
+        f"WHERE (a.id IN $ids OR b.id IN $ids) AND {_STATED}\n"
         f"  AND coalesce(r.state, '{EXTRACTED}') <> $rejected\n"
         "RETURN r.id AS id, r.state AS state, r.passage_id AS passage,\n"
         "  a.id AS source_id, a.name AS source, b.id AS target_id, b.name AS target\n"
@@ -1434,7 +1437,7 @@ def _node_items(label: str, states: list[str]) -> list[dict[str, Any]]:
         f"RETURN n.id AS id, n.{name} AS name, n.state AS state,\n"
         "  n.decided_by AS decided_by, n.decided_at AS decided_at,\n"
         "  coalesce(n.source_lost, false) AS source_lost,\n"
-        "  n.description AS text, n.synonyms AS synonyms,\n"
+        "  n.description AS text, n.synonyms AS synonyms, n.document_id AS document,\n"
         "  n.synonym_languages AS languages, n.codes AS codes,\n"
         "  [(n)-[c:CITES]->(d:Document) | {document_id: d.id, path: d.path,\n"
         "    passage_id: c.passage_id, quote: c.quote}] AS citations",
@@ -1455,7 +1458,10 @@ def _node_items(label: str, states: list[str]) -> list[dict[str, Any]]:
             "synonyms": list(row["synonyms"] or []),
             "languages": _languages(row["languages"]),
             "codes": list(row["codes"] or []) if label == w.TERM else [],
-            "documents": sorted({c["document_id"] for c in row["citations"]}),
+            "documents": sorted(
+                {c["document_id"] for c in row["citations"]}
+                | ({row["document"]} if row["document"] else set())
+            ),
             "citations": _citations(row["citations"]),
         }
         for row in rows
@@ -1473,7 +1479,7 @@ def _end(kind: str | None, node: Mapping[str, Any]) -> dict[str, Any]:
 def _link_items(kind: str, states: list[str]) -> list[dict[str, Any]]:
     rows = cypher.read(
         f"MATCH (a)-[r:{kind}]->(b)\nWHERE {_STATE.format('r')} IN $states\n"
-        "  AND r.document_id IS NOT NULL\n"
+        f"  AND {_STATED}\n"
         "OPTIONAL MATCH (d:Document {id: r.document_id})\n"
         "RETURN labels(a)[0] AS a_kind, properties(a) AS a,\n"
         "  labels(b)[0] AS b_kind, properties(b) AS b, properties(r) AS r,\n"
@@ -1499,7 +1505,7 @@ def _link_items(kind: str, states: list[str]) -> list[dict[str, Any]]:
                 "synonyms": [],
                 "languages": {},
                 "codes": [],
-                "documents": [r["document_id"]],
+                "documents": [r["document_id"]] if r.get("document_id") else [],
                 "citations": _citations(
                     [{**r, "path": row["path"]}] if r.get("quote") else []
                 ),
@@ -1798,7 +1804,8 @@ def process_view(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]:
     ``id``, ``position``, ``text``, ``state``, ``item``, the ``roles`` that
     perform it and the ``systems`` it uses (each ``id``, ``name``, ``state``
     of the role or system, and ``via``, the ``PERFORMS`` or ``USES``
-    statement). ``rules``, as :func:`list_items` orders them: each business
+    statement), and ``next``, the ids of the steps a ``NEXT`` none rejected
+    leads to. ``rules``, as :func:`list_items` orders them: each business
     rule a document of a process states, once, whatever the number of
     processes; its ``documents`` say which. Rejected statements, and what
     hangs on them, are left out unless ``rejected``."""
@@ -1845,6 +1852,14 @@ def process_view(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]:
     for via in by_kind.get(w.USES, []):
         if (system := actor(via["target"], via)) is not None:
             systems.setdefault(via["source"]["id"], []).append(system)
+    following: dict[str, list[str]] = {}
+    for row in cypher.read(
+        f"MATCH (a:Step)-[r:{w.NEXT}]->(b:Step)\n"
+        f"WHERE {_STATE.format('r')} <> $rejected\n"
+        "RETURN a.id AS step, b.id AS next ORDER BY next",
+        rejected=REJECTED,
+    ):
+        following.setdefault(row["step"], []).append(row["next"])
     ordered: dict[str, list[dict[str, Any]]] = {}
     for row in cypher.read(
         "MATCH (p:Process)-[:HAS_STEP]->(s:Step)\n"
@@ -1863,6 +1878,7 @@ def process_view(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]:
                 "item": step,
                 "roles": sorted(roles.get(step["id"], []), key=lambda r: r["name"]),
                 "systems": sorted(systems.get(step["id"], []), key=lambda s: s["name"]),
+                "next": following.get(step["id"], []),
             }
         )
     processes = by_kind.get(w.PROCESS, [])

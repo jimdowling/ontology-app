@@ -71,6 +71,8 @@
   "POST /api/acronyms": "write",
   "POST /api/chat/cancel": "none",
   "POST /api/chat/completions": "read",
+  "POST /api/commands/apply": "write",
+  "POST /api/commands/interpret": "read",
   "POST /api/conversations": "none",
   "POST /api/conversations/{}/messages": "none",
   "POST /api/custom-analyses/{}/certify": "manual",
