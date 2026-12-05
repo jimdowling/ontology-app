@@ -26,7 +26,7 @@ from auto_ontology.dal.session import store, write_transaction
 from auto_ontology.dal.types import new_id, utcnow
 from auto_ontology.store import _db
 
-PROPOSED, APPLIED, CANCELLED, REFUSED, STALE, EXPIRED = s.COMMAND_STATES
+PROPOSED, APPLIED, CANCELLED, REFUSED, STALE, EXPIRED, APPLYING = s.COMMAND_STATES
 #: Entries a thread keeps.
 KEPT = 200
 
@@ -112,6 +112,22 @@ def record(
     return _db.retrying(transaction)
 
 
+def _move(
+    preview: str, username: str, system: str, tab: str, current: str, **values: Any
+) -> bool:
+    return bool(
+        _db.changed(
+            _TABLE.update()
+            .where(
+                _TABLE.c.preview == preview,
+                _thread(username, system, tab),
+                _TABLE.c.state == current,
+            )
+            .values(**values)
+        )
+    )
+
+
 def settle(
     preview: str,
     *,
@@ -123,25 +139,62 @@ def settle(
     outcome: dict[str, Any] | None = None,
     reason: str | None = None,
 ) -> bool:
-    """Record what became of the proposed entry of the thread whose preview
-    is ``preview``; whether there was one. An entry is settled once: a later
-    call for it changes nothing."""
-    return bool(
-        _db.changed(
-            _TABLE.update()
-            .where(
-                _TABLE.c.preview == preview,
-                _thread(username, system, tab),
-                _TABLE.c.state == PROPOSED,
-            )
-            .values(
-                state=state,
-                generation=generation,
-                outcome=outcome,
-                reason=reason,
-                decided_at=utcnow(),
-            )
-        )
+    """Record what became of the thread's entry whose preview is
+    ``preview``, from ``proposed``, or from ``applying`` to ``applied``;
+    whether there was one. An entry is settled once: a later call for it
+    changes nothing."""
+    return _move(
+        preview,
+        username,
+        system,
+        tab,
+        APPLYING if state == APPLIED else PROPOSED,
+        state=state,
+        generation=generation,
+        outcome=outcome,
+        reason=reason,
+        decided_at=utcnow(),
+    )
+
+
+def begin_applying(
+    preview: str,
+    *,
+    username: str,
+    system: str,
+    tab: str,
+    operation_id: str | None,
+    outcome: dict[str, Any],
+) -> bool:
+    """Mark the thread's proposed entry whose preview is ``preview``
+    ``applying``, with the operation id of the graph write that holds it and
+    the apply's outcome, before that write is published; whether there was
+    one."""
+    return _move(
+        preview,
+        username,
+        system,
+        tab,
+        PROPOSED,
+        state=APPLYING,
+        operation_id=operation_id,
+        outcome=outcome,
+    )
+
+
+def reopen(preview: str, *, username: str, system: str, tab: str) -> bool:
+    """Make the thread's applying entry whose preview is ``preview``
+    ``proposed`` again: its write failed and wrote nothing. Whether there
+    was one."""
+    return _move(
+        preview,
+        username,
+        system,
+        tab,
+        APPLYING,
+        state=PROPOSED,
+        operation_id=None,
+        outcome=None,
     )
 
 

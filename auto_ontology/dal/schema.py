@@ -724,11 +724,27 @@ dashboard_tiles = _table(
 )
 
 #: What became of a command of the Taxonomy and Processes views' chat:
-#: ``proposed`` while its preview waits for Apply or Cancel, ``refused`` when
-#: it planned nothing or an apply refused it, ``stale`` when an object it
-#: read changed before the apply, ``expired`` when its preview was no longer
-#: held.
-COMMAND_STATES = ("proposed", "applied", "cancelled", "refused", "stale", "expired")
+#: ``proposed`` while its preview waits for Apply or Cancel, ``applying``
+#: from the moment its write is made until it is accepted or fails,
+#: ``refused`` when it planned nothing or an apply refused it, ``stale`` when
+#: an object it read changed before the apply, ``expired`` when its preview
+#: was no longer held.
+COMMAND_STATES = (
+    "proposed",
+    "applied",
+    "cancelled",
+    "refused",
+    "stale",
+    "expired",
+    "applying",
+)
+#: The alteration that added ``applying`` and the apply's operation id.
+COMMAND_APPLYING_STEP = "alter:command_history:applying"
+
+
+def _state_in(states: tuple[str, ...]) -> str:
+    return "state IN ({})".format(", ".join(f"'{state}'" for state in states))
+
 
 # The command chat of the Taxonomy and Processes views
 # (auto_ontology.dal.command_history): one row per command a member gave in
@@ -762,9 +778,16 @@ command_history = _table(
     # Written by the app, to the microsecond, which orders a thread.
     Column("created_at", UTCDateTime, nullable=False),
     Column("decided_at", UTCDateTime, nullable=True),
+    # The graph write of the apply, from the moment it is applying: the
+    # operation id the history of the graph accepts a generation with
+    # (ontology_checkpoint.operation_id).
+    Column("operation_id", ID, nullable=True, info={ADDED_BY: COMMAND_APPLYING_STEP}),
+    # The create step's check, without applying: the alteration drops it.
+    CheckConstraint(_state_in(COMMAND_STATES[:-1]), name="state_value"),
     CheckConstraint(
-        "state IN ({})".format(", ".join(f"'{state}'" for state in COMMAND_STATES)),
-        name="state_value",
+        _state_in(COMMAND_STATES),
+        name="states",
+        info={ADDED_BY: COMMAND_APPLYING_STEP},
     ),
     Index("ix_command_history_thread", "username", "system_slug", "tab", "created_at"),
     Index("ix_command_history_preview", "preview"),
@@ -808,6 +831,7 @@ __all__ = [
     "ANALYSIS_STATE_SUGGESTED",
     "ANALYSIS_SUGGESTED",
     "CHECKPOINT_STATES",
+    "COMMAND_APPLYING_STEP",
     "COMMAND_STATES",
     "CONVERSATION_EDGE_TYPES",
     "CONVERSATION_NODE_KINDS",

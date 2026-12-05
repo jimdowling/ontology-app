@@ -85,6 +85,11 @@ EXCEPTIONS: dict[str, str] = {
     "GET /api/commands/history": _COMMANDS,
     "DELETE /api/commands/history": _COMMANDS,
     "POST /api/commands/cancel": _COMMANDS,
+    "POST /api/commands/apply": (
+        "a write of its own: the history entry follows the write's outcome, "
+        "the generation it was accepted as, or the preview held again when it "
+        "failed"
+    ),
     "GET /api/dashboard": _DASHBOARD,
     "POST /api/dashboard/tiles": _DASHBOARD_QUERY,
     "PATCH /api/dashboard/tiles/{}": _DASHBOARD,

@@ -4545,7 +4545,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why it was refused, stale or expired, as the member was told.",
+            "description": "Why it was refused, stale, expired or unknown, as the member was told.",
             "title": "Reason"
           },
           "skipped": {
@@ -4558,7 +4558,9 @@
           "state": {
             "enum": [
               "proposed",
+              "applying",
               "applied",
+              "unknown",
               "cancelled",
               "refused",
               "stale",
@@ -9070,7 +9072,7 @@
     },
     "/api/commands/apply": {
       "post": {
-        "description": "Write the operations of the preview ``preview`` of\n``POST /api/commands/interpret`` as the caller, in one write of the\nontology, published once.\n\nOnly a preview the app holds is written, one made for the caller in\nthe view ``tab``: 409 for any other id, an expired one (after 15\nminutes), a cancelled one or one made before the app restarted, and the\nanswer says to ask again. Each object the preview read is checked first,\na process's steps in their order among them: 409 when one changed\nsince, and nothing is written. An operation the graph no longer allows,\nsuch as an IS_A or a PART_OF that would close a cycle, added or\ncertified again after a rejection, is skipped with its reason. ``done``\nlists the summaries of the operations written, ``skipped`` the others\nwith the reason. What a command adds, renames or rewrites is certified\nas the caller's; removing what a document states rejects it, so the\ndocument does not state it again; removing what a person added deletes\nit. A preview is written once. 422 above 200 objects changed; 423 while\na job holds the ontology, and the preview can be applied again later.\n\nThe caller's history of the view keeps what became of the command:\n``applied`` with the generation the write was published in once it is\naccepted, ``expired`` for an id the app does not hold, ``stale`` for a\n409 on a changed object, ``refused`` for a 422; after a 423 it stays\n``proposed``.",
+        "description": "Write the operations of the preview ``preview`` of\n``POST /api/commands/interpret`` as the caller, in one write of the\nontology, published once.\n\nOnly a preview the app holds is written, one made for the caller in\nthe view ``tab``: 409 for any other id, an expired one (after 15\nminutes), a cancelled one or one made before the app restarted, and the\nanswer says to ask again; 409 too, saying so, while an earlier Apply of\nit is being applied. Each object the preview read is checked first, a\nprocess's steps in their order among them: 409 when one changed since,\nand nothing is written. An operation the graph no longer allows, such as\nan IS_A or a PART_OF that would close a cycle, added or certified again\nafter a rejection, is skipped with its reason. ``done`` lists the\nsummaries of the operations written, ``skipped`` the others with the\nreason. What a command adds, renames or rewrites is certified as the\ncaller's; removing what a document states rejects it, so the document\ndoes not state it again; removing what a person added deletes it. A\npreview is written once. 422 above 200 objects changed; 423 while a job\nholds the ontology, and the preview can be applied again later, as\nafter any write that fails.\n\nThe caller's history of the view keeps what became of the command:\n``applying`` from the moment its write is made, then ``applied`` with\nthe generation that write was published in once it is accepted, or\n``proposed`` again when it fails; ``expired`` for an id the app does\nnot hold, ``stale`` for a 409 on a changed object, ``refused`` for a\n422.",
         "operationId": "apply_command_api_commands_apply_post",
         "requestBody": {
           "content": {
@@ -9114,7 +9116,7 @@
     },
     "/api/commands/cancel": {
       "post": {
-        "description": "Drop the preview ``preview`` of ``POST /api/commands/interpret``\nwithout writing anything, and keep it ``cancelled`` in the caller's\nhistory of the view ``tab``. 409 when the app does not hold it for the\ncaller and the view, as for an apply: the entry is then ``expired``.",
+        "description": "Drop the preview ``preview`` of ``POST /api/commands/interpret``\nwithout writing anything, and keep it ``cancelled`` in the caller's\nhistory of the view ``tab``. 409 when the app does not hold it for the\ncaller and the view, as for an apply: the entry is then ``expired``;\n409 too, saying so, while it is being applied.",
         "operationId": "cancel_command_api_commands_cancel_post",
         "requestBody": {
           "content": {
@@ -9205,7 +9207,7 @@
         ]
       },
       "get": {
-        "description": "One page of the caller's own commands in the view ``tab``, newest\nfirst, each with the chat's answer, the summaries of the operations its\npreview showed and what became of it: ``proposed`` (``preview`` names\nit for Apply and Cancel), ``applied`` with ``generation``, ``done`` and\n``skipped``, ``cancelled``, ``refused``, ``stale`` or ``expired`` with\n``reason``. A preview is held for 15 minutes and not across a restart of\nthe app; a proposed entry whose preview is not held any more is\n``expired``. The newest 200 entries of a member's view are kept.\n``total`` counts them.",
+        "description": "One page of the caller's own commands in the view ``tab``, newest\nfirst, each with the chat's answer, the summaries of the operations its\npreview showed and what became of it: ``proposed`` (``preview`` names\nit for Apply and Cancel), ``applying`` while its write is made,\n``applied`` with ``generation``, ``done`` and ``skipped``,\n``cancelled``, ``refused``, ``stale`` or ``expired`` with ``reason``,\nand ``unknown`` with ``reason`` when the app stopped, or failed to\nrecord it, before it knew whether the graph accepted the write and the\ngraph's history does not say it did. A preview is held for 15 minutes\nand not across a restart of the app; a proposed entry whose preview is\nnot held any more is ``expired``, and nothing was changed. The newest\n200 entries of a member's view are kept. ``total`` counts them.",
         "operationId": "command_history_api_commands_history_get",
         "parameters": [
           {

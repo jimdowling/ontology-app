@@ -62,7 +62,7 @@ from auto_ontology.store.errors import (
     LeaseLostError,
     ServiceStoppedError,
 )
-from auto_ontology.store.serving import WRITE_DEADLINE_SECONDS, GraphService
+from auto_ontology.store.serving import WRITE_DEADLINE_SECONDS, GraphService, Write
 
 logger = logging.getLogger(__name__)
 
@@ -391,10 +391,12 @@ def _writing(request: Request, service: GraphService) -> _AsyncBlock:
 
 
 @contextmanager
-def writing(request: Request, *, as_app: bool = False) -> Iterator[None]:
+def writing(request: Request, *, as_app: bool = False) -> Iterator[Write | None]:
     """Make the block one write of the app's graph service, for a ``manual``
     route: published when the block ends, nothing when it raises; what the
-    block defers with :func:`after_commit` runs before this returns.
+    block defers with :func:`after_commit` runs before this returns. Yields
+    the :class:`~auto_ontology.store.serving.Write`, whose ``head`` is the
+    generation that holds it once this returns.
 
     What the block writes is stamped by the caller, or with ``as_app`` by the
     write's operation, as the app's own writes are (its semantic watch): for
@@ -406,7 +408,7 @@ def writing(request: Request, *, as_app: bool = False) -> Iterator[None]:
     """
     service = _service(request)
     if service is None:
-        yield
+        yield None
         return
     writes = _writes(request, service)
     _refuse_if_held(writes)
@@ -415,8 +417,8 @@ def writing(request: Request, *, as_app: bool = False) -> Iterator[None]:
         new_id(),
         by=None if as_app else _username(request),
         vectors=writes.vectors,
-    ):
-        yield
+    ) as write:
+        yield write
 
 
 def refuse_if_held(request: Request) -> None:

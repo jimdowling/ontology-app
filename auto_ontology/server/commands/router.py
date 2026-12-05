@@ -7,6 +7,7 @@ then applied on confirmation, each kept in the member's history of the view
 
 from __future__ import annotations
 
+import logging
 import threading
 from datetime import datetime
 from typing import Any, Literal
@@ -19,15 +20,32 @@ from auto_ontology.server import graph_binding
 from auto_ontology.server.commands import apply as applying
 from auto_ontology.server.commands import interpret as interpreting
 from auto_ontology.server.commands.operations import Tab
-from auto_ontology.server.commands.previews import GONE, Gone, Preview, Previews
+from auto_ontology.server.commands.previews import (
+    GONE,
+    Applying,
+    Gone,
+    Preview,
+    Previews,
+)
 from auto_ontology.server.identity import resolve_internal_user
 from auto_ontology.server.pagination import MAX_PAGE_SIZE, SKIP_QUERY
-from auto_ontology.store import context
+from auto_ontology.store import history as graph_history
+from auto_ontology.store.serving import Write
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 _previews_made = threading.Lock()
 
 TAB_QUERY = Query(description="The view: taxonomy or processes.")
+
+#: What an entry reads when its apply's write was made and the app stopped,
+#: or failed, before it recorded whether the graph accepted it.
+UNKNOWN = "unknown"
+UNKNOWN_REASON = (
+    "The app stopped before it recorded the outcome: look at the Taxonomy or "
+    "Processes view before asking again."
+)
 
 
 class CommandRequest(BaseModel):
@@ -72,14 +90,24 @@ class HistoryEntry(BaseModel):
     preview: str | None = Field(
         description="What Apply and Cancel name, while the entry is proposed."
     )
-    state: Literal["proposed", "applied", "cancelled", "refused", "stale", "expired"]
+    state: Literal[
+        "proposed",
+        "applying",
+        "applied",
+        "unknown",
+        "cancelled",
+        "refused",
+        "stale",
+        "expired",
+    ]
     generation: int | None = Field(
         description="The generation of the graph an apply was published in."
     )
     done: list[str]
     skipped: list[SkippedOperation]
     reason: str | None = Field(
-        description="Why it was refused, stale or expired, as the member was told."
+        description="Why it was refused, stale, expired or unknown, as the "
+        "member was told."
     )
     created_at: datetime
     decided_at: datetime | None
@@ -121,12 +149,37 @@ def _system(request: Request) -> str:
     return service.lineage.system if service is not None else ""
 
 
-def _entry(row: dict[str, Any], held: set[str]) -> HistoryEntry:
-    """``row`` as the member reads it: a proposed entry whose preview the
-    app no longer holds is expired."""
-    state, reason = row["state"], row["reason"]
-    if state == history.PROPOSED and row["preview"] not in held:
+def _store_name(request: Request) -> str | None:
+    service = getattr(request.app.state, "graph", None)
+    return service.lineage.store if service is not None else None
+
+
+def _entry(
+    row: dict[str, Any],
+    held: set[str],
+    claimed: set[str],
+    accepted: dict[str, int],
+) -> HistoryEntry:
+    """``row`` as the member reads it, given the previews this process
+    ``held``, and ``claimed`` for an Apply, before the row was read:
+    ``applying`` while an Apply of this process writes it; a proposed entry
+    whose preview is in neither is ``expired``; an applying one in neither
+    is ``applied`` in the generation ``accepted`` names for its write, and
+    ``unknown`` when it names none."""
+    state, reason, generation = row["state"], row["reason"], row["generation"]
+    preview = row["preview"]
+    live = preview in held or preview in claimed
+    if state == history.PROPOSED and preview in claimed:
+        state = history.APPLYING
+    elif state == history.PROPOSED and not live:
         state, reason = history.EXPIRED, GONE
+    elif state == history.APPLYING and not live:
+        generation = accepted.get(row["operation_id"] or "")
+        state, reason = (
+            (history.APPLIED, None)
+            if generation is not None
+            else (UNKNOWN, UNKNOWN_REASON)
+        )
     outcome = row["outcome"] or {}
     return HistoryEntry(
         id=row["id"],
@@ -135,9 +188,9 @@ def _entry(row: dict[str, Any], held: set[str]) -> HistoryEntry:
         answer=row["answer"],
         operations=row["operations"] or [],
         count=row["objects"],
-        preview=row["preview"] if state == history.PROPOSED else None,
+        preview=preview if state == history.PROPOSED else None,
         state=state,
-        generation=row["generation"],
+        generation=generation,
         done=outcome.get("done", []),
         skipped=outcome.get("skipped", []),
         reason=reason,
@@ -210,7 +263,7 @@ def interpret_command(request: Request, body: CommandRequest) -> InterpretRespon
             operation.model_dump(exclude={"checks"}) for operation in plan.operations
         ],
         count=plan.count,
-        entry=_entry(row, {preview} if preview else set()),
+        entry=_entry(row, {preview} if preview else set(), set(), {}),
     )
 
 
@@ -223,60 +276,136 @@ def apply_command(request: Request, body: ApplyRequest) -> dict[str, Any]:
     Only a preview the app holds is written, one made for the caller in
     the view ``tab``: 409 for any other id, an expired one (after 15
     minutes), a cancelled one or one made before the app restarted, and the
-    answer says to ask again. Each object the preview read is checked first,
-    a process's steps in their order among them: 409 when one changed
-    since, and nothing is written. An operation the graph no longer allows,
-    such as an IS_A or a PART_OF that would close a cycle, added or
-    certified again after a rejection, is skipped with its reason. ``done``
-    lists the summaries of the operations written, ``skipped`` the others
-    with the reason. What a command adds, renames or rewrites is certified
-    as the caller's; removing what a document states rejects it, so the
-    document does not state it again; removing what a person added deletes
-    it. A preview is written once. 422 above 200 objects changed; 423 while
-    a job holds the ontology, and the preview can be applied again later.
+    answer says to ask again; 409 too, saying so, while an earlier Apply of
+    it is being applied. Each object the preview read is checked first, a
+    process's steps in their order among them: 409 when one changed since,
+    and nothing is written. An operation the graph no longer allows, such as
+    an IS_A or a PART_OF that would close a cycle, added or certified again
+    after a rejection, is skipped with its reason. ``done`` lists the
+    summaries of the operations written, ``skipped`` the others with the
+    reason. What a command adds, renames or rewrites is certified as the
+    caller's; removing what a document states rejects it, so the document
+    does not state it again; removing what a person added deletes it. A
+    preview is written once. 422 above 200 objects changed; 423 while a job
+    holds the ontology, and the preview can be applied again later, as
+    after any write that fails.
 
     The caller's history of the view keeps what became of the command:
-    ``applied`` with the generation the write was published in once it is
-    accepted, ``expired`` for an id the app does not hold, ``stale`` for a
-    409 on a changed object, ``refused`` for a 422; after a 423 it stays
-    ``proposed``.
+    ``applying`` from the moment its write is made, then ``applied`` with
+    the generation that write was published in once it is accepted, or
+    ``proposed`` again when it fails; ``expired`` for an id the app does
+    not hold, ``stale`` for a 409 on a changed object, ``refused`` for a
+    422.
     """
     previews = _previews(request)
     member = resolve_internal_user(request, required=False)
     thread = {"username": member or "", "system": _system(request), "tab": body.tab}
     try:
-        preview = previews.get(
+        preview = previews.claim(
             body.preview, member=member, system=thread["system"], tab=body.tab
         )
+    except Applying as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Gone as exc:
         history.settle(body.preview, state=history.EXPIRED, reason=str(exc), **thread)
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    write: Write | None = None
+    written: dict[str, Any] | None = None
     try:
-        outcome = applying.apply(
-            preview.tab, preview.command, preview.operations, by=member
-        )
-    except applying.Refused as exc:
-        previews.drop(body.preview)
-        history.settle(body.preview, state=history.REFUSED, reason=str(exc), **thread)
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except applying.Stale as exc:
-        previews.drop(body.preview)
-        history.settle(body.preview, state=history.STALE, reason=str(exc), **thread)
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    previews.drop(body.preview)
+        with graph_binding.writing(request) as write:
+            outcome = applying.apply(
+                preview.tab, preview.command, preview.operations, by=member
+            )
+            result = {"done": outcome.done, "skipped": outcome.skipped}
+            history.begin_applying(
+                body.preview,
+                operation_id=None if write is None else write.operation_id,
+                outcome=result,
+                **thread,
+            )
+            written = result
+    except (applying.Refused, applying.Stale) as exc:
+        refused = isinstance(exc, applying.Refused)
+        state = history.REFUSED if refused else history.STALE
+        try:
+            history.settle(body.preview, state=state, reason=str(exc), **thread)
+        finally:
+            previews.finish(body.preview)
+        raise HTTPException(
+            status_code=422 if refused else 409, detail=str(exc)
+        ) from exc
+    except BaseException:
+        _after_a_failed_write(request, previews, body.preview, write, written, thread)
+        raise
+    _applied(
+        previews,
+        body.preview,
+        None if write is None else write.head.generation,
+        result,
+        thread,
+    )
+    return {"data": result}
 
-    def applied() -> None:
-        head = context.bound_head() if outcome.done else None
+
+def _applied(
+    previews: Previews,
+    preview_id: str,
+    generation: int | None,
+    result: dict[str, Any],
+    thread: dict[str, str],
+) -> None:
+    """Record the accepted apply of ``preview_id`` as ``applied`` in
+    ``generation``, when it wrote something. A failure to record it is
+    logged: the entry stays applying, which the history reconciles with
+    the graph's."""
+    try:
         history.settle(
-            body.preview,
+            preview_id,
             state=history.APPLIED,
-            generation=None if head is None else head.generation,
-            outcome={"done": outcome.done, "skipped": outcome.skipped},
+            generation=generation if result["done"] else None,
+            outcome=result,
             **thread,
         )
+    except Exception:
+        logger.exception("The applied command %s was not recorded", preview_id)
+    finally:
+        previews.finish(preview_id)
 
-    graph_binding.after_commit(applied)
-    return {"data": {"done": outcome.done, "skipped": outcome.skipped}}
+
+def _after_a_failed_write(
+    request: Request,
+    previews: Previews,
+    preview_id: str,
+    write: Write | None,
+    written: dict[str, Any] | None,
+    thread: dict[str, str],
+) -> None:
+    """Settle the Apply of ``preview_id`` whose write raised: ``applied``
+    when the graph's history accepted the write, and when it did not, or
+    the write's body never ``written`` its operations, ``proposed`` again
+    with the preview held. When the history cannot tell, the entry stays
+    applying."""
+    generation = None
+    if written is not None and write is not None:
+        try:
+            generation = (
+                write.head.generation
+                if write.published
+                else graph_history.accepted_generations(
+                    _store_name(request) or "", {write.operation_id}
+                ).get(write.operation_id)
+            )
+        except Exception:
+            logger.exception("Cannot tell whether the write of %s stands", preview_id)
+            previews.finish(preview_id)
+            return
+    if generation is not None:
+        _applied(previews, preview_id, generation, written or {}, thread)
+        return
+    try:
+        history.reopen(preview_id, **thread)
+    finally:
+        previews.release(preview_id)
 
 
 @router.post("/commands/cancel")
@@ -284,16 +413,20 @@ def cancel_command(request: Request, body: ApplyRequest) -> dict[str, Any]:
     """Drop the preview ``preview`` of ``POST /api/commands/interpret``
     without writing anything, and keep it ``cancelled`` in the caller's
     history of the view ``tab``. 409 when the app does not hold it for the
-    caller and the view, as for an apply: the entry is then ``expired``."""
+    caller and the view, as for an apply: the entry is then ``expired``;
+    409 too, saying so, while it is being applied."""
     previews = _previews(request)
     member = resolve_internal_user(request, required=False)
     thread = {"username": member or "", "system": _system(request), "tab": body.tab}
     try:
-        previews.get(body.preview, member=member, system=thread["system"], tab=body.tab)
+        previews.take(
+            body.preview, member=member, system=thread["system"], tab=body.tab
+        )
+    except Applying as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Gone as exc:
         history.settle(body.preview, state=history.EXPIRED, reason=str(exc), **thread)
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    previews.drop(body.preview)
     history.settle(body.preview, state=history.CANCELLED, **thread)
     return {"data": {"cancelled": True}}
 
@@ -308,21 +441,41 @@ def command_history(
     """One page of the caller's own commands in the view ``tab``, newest
     first, each with the chat's answer, the summaries of the operations its
     preview showed and what became of it: ``proposed`` (``preview`` names
-    it for Apply and Cancel), ``applied`` with ``generation``, ``done`` and
-    ``skipped``, ``cancelled``, ``refused``, ``stale`` or ``expired`` with
-    ``reason``. A preview is held for 15 minutes and not across a restart of
-    the app; a proposed entry whose preview is not held any more is
-    ``expired``. The newest 200 entries of a member's view are kept.
-    ``total`` counts them."""
+    it for Apply and Cancel), ``applying`` while its write is made,
+    ``applied`` with ``generation``, ``done`` and ``skipped``,
+    ``cancelled``, ``refused``, ``stale`` or ``expired`` with ``reason``,
+    and ``unknown`` with ``reason`` when the app stopped, or failed to
+    record it, before it knew whether the graph accepted the write and the
+    graph's history does not say it did. A preview is held for 15 minutes
+    and not across a restart of the app; a proposed entry whose preview is
+    not held any more is ``expired``, and nothing was changed. The newest
+    200 entries of a member's view are kept. ``total`` counts them."""
     member = resolve_internal_user(request, required=False)
     system = _system(request)
-    held = _previews(request).held(member=member, system=system, tab=tab)
+    previews = _previews(request)
+    held = previews.held(member=member, system=system, tab=tab)
+    claimed = previews.applying(member=member, system=system, tab=tab)
     rows = history.entries(member or "", system, tab, skip=skip, limit=limit)
+    accepted = _accepted(request, rows)
     return HistoryPage(
-        data=[_entry(row, held) for row in rows],
+        data=[_entry(row, held, claimed, accepted) for row in rows],
         count=len(rows),
         total=history.count_entries(member or "", system, tab),
     )
+
+
+def _accepted(request: Request, rows: list[dict[str, Any]]) -> dict[str, int]:
+    """The generation the graph's history accepted the write of each
+    applying row as, by operation id."""
+    operations = {
+        row["operation_id"]
+        for row in rows
+        if row["state"] == history.APPLYING and row["operation_id"]
+    }
+    store_name = _store_name(request)
+    if not operations or store_name is None:
+        return {}
+    return graph_history.accepted_generations(store_name, operations)
 
 
 @router.delete("/commands/history", response_model=ClearResponse)

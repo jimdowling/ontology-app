@@ -87,6 +87,7 @@ def test_the_create_step_holds_no_value_of_the_data() -> None:
         "reason",
         "created_at",
         "decided_at",
+        "operation_id",
     }
 
 
@@ -113,6 +114,15 @@ def test_an_entry_is_settled_once_with_its_outcome() -> None:
         "skipped": [{"summary": "Certify step 2", "reason": "It is gone."}],
     }
 
+    assert not _settle("preview-1", history.APPLIED, generation=7, outcome=outcome)
+    history.begin_applying(
+        "preview-1",
+        username="anna",
+        system=WWI,
+        tab="processes",
+        operation_id="op-1",
+        outcome=outcome,
+    )
     assert _settle("preview-1", history.APPLIED, generation=7, outcome=outcome)
     assert not _settle("preview-1", history.CANCELLED)
 
@@ -181,6 +191,72 @@ def test_a_member_reads_and_clears_only_their_own_view() -> None:
     assert history.count_entries("anna", WWI, "taxonomy") == 1
     assert history.count_entries("anna", "other", "processes") == 1
     assert history.count_entries("olle", WWI, "processes") == 1
+
+
+def test_an_apply_is_applying_until_it_is_applied_or_proposed_again() -> None:
+    """Applying keeps the graph write's operation id and the apply's
+    outcome; it is neither cancelled nor expired, and a failed write makes
+    it proposed again, with neither."""
+    _record()
+    outcome = {"done": ["Rename the role Picker to Order picker"], "skipped": []}
+
+    assert history.begin_applying(
+        "preview-1",
+        username="anna",
+        system=WWI,
+        tab="processes",
+        operation_id="op-1",
+        outcome=outcome,
+    )
+    for state in (history.CANCELLED, history.EXPIRED, history.STALE):
+        assert not _settle("preview-1", state)
+    (entry,) = history.entries("anna", WWI, "processes")
+    assert (entry["state"], entry["operation_id"], entry["outcome"]) == (
+        history.APPLYING,
+        "op-1",
+        outcome,
+    )
+    assert entry["decided_at"] is None
+
+    assert history.reopen("preview-1", username="anna", system=WWI, tab="processes")
+    (entry,) = history.entries("anna", WWI, "processes")
+    assert (entry["state"], entry["operation_id"], entry["outcome"]) == (
+        history.PROPOSED,
+        None,
+        None,
+    )
+    assert not _settle("preview-1", history.APPLIED, generation=7)
+
+    history.begin_applying(
+        "preview-1",
+        username="anna",
+        system=WWI,
+        tab="processes",
+        operation_id="op-2",
+        outcome=outcome,
+    )
+    assert _settle("preview-1", history.APPLIED, generation=7, outcome=outcome)
+    (entry,) = history.entries("anna", WWI, "processes")
+    assert (entry["state"], entry["generation"], entry["operation_id"]) == (
+        history.APPLIED,
+        7,
+        "op-2",
+    )
+
+
+def test_the_table_refuses_a_state_it_does_not_know() -> None:
+    from sqlalchemy.exc import DBAPIError
+
+    from auto_ontology.dal.session import store
+
+    _record()
+
+    with pytest.raises(DBAPIError, match="ck_command_history_states"):
+        store().query_write(
+            s.command_history.update()
+            .where(s.command_history.c.preview == "preview-1")
+            .values(state="unknown")
+        )
 
 
 def _record_in_turn(

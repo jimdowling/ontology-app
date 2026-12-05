@@ -24,10 +24,12 @@
     "update_column_attribute": "(attr_id: 'str', term_id: 'str', *, name: 'str | None' = None, description: 'str | None' = None, certified: 'bool | None' = None, modified_by: 'str | None' = None, touch: 'bool' = False) -> 'dict[str, Any] | None'"
   },
   "command_history": {
+    "begin_applying": "(preview: 'str', *, username: 'str', system: 'str', tab: 'str', operation_id: 'str | None', outcome: 'dict[str, Any]') -> 'bool'",
     "clear": "(username: 'str', system: 'str', tab: 'str') -> 'int'",
     "count_entries": "(username: 'str', system: 'str', tab: 'str') -> 'int'",
     "entries": "(username: 'str', system: 'str', tab: 'str', *, skip: 'int' = 0, limit: 'int' = 200) -> 'list[dict[str, Any]]'",
     "record": "(*, username: 'str', system: 'str', tab: 'str', command: 'str', answer: 'str', operations: 'Sequence[dict[str, Any]]', objects: 'int', preview: 'str | None') -> 'dict[str, Any]'",
+    "reopen": "(preview: 'str', *, username: 'str', system: 'str', tab: 'str') -> 'bool'",
     "settle": "(preview: 'str', *, username: 'str', system: 'str', tab: 'str', state: 'str', generation: 'int | None' = None, outcome: 'dict[str, Any] | None' = None, reason: 'str | None' = None) -> 'bool'"
   },
   "commands": {

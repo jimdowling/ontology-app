@@ -95,6 +95,19 @@ ALTERATIONS: list[Step] = [
             "COLLATE utf8mb4_bin NULL"
         ),
     ),
+    Step(
+        id=s.COMMAND_APPLYING_STEP,
+        table=s.command_history.name,
+        kind="alter",
+        sql=(
+            "ADD COLUMN `operation_id` VARCHAR(64) CHARACTER SET utf8mb4 "
+            "COLLATE utf8mb4_bin NULL, "
+            "DROP CHECK `ck_command_history_state_value`, "
+            "ADD CONSTRAINT `ck_command_history_states` CHECK (`state` IN "
+            "('proposed', 'applied', 'cancelled', 'refused', 'stale', 'expired', "
+            "'applying'))"
+        ),
+    ),
 ]
 
 

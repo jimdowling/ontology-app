@@ -76,7 +76,7 @@
   "POST /api/acronyms": "write",
   "POST /api/chat/cancel": "none",
   "POST /api/chat/completions": "read",
-  "POST /api/commands/apply": "write",
+  "POST /api/commands/apply": "manual",
   "POST /api/commands/cancel": "none",
   "POST /api/commands/interpret": "read",
   "POST /api/conversations": "none",

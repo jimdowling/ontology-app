@@ -7,6 +7,7 @@ the test's own."""
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -30,8 +31,10 @@ from auto_ontology.server.commands.tests.test_commands_interpret import (
     taxonomy,
 )
 from auto_ontology.server.entities.tests.test_router import KEY, _signed
-from auto_ontology.store import history
+from auto_ontology.store import context, history, serving
 from auto_ontology.store import lease as leases
+from auto_ontology.store.errors import LeaseLostError
+from auto_ontology.store.installer import Installer
 from auto_ontology.store.testing import AppGraph
 
 EDITOR, OTHER, READER = "editor", "other", "reader"
@@ -460,6 +463,250 @@ def test_the_history_is_read_by_pages_per_system(
     assert (page["count"], page["total"]) == (1, 3)
     system = app_graph.service.lineage.system
     assert command_history.count_entries(EDITOR, system, "taxonomy") == 3
+
+
+# endregion
+
+
+# region Apply and Cancel at once
+
+
+def _in_another_tab(request: Callable[[], Any]) -> tuple[threading.Thread, list[Any]]:
+    answered: list[Any] = []
+    thread = threading.Thread(target=lambda: answered.append(request()))
+    thread.start()
+    return thread, answered
+
+
+def test_an_apply_holds_its_preview_against_a_second_apply_and_a_cancel(
+    client: TestClient,
+    app_graph: AppGraph,
+    answers: Callable[[Any], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The wwi desk's editor applies a command in one tab and, while it is
+    written, applies it again and cancels it in another: both answer 409,
+    saying it is being applied, and the history reads it applying, then
+    applied once."""
+    body = _certify(client, answers)
+    before = _generation(app_graph)
+    marked, go = threading.Event(), threading.Event()
+    begin = command_history.begin_applying
+
+    def held_open(*args: Any, **kwargs: Any) -> bool:
+        marked_now = begin(*args, **kwargs)
+        marked.set()
+        assert go.wait(timeout=30)
+        return marked_now
+
+    monkeypatch.setattr(command_history, "begin_applying", held_open)
+    first, answered = _in_another_tab(
+        lambda: _apply(client, "taxonomy", body["preview"])
+    )
+    assert marked.wait(timeout=30)
+
+    again = _apply(client, "taxonomy", body["preview"])
+    cancelled = _cancel(client, "taxonomy", body["preview"])
+    (entry,) = _thread(client, "taxonomy")
+    go.set()
+    first.join(timeout=30)
+
+    for refused in (again, cancelled):
+        assert refused.status_code == 409, refused.text
+        assert "being applied" in refused.json()["detail"]
+    assert (entry["state"], entry["preview"]) == ("applying", None)
+    assert answered[0].status_code == 200, answered[0].text
+    (entry,) = _thread(client, "taxonomy")
+    assert (entry["state"], entry["generation"]) == ("applied", before + 1)
+    assert _generation(app_graph) == before + 1
+    assert _cancel(client, "taxonomy", body["preview"]).status_code == 409
+
+
+def test_a_cancel_takes_the_preview_from_a_later_apply(
+    client: TestClient, app_graph: AppGraph, answers: Callable[[Any], None]
+) -> None:
+    body = _certify(client, answers)
+    before = _generation(app_graph)
+
+    assert _cancel(client, "taxonomy", body["preview"]).status_code == 200
+    late = _apply(client, "taxonomy", body["preview"])
+
+    assert late.status_code == 409
+    assert "not held any more" in late.json()["detail"]
+    (entry,) = _thread(client, "taxonomy")
+    assert entry["state"] == "cancelled"
+    assert _generation(app_graph) == before
+
+
+def test_a_write_that_fails_to_publish_holds_the_preview_again(
+    client: TestClient,
+    app_graph: AppGraph,
+    answers: Callable[[Any], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The history of the graph refuses the wwi desk's write: nothing is
+    written, the command is proposed again with its preview, and a second
+    Apply writes it."""
+    body = _certify(client, answers)
+    before = _generation(app_graph)
+    publish = serving.publish
+
+    def refused(lease: leases.Lease, *args: Any, **kwargs: Any) -> Any:
+        raise LeaseLostError("the lease was taken by documents#4@job")
+
+    monkeypatch.setattr(serving, "publish", refused)
+    failed = _apply(client, "taxonomy", body["preview"])
+
+    assert failed.status_code == 503, failed.text
+    (entry,) = _thread(client, "taxonomy")
+    assert (entry["state"], entry["preview"]) == ("proposed", body["preview"])
+    assert _generation(app_graph) == before
+
+    monkeypatch.setattr(serving, "publish", publish)
+    assert _apply(client, "taxonomy", body["preview"]).status_code == 200
+    (entry,) = _thread(client, "taxonomy")
+    assert (entry["state"], entry["generation"]) == ("applied", before + 1)
+
+
+# endregion
+# region What became of an apply
+
+
+def test_a_write_accepted_before_its_publish_failed_reads_applied(
+    client: TestClient,
+    app_graph: AppGraph,
+    answers: Callable[[Any], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The history of the graph accepts the wwi desk's write and the
+    publish then fails: the command is applied in the generation the
+    history accepted, and its preview is not held again."""
+    body = _certify(client, answers)
+    before = _generation(app_graph)
+    publish = serving.publish
+
+    def accepted_then_lost(*args: Any, **kwargs: Any) -> Any:
+        publish(*args, **kwargs)
+        raise LeaseLostError("the lease expired after the acceptance")
+
+    monkeypatch.setattr(serving, "publish", accepted_then_lost)
+    failed = _apply(client, "taxonomy", body["preview"])
+
+    assert failed.status_code == 503, failed.text
+    assert _generation(app_graph) == before + 1
+    (entry,) = _thread(client, "taxonomy")
+    assert (entry["state"], entry["generation"], entry["done"]) == (
+        "applied",
+        before + 1,
+        ["Certify the Term Backorder"],
+    )
+    assert _apply(client, "taxonomy", body["preview"]).status_code == 409
+
+
+def test_an_apply_whose_outcome_was_not_recorded_is_never_expired(
+    client: TestClient,
+    app_graph: AppGraph,
+    answers: Callable[[Any], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The wwi desk's command is written and the app fails to record it:
+    the history reads it applied, in the generation the graph's history
+    accepted its write as. One whose write the graph's history does not
+    hold, the app having stopped before the write was published, reads
+    unknown, never expired."""
+    written = _certify(client, answers)
+    before = _generation(app_graph)
+    settle = command_history.settle
+
+    def unrecorded(*args: Any, **kwargs: Any) -> bool:
+        if kwargs["state"] == command_history.APPLIED:
+            raise RuntimeError("RonDB went away")
+        return settle(*args, **kwargs)
+
+    monkeypatch.setattr(command_history, "settle", unrecorded)
+    assert _apply(client, "taxonomy", written["preview"]).status_code == 200
+    monkeypatch.setattr(command_history, "settle", settle)
+    stopped = _certify(client, answers, term="Order line")
+    system = app_graph.service.lineage.system
+    command_history.begin_applying(
+        stopped["preview"],
+        username=EDITOR,
+        system=system,
+        tab="taxonomy",
+        operation_id="a-write-never-published",
+        outcome={"done": ["Certify the Term Order line"], "skipped": []},
+    )
+    client.app.state.command_previews = Previews()
+
+    unknown, applied = _thread(client, "taxonomy")
+
+    assert (applied["state"], applied["generation"], applied["done"]) == (
+        "applied",
+        before + 1,
+        ["Certify the Term Backorder"],
+    )
+    assert (unknown["state"], unknown["preview"]) == ("unknown", None)
+    assert unknown["reason"] == commands.UNKNOWN_REASON
+    assert "look at the Taxonomy or Processes view" in unknown["reason"]
+
+
+def test_an_apply_names_the_generation_its_write_was_accepted_as_not_yet_served(
+    client: TestClient,
+    app_graph: AppGraph,
+    answers: Callable[[Any], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The wwi desk's write is accepted and its install fails, so the app
+    serves the generation before it until its head check: the command is
+    applied in the generation accepted."""
+    body = _certify(client, answers)
+    before = _generation(app_graph)
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("no space left on the app's disk")
+
+    monkeypatch.setattr(Installer, "install_local", broken)
+    applied = _apply(client, "taxonomy", body["preview"])
+
+    assert applied.status_code == 200, applied.text
+    with app_graph.service.reading() as view:
+        assert view.head.generation == before
+    (entry,) = _thread(client, "taxonomy")
+    assert (entry["state"], entry["generation"]) == ("applied", before + 1)
+
+
+def test_an_apply_names_its_own_generation_when_a_later_write_is_served_first(
+    client: TestClient,
+    app_graph: AppGraph,
+    answers: Callable[[Any], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Another write of the wwi desk is published between the command's
+    write and what runs after it: the command is applied in its own
+    generation."""
+    body = _certify(client, answers)
+    before = _generation(app_graph)
+    run = context.Effects.run
+    later: list[int] = []
+
+    def after_a_later_write(effects: context.Effects, service: Any) -> None:
+        if not later:
+            later.append(1)
+            with app_graph.seed("later"):
+                dal.decide_nodes(
+                    dal.TERM,
+                    [next(t["id"] for t in dal.terms() if t["name"] == "Order line")],
+                    "rejected",
+                    by="olle",
+                )
+        run(effects, service)
+
+    monkeypatch.setattr(context.Effects, "run", after_a_later_write)
+    assert _apply(client, "taxonomy", body["preview"]).status_code == 200
+
+    assert _generation(app_graph) == before + 2
+    (entry,) = _thread(client, "taxonomy")
+    assert (entry["state"], entry["generation"]) == ("applied", before + 1)
 
 
 # endregion
