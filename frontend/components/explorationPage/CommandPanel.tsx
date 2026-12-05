@@ -73,6 +73,10 @@ const stateLine = (entry: CommandHistoryEntry): string => {
 			return entry.generation == null
 				? 'Applied'
 				: `Applied in generation ${entry.generation}`;
+		case CommandState.Applying:
+			return 'Being applied: the outcome shows here once the write is accepted or has failed.';
+		case CommandState.Unknown:
+			return `Outcome unknown. ${entry.reason ?? 'Look at the view before asking again.'}`;
 		case CommandState.Cancelled:
 			return 'Cancelled';
 		case CommandState.Expired:
@@ -106,7 +110,13 @@ const CommandEntry = ({ entry, busy, note, onApply, onCancel }: EntryProps) => {
 						{plural(entry.count, 'object')}
 					</span>
 				}
-				tone={proposed || entry.state === CommandState.Applied ? 'default' : 'notice'}
+				tone={
+					proposed ||
+					entry.state === CommandState.Applied ||
+					entry.state === CommandState.Applying
+						? 'default'
+						: 'notice'
+				}
 			>
 				<ul className="list-disc space-y-0.5 pl-4 text-foreground">
 					{entry.operations.map((operation, index) => (

@@ -11,12 +11,19 @@ export enum CommandTab {
 export enum CommandState {
 	/** Its preview waits for Apply or Cancel. */
 	Proposed = 'proposed',
+	/** Its write is being made; neither Apply nor Cancel takes it meanwhile. */
+	Applying = 'applying',
 	Applied = 'applied',
+	/**
+	 * Its write was made and the app stopped before it recorded whether the graph accepted it:
+	 * the member looks at the view before asking again.
+	 */
+	Unknown = 'unknown',
 	Cancelled = 'cancelled',
 	/** It planned nothing, or the apply refused it. */
 	Refused = 'refused',
 	/** An object it read changed before the apply. */
 	Stale = 'stale',
-	/** Its preview was not held any more: 15 minutes passed, or the app restarted. */
+	/** Its preview was not held any more: 15 minutes passed, or the app restarted. Nothing was written. */
 	Expired = 'expired',
 }

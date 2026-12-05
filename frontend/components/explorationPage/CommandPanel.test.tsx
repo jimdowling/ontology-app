@@ -143,6 +143,42 @@ describe('the command panel', () => {
 		expect(screen.queryByRole('list', { name: 'Example commands' })).toBeNull();
 	});
 
+	it('shows a command being applied and one whose outcome is unknown, neither to apply', async () => {
+		const applying = entry({
+			id: 'e-applying',
+			command: 'certify all in Picking',
+			preview: null,
+			state: CommandState.Applying,
+			created_at: '2026-12-05T10:05:00+00:00',
+		});
+		const unknown = entry({
+			id: 'e-unknown',
+			preview: null,
+			state: CommandState.Unknown,
+			reason: 'The app stopped before it recorded the outcome: look at the Taxonomy or Processes view before asking again.',
+			done: ['Rename the role Picker to Order picker'],
+		});
+		history().mockResolvedValue(page(applying, unknown));
+		render(<CommandPanel tab={CommandTab.Processes} />);
+
+		const thread = await screen.findByRole('list', { name: 'Command messages' });
+		const [stopped, writing] = within(thread).getAllByRole('region', { name: 'Preview' });
+		expect(
+			within(writing).getByText(
+				'Being applied: the outcome shows here once the write is accepted or has failed.',
+			),
+		).toBeTruthy();
+		expect(
+			within(stopped).getByText(
+				'Outcome unknown. The app stopped before it recorded the outcome: look at the Taxonomy or Processes view before asking again.',
+			),
+		).toBeTruthy();
+		expect(within(thread).queryByText(/^Refused/)).toBeNull();
+		expect(within(thread).queryByText(/^Done:/)).toBeNull();
+		expect(within(thread).queryByRole('button', { name: 'Apply' })).toBeNull();
+		expect(within(thread).queryByRole('button', { name: 'Cancel' })).toBeNull();
+	});
+
 	it('previews a command, then applies it and shows what was done', async () => {
 		const read = history().mockResolvedValueOnce(page());
 		const interpret = vi.spyOn(commandsApi, 'interpret').mockResolvedValue({

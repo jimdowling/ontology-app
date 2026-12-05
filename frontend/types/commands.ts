@@ -37,7 +37,7 @@ export type CommandHistoryEntry = {
 	generation: number | null;
 	done: string[];
 	skipped: CommandSkipped[];
-	/** Why it was refused, stale or expired, as the member was told. */
+	/** Why it was refused, stale, expired or unknown, as the member was told. */
 	reason: string | null;
 	created_at: string;
 	decided_at: string | null;
