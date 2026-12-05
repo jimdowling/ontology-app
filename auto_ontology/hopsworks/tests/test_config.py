@@ -551,9 +551,8 @@ def test_a_documents_mismatch_is_a_config_error(entries, message: str) -> None:
         ("exclude", "../*", "leaves the directory with .."),
         ("include", "orders/../*.pdf", "leaves the directory with .."),
         ("include", "orders/..", "leaves the directory with .."),
-        ("include", f" {'*' + 'x' * 199}", "A pattern is longer than 200 characters."),
-        ("exclude", "drafts/*\n", "holds a control character"),
-        ("include", "\t*.pdf", "holds a control character"),
+        ("include", " \u00a0\t", "A pattern is empty."),
+        ("exclude", "drafts/\t*", "holds a control character"),
     ],
 )
 def test_a_pattern_the_factory_refuses_names_its_entry(
@@ -567,9 +566,13 @@ def test_a_pattern_the_factory_refuses_names_its_entry(
     assert problem in str(refused.value)
 
 
-def test_patterns_the_factory_takes_are_kept_as_written() -> None:
-    """The factory form checks and keeps each pattern of a list as written,
-    so the app reads the same patterns; an empty list restricts nothing."""
+def test_saved_patterns_are_read_without_whitespace_at_their_ends() -> None:
+    """No client saves a pattern with whitespace at an end now, and the
+    loader stripped one before it checked patterns as written, so an older
+    ontology.yaml's " *.md " keeps selecting the wwi Markdown files; one
+    inside a pattern is part of it. An empty list restricts nothing."""
+    from auto_ontology.documents.sources import selects
+
     longest = "*" + "x" * 199
     (entry,) = parse(
         _with_documents(
@@ -577,14 +580,21 @@ def test_patterns_the_factory_takes_are_kept_as_written() -> None:
                 {
                     "path": "Resources/wwi_documents",
                     "kinds": ["guide"],
-                    "include": [longest, " orders/..notes* ", "?.pdf"],
-                    "exclude": ["drafts/*", "📦" * 200],
+                    "include": [
+                        f" {longest}",
+                        " orders/..notes* ",
+                        "\u00a0*.md\t",
+                        "wwi order?guide*",
+                    ],
+                    "exclude": ["drafts/*\n", "📦" * 200],
                 }
             ]
         )
     ).documents
-    assert entry.include == (longest, " orders/..notes* ", "?.pdf")
+    assert entry.include == (longest, "orders/..notes*", "*.md", "wwi order?guide*")
     assert entry.exclude == ("drafts/*", "📦" * 200)
+    assert selects(entry, "Resources/wwi_documents/wwi_handbook.md")
+    assert not selects(entry, "Resources/wwi_documents/drafts/wwi_handbook.md")
 
     (every,) = parse(
         _with_documents(

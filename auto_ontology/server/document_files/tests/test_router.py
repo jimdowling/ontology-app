@@ -281,8 +281,14 @@ def test_a_proposal_with_a_pattern_an_entry_cannot_take_is_refused_whole(
         (["*.pdf", ""], [], "A pattern is empty"),
         (["x" * 201], [], "longer than 200 characters"),
         ([], ["a\tb"], "control character"),
-        (["*.pdf\n"], [], "control character"),
-        ([" " + "x" * 200], [], "longer than 200 characters"),
+        (["*.pdf\n"], [], "A pattern starts or ends with a space."),
+        ([" *.pdf"], [], "A pattern starts or ends with a space."),
+        (["*.pdf "], [], "A pattern starts or ends with a space."),
+        (["\t*.pdf"], [], "A pattern starts or ends with a space."),
+        ([], ["drafts/*\t"], "A pattern starts or ends with a space."),
+        ([], ["\u00a0drafts/*"], "A pattern starts or ends with a space."),
+        (["*.pdf\u00a0"], [], "A pattern starts or ends with a space."),
+        (["\u00a0"], [], "A pattern is empty"),
     ],
 )
 def test_a_pattern_an_entry_cannot_take_is_refused_by_every_route(
@@ -314,28 +320,31 @@ def test_a_pattern_an_entry_cannot_take_is_refused_by_every_route(
 
 
 def test_a_pattern_is_matched_and_written_as_it_was_given(
-    client, system: Path, monkeypatch
+    client, files: Files, system: Path, monkeypatch
 ) -> None:
-    """A space is part of a pattern, as the factory form keeps it."""
+    """A space inside a pattern is part of it, as the factory form keeps
+    it."""
     job_api(monkeypatch, ingest_job())
+    files.put(f"{ROOT}/wwi order guide.md", b"# Orders\n", WHEN)
     owner = _signed(OWNER)
     spaced = client.post(
         "/api/documents/files/count",
-        json={"path": ROOT, "include": [" *.pdf"]},
+        json={"path": ROOT, "include": ["wwi order*"]},
         headers=owner,
     ).json()["data"]
     plain = client.post(
         "/api/documents/files/count",
-        json={"path": ROOT, "include": ["*.pdf"]},
+        json={"path": ROOT, "include": ["wwi_order*"]},
         headers=owner,
     ).json()["data"]
-    assert (spaced["matched"], plain["matched"]) == (0, 1)
+    assert spaced["matched_sample"] == ["wwi order guide.md"]
+    assert plain["matched_sample"] == ["wwi_order_guide.docx"]
 
     added = client.post(
         "/api/documents/entries",
         json={
             "entries": [
-                {"path": ROOT, "kinds": ["guide"], "include": ["*.pdf "]},
+                {"path": ROOT, "kinds": ["guide"], "include": ["wwi order*"]},
             ],
             "run": False,
         },
@@ -344,7 +353,7 @@ def test_a_pattern_is_matched_and_written_as_it_was_given(
     assert added.status_code == 200, added.text
     written = yaml.safe_load((system / "ontology.yaml").read_text())
     (entry,) = [e for e in written["documents"] if e["path"] == ROOT]
-    assert entry["include"] == ["*.pdf "]
+    assert entry["include"] == ["wwi order*"]
 
 
 def test_entries_are_written_and_the_documents_job_made_and_started(

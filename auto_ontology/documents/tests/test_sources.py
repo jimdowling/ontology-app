@@ -30,7 +30,7 @@ from auto_ontology.documents.sources import (
 )
 from auto_ontology.documents.store import DocumentRow
 from auto_ontology.documents.tests.fakes import ApiError, Files, dataset_files
-from auto_ontology.hopsworks.config import DocumentsEntry
+from auto_ontology.hopsworks.config import DocumentsEntry, pattern_problem
 
 WHEN = datetime(2026, 12, 1, tzinfo=UTC)
 
@@ -325,3 +325,18 @@ def test_an_entrys_patterns_match_as_the_factory_counts(vector: dict) -> None:
     excluded = DocumentsEntry(root, ("guide",), exclude=(vector["pattern"],))
     assert selects(included, path) is vector["matches"]
     assert selects(excluded, path) is not vector["matches"]
+
+
+@pytest.mark.parametrize(
+    "vector",
+    json.loads(GLOB_VECTORS.read_text(encoding="utf-8"))["problems"],
+    ids=lambda vector: ascii(vector["pattern"]),
+)
+def test_a_pattern_is_refused_as_every_client_refuses_it(vector: dict) -> None:
+    """hopsworks-ee, the factory form and the CLI refuse the same patterns,
+    whitespace being what str.isspace counts."""
+    problem = pattern_problem(vector["pattern"])
+    if vector["problem"] is None:
+        assert problem is None
+    else:
+        assert problem is not None and vector["problem"] in problem

@@ -354,12 +354,17 @@ MAX_PATTERN_LENGTH = 200
 
 def pattern_problem(pattern: str) -> str | None:
     """Why ``pattern``, as written, cannot be one of a documents entry's
-    ``include`` or ``exclude``, by hopsworks-ee's ``Glob.problem`` rules,
-    as the factory form checks each of a list; ``None`` when it can: it is
-    empty or blank, longer than :data:`MAX_PATTERN_LENGTH` characters,
-    holds a control character, starts with ``/`` or has a ``..`` part."""
+    ``include`` or ``exclude``, by the rules hopsworks-ee's
+    ``Glob.problem``, the factory form and the CLI check each of a list
+    by; ``None`` when it can. It is empty or whitespace alone, starts or
+    ends with whitespace, which is what :meth:`str.isspace` counts (a
+    no-break space too), is longer than :data:`MAX_PATTERN_LENGTH`
+    characters, holds a control character, starts with ``/`` or has a
+    ``..`` part."""
     if not pattern.strip():
         return "A pattern is empty."
+    if pattern[0].isspace() or pattern[-1].isspace():
+        return "A pattern starts or ends with a space."
     if len(pattern) > MAX_PATTERN_LENGTH:
         return f"A pattern is longer than {MAX_PATTERN_LENGTH} characters."
     if any(unicodedata.category(char) == "Cc" for char in pattern):
@@ -375,8 +380,12 @@ def pattern_problem(pattern: str) -> str | None:
 
 
 def _patterns(item: dict[str, Any], key: str, what: str) -> tuple[str, ...]:
-    """``item``'s ``key`` list as written, each pattern checked; none when
-    it is absent or empty, which restricts nothing."""
+    """``item``'s ``key`` list, each pattern stripped of whitespace at its
+    ends and then checked; none when it is absent or empty, which restricts
+    nothing. No client saves a pattern with whitespace at an end
+    (:func:`pattern_problem`), and the loader stripped one before it
+    checked patterns as written, so an older file's keeps selecting what it
+    did."""
     found = item.get(key)
     if found is None:
         return ()
@@ -384,11 +393,12 @@ def _patterns(item: dict[str, Any], key: str, what: str) -> tuple[str, ...]:
         isinstance(pattern, str) for pattern in found
     ):
         raise ConfigError(f"{what}: {key} must be a list of patterns")
-    for pattern in found:
+    stripped = tuple(pattern.strip() for pattern in found)
+    for pattern in stripped:
         problem = pattern_problem(pattern)
         if problem is not None:
             raise ConfigError(f"{what}: {key}: {problem}")
-    return tuple(found)
+    return stripped
 
 
 def _documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:

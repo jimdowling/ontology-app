@@ -14,8 +14,9 @@ that hold what it serves. A file or directory a directory's listing finds
 that the guard refuses is left out of what the listing counts, samples
 and offers, and a directory left out is not listed. A directory's listing
 stops at :data:`~auto_ontology.documents.estimate.MAX_FILES` files and says
-so. An ``include`` or ``exclude`` pattern is refused 422 by the rules of
-:func:`~auto_ontology.hopsworks.config.pattern_problem`.
+so. An ``include`` or ``exclude`` pattern is refused 422, as written, by
+the rules of :func:`~auto_ontology.hopsworks.config.pattern_problem`, one
+that starts or ends with whitespace among them.
 
 The entries are read by every member who reads the catalog, each with the
 documents it owns and, for an entry that can be listed, the files it
@@ -271,15 +272,28 @@ def _refused(error: PathRefused) -> HTTPException:
     return HTTPException(status_code=403, detail=str(error))
 
 
+def _checked(include: list[str], exclude: list[str], entry: str | None = None) -> None:
+    """422 for a pattern of ``include`` or ``exclude`` that
+    :func:`~auto_ontology.hopsworks.config.pattern_problem` refuses as
+    written; the answer names ``entry``, a path, when given."""
+    for key, listed in (("include", include), ("exclude", exclude)):
+        for pattern in listed:
+            problem = pattern_problem(pattern)
+            if problem is not None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=problem
+                    if entry is None
+                    else f"documents entry {entry!r}: {key}: {problem}",
+                )
+
+
 def _selection(guard: Guard, selected: Selection) -> DocumentsEntry:
     try:
         path = guard.entry(selected.path, selected.recursive)
     except PathRefused as error:
         raise _refused(error) from error
-    for pattern in (*selected.include, *selected.exclude):
-        problem = pattern_problem(pattern)
-        if problem is not None:
-            raise HTTPException(status_code=422, detail=problem)
+    _checked(selected.include, selected.exclude)
     return DocumentsEntry(
         path,
         ("other",),
@@ -594,6 +608,7 @@ def add_entries(body: EntriesBody) -> dict:
             path = guard.entry(item.path, item.recursive)
         except PathRefused as error:
             raise _refused(error) from error
+        _checked(item.include, item.exclude, path)
         added.append(
             entry_document(
                 DocumentsEntry(
