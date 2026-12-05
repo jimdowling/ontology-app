@@ -494,13 +494,22 @@ def _semantic_project(raw: Any, system: str) -> SemanticProjectConfig:
     )
 
 
+#: What a semantic project's root path starts with before its path in the
+#: Hopsworks project, as the semantic layer names it: a scheme and
+#: authority, ``/Projects/<project>/``.
+_PROJECT_DIRECTORY = re.compile(r"^(?:hdfs://[^/]*)?/*(?:Projects/[^/]+/)?")
+
+
 def _adopted_root(root: Any) -> str:
-    """``root`` of an adopted semantic project, project-relative. Raises
-    :class:`ConfigError` for one that is not, and for one in a member's
-    home, which the other members cannot read."""
-    if not isinstance(root, str) or not root.strip().strip("/"):
+    """``root`` of an adopted semantic project, made project-relative from
+    the root path the semantic layer gives too. Raises :class:`ConfigError`
+    for one that is not in the project, and for one in a member's home,
+    which the other members cannot read."""
+    if not isinstance(root, str):
         raise ConfigError("semantic_project.root must be the project's root path")
-    relative = root.strip().strip("/")
+    relative = _PROJECT_DIRECTORY.sub("", root.strip()).strip("/")
+    if not relative:
+        raise ConfigError("semantic_project.root must be the project's root path")
     parts = relative.split("/")
     if "://" in relative or any(part in ("", ".", "..") for part in parts):
         raise ConfigError(

@@ -454,6 +454,10 @@ def test_an_adopted_semantic_project_names_its_root() -> None:
     )
     own = parse(copy.deepcopy(DOCUMENT)).semantic_project
     assert (own.root, own.adopted) == (None, False)
+    document["semantic_project"]["root"] = (
+        "hdfs:///Projects/sales/Resources/semantic/orders/"
+    )
+    assert parse(document).semantic_project.root == "Resources/semantic/orders"
 
 
 @pytest.mark.parametrize(
@@ -463,6 +467,11 @@ def test_an_adopted_semantic_project_names_its_root() -> None:
         ({"name": "s", "adopted": True}, "root and adopted: true go together"),
         ({"root": "Resources/s", "adopted": True}, "must name the adopted project"),
         ({"name": "s", "root": "Users/meb10000/s", "adopted": True}, "member's home"),
+        (
+            {"name": "s", "root": "/Projects/p/Users/u/s", "adopted": True},
+            "member's home",
+        ),
+        ({"name": "s", "root": "/Projects/p/", "adopted": True}, "root path"),
         (
             {"name": "s", "root": "Resources/../Users", "adopted": True},
             "in the project",

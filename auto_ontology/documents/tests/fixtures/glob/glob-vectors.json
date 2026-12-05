@@ -1,0 +1,295 @@
+{
+ "comment": "matches is Python's fnmatch.fnmatchcase(name, pattern), the same on 3.12 and 3.14: the glob dialect of the ontology documents job",
+ "vectors": [
+  {
+   "pattern": "*.pdf",
+   "name": "wwi_glossary.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "*.pdf",
+   "name": "orders/wwi_order_guide.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "*.pdf",
+   "name": "wwi_glossary.PDF",
+   "matches": false
+  },
+  {
+   "pattern": "*.pdf",
+   "name": "wwi_glossary.pdf.bak",
+   "matches": false
+  },
+  {
+   "pattern": "*draft*",
+   "name": "orders/wwi_order_guide_draft.docx",
+   "matches": true
+  },
+  {
+   "pattern": "*draft*",
+   "name": "wwi_handbook.md",
+   "matches": false
+  },
+  {
+   "pattern": "drafts/*",
+   "name": "drafts/notice.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "drafts/*",
+   "name": "drafts/old/notice.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "drafts/*",
+   "name": "orders/drafts/notice.pdf",
+   "matches": false
+  },
+  {
+   "pattern": "*/drafts/*",
+   "name": "orders/drafts/notice.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "*/*",
+   "name": "wwi_handbook.md",
+   "matches": false
+  },
+  {
+   "pattern": "*/*",
+   "name": "orders/wwi_order_guide.docx",
+   "matches": true
+  },
+  {
+   "pattern": "wwi_?odes.xlsx",
+   "name": "wwi_codes.xlsx",
+   "matches": true
+  },
+  {
+   "pattern": "wwi_?odes.xlsx",
+   "name": "wwi_xcodes.xlsx",
+   "matches": false
+  },
+  {
+   "pattern": "?",
+   "name": "/",
+   "matches": true
+  },
+  {
+   "pattern": "a?c",
+   "name": "a/c",
+   "matches": true
+  },
+  {
+   "pattern": "wwi_[cg]*",
+   "name": "wwi_codes.xlsx",
+   "matches": true
+  },
+  {
+   "pattern": "wwi_[cg]*",
+   "name": "wwi_glossary.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "wwi_[cg]*",
+   "name": "wwi_handbook.md",
+   "matches": false
+  },
+  {
+   "pattern": "wwi_[!cg]*",
+   "name": "wwi_handbook.md",
+   "matches": true
+  },
+  {
+   "pattern": "wwi_[!cg]*",
+   "name": "wwi_codes.xlsx",
+   "matches": false
+  },
+  {
+   "pattern": "[a-c]*",
+   "name": "codes.xlsx",
+   "matches": true
+  },
+  {
+   "pattern": "[a-c]*",
+   "name": "drafts",
+   "matches": false
+  },
+  {
+   "pattern": "[z-a]*",
+   "name": "a",
+   "matches": false
+  },
+  {
+   "pattern": "[xz-a]",
+   "name": "x",
+   "matches": true
+  },
+  {
+   "pattern": "[xz-a]",
+   "name": "a",
+   "matches": false
+  },
+  {
+   "pattern": "[!z-a]",
+   "name": "q",
+   "matches": true
+  },
+  {
+   "pattern": "[a-]",
+   "name": "-",
+   "matches": true
+  },
+  {
+   "pattern": "[a-]",
+   "name": "a",
+   "matches": true
+  },
+  {
+   "pattern": "[-a]",
+   "name": "-",
+   "matches": true
+  },
+  {
+   "pattern": "[a-c-e]",
+   "name": "-",
+   "matches": true
+  },
+  {
+   "pattern": "[a-c-e]",
+   "name": "e",
+   "matches": true
+  },
+  {
+   "pattern": "[a-c-e]",
+   "name": "d",
+   "matches": false
+  },
+  {
+   "pattern": "[]]",
+   "name": "]",
+   "matches": true
+  },
+  {
+   "pattern": "[!]]",
+   "name": "a",
+   "matches": true
+  },
+  {
+   "pattern": "[!]]",
+   "name": "]",
+   "matches": false
+  },
+  {
+   "pattern": "[!]",
+   "name": "[!]",
+   "matches": true
+  },
+  {
+   "pattern": "[",
+   "name": "[",
+   "matches": true
+  },
+  {
+   "pattern": "[abc",
+   "name": "[abc",
+   "matches": true
+  },
+  {
+   "pattern": "[abc",
+   "name": "a",
+   "matches": false
+  },
+  {
+   "pattern": "**.md",
+   "name": "notes/wwi_handbook.md",
+   "matches": true
+  },
+  {
+   "pattern": "*",
+   "name": "",
+   "matches": true
+  },
+  {
+   "pattern": "",
+   "name": "",
+   "matches": true
+  },
+  {
+   "pattern": "",
+   "name": "a",
+   "matches": false
+  },
+  {
+   "pattern": "a*b*c",
+   "name": "aXbYc",
+   "matches": true
+  },
+  {
+   "pattern": "a*b*c",
+   "name": "aXbY",
+   "matches": false
+  },
+  {
+   "pattern": "*a*a*a*",
+   "name": "aaa",
+   "matches": true
+  },
+  {
+   "pattern": "*a*a*a*",
+   "name": "aa",
+   "matches": false
+  },
+  {
+   "pattern": "\\*",
+   "name": "\\x",
+   "matches": true
+  },
+  {
+   "pattern": "\\*",
+   "name": "*",
+   "matches": false
+  },
+  {
+   "pattern": "[\\]",
+   "name": "\\",
+   "matches": true
+  },
+  {
+   "pattern": "[&]",
+   "name": "&",
+   "matches": true
+  },
+  {
+   "pattern": "[|~]",
+   "name": "~",
+   "matches": true
+  },
+  {
+   "pattern": "Wwi*",
+   "name": "wwi_handbook.md",
+   "matches": false
+  },
+  {
+   "pattern": "*.MD",
+   "name": "wwi_handbook.md",
+   "matches": false
+  },
+  {
+   "pattern": "notices/*.pdf",
+   "name": "notices/2026/returns.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "*returns*",
+   "name": "wwi_returns_notice.pdf",
+   "matches": true
+  },
+  {
+   "pattern": "é*",
+   "name": "école.pdf",
+   "matches": true
+  }
+ ]
+}

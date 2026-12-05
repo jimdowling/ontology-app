@@ -6,8 +6,10 @@ API lists and downloads them."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -21,6 +23,7 @@ from auto_ontology.documents.sources import (
     entry_of,
     owned,
     relative,
+    selects,
     sha256,
     split_version,
 )
@@ -262,3 +265,22 @@ def test_a_listing_with_a_limit_says_it_was_cut(monkeypatch) -> None:
     assert [(i.path, i.directory) for i in page if i.directory] == [
         ("Resources/docs/sub", True)
     ]
+
+
+#: The glob test vectors hopsworks-ee's factory file count is checked
+#: against (its ``factory/glob-vectors.json``), so both count alike.
+GLOB_VECTORS = Path(__file__).parent / "fixtures" / "glob" / "glob-vectors.json"
+
+
+@pytest.mark.parametrize(
+    "vector",
+    json.loads(GLOB_VECTORS.read_text(encoding="utf-8"))["vectors"],
+    ids=lambda vector: f"{vector['pattern']}~{vector['name']}",
+)
+def test_an_entrys_patterns_match_as_the_factory_counts(vector: dict) -> None:
+    root = "Resources/wwi_documents"
+    path = f"{root}/{vector['name']}"
+    included = DocumentsEntry(root, ("guide",), include=(vector["pattern"],))
+    excluded = DocumentsEntry(root, ("guide",), exclude=(vector["pattern"],))
+    assert selects(included, path) is vector["matches"]
+    assert selects(excluded, path) is not vector["matches"]
