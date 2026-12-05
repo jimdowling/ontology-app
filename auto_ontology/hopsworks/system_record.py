@@ -37,6 +37,7 @@ when the job downloaded its configuration, records nothing and says so once.
 from __future__ import annotations
 
 import contextlib
+import copy
 import hashlib
 import logging
 import os
@@ -275,12 +276,16 @@ def update_file(
     does, under the lock file ``lock`` beside it, reading the file with
     ``read``. Raises :class:`KeptChanging` when the file kept changing under
     it or the lock stayed held, and what ``change`` raises, before anything
-    is written."""
+    is written. A change that leaves the document as it was writes
+    nothing."""
     for _ in range(_ATTEMPTS):
         with _write_lock(path.parent, lock):
             text = read(path)
             doc = (yaml.safe_load(text) if text else None) or {}
+            before = copy.deepcopy(doc)
             change(doc)
+            if text is not None and doc == before:
+                return
             new = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=100)
             fd, tmp = tempfile.mkstemp(
                 dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"

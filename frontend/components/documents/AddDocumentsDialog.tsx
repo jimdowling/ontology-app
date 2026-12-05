@@ -19,6 +19,7 @@ import {
 	INDEXED_HELP,
 	classOf,
 	fileName,
+	jobErrorTitle,
 	kindsOf,
 	selectionWarning,
 } from '@/lib/documents';
@@ -360,8 +361,7 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 			return;
 		}
 		const job = res.job ?? null;
-		if (job?.error)
-			notify.error('Documents added', `The documents job did not start: ${job.error}`);
+		if (job?.error) notify.error('Documents added', `${jobErrorTitle(job)}: ${job.error}`);
 		else if (job?.started) notify.success('Documents added; the documents job started');
 		else
 			notify.success(

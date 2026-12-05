@@ -6,10 +6,14 @@ them makes, what the system's fast model says they are, and ``ontology.yaml``'s
 ``documents`` entries, with the documents job that reads them.
 
 Every file is listed and read as the app's login, the system's owner, and
-every path goes through the path guard (:mod:`.guard`) first: 403 with the
-reason for a path in another member's home or in the system's own
-directory. A directory's listing stops at
-:data:`~auto_ontology.documents.estimate.MAX_FILES` files and says so.
+every path goes through the path guard
+(:mod:`auto_ontology.documents.guard`) first: 403 with the reason for a path
+written otherwise than as the project's datasets name it, in another
+member's home, or in the system's own directory or the directories in it
+that hold what it serves. A directory's listing stops at
+:data:`~auto_ontology.documents.estimate.MAX_FILES` files and says so. An
+``include`` or ``exclude`` pattern is refused 422 by the rules of
+:func:`~auto_ontology.hopsworks.config.pattern_problem`.
 
 The entries are read by every member who reads the catalog, each with the
 documents it owns and, for an entry that can be listed, the files it
@@ -21,7 +25,9 @@ written into ``ontology.yaml`` under its lock
 (:mod:`~auto_ontology.hopsworks.ontology_yaml`), 409 while the file keeps
 changing, 422 for one its contract refuses; the documents job is then
 created from the ingest job when the system has none
-(:func:`~auto_ontology.hopsworks.jobs.documents_job`) and started.
+(:func:`~auto_ontology.hopsworks.jobs.documents_job`) and started. A job
+under the documents job's name that is not this system's is refused 409,
+before anything is written, and never started.
 
 Each route is plain ``def``: FastAPI runs it on a worker thread, away from
 the event loop, as the dataset and jobs API calls block.
@@ -40,16 +46,22 @@ from pydantic import BaseModel, Field
 from auto_ontology.documents.classify import (
     MAX_PATHS,
     Parser,
+    PatternsRefused,
     classify,
     default_ask,
     patterns,
     samples,
 )
 from auto_ontology.documents.estimate import MAX_FILES, count
+from auto_ontology.documents.guard import USERS, Guard, PathRefused, configured
 from auto_ontology.documents.reader import format_of
 from auto_ontology.documents.sources import DatasetFiles, FileInfo, entry_of, selects
-from auto_ontology.hopsworks.config import ConfigError, DocumentsEntry, kinds_problem
-from auto_ontology.server.document_files.guard import Guard, PathRefused, configured
+from auto_ontology.hopsworks.config import (
+    ConfigError,
+    DocumentsEntry,
+    kinds_problem,
+    pattern_problem,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -253,11 +265,15 @@ def _selection(guard: Guard, selected: Selection) -> DocumentsEntry:
         path = guard.entry(selected.path, selected.recursive)
     except PathRefused as error:
         raise _refused(error) from error
+    for pattern in (*selected.include, *selected.exclude):
+        problem = pattern_problem(pattern)
+        if problem is not None:
+            raise HTTPException(status_code=422, detail=problem)
     return DocumentsEntry(
         path,
         ("other",),
-        include=tuple(p.strip() for p in selected.include if p.strip()),
-        exclude=tuple(p.strip() for p in selected.exclude if p.strip()),
+        include=tuple(p.strip() for p in selected.include),
+        exclude=tuple(p.strip() for p in selected.exclude),
         recursive=selected.recursive,
     )
 
@@ -268,9 +284,53 @@ def _counted(entry: DocumentsEntry) -> dict[str, Any]:
 
 
 def _job(**asked: bool) -> dict[str, Any]:
+    """The documents job as :func:`~auto_ontology.hopsworks.jobs.documents_job`
+    leaves it; 409 for a job under its name that is not this system's."""
     from auto_ontology.hopsworks.jobs import documents_job
 
-    return asdict(documents_job(**asked))
+    found = documents_job(**asked)
+    if found.conflict:
+        raise HTTPException(status_code=409, detail=found.error)
+    return asdict(found)
+
+
+def _project_file(info: FileInfo) -> dict[str, Any]:
+    return {
+        "path": info.path,
+        "name": info.path.rsplit("/", 1)[-1],
+        "dir": info.directory,
+        "size": info.size,
+        "modified": info.modified,
+    }
+
+
+def _shown(
+    files: Any, guard: Guard, directory: str, offset: int, limit: int
+) -> tuple[list[FileInfo], int]:
+    """Items ``offset`` to ``offset + limit`` of what the guard shows of
+    ``directory``, and how many it shows: exact once its listing was read
+    to the end, else counting the items not read as shown. 404 for nothing
+    there."""
+    shown: list[FileInfo] = []
+    hidden = read = total = 0
+    while True:
+        page = files.children(directory, read, PAGE)
+        if page is None:
+            if read == 0:
+                raise HTTPException(
+                    status_code=404, detail=f"Nothing is at {directory}"
+                )
+            break
+        items, total = page
+        for info in items:
+            if guard.listed(directory, info.path):
+                shown.append(info)
+            else:
+                hidden += 1
+        read += len(items)
+        if not items or read >= total or len(shown) > offset + limit:
+            break
+    return shown[offset : offset + limit], total - hidden
 
 
 @router.get("/project-files", response_model=ProjectFileList)
@@ -281,32 +341,24 @@ def list_project_files(
 ) -> dict:
     """One page of a directory of the project, as the app's login lists it,
     to choose documents from: files and directories, the project's root
-    for an empty path. Another member's home, and the system's own
-    directory, are left out of a listing. 403 for such a path, 404 for
-    nothing there."""
+    for an empty path, and ``count``, how many it shows. A path the guard
+    refuses is left out of a listing, and ``Users`` lists the owner's home
+    alone. 403 for such a path, 404 for nothing there."""
     guard = _guard()
     try:
         directory = guard.browsable(path)
     except PathRefused as error:
         raise _refused(error) from error
-    page = _files().children(directory, offset, limit)
-    if page is None:
-        raise HTTPException(status_code=404, detail=f"Nothing is at {directory}")
-    items, total = page
-    shown = [info for info in items if guard.listed(directory, info.path)]
-    return {
-        "data": [
-            {
-                "path": info.path,
-                "name": info.path.rsplit("/", 1)[-1],
-                "dir": info.directory,
-                "size": info.size,
-                "modified": info.modified,
-            }
-            for info in shown
-        ],
-        "count": total - (len(items) - len(shown)),
-    }
+    files = _files()
+    if directory == USERS:
+        home = files.stat(guard.owner_home) if guard.owner_home else None
+        homes = [] if home is None else [home]
+        return {
+            "data": [_project_file(info) for info in homes[offset : offset + limit]],
+            "count": len(homes),
+        }
+    shown, total = _shown(files, guard, directory, offset, limit)
+    return {"data": [_project_file(info) for info in shown], "count": total}
 
 
 @router.post("/documents/files/count", response_model=FileCountResponse)
@@ -351,11 +403,15 @@ def files_patterns(body: PatternsBody) -> dict:
     directory to read, with what they select. The model is sent the
     description and the paths of up to 500 files below the directory, not
     their content. 403 for a guarded path; 409 when the model does not
-    answer."""
+    answer, or answers a pattern an entry cannot take, or more than 20 in
+    a list, which refuses the whole answer."""
     entry = _selection(_guard(), Selection(path=body.path, recursive=body.recursive))
     listed = _files().list(entry.path, entry.recursive, limit=MAX_FILES)
     names = [info.path[len(entry.path) + 1 :] for info in listed[:MAX_FILES]]
-    answer = patterns(entry.path, body.request, names, _ask)
+    try:
+        answer = patterns(entry.path, body.request, names, _ask)
+    except PatternsRefused as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     if answer is None:
         raise HTTPException(
             status_code=409,
@@ -447,15 +503,18 @@ def list_entries() -> dict:
     owns (``GET /api/documents`` describes them), and, listed now, the
     files it selects that the documents job reads on its next run: ``new``
     ones and ``changed`` ones. ``job`` is the documents job, with its
-    schedule and next run. No file is available when the documents feature
+    schedule and next run, or with ``error``, a job under its name that is
+    not this system's. No file is available when the documents feature
     group cannot be read."""
+    from auto_ontology.hopsworks.jobs import documents_job
+
     config = _config()
     rows = _rows()
     guard = _guard()
     entries = config.documents
     return {
         "data": [_view(entry, entries, rows, guard) for entry in entries],
-        "job": _job(),
+        "job": asdict(documents_job()),
     }
 
 
@@ -488,7 +547,8 @@ def add_entries(body: EntriesBody) -> dict:
     they select is indexed for search, and a glossary's or guide's
     statements are extracted into the ontology. Answers the entries
     written and the job. 403 for a guarded path, 409 while ``ontology.yaml``
-    keeps changing, 422 for an entry its contract refuses."""
+    keeps changing or for a job under the documents job's name that is not
+    this system's, 422 for an entry its contract refuses."""
     from auto_ontology.hopsworks.ontology_yaml import entry_document
 
     guard = _guard()
@@ -516,6 +576,7 @@ def add_entries(body: EntriesBody) -> dict:
             )
         )
     paths = {entry["path"] for entry in added}
+    _job()
 
     def change(document: dict[str, Any]) -> None:
         kept = [
@@ -562,5 +623,6 @@ def run_documents() -> dict:
     """Start the documents job now, created first from the ingest job's
     configuration when the system has none, so that the files the entries
     select are read without waiting for its next scheduled run. Nothing
-    is started while a run of it is queued or running."""
+    is started while a run of it is queued or running. 409 for a job under
+    its name that is not this system's."""
     return {"job": _job(create=True, start=True)}

@@ -17,7 +17,7 @@ import { ButtonTheme, Size } from '@/enums/button';
 import { DocumentState, FileChange } from '@/enums/documents';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import { useMe } from '@/hooks/useMe';
-import { CLASS_LABEL, classOf, fileName } from '@/lib/documents';
+import { CLASS_LABEL, classOf, fileName, jobErrorTitle } from '@/lib/documents';
 import type { DocumentSummary, DocumentsEntryView, DocumentsJob } from '@/types/documents';
 
 const TIME = 'MMM DD YYYY HH:mm';
@@ -223,7 +223,7 @@ export const DocumentsDataView = () => {
 			notify.error('The documents job did not start', res.message);
 			return;
 		}
-		if (res.job.error) notify.error('The documents job did not start', res.job.error);
+		if (res.job.error) notify.error(jobErrorTitle(res.job), res.job.error);
 		else if (res.job.started) notify.success('The documents job started');
 		else notify.success('A documents run is under way', 'The next one reads what is new.');
 		refresh();

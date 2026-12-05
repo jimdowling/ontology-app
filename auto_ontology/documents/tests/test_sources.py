@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from auto_ontology.documents import sources
 from auto_ontology.documents.model import DocumentError
 from auto_ontology.documents.sources import (
     DOWNLOAD_CHUNK,
@@ -265,6 +266,23 @@ def test_a_listing_with_a_limit_says_it_was_cut(monkeypatch) -> None:
     assert [(i.path, i.directory) for i in page if i.directory] == [
         ("Resources/docs/sub", True)
     ]
+
+
+def test_a_listing_with_a_limit_asks_for_no_page_past_it(monkeypatch) -> None:
+    files = Files()
+    for n in range(10):
+        files.put(f"Resources/wwi_archive/{n}.md", b"one", WHEN)
+        files.put(f"Resources/wwi_archive/sub/{n}.md", b"one", WHEN)
+    listed, api = dataset_files(monkeypatch, files)
+    monkeypatch.setattr(sources, "_PAGE", 2)
+
+    cut = listed.list("Resources/wwi_archive", limit=2)
+    assert len(cut) == 3
+    assert api.pages == [("Resources/wwi_archive", 0), ("Resources/wwi_archive", 2)]
+
+    api.pages.clear()
+    assert len(listed.list("Resources/wwi_archive")) == 20
+    assert len(api.pages) == 11
 
 
 #: The glob test vectors hopsworks-ee's factory file count is checked

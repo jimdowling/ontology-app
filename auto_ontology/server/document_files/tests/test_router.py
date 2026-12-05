@@ -18,9 +18,10 @@ import yaml
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
+from auto_ontology.documents.guard import Guard
 from auto_ontology.documents.model import document_id
 from auto_ontology.documents.tests.fakes import Files, dataset_files
-from auto_ontology.hopsworks import current_files, identity, ontology_yaml
+from auto_ontology.hopsworks import identity, ontology_yaml
 from auto_ontology.hopsworks.tests.system_files import (
     NEXT_RUN,
     ingest_job,
@@ -29,7 +30,6 @@ from auto_ontology.hopsworks.tests.system_files import (
 )
 from auto_ontology.server import authz
 from auto_ontology.server.document_files import router as files_router
-from auto_ontology.server.document_files.guard import Guard, PathRefused, configured
 from auto_ontology.server.entities.tests.test_router import KEY, _signed
 
 OWNER, SCIENTIST, OBSERVER = "meb10000", "scientist", "observer"
@@ -96,50 +96,6 @@ def client(monkeypatch: pytest.MonkeyPatch, files: Files, system: Path) -> TestC
     app.add_middleware(authz.IdentityMiddleware)
     app.include_router(files_router.router, prefix="/api")
     return TestClient(app)
-
-
-def test_the_guard_keeps_other_homes_and_the_system_directory_out() -> None:
-    assert GUARD.readable("/Resources/wwi_documents/") == ROOT
-    assert GUARD.readable("Users/meb10000/handbooks/desk.md")
-    assert GUARD.entry("Users/meb10000", recursive=False) == "Users/meb10000"
-    for refused, match in [
-        ("Users/colleague/private", "a member's home"),
-        (f"{SYSTEM}/relate/graph", "system's own directory"),
-        (SYSTEM, "system's own directory"),
-        ("Resources/../Users/colleague", "not a path in the project"),
-        ("hdfs://nn/Projects/p/Resources", "not a path in the project"),
-    ]:
-        with pytest.raises(PathRefused, match=match):
-            GUARD.readable(refused)
-    with pytest.raises(PathRefused, match="holds the system's own directory"):
-        GUARD.entry("Users/meb10000")
-    with pytest.raises(PathRefused, match="every member's home"):
-        GUARD.entry("Users", recursive=False)
-    assert GUARD.browsable("") == ""
-    assert GUARD.listed("Users", "Users/meb10000")
-    assert not GUARD.listed("Users", "Users/colleague")
-    assert not GUARD.listed("Users/meb10000", SYSTEM)
-    with pytest.raises(PathRefused, match="a member's home"):
-        Guard(None, None).readable("Users/meb10000/handbooks")
-
-
-def test_the_configured_guard_opens_only_the_home_of_the_member_the_app_runs_as(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    system_directory(tmp_path / "Users" / OWNER, monkeypatch)
-    monkeypatch.setattr(current_files, "HOPSFS_MOUNT", tmp_path)
-    monkeypatch.setenv(identity.HOME_ENV, f"/hopsfs/Users/{OWNER}")
-    guard = configured()
-    assert (guard.system, guard.owner) == (SYSTEM, OWNER)
-    assert guard.readable("Users/meb10000/handbooks") == "Users/meb10000/handbooks"
-    with pytest.raises(PathRefused, match="a member's home"):
-        guard.readable("Users/colleague/private")
-    with pytest.raises(PathRefused, match="system's own directory"):
-        guard.readable(f"{SYSTEM}/chats")
-
-    monkeypatch.delenv(identity.HOME_ENV)
-    with pytest.raises(PathRefused, match="a member's home"):
-        configured().readable("Users/meb10000/handbooks")
 
 
 def test_a_data_owner_browses_the_project_behind_the_guard(client) -> None:
@@ -265,7 +221,7 @@ def test_classify_sends_the_text_or_the_names_and_keeps_what_was_asked(
 def test_patterns_are_made_of_words_and_names_and_counted(client, monkeypatch) -> None:
     model = Model(
         Patterns={
-            "include": ["*.pdf", "*.md", "/etc/*", "../*", "*.pdf"],
+            "include": ["*.pdf", " *.md", "*.pdf"],
             "exclude": ["*draft*"],
             "explanation": "PDF and Markdown files, without drafts",
         }
@@ -283,6 +239,73 @@ def test_patterns_are_made_of_words_and_names_and_counted(client, monkeypatch) -
     ((_, _, sent),) = model.asked
     assert "drafts/wwi_order_guide_draft.md" in sent
     assert "Backorder" not in sent
+
+
+@pytest.mark.parametrize(
+    ("include", "exclude", "problem"),
+    [
+        (["../*"], [], "leaves the directory"),
+        (["*.pdf", "/etc/*"], [], "is absolute"),
+        (["*.pdf"], [" "], "A pattern is empty"),
+        (["*.pdf"], ["drafts/\x01*"], "control character"),
+        ([f"{n}.pdf" for n in range(21)], [], "more than 20 patterns"),
+    ],
+)
+def test_a_proposal_with_a_pattern_an_entry_cannot_take_is_refused_whole(
+    client, monkeypatch, include: list[str], exclude: list[str], problem: str
+) -> None:
+    """Dropping the sole include pattern would read every file of the
+    directory, dropping an exclude pattern the files it left out."""
+    model = Model(
+        Patterns={"include": include, "exclude": exclude, "explanation": "Some"}
+    )
+    monkeypatch.setattr(files_router, "_ask", model)
+    refused = client.post(
+        "/api/documents/patterns",
+        json={"path": ROOT, "request": "only the notices"},
+        headers=_signed(OWNER),
+    )
+    assert refused.status_code == 409, refused.text
+    assert problem in refused.json()["detail"]
+    assert "Try other words" in refused.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("include", "exclude", "problem"),
+    [
+        (["../*"], [], "leaves the directory"),
+        ([], ["/wwi_*"], "is absolute"),
+        ([""], [], "A pattern is empty"),
+        (["x" * 201], [], "longer than 200 characters"),
+        ([], ["a\tb"], "control character"),
+    ],
+)
+def test_a_pattern_an_entry_cannot_take_is_refused_by_every_route(
+    client, system: Path, monkeypatch, include, exclude, problem
+) -> None:
+    job_api(monkeypatch, ingest_job())
+    before = (system / "ontology.yaml").read_text()
+    selection = {"path": ROOT, "include": include, "exclude": exclude}
+    counted = client.post(
+        "/api/documents/files/count", json=selection, headers=_signed(OWNER)
+    )
+    assert counted.status_code == 422, counted.text
+    assert problem in counted.json()["detail"]
+    added = client.post(
+        "/api/documents/entries",
+        json={"entries": [{**selection, "kinds": ["guide"]}], "run": False},
+        headers=_signed(OWNER),
+    )
+    assert added.status_code == 422, added.text
+    assert problem in added.json()["detail"]
+    assert ROOT in added.json()["detail"]
+    assert (system / "ontology.yaml").read_text() == before
+    longest = client.post(
+        "/api/documents/files/count",
+        json={"path": ROOT, "include": ["*" + "x" * 199]},
+        headers=_signed(OWNER),
+    )
+    assert longest.status_code == 200, longest.text
 
 
 def test_entries_are_written_and_the_documents_job_made_and_started(
@@ -422,12 +445,156 @@ def test_every_reader_sees_the_entries_with_what_waits_to_be_indexed(
     )
 
 
-def _documents_job() -> Any:
+def _documents_job(**settings: Any) -> Any:
+    """The documents job the app makes of the ingest job, scheduled, with
+    ``settings`` changed."""
     from auto_ontology.hopsworks.tests.system_files import FakeJob
 
-    job = FakeJob("sales-ontology-documents", {"appPath": "jobs/documents.py"})
+    made = ingest_job().config
+    job = FakeJob(
+        "sales-ontology-documents",
+        {
+            **made,
+            "appPath": made["appPath"].replace("ingest.py", "documents.py"),
+            **settings,
+        },
+    )
     job.schedule("0 30 2 * * ?")
     return job
+
+
+def test_a_job_under_the_documents_jobs_name_that_is_not_the_systems_is_never_run(
+    client, system: Path, monkeypatch
+) -> None:
+    foreign = _documents_job(appPath="/Projects/sales/Resources/wwi/report.py")
+    api = job_api(monkeypatch, ingest_job(), foreign)
+    before = (system / "ontology.yaml").read_text()
+    owner = _signed(OWNER)
+
+    run = client.post("/api/documents/run", headers=owner)
+    assert run.status_code == 409, run.text
+    assert "/Projects/sales/Resources/wwi/report.py" in run.json()["detail"]
+    added = client.post(
+        "/api/documents/entries",
+        json={"entries": [{"path": f"{ROOT}/notices", "kinds": ["other"]}]},
+        headers=owner,
+    )
+    assert added.status_code == 409, added.text
+    listed = client.get("/api/documents/entries", headers=owner)
+    assert listed.status_code == 200, listed.text
+    job = listed.json()["job"]
+    assert "not this system's documents job" in job["error"]
+    assert (job["schedule"], job["next_run"]) == (None, None)
+    assert foreign.executions == []
+    assert api.created == []
+    assert (system / "ontology.yaml").read_text() == before
+
+    other_config = _documents_job(
+        defaultArgs="--config Users/colleague/other-ontology/ontology.yaml"
+    )
+    job_api(monkeypatch, ingest_job(), other_config)
+    assert client.post("/api/documents/run", headers=owner).status_code == 409
+    assert other_config.executions == []
+
+    ours = _documents_job(
+        defaultArgs="--scan-pages 50 --config="
+        + (ingest_job().config["defaultArgs"].split()[-1])
+    )
+    job_api(monkeypatch, ingest_job(), ours)
+    started = client.post("/api/documents/run", headers=owner)
+    assert started.status_code == 200, started.text
+    assert started.json()["job"]["started"] is True
+    assert len(ours.executions) == 1
+    written = yaml.safe_load((system / "ontology.yaml").read_text())
+    assert written["jobs"]["documents"] == "sales-ontology-documents"
+
+
+def test_the_picker_counts_what_it_shows_when_hidden_items_span_pages(
+    client, files: Files, monkeypatch
+) -> None:
+    for name in ("aaron", "beata", "zoe", "zygmunt"):
+        files.put(f"Users/{name}/notes.md", b"# Notes\n", WHEN)
+    files.put(f"{SYSTEM}/wwi_documents/wwi_handbook.md", b"# Desk\n", WHEN)
+    files.put("Users/meb10000/zz_orders.md", b"# Orders\n", WHEN)
+    monkeypatch.setattr(files_router, "PAGE", 2)
+    owner = _signed(OWNER)
+
+    for limit in (1, 2, 10):
+        users = client.get(
+            "/api/project-files",
+            params={"path": "Users", "limit": limit},
+            headers=owner,
+        ).json()
+        assert ([i["path"] for i in users["data"]], users["count"]) == (
+            ["Users/meb10000"],
+            1,
+        ), limit
+    later = client.get(
+        "/api/project-files", params={"path": "Users", "offset": 1}, headers=owner
+    ).json()
+    assert (later["data"], later["count"]) == ([], 1)
+
+    # The home lists handbooks, the system directory (hidden) and zz_orders.md.
+    first = client.get(
+        "/api/project-files",
+        params={"path": "Users/meb10000", "limit": 1},
+        headers=owner,
+    ).json()
+    assert ([i["path"] for i in first["data"]], first["count"]) == (
+        ["Users/meb10000/handbooks"],
+        2,
+    )
+    every = client.get(
+        "/api/project-files",
+        params={"path": "Users/meb10000", "limit": 2},
+        headers=owner,
+    ).json()
+    assert ([i["path"] for i in every["data"]], every["count"]) == (
+        ["Users/meb10000/handbooks", "Users/meb10000/zz_orders.md"],
+        2,
+    )
+    second = client.get(
+        "/api/project-files",
+        params={"path": "Users/meb10000", "offset": 1, "limit": 5},
+        headers=owner,
+    ).json()
+    assert ([i["path"] for i in second["data"]], second["count"]) == (
+        ["Users/meb10000/zz_orders.md"],
+        2,
+    )
+    documents = client.get(
+        "/api/project-files",
+        params={"path": f"{SYSTEM}/wwi_documents"},
+        headers=owner,
+    ).json()
+    assert [i["name"] for i in documents["data"]] == ["wwi_handbook.md"]
+
+
+def test_the_systems_own_documents_directory_is_an_entry_like_any_other(
+    client, files: Files, system: Path, monkeypatch
+) -> None:
+    """The wwi documents kept in the system directory, so that deleting the
+    system deletes them, are listed and indexed; its data is not."""
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    owned = f"{SYSTEM}/wwi_documents"
+    files.put(f"{owned}/wwi_handbook.md", b"# Desk\n", WHEN)
+    added = client.post(
+        "/api/documents/entries",
+        json={"entries": [{"path": owned, "kinds": ["guide"]}], "run": False},
+        headers=_signed(OWNER),
+    )
+    assert added.status_code == 200, added.text
+    for refused in (f"{SYSTEM}/chats", SYSTEM):
+        answer = client.post(
+            "/api/documents/entries",
+            json={"entries": [{"path": refused, "kinds": ["guide"]}], "run": False},
+            headers=_signed(OWNER),
+        )
+        assert answer.status_code == 403, answer.text
+    listed = client.get("/api/documents/entries", headers=_signed(OBSERVER)).json()
+    entry = next(e for e in listed["data"] if e["path"] == owned)
+    assert entry["error"] is None
+    assert [a["path"] for a in entry["available"]] == [f"{owned}/wwi_handbook.md"]
 
 
 def _row(path: str, size: int) -> Any:

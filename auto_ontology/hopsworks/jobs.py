@@ -18,13 +18,18 @@ the ingest job's configuration (the same environment, cores, memory and
 default arguments, running ``jobs/documents.py`` beside ``jobs/ingest.py``),
 scheduled half an hour after ingest when ingest is scheduled, as the
 ontology build schedules it, and records it in ``ontology.yaml``'s ``jobs``
-and ``system.yaml``'s ``features.pipelines``.
+and ``system.yaml``'s ``features.pipelines``. Each of those parts is done
+on every request that sets the job up, unless it is done already, so a
+part one request failed at is done by the next. A job found under
+``<slug>-documents`` that does not run this system's documents script is
+left alone.
 """
 
 from __future__ import annotations
 
 import copy
 import logging
+import re
 import shlex
 from dataclasses import dataclass
 from datetime import datetime
@@ -128,6 +133,8 @@ def _start(job: Any, step: str, args: str | None = None) -> bool:
 
 DOCUMENTS = "documents"
 INGEST = "ingest"
+#: Quartz's days of the week, numbered from 1.
+_DAYS = ("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
 
 
 @dataclass(frozen=True)
@@ -135,7 +142,9 @@ class DocumentsJob:
     """The system's documents job as :func:`documents_job` left it: whether
     it ``exists``, whether the call ``created`` and ``started`` it, its
     quartz ``schedule`` and ``next_run`` (``None`` when it is not
-    scheduled), and ``error``, why it could not be made or started."""
+    scheduled), and ``error``, what of making, setting up or starting it
+    failed. ``conflict`` marks a job under its name that is not this
+    system's, which is neither recorded nor started."""
 
     name: str
     exists: bool = False
@@ -144,68 +153,185 @@ class DocumentsJob:
     schedule: str | None = None
     next_run: datetime | None = None
     error: str | None = None
+    conflict: bool = False
+
+
+class SetupError(Exception):
+    """A part of the documents job's setup that the app cannot do; the
+    message says what to do instead."""
+
+
+def _next_day(day: str) -> str | None:
+    if day.isdigit() and 1 <= int(day) <= 7:
+        return str(int(day) % 7 + 1)
+    if day.upper() in _DAYS:
+        return _DAYS[(_DAYS.index(day.upper()) + 1) % 7]
+    return None
 
 
 def half_an_hour_after(cron: str) -> str | None:
     """The quartz ``cron`` expression half an hour later, for one that fires
-    at a fixed minute of a fixed hour before 23:30; ``None`` for any other,
-    which no shift of two fields can follow."""
+    at a fixed minute of a fixed hour; one that then passes midnight only
+    when it fires every day, or on days of the week named one by one, which
+    move to the next day. ``None`` for any other, such as a day of the
+    month or a range of days after 23:30, or several hours."""
     fields = cron.split()
-    if len(fields) < 6 or not (fields[1].isdigit() and fields[2].isdigit()):
+    if len(fields) not in (6, 7) or not (fields[1].isdigit() and fields[2].isdigit()):
         return None
     minutes = int(fields[2]) * 60 + int(fields[1]) + 30
-    if minutes >= 24 * 60:
+    fields[1], fields[2] = str(minutes % 60), str(minutes // 60 % 24)
+    if minutes < 24 * 60:
+        return " ".join(fields)
+    day_of_month, month, day_of_week = fields[3:6]
+    if month != "*" or fields[6:] not in ([], ["*"]):
         return None
-    fields[1], fields[2] = str(minutes % 60), str(minutes // 60)
+    if {day_of_month, day_of_week} == {"*", "?"}:
+        return " ".join(fields)
+    if day_of_month != "?":
+        return None
+    days = [_next_day(day) for day in day_of_week.split(",")]
+    if None in days:
+        return None
+    fields[5] = ",".join(str(day) for day in days)
     return " ".join(fields)
 
 
-def _from_ingest(api: Any, config: Any, name: str) -> Any:
-    """``name`` created from the ingest job's configuration, scheduled half
-    an hour after it. Raises :class:`UnknownJobError` without an
-    ingest job, ``ValueError`` for one that does not run the system's
-    ``jobs/ingest.py``, and what the client raises."""
-    ingest = api.get_job(config.jobs.get(INGEST) or f"{config.name}-{INGEST}")
-    if ingest is None:
-        raise UnknownJobError(INGEST)
+def _ingest(api: Any, config: Any) -> Any | None:
+    return api.get_job(config.jobs.get(INGEST) or f"{config.name}-{INGEST}")
+
+
+def _script(path: Any) -> str:
+    """A job's ``appPath`` without its scheme and authority."""
+    return re.sub(r"^[a-z]+://[^/]*", "", str(path or ""))
+
+
+def _config_argument(args: Any) -> str | None:
+    """The ``--config`` of a job's default arguments."""
+    words = shlex.split(str(args or ""))
+    for i, word in enumerate(words):
+        if word == "--config" and i + 1 < len(words):
+            return words[i + 1]
+        if word.startswith("--config="):
+            return word.removeprefix("--config=")
+    return None
+
+
+def _documents_settings(ingest: Any) -> dict[str, Any]:
+    """The documents job's settings as the app makes them of the ingest job's:
+    its own, running ``documents.py`` beside ``ingest.py``. Raises
+    ``ValueError`` for an ingest job that does not run ``jobs/ingest.py``."""
     settings = copy.deepcopy(ingest.config or {})
     app = str(settings.get("appPath") or "")
     if not app.endswith("/ingest.py"):
         raise ValueError(f"the ingest job runs {app or 'nothing'}, not jobs/ingest.py")
     settings["appPath"] = app.removesuffix("ingest.py") + "documents.py"
+    return settings
+
+
+def _foreign(name: str, job: Any, ingest: Any | None) -> str | None:
+    """Why ``job``, found under ``name`` with ``ontology.yaml`` naming no
+    documents job, is not this system's: it does not run the script and the
+    ``--config`` the app gives the documents job it makes of the ingest job;
+    ``None`` when it does."""
+    settings = job.config or {}
+    try:
+        ours = _documents_settings(ingest) if ingest is not None else None
+    except ValueError:
+        ours = None
+    if ours is not None and (
+        _script(settings.get("appPath")),
+        _config_argument(settings.get("defaultArgs")),
+    ) == (_script(ours["appPath"]), _config_argument(ours.get("defaultArgs"))):
+        return None
+    return (
+        f"{name} is a job of the project that is not this system's documents "
+        f"job: it runs {settings.get('appPath') or 'nothing'} with the arguments "
+        f"{settings.get('defaultArgs') or 'none'!r}. Rename or delete it, or name "
+        "this system's documents job in ontology.yaml's jobs."
+    )
+
+
+def _from_ingest(api: Any, ingest: Any | None, name: str) -> Any:
+    """``name`` created from the ingest job's configuration. Raises
+    :class:`UnknownJobError` without an ingest job, ``ValueError`` for one
+    that does not run the system's ``jobs/ingest.py``, and what the client
+    raises."""
+    if ingest is None:
+        raise UnknownJobError(INGEST)
+    settings = _documents_settings(ingest)
     if "appName" in settings:
         settings["appName"] = name
-    job = api.create_job(name, settings)
+    return api.create_job(name, settings)
+
+
+def _schedule(job: Any, ingest: Any | None, name: str) -> None:
+    """Schedule ``job`` half an hour after ingest when ingest is scheduled
+    and ``job`` is not. Raises :class:`SetupError` for an ingest schedule
+    :func:`half_an_hour_after` cannot follow, and what the client raises."""
     found = getattr(ingest, "job_schedule", None)
-    cron = (
-        half_an_hour_after(found.cron_expression)
-        if found is not None and getattr(found, "enabled", True)
-        else None
-    )
-    if cron is not None:
-        job.schedule(cron)
-    return job
+    if (
+        _scheduled(job)[0] is not None
+        or found is None
+        or not getattr(found, "enabled", True)
+    ):
+        return
+    cron = half_an_hour_after(found.cron_expression)
+    if cron is None:
+        raise SetupError(
+            f"ingest runs on {found.cron_expression!r}, which the documents job "
+            f"cannot follow half an hour later; schedule {name} by hand"
+        )
+    job.schedule(cron)
 
 
-def _record(api: Any, name: str, cron: str | None) -> None:
-    """Name the job in ``ontology.yaml``'s ``jobs`` and ``system.yaml``'s
-    ``features.pipelines``, with its creator, whom a scheduled run runs as."""
+def _name(name: str) -> None:
+    """Name the job in ``ontology.yaml``'s ``jobs``."""
     from auto_ontology.hopsworks import ontology_yaml
-    from auto_ontology.hopsworks.config import system_directory
-    from auto_ontology.hopsworks.current_files import text
-    from auto_ontology.hopsworks.system_record import SystemRecord
 
     def named(document: dict[str, Any]) -> None:
         document["jobs"] = {**(document.get("jobs") or {}), DOCUMENTS: name}
 
     ontology_yaml.update(named)
-    creator = getattr(api.get_job(name), "creator", None)
+
+
+def _record(api: Any, name: str, job: Any) -> None:
+    """Record the job in ``system.yaml``'s ``features.pipelines``, with its
+    schedule and its creator, whom a scheduled run runs as."""
+    from auto_ontology.hopsworks.config import system_directory
+    from auto_ontology.hopsworks.current_files import text
+    from auto_ontology.hopsworks.system_record import SystemRecord
+
+    # create_job's answer names no creator; the job read back does.
+    creator = getattr(job, "creator", None) or getattr(
+        api.get_job(name), "creator", None
+    )
     if isinstance(creator, dict):
         creator = creator.get("username")
-    job = {"name": name, "schedule": cron, "creator": creator}
+    found = {"name": name, "schedule": _scheduled(job)[0], "creator": creator}
     SystemRecord(system_directory(), text=text).record_pipeline(
-        DOCUMENTS, {key: value for key, value in job.items() if value}
+        DOCUMENTS, {key: value for key, value in found.items() if value}
     )
+
+
+def _set_up(
+    api: Any, config: Any, name: str, job: Any, ingest: Any | None
+) -> list[str]:
+    """Each part of the job's setup the app owns, done unless it is done
+    already, so that a part a request left undone is done by the next: its
+    schedule, its name in ``ontology.yaml`` and its record in
+    ``system.yaml``. Answers why each part that failed did."""
+    parts = [lambda: _schedule(job, ingest, name)]
+    if config.jobs.get(DOCUMENTS) != name:
+        parts.append(lambda: _name(name))
+    parts.append(lambda: _record(api, name, job))
+    problems = []
+    for part in parts:
+        try:
+            part()
+        except Exception as error:
+            logger.exception("Could not set up the documents job %s", name)
+            problems.append(_reason(error))
+    return problems
 
 
 def _scheduled(job: Any) -> tuple[str | None, datetime | None]:
@@ -217,32 +343,57 @@ def _scheduled(job: Any) -> tuple[str | None, datetime | None]:
 
 def documents_job(*, create: bool = False, start: bool = False) -> DocumentsJob:
     """The system's documents job, named in ``ontology.yaml`` or else
-    ``<slug>-documents``; with ``create``, created from the ingest job's
-    configuration when it does not exist, and named in ``ontology.yaml``
-    when it is not; with ``start``, started unless it has an active
-    execution. Never raises: what failed is the answer's ``error``."""
+    ``<slug>-documents``. With ``create``, made from the ingest job's
+    configuration when it does not exist, and set up (:func:`_set_up`):
+    scheduled half an hour after a scheduled ingest, named in
+    ``ontology.yaml`` and recorded in ``system.yaml``. With ``start``,
+    started unless it has an active execution. A job found under
+    ``<slug>-documents`` while ``ontology.yaml`` names none, which does not
+    run this system's documents script with its configuration, is neither
+    recorded nor started: the answer's ``conflict`` and ``error`` say what
+    it runs. Never raises: what failed is the answer's ``error``."""
     from auto_ontology.hopsworks.config import current
 
     config = current()
-    name = config.jobs.get(DOCUMENTS) or f"{config.name}-{DOCUMENTS}"
+    named = config.jobs.get(DOCUMENTS)
+    name = named or f"{config.name}-{DOCUMENTS}"
+    job = None
     created = started = False
+    problems: list[str] = []
     try:
         api = _api()
         job = api.get_job(name)
+        ingest = None
+        if create or (job is not None and not named):
+            ingest = _ingest(api, config)
+        if job is not None and not named:
+            foreign = _foreign(name, job, ingest)
+            if foreign is not None:
+                return DocumentsJob(name, exists=True, error=foreign, conflict=True)
         if job is None and create:
-            job = _from_ingest(api, config, name)
+            job = _from_ingest(api, ingest, name)
             created = True
         if job is None:
             return DocumentsJob(name)
-        if create and config.jobs.get(DOCUMENTS) != name:
-            _record(api, name, _scheduled(job)[0])
+        if create:
+            problems = _set_up(api, config, name, job, ingest)
         if start:
             started = _start(job, DOCUMENTS)
     except Exception as error:
         logger.exception("Could not make or start the documents job %s", name)
-        return DocumentsJob(name, exists=created, created=created, error=_reason(error))
+        problems.append(_reason(error))
+    if job is None:
+        return DocumentsJob(name, error="; ".join(problems))
     schedule, next_run = _scheduled(job)
-    return DocumentsJob(name, True, created, started, schedule, next_run)
+    return DocumentsJob(
+        name,
+        True,
+        created,
+        started,
+        schedule,
+        next_run,
+        "; ".join(problems) or None,
+    )
 
 
 def _reason(error: Exception) -> str:
@@ -251,4 +402,6 @@ def _reason(error: Exception) -> str:
             "the system has no ingest job to make the documents job from; "
             "rebuild the system with the ontology factory"
         )
+    if isinstance(error, SetupError):
+        return str(error)
     return f"{type(error).__name__}: {error}"

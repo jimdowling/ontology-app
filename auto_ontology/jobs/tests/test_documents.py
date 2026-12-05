@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from auto_ontology.documents.guard import Guard
 from auto_ontology.documents.model import SCAN, document_id
 from auto_ontology.documents.scan import FAILED, SCANNED, SKIPPED, Reading
 from auto_ontology.documents.sources import DOWNLOAD_CHUNK
@@ -121,6 +122,48 @@ def test_an_entry_that_cannot_be_listed_keeps_its_documents(world) -> None:
             "error": f"not listed: listing {ROOT}/notices failed",
         }
     ]
+
+
+SYSTEM = "Users/meb10000/sales-ontology"
+NOTES = "Users/colleague/private/wwi_notes.md"
+CHAT = f"{SYSTEM}/chats/1/wwi_answer.md"
+OWN = f"{SYSTEM}/wwi_documents/wwi_desk.md"
+
+
+def test_an_entry_the_path_guard_refuses_is_a_failure_and_none_of_its_files_is_read(
+    world,
+) -> None:
+    """A hand-written or older ontology.yaml cannot have another member's
+    home, the system's chats or a full path read; the other entries are
+    read, and the refused entry's documents are kept as an unlisted
+    entry's are."""
+    for path in (NOTES, CHAT, OWN):
+        world.files.put(path, b"# Desk\nThe wwi order desk opens at eight.\n")
+    refused = [
+        {"path": "Users/colleague/private", "kinds": ["guide"]},
+        {"path": f"{SYSTEM}/chats", "kinds": ["guide"]},
+        {"path": f"Projects/sales/{ROOT}", "kinds": ["guide"]},
+        {"path": "Users/meb10000", "kinds": ["guide"]},
+    ]
+    entries = [*ENTRIES, {"path": f"{SYSTEM}/wwi_documents", "kinds": ["guide"]}]
+    lenient = Guard(SYSTEM, "colleague")
+    world.run([*entries, refused[0]], guard=lenient)
+    assert document_id(NOTES) in world.store().documents()
+
+    # Listing one would fail it as not listed instead of refused.
+    world.files.unlistable.update(entry["path"] for entry in refused)
+    report = world.run([*entries, *refused], guard=Guard(SYSTEM, "meb10000"))
+
+    assert [(f["path"], f["error"].split(":")[0]) for f in report.failures] == [
+        (entry["path"], "refused") for entry in refused
+    ]
+    assert not {NOTES, CHAT} & set(world.files.reads)
+    assert OWN in world.files.reads
+    documents = world.store().documents()
+    assert document_id(NOTES) in documents
+    assert document_id(CHAT) not in documents
+    assert document_id(NOTICE) in documents
+    assert report.removed == 0
 
 
 HANDBOOK = f"{ROOT}/wwi_handbook.md"

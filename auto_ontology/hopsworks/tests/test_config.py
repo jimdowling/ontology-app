@@ -538,6 +538,49 @@ def test_a_documents_mismatch_is_a_config_error(entries, message: str) -> None:
         parse(_with_documents(entries))
 
 
+@pytest.mark.parametrize(
+    ("key", "pattern", "problem"),
+    [
+        ("include", "", "A pattern is empty."),
+        ("exclude", "   ", "A pattern is empty."),
+        ("include", "x" * 201, "A pattern is longer than 200 characters."),
+        ("exclude", "drafts/\x00*", "holds a control character"),
+        ("include", "notes\u0085*", "holds a control character"),
+        ("include", "/Resources/*.pdf", "is absolute"),
+        ("exclude", "../*", "leaves the directory with .."),
+        ("include", "orders/../*.pdf", "leaves the directory with .."),
+        ("include", "orders/..", "leaves the directory with .."),
+    ],
+)
+def test_a_pattern_the_factory_refuses_names_its_entry(
+    key: str, pattern: str, problem: str
+) -> None:
+    entry = {"path": "Resources/wwi_documents", "kinds": ["guide"], key: [pattern]}
+    with pytest.raises(ConfigError) as refused:
+        parse(_with_documents([entry]))
+    assert "documents entry 'Resources/wwi_documents'" in str(refused.value)
+    assert f"{key}: " in str(refused.value)
+    assert problem in str(refused.value)
+
+
+def test_patterns_the_factory_takes_are_kept_stripped() -> None:
+    longest = "*" + "x" * 199
+    (entry,) = parse(
+        _with_documents(
+            [
+                {
+                    "path": "Resources/wwi_documents",
+                    "kinds": ["guide"],
+                    "include": [f" {longest} ", "orders/..notes*", "?.pdf"],
+                    "exclude": ["drafts/*"],
+                }
+            ]
+        )
+    ).documents
+    assert entry.include == (longest, "orders/..notes*", "?.pdf")
+    assert entry.exclude == ("drafts/*",)
+
+
 def test_a_vision_model_is_a_name() -> None:
     with pytest.raises(ConfigError, match="llm.vision_model must name a model"):
         parse(_with_documents([], vision_model=""))

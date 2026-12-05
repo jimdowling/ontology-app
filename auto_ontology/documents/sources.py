@@ -323,22 +323,31 @@ class DatasetFiles:
         ]
         return items, int(page.get("count") or 0)
 
+    def stat(self, path: str) -> FileInfo | None:
+        """The file or directory at ``path``, with ``directory`` set for a
+        directory; ``None`` when nothing is there."""
+        own = self._get(path)
+        if own is None:
+            return None
+        return self._info({**(own.get("attributes") or {}), "path": path})
+
     def list(
         self, path: str, recursive: bool = True, limit: int | None = None
     ) -> list[FileInfo]:
-        own = self._get(path)
+        """As :meth:`Files.list` says; with ``limit``, no page is asked for
+        once a file past it was listed."""
+        own = self.stat(path)
         if own is None:
             return []
-        attributes = own.get("attributes") or {}
-        if not attributes.get("dir"):
-            return [self._info({**attributes, "path": path, "dir": False})]
+        if not own.directory:
+            return [own]
         found: list[FileInfo] = []
         directories = [path]
-        while directories and (limit is None or len(found) <= limit):
+        while directories and not _cut(found, limit):
             directory = directories.pop()
             offset = 0
-            while True:
-                page = self.children(directory, offset)
+            while not _cut(found, limit):
+                page = self.children(directory, offset, _PAGE)
                 if page is None:
                     break
                 items, count = page
@@ -367,6 +376,10 @@ class DatasetFiles:
                 if len(data) > max_bytes:
                     raise too_large(max_bytes)
         return bytes(data)
+
+
+def _cut(found: Sequence[FileInfo], limit: int | None) -> bool:
+    return limit is not None and len(found) > limit
 
 
 def _not_there(error: Exception) -> bool:

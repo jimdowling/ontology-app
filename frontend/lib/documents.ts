@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { DocumentClass, DocumentKind } from '@/enums/documents';
-import type { DocumentItem } from '@/types/documents';
+import type { DocumentItem, DocumentsJob } from '@/types/documents';
 
 /** How each kind of statement is named on screen. */
 export const ITEM_KIND_LABEL: Record<string, string> = {
@@ -110,6 +110,12 @@ export const statementText = (kind: string, name: string | null): string => {
 
 /** The Data section's view of the documents, beside the catalog. */
 export const DOCUMENTS_VIEW = '/data?view=documents';
+
+/** What a request that set the documents job up and asked it to start says of its `error`. */
+export const jobErrorTitle = (job: DocumentsJob): string =>
+	job.started
+		? 'The documents job started; its setup is not complete'
+		: 'The documents job did not start';
 
 /** How a member names what a file is when adding it. */
 export const CLASS_LABEL: Record<DocumentClass, string> = {

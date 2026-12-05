@@ -251,13 +251,15 @@ class Download:
 class DatasetApi:
     """The dataset API of project ``sales`` over ``files``, as the client's
     ``_send_request`` answers it: a stat, a page of a listing and a streamed
-    download. ``sizes`` are listed sizes other than the files' own, and
-    ``errors`` what a stat or listing of a path raises."""
+    download. ``sizes`` are listed sizes other than the files' own,
+    ``errors`` what a stat or listing of a path raises, and ``pages`` the
+    path and offset of each page of a listing asked for."""
 
     files: Files
     sizes: dict[str, int] = field(default_factory=dict)
     errors: dict[str, Exception] = field(default_factory=dict)
     downloads: list[Download] = field(default_factory=list)
+    pages: list[tuple[str, int]] = field(default_factory=list)
     _project_id: int = 119
 
     def _send_request(
@@ -287,6 +289,7 @@ class DatasetApi:
             return {"attributes": self._attributes(path)}
         children = sorted({f"{prefix}{n[len(prefix) :].split('/')[0]}" for n in inside})
         offset, limit = query_params["offset"], query_params["limit"]
+        self.pages.append((path, offset))
         return {
             "count": len(children),
             "items": [

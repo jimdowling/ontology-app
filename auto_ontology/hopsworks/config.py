@@ -65,6 +65,7 @@ from __future__ import annotations
 import os
 import re
 import threading
+import unicodedata
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -346,14 +347,46 @@ def _exclude(item: dict[str, Any], what: str) -> tuple[str, ...]:
     return tuple(name.strip() for name in found)
 
 
+#: The longest ``include`` or ``exclude`` pattern, as hopsworks-ee's
+#: ``Glob.MAX_LENGTH`` counts the factory's.
+MAX_PATTERN_LENGTH = 200
+
+
+def pattern_problem(pattern: str) -> str | None:
+    """Why ``pattern``, stripped, cannot be one of a documents entry's
+    ``include`` or ``exclude``, by hopsworks-ee's ``Glob.problem`` rules;
+    ``None`` when it can: it is empty, longer than
+    :data:`MAX_PATTERN_LENGTH`, holds a control character, is absolute or
+    climbs out of the directory with ``..``."""
+    found = pattern.strip()
+    if not found:
+        return "A pattern is empty."
+    if len(found) > MAX_PATTERN_LENGTH:
+        return f"A pattern is longer than {MAX_PATTERN_LENGTH} characters."
+    if any(unicodedata.category(char) == "Cc" for char in found):
+        return f"The pattern {found!r} holds a control character."
+    if found.startswith("/"):
+        return (
+            f"The pattern {found} is absolute; patterns match the path below "
+            "the directory."
+        )
+    if ".." in found.split("/"):
+        return f"The pattern {found} leaves the directory with .."
+    return None
+
+
 def _patterns(item: dict[str, Any], key: str, what: str) -> tuple[str, ...]:
     found = item.get(key)
     if found is None:
         return ()
     if not isinstance(found, list) or not all(
-        isinstance(pattern, str) and pattern.strip() for pattern in found
+        isinstance(pattern, str) for pattern in found
     ):
         raise ConfigError(f"{what}: {key} must be a list of patterns")
+    for pattern in found:
+        problem = pattern_problem(pattern)
+        if problem is not None:
+            raise ConfigError(f"{what}: {key}: {problem}")
     return tuple(pattern.strip() for pattern in found)
 
 

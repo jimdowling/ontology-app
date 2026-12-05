@@ -9,6 +9,7 @@ import { DocumentState, FileChange } from '@/enums/documents';
 import { summary } from '@/test/documents';
 import { ADMIN, EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
 import type { DocumentsEntryView, DocumentsJob } from '@/types/documents';
+import { jobErrorTitle } from '@/lib/documents';
 import { DocumentsDataView, jobText } from './DocumentsDataView';
 
 const ROOT = 'Resources/wwi_documents';
@@ -143,5 +144,11 @@ describe('the documents of the Data section', () => {
 	it('says when the waiting files are read', () => {
 		expect(jobText({ ...JOB, exists: false })).toContain('no documents job yet');
 		expect(jobText({ ...JOB, next_run: null, schedule: null })).toContain('not scheduled');
+	});
+
+	it('says whether the job started when a part of its setup failed', () => {
+		const error = 'ingest runs on 0 45 23 ? * MON-FRI; schedule it by hand';
+		expect(jobErrorTitle({ ...JOB, started: true, error })).toContain('started');
+		expect(jobErrorTitle({ ...JOB, started: false, error })).toContain('did not start');
 	});
 });

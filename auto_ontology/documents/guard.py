@@ -1,26 +1,49 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 # SPDX-License-Identifier: Apache-2.0
 
-"""Which project paths the app lists, reads and makes documents entries of.
+"""Which project paths the app lists, reads and makes documents entries of,
+and which entries the documents job reads.
 
 The app lists and reads the project's files as its login, the system's
-owner, and the documents job reads an entry's files as the owner too, so a
-member who may add documents could otherwise have the owner's private files
-indexed and then read their passages. A path is therefore refused when it
-is not a project-relative path, when it is in a member's home other than
-the owner's, or when it is the system directory or in it, which holds the
-graph store, the chats, the analytics and the dashboard's results. A
-directory entry read with its subdirectories is refused as well when it
-holds the system directory or every member's home.
+owner, and the documents job reads an entry's files as the member who runs
+it, so a member who may add documents could otherwise have private files
+indexed and then read their passages. A path is refused when:
+
+- it is not written as the dataset API names one path of the project
+  (:func:`normalised`): with an empty, ``.`` or ``..`` component, a first
+  component ``Projects`` (a full path, which may name another project), a
+  ``:`` (a shared dataset's ``<project>::<dataset>`` alias, or a scheme),
+  a ``%`` (an encoded name), a backslash or a control character, each of
+  which the dataset API may resolve to another path than the one checked;
+- it is in a member's home other than the owner's;
+- it is the system directory, or at or under one of its directories that
+  hold what the app serves (:data:`DATA`): the graph and the vectors, the
+  chats, the questions' analytics and the dashboard's results.
+
+Another directory of the system directory, such as ``wwi_documents``, may
+be read and made an entry of. A directory entry read with its
+subdirectories is refused as well when it holds one of :data:`DATA`, and
+``Users`` always, which holds every member's home.
 """
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
 
 from auto_ontology.hopsworks.identity import app_owner
 
 USERS = "Users"
+#: The first component of a full path, ``Projects/<project>/...``.
+PROJECTS = "Projects"
+#: The directories of the system directory that hold what the app serves:
+#: the graph and vectors stores (``hopsworks/ontology_store.py``), the
+#: chats and the analytics (``infra/chat_files.py``), the dashboard's
+#: results (``infra/dashboard_files.py``).
+DATA = ("relate", "chats", "analytics", "dashboard")
+#: Characters the dataset API may read as more than a name's: ``:`` starts a
+#: scheme or a shared dataset's alias, ``%`` an encoded character.
+_REFUSED = frozenset(":%\\")
 
 
 class PathRefused(ValueError):
@@ -63,17 +86,20 @@ class Guard:
                     f"{found} is in a member's home; only the system owner's "
                     "home is read"
                 )
-        if self.system and _at_or_under(found, self.system):
+        if self.system and (
+            found == self.system
+            or any(_at_or_under(found, f"{self.system}/{name}") for name in DATA)
+        ):
             raise PathRefused(
-                f"{found} is in the system's own directory, which holds its "
-                "graph, chats and analytics"
+                f"{found} is the system's own directory, or in its graph, "
+                "chats, analytics or dashboard"
             )
         return found
 
     def entry(self, path: str, recursive: bool = True) -> str:
         """``path`` normalised, one the app may make a documents entry of,
-        read with its subdirectories when ``recursive``. Raises
-        :class:`PathRefused`."""
+        and the documents job may read, with its subdirectories when
+        ``recursive``. Raises :class:`PathRefused`."""
         found = normalised(path)
         if found == USERS:
             raise PathRefused("Users holds every member's home")
@@ -106,22 +132,30 @@ def _at_or_under(path: str, directory: str) -> bool:
 def normalised(path: str, *, root: bool = False) -> str:
     """``path`` relative to the project, without a leading or trailing
     ``/``; ``""`` for the project's root when ``root``. Raises
-    :class:`PathRefused` for a URL, an empty path and one with ``.`` or
-    ``..`` in it."""
+    :class:`PathRefused` for an empty path and one not written as the
+    dataset API names one path of the project, as the module says."""
     found = (path or "").strip().strip("/")
     if not found and root:
         return ""
     parts = found.split("/")
-    if "://" in found or any(part in ("", ".", "..") for part in parts):
+    if (
+        any(part in ("", ".", "..") for part in parts)
+        or parts[0] == PROJECTS
+        or not _REFUSED.isdisjoint(found)
+        or any(unicodedata.category(char) == "Cc" for char in found)
+    ):
         raise PathRefused(
-            f"{path!r} is not a path in the project, such as Resources/handbooks"
+            f"{path!r} is not a path in the project as its datasets name it, "
+            "such as Resources/handbooks, without :, %, a backslash, a control "
+            "character or a . or .. part"
         )
     return found
 
 
 def configured() -> Guard:
     """The guard of the system the process runs for, whose owner is the
-    member the app runs as (:func:`~auto_ontology.hopsworks.identity.app_owner`)."""
+    member the process runs as (:func:`~auto_ontology.hopsworks.identity.app_owner`):
+    the app's login, and in a job the member who started the run."""
     from auto_ontology.hopsworks.config import system_directory
     from auto_ontology.hopsworks.current_files import project_path
 

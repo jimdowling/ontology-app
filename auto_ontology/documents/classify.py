@@ -17,7 +17,9 @@ documents for extraction, before personal identifiers are removed.
 path asked, and nothing for a path not asked; :func:`patterns` answers the
 include and exclude patterns of a directory entry from the sentence and up
 to :data:`MAX_NAMES` paths below the directory, without their content,
-leaving out any pattern that is absolute or climbs out of the directory.
+and refuses the whole answer when one pattern cannot be an entry's or a
+list holds more than :data:`MAX_PATTERNS`, as hopsworks-ee's factory does:
+dropping an ``include`` pattern would read more files than were asked for.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from pydantic import BaseModel
 
 from auto_ontology.documents.model import ReadDocument
 from auto_ontology.documents.reader import format_of
+from auto_ontology.hopsworks.config import pattern_problem
 from auto_ontology.utils.llm_invoke import StrictLLMOutputModel
 
 logger = logging.getLogger(__name__)
@@ -55,7 +58,7 @@ READY = "ready"
 MAX_PATHS = 50
 #: Paths below a directory the model is shown to write its patterns.
 MAX_NAMES = 500
-#: Patterns of each list kept of an answer.
+#: Patterns of each list an answer may hold, once each.
 MAX_PATTERNS = 20
 _REASON_CHARS = 200
 
@@ -331,28 +334,36 @@ def patterns_message(directory: str, request: str, names: Sequence[str]) -> str:
     return "\n".join(lines)
 
 
-def _kept(found: Sequence[str]) -> list[str]:
+class PatternsRefused(ValueError):
+    """The model answered a pattern that cannot be an entry's, or too many."""
+
+
+def _checked(found: Sequence[str]) -> list[str]:
     kept: list[str] = []
     for pattern in found:
-        pattern = pattern.strip()
-        if (
-            not pattern
-            or pattern.startswith("/")
-            or ".." in pattern.split("/")
-            or len(pattern) > 200
-            or pattern in kept
-        ):
-            continue
-        kept.append(pattern)
-    return kept[:MAX_PATTERNS]
+        problem = pattern_problem(pattern)
+        if problem is not None:
+            raise PatternsRefused(
+                f"The model answered a pattern that cannot be used: {problem} "
+                "Try other words."
+            )
+        if pattern.strip() not in kept:
+            kept.append(pattern.strip())
+    if len(kept) > MAX_PATTERNS:
+        raise PatternsRefused(
+            f"The model answered more than {MAX_PATTERNS} patterns. Try other words."
+        )
+    return kept
 
 
 def patterns(
     directory: str, request: str, names: Sequence[str], ask: Ask = default_ask
 ) -> Patterns | None:
     """The patterns of ``request`` over ``names``, the paths below
-    ``directory``, without one that is empty, absolute or climbs out of the
-    directory; ``None`` when the model did not answer."""
+    ``directory``, each once; ``None`` when the model did not answer.
+    Raises :class:`PatternsRefused` for an answer with a pattern that cannot
+    be an entry's (:func:`~auto_ontology.hopsworks.config.pattern_problem`)
+    or more than :data:`MAX_PATTERNS` in a list."""
     answer = ask(
         [
             SystemMessage(_PATTERNS),
@@ -363,8 +374,8 @@ def patterns(
     if answer is None:
         return None
     return Patterns(
-        include=_kept(answer.include),
-        exclude=_kept(answer.exclude),
+        include=_checked(answer.include),
+        exclude=_checked(answer.exclude),
         explanation=answer.explanation.strip()[:_REASON_CHARS],
     )
 

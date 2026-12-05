@@ -10474,7 +10474,7 @@
         ]
       },
       "get": {
-        "description": "``ontology.yaml``'s ``documents`` entries, each with the documents it\nowns (``GET /api/documents`` describes them), and, listed now, the\nfiles it selects that the documents job reads on its next run: ``new``\nones and ``changed`` ones. ``job`` is the documents job, with its\nschedule and next run. No file is available when the documents feature\ngroup cannot be read.",
+        "description": "``ontology.yaml``'s ``documents`` entries, each with the documents it\nowns (``GET /api/documents`` describes them), and, listed now, the\nfiles it selects that the documents job reads on its next run: ``new``\nones and ``changed`` ones. ``job`` is the documents job, with its\nschedule and next run, or with ``error``, a job under its name that is\nnot this system's. No file is available when the documents feature\ngroup cannot be read.",
         "operationId": "list_entries_api_documents_entries_get",
         "responses": {
           "200": {
@@ -10494,7 +10494,7 @@
         ]
       },
       "post": {
-        "description": "Add the entries to ``ontology.yaml``'s ``documents``, each in place of\none of its path, and, with ``run``, start the documents job, created\nfirst from the ingest job's configuration when the system has none;\notherwise the job reads them on its next scheduled run. Every file\nthey select is indexed for search, and a glossary's or guide's\nstatements are extracted into the ontology. Answers the entries\nwritten and the job. 403 for a guarded path, 409 while ``ontology.yaml``\nkeeps changing, 422 for an entry its contract refuses.",
+        "description": "Add the entries to ``ontology.yaml``'s ``documents``, each in place of\none of its path, and, with ``run``, start the documents job, created\nfirst from the ingest job's configuration when the system has none;\notherwise the job reads them on its next scheduled run. Every file\nthey select is indexed for search, and a glossary's or guide's\nstatements are extracted into the ontology. Answers the entries\nwritten and the job. 403 for a guarded path, 409 while ``ontology.yaml``\nkeeps changing or for a job under the documents job's name that is not\nthis system's, 422 for an entry its contract refuses.",
         "operationId": "add_entries_api_documents_entries_post",
         "requestBody": {
           "content": {
@@ -10816,7 +10816,7 @@
     },
     "/api/documents/patterns": {
       "post": {
-        "description": "The ``include`` and ``exclude`` patterns the system's fast model\nmakes of ``request``, a description in words of which files of the\ndirectory to read, with what they select. The model is sent the\ndescription and the paths of up to 500 files below the directory, not\ntheir content. 403 for a guarded path; 409 when the model does not\nanswer.",
+        "description": "The ``include`` and ``exclude`` patterns the system's fast model\nmakes of ``request``, a description in words of which files of the\ndirectory to read, with what they select. The model is sent the\ndescription and the paths of up to 500 files below the directory, not\ntheir content. 403 for a guarded path; 409 when the model does not\nanswer, or answers a pattern an entry cannot take, or more than 20 in\na list, which refuses the whole answer.",
         "operationId": "files_patterns_api_documents_patterns_post",
         "requestBody": {
           "content": {
@@ -10880,7 +10880,7 @@
     },
     "/api/documents/run": {
       "post": {
-        "description": "Start the documents job now, created first from the ingest job's\nconfiguration when the system has none, so that the files the entries\nselect are read without waiting for its next scheduled run. Nothing\nis started while a run of it is queued or running.",
+        "description": "Start the documents job now, created first from the ingest job's\nconfiguration when the system has none, so that the files the entries\nselect are read without waiting for its next scheduled run. Nothing\nis started while a run of it is queued or running. 409 for a job under\nits name that is not this system's.",
         "operationId": "run_documents_api_documents_run_post",
         "responses": {
           "200": {
@@ -11956,7 +11956,7 @@
     },
     "/api/project-files": {
       "get": {
-        "description": "One page of a directory of the project, as the app's login lists it,\nto choose documents from: files and directories, the project's root\nfor an empty path. Another member's home, and the system's own\ndirectory, are left out of a listing. 403 for such a path, 404 for\nnothing there.",
+        "description": "One page of a directory of the project, as the app's login lists it,\nto choose documents from: files and directories, the project's root\nfor an empty path, and ``count``, how many it shows. A path the guard\nrefuses is left out of a listing, and ``Users`` lists the owner's home\nalone. 403 for such a path, 404 for nothing there.",
         "operationId": "list_project_files_api_project_files_get",
         "parameters": [
           {

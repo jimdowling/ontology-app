@@ -5,9 +5,13 @@
 graph (HWORKS-3942 plan D7).
 
 The files of ``ontology.yaml``'s ``documents`` entries are listed as the
-member who runs the job (:mod:`auto_ontology.documents.sources`); each new
-or changed one, and one whose entry's language or role addresses changed,
-is read, split, cleared of personal identifiers
+member who runs the job (:mod:`auto_ontology.documents.sources`), each
+entry once the app's path guard takes it
+(:mod:`auto_ontology.documents.guard`): an entry it refuses is a failure of
+the run, its files are neither listed nor read, and they keep their
+documents as an entry's that cannot be listed do. Each new or changed
+file, and one whose entry's language or role addresses changed, is read,
+split, cleared of personal identifiers
 (:mod:`auto_ontology.pii_detection.text`), embedded in the system's
 embedding mode and upserted into the passages feature group, and its
 passages from before that it no longer has are deleted
@@ -40,8 +44,8 @@ the listed size is missing or stale, and is considered again once
 downloaded, or whose passages cannot be embedded or written, is left as it
 was for the next run. The run's report, :class:`Report`, is logged and written to
 ``documents/runs/`` in the system directory. The exit code is non-zero when
-a document failed, an entry could not be listed, the vision model was
-refused or a model call of a document's extraction failed.
+a document failed, an entry was refused or could not be listed, the vision
+model was refused or a model call of a document's extraction failed.
 
 Runs under its own lease, ``documents``, so two runs never scan the same
 page. Then, under the pipeline lease, the second half
@@ -99,6 +103,7 @@ from pathlib import Path
 from typing import Any
 
 from auto_ontology.documents.estimate import embed_rate
+from auto_ontology.documents.guard import Guard, PathRefused
 from auto_ontology.documents.model import (
     SCAN,
     DocumentError,
@@ -233,8 +238,10 @@ class DocumentsRun:
     ``files`` lists and reads the project's files, ``store`` holds the rows,
     ``embed`` embeds passages, ``vision`` makes the vision reader,
     ``index_hashes`` (directories to path to hash) reads the sync indexes,
-    and ``requests`` are an owner's requests by document id
-    (:func:`auto_ontology.dal.document_requests.requests`).
+    ``requests`` are an owner's requests by document id
+    (:func:`auto_ontology.dal.document_requests.requests`), and ``guard``
+    the path guard each entry passes before it is listed, by default one
+    that opens no member's home.
     """
 
     def __init__(
@@ -251,8 +258,10 @@ class DocumentsRun:
         scan_pages: int = SCAN_PAGES,
         max_bytes: int = MAX_BYTES,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        guard: Guard = Guard(None, None),
     ) -> None:
         self.config = config
+        self._guard = guard
         self.files = files
         self.store = store
         self._embed = embed
@@ -279,6 +288,13 @@ class DocumentsRun:
         listings: list[tuple[DocumentsEntry, list[FileInfo]]] = []
         unlisted: list[DocumentsEntry] = []
         for entry in self.config.documents:
+            try:
+                self._guard.entry(entry.path, entry.recursive)
+            except PathRefused as refused:
+                logger.error("Not reading %s: %s", entry.path, refused)
+                unlisted.append(entry)
+                report.fail(entry.path, f"refused: {refused}")
+                continue
             try:
                 listed = self.files.list(entry.path, entry.recursive)
             except Exception as error:
@@ -1120,6 +1136,7 @@ def main(argv: list[str]) -> int:
 
     from auto_ontology.dal import document_requests
     from auto_ontology.documents.extract import LangchainModel
+    from auto_ontology.documents.guard import configured
     from auto_ontology.documents.sources import DatasetFiles, IndexHashes
     from auto_ontology.hopsworks.client import feature_store, login
     from auto_ontology.hopsworks.config import load, system_directory
@@ -1161,6 +1178,7 @@ def main(argv: list[str]) -> int:
             requests=asked,
             scan_pages=args.scan_pages,
             max_bytes=args.max_bytes,
+            guard=configured(),
         )
         report = run.run()
         document_requests.scans_done(report.scans_done)
