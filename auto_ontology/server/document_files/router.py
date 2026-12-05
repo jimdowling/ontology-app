@@ -220,10 +220,11 @@ class AvailableFile(BaseModel):
 
 
 class EntryView(EntryBody):
-    """An entry, the ids of the documents it owns, and, for one that could
-    be listed, the files it selects that the documents job reads on its
-    next run; ``files`` counts what was listed, null when it could not be
-    (``error`` says why)."""
+    """An entry, the ids of the documents it owns that the path guard
+    lets the app read, and, for one that could be listed, the files it
+    selects that the documents job reads on its next run; ``files`` counts
+    what was listed, null when it could not be (``error`` says why). An
+    entry the guard refuses has no document."""
 
     document_ids: list[str] = Field(default_factory=list)
     available: list[AvailableFile] = Field(default_factory=list)
@@ -503,19 +504,18 @@ def _view(
 ) -> dict[str, Any]:
     from auto_ontology.hopsworks.ontology_yaml import entry_document
 
-    view: dict[str, Any] = {
-        **EntryBody.model_validate(entry_document(entry)).model_dump(),
-        "document_ids": sorted(
-            row.document_id
-            for row in (rows or {}).values()
-            if entry_of(row.path, entries) is entry
-        ),
-    }
+    view: dict[str, Any] = EntryBody.model_validate(entry_document(entry)).model_dump()
     try:
         guard.entry(entry.path, entry.recursive)
-        listed = _listed(guard, entry)
     except PathRefused as error:
         return {**view, "error": str(error)}
+    view["document_ids"] = sorted(
+        row.document_id
+        for row in (rows or {}).values()
+        if entry_of(row.path, entries) is entry and guard.refusal(row.path) is None
+    )
+    try:
+        listed = _listed(guard, entry)
     except Exception as error:
         logger.warning("Cannot list %s", entry.path, exc_info=True)
         return {**view, "error": f"not listed: {error}"}
@@ -529,12 +529,13 @@ def _view(
 @router.get("/documents/entries", response_model=EntryList)
 def list_entries() -> dict:
     """``ontology.yaml``'s ``documents`` entries, each with the documents it
-    owns (``GET /api/documents`` describes them), and, listed now, the
-    files it selects that the documents job reads on its next run: ``new``
-    ones and ``changed`` ones. ``job`` is the documents job, with its
-    schedule and next run, or with ``error``, a job under its name that is
-    not this system's. No file is available when the documents feature
-    group cannot be read."""
+    owns that the path guard lets the app read (``GET /api/documents``
+    describes them), none for an entry it refuses, whose ``error`` says
+    why, and, listed now, the files it selects that the documents job
+    reads on its next run: ``new`` ones and ``changed`` ones. ``job`` is
+    the documents job, with its schedule and next run, or with ``error``,
+    a job under its name that is not this system's. No file is available
+    when the documents feature group cannot be read."""
     from auto_ontology.hopsworks.jobs import documents_job
 
     config = _config()

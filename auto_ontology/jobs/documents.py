@@ -12,7 +12,11 @@ the run, its files are neither listed nor read, and they keep their
 documents as an entry's that cannot be listed do. So is each file and
 directory a listing finds below an entry: one the guard refuses is not
 read, nor listed when it is a directory, and is named in the report's
-``skipped``, without failing the run. Each new or changed
+``skipped``, without failing the run. A document the job read before is
+checked again before it is queued for extraction and before its file is
+downloaded for it: one the guard refuses now, or whose entry it refuses
+or no entry selects, is named in ``skipped`` and neither read nor sent to
+a model, while its passages and statements stay. Each new or changed
 file, and one whose entry's language or role addresses changed, is read,
 split, cleared of personal identifiers
 (:mod:`auto_ontology.pii_detection.text`), embedded in the system's
@@ -204,7 +208,8 @@ class Report:
     refused: str | None = None
     failures: list[dict[str, str]] = field(default_factory=list)
     #: The files and directories below an entry that the path guard
-    #: refuses, each with why.
+    #: refuses, and the stored documents extraction does not read
+    #: (:meth:`DocumentsRun.stored_refusal`), each with why.
     skipped: list[dict[str, str]] = field(default_factory=list)
     #: Document ids read in this run.
     changed: list[str] = field(default_factory=list)
@@ -408,10 +413,30 @@ class DocumentsRun:
         reason = self._guard.refusal(info.path)
         if reason is None:
             return True
-        if all(skipped["path"] != info.path for skipped in self.report.skipped):
-            logger.warning("Not reading %s: %s", info.path, reason)
-            self.report.skipped.append({"path": info.path, "reason": reason})
+        self.skip(info.path, reason)
         return False
+
+    def skip(self, path: str, reason: str) -> None:
+        """Name ``path`` in the report's ``skipped`` once, with ``reason``."""
+        if all(skipped["path"] != path for skipped in self.report.skipped):
+            logger.warning("Not reading %s: %s", path, reason)
+            self.report.skipped.append({"path": path, "reason": reason})
+
+    def stored_refusal(self, path: str) -> str | None:
+        """Why the file of a stored document at ``path`` may not be read
+        now: no entry selects it, the guard refuses the entry it belongs to
+        (:func:`~auto_ontology.documents.sources.entry_of`), or the path
+        itself; ``None`` when it may. A row outlives a listing that failed,
+        so the listing's own checks may never have seen it under the guard
+        as it is now."""
+        owner = entry_of(path, self.config.documents)
+        if owner is None:
+            return "no documents entry selects it"
+        try:
+            self._guard.entry(owner.path, owner.recursive)
+        except PathRefused as refused:
+            return f"its entry {owner.path} is refused: {refused}"
+        return self._guard.refusal(path)
 
     def _document(
         self,
@@ -839,9 +864,14 @@ class DocumentsRun:
 
     def pending(self, row: DocumentRow) -> Pending:
         """What extraction reads of the document of ``row``: as this run
-        read it, or else its file read again and its passages as stored."""
+        read it, or else its file read again and its passages as stored.
+        Raises :class:`PathRefused` before a download
+        :meth:`stored_refusal` refuses."""
         found = self.read_documents.get(row.document_id)
         if found is None:
+            refusal = self.stored_refusal(row.path)
+            if refusal is not None:
+                raise PathRefused(refusal)
             document = read(
                 row.path,
                 self.files.read(row.path, self._max_bytes),
@@ -922,9 +952,11 @@ def extract_and_write(
     that are gone or failed out of it, extract the readable ones whose
     statements are not of their current version, within ``budget`` model
     calls, in the order ``history`` (the ``extraction`` of recent run
-    reports, oldest first) gives, and write them. Returns the run report's
-    ``extraction``, whose ``compile_inputs_changed`` says whether what
-    compile reads changed: a Term, a description or a synonym."""
+    reports, oldest first) gives, and write them. One
+    :meth:`DocumentsRun.stored_refusal` refuses is named in the run
+    report's ``skipped`` instead and keeps its statements. Returns the run
+    report's ``extraction``, whose ``compile_inputs_changed`` says whether
+    what compile reads changed: a Term, a description or a synonym."""
     from auto_ontology.dal import documents as graph
 
     started = time.perf_counter()
@@ -953,6 +985,10 @@ def extract_and_write(
     pending: list[Pending] = []
     failed: list[dict[str, str]] = []
     for row in waiting:
+        refusal = run.stored_refusal(row.path)
+        if refusal is not None:
+            run.skip(row.path, refusal)
+            continue
         try:
             pending.append(
                 replace(

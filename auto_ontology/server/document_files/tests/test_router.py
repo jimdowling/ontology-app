@@ -766,6 +766,40 @@ def test_a_child_the_guard_refuses_is_left_out_of_counts_patterns_and_entries(
         assert direct.status_code == 403, direct.text
 
 
+def test_a_stored_document_the_guard_refuses_now_is_not_on_its_entry(
+    client, files: Files, system: Path, monkeypatch
+) -> None:
+    """Indexed before the guard looked below an entry: a wwi file with a %
+    in its name under the allowed wwi directory, and another member's notes
+    under an entry a hand-written ontology.yaml still names. The first
+    entry shows its other documents; the refused one, its error and none."""
+    from auto_ontology.hopsworks import config
+
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    hidden = f"{ROOT}/50%-complete.md"
+    notes = "Users/colleague/private/notes.md"
+    glossary = f"{ROOT}/wwi_glossary.pdf"
+    files.put(hidden, b"# Desk\n", WHEN)
+    rows = {document_id(path): _row(path, 7) for path in (hidden, notes, glossary)}
+    monkeypatch.setattr(files_router, "_rows", lambda: rows)
+    document = yaml.safe_load((system / "ontology.yaml").read_text())
+    document["documents"].append(
+        {"path": "Users/colleague/private", "kinds": ["guide"]}
+    )
+    (system / "ontology.yaml").write_text(yaml.safe_dump(document, sort_keys=False))
+    monkeypatch.setattr(config, "_current", None)
+
+    listed = client.get("/api/documents/entries", headers=_signed(OBSERVER))
+
+    assert listed.status_code == 200, listed.text
+    allowed, refused = listed.json()["data"]
+    assert (allowed["path"], allowed["error"]) == (ROOT, None)
+    assert allowed["document_ids"] == [document_id(glossary)]
+    assert refused["path"] == "Users/colleague/private"
+    assert "in a member's home" in refused["error"]
+    assert (refused["document_ids"], refused["available"]) == ([], [])
+
+
 def _row(path: str, size: int, modified: datetime = WHEN) -> Any:
     return SimpleNamespace(
         document_id=document_id(path),

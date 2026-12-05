@@ -3582,7 +3582,7 @@
         "type": "object"
       },
       "EntryView": {
-        "description": "An entry, the ids of the documents it owns, and, for one that could\nbe listed, the files it selects that the documents job reads on its\nnext run; ``files`` counts what was listed, null when it could not be\n(``error`` says why).",
+        "description": "An entry, the ids of the documents it owns that the path guard\nlets the app read, and, for one that could be listed, the files it\nselects that the documents job reads on its next run; ``files`` counts\nwhat was listed, null when it could not be (``error`` says why). An\nentry the guard refuses has no document.",
         "properties": {
           "available": {
             "items": {
@@ -10342,7 +10342,7 @@
         ]
       },
       "get": {
-        "description": "``ontology.yaml``'s ``documents`` entries, each with the documents it\nowns (``GET /api/documents`` describes them), and, listed now, the\nfiles it selects that the documents job reads on its next run: ``new``\nones and ``changed`` ones. ``job`` is the documents job, with its\nschedule and next run, or with ``error``, a job under its name that is\nnot this system's. No file is available when the documents feature\ngroup cannot be read.",
+        "description": "``ontology.yaml``'s ``documents`` entries, each with the documents it\nowns that the path guard lets the app read (``GET /api/documents``\ndescribes them), none for an entry it refuses, whose ``error`` says\nwhy, and, listed now, the files it selects that the documents job\nreads on its next run: ``new`` ones and ``changed`` ones. ``job`` is\nthe documents job, with its schedule and next run, or with ``error``,\na job under its name that is not this system's. No file is available\nwhen the documents feature group cannot be read.",
         "operationId": "list_entries_api_documents_entries_get",
         "responses": {
           "200": {
