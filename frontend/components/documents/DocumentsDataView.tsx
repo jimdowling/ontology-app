@@ -14,7 +14,11 @@ import { notify } from '@/common/notifier';
 import { SkeletonRows } from '@/common/Skeleton';
 import { Tab, TabList } from '@/common/Tabs';
 import { AddDocumentsDialog } from '@/components/documents/AddDocumentsDialog';
-import { DOCUMENT_TIME, DocumentRows } from '@/components/documents/DocumentRows';
+import {
+	DOCUMENT_TIME,
+	DocumentTable,
+	type DocumentGroup,
+} from '@/components/documents/DocumentRows';
 import { ExtractedItemsView } from '@/components/documents/ExtractedItemsView';
 import { FilesView } from '@/components/documents/FilesView';
 import { KindFilterControl } from '@/components/documents/KindFilterControl';
@@ -40,21 +44,19 @@ export const jobText = (job: DocumentsJob | undefined): string => {
 	return 'The documents job is not scheduled: new and changed files are read when it is started.';
 };
 
-type EntryCardProps = {
+type EntryHeaderProps = {
 	entry: DocumentsEntryView;
-	owned: DocumentSummary[];
 	canManage: boolean;
 	onRemove: (entry: DocumentsEntryView) => void;
-	onOpen: (document: DocumentSummary) => void;
 };
 
-const EntryCard = ({ entry, owned, canManage, onRemove, onOpen }: EntryCardProps) => {
+const EntryHeader = ({ entry, canManage, onRemove }: EntryHeaderProps) => {
 	const chips = [
 		...entry.include.map((pattern) => `only ${pattern}`),
 		...entry.exclude.map((pattern) => `not ${pattern}`),
 	];
 	return (
-		<li className="space-y-2 rounded-lg border border-border bg-card p-4">
+		<div className="space-y-2">
 			<div className="flex flex-wrap items-center gap-2">
 				<h3 className="min-w-0 flex-1 font-mono text-sm wrap-anywhere text-foreground">
 					{entry.path}
@@ -88,38 +90,40 @@ const EntryCard = ({ entry, owned, canManage, onRemove, onOpen }: EntryCardProps
 					{entry.error}
 				</p>
 			)}
-			{owned.length > 0 ? (
-				<DocumentRows documents={owned} onOpen={onOpen} />
-			) : (
-				<p className="text-xs text-muted-foreground">No file of it is indexed yet.</p>
-			)}
-			{entry.available.length > 0 && (
-				<div className="space-y-1">
-					<h4 className="text-xs font-semibold text-foreground">
-						Available for indexing ({entry.available.length})
-					</h4>
-					<ul
-						aria-label={`Available for indexing in ${entry.path}`}
-						className="space-y-0.5"
-					>
-						{entry.available.map((file) => (
-							<li key={file.path} className="flex items-center gap-2 text-xs">
-								<span className="rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">
-									{file.change === FileChange.New ? 'New' : 'Changed'}
-								</span>
-								<span className="font-mono wrap-anywhere text-foreground">
-									{file.path.startsWith(`${entry.path}/`)
-										? file.path.slice(entry.path.length + 1)
-										: file.path}
-								</span>
-							</li>
-						))}
-					</ul>
-				</div>
-			)}
-		</li>
+		</div>
 	);
 };
+
+const AvailableFiles = ({ entry }: { entry: DocumentsEntryView }) => (
+	<div className="space-y-1">
+		<h4 className="text-xs font-semibold text-foreground">
+			Available for indexing ({entry.available.length})
+		</h4>
+		<ul aria-label={`Available for indexing in ${entry.path}`} className="space-y-0.5">
+			{entry.available.map((file) => (
+				<li key={file.path} className="flex items-center gap-2 text-xs">
+					<span className="rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">
+						{file.change === FileChange.New ? 'New' : 'Changed'}
+					</span>
+					<span className="font-mono wrap-anywhere text-foreground">
+						{file.path.startsWith(`${entry.path}/`)
+							? file.path.slice(entry.path.length + 1)
+							: file.path}
+					</span>
+				</li>
+			))}
+		</ul>
+	</div>
+);
+
+const ORPHANS_HEADER = (
+	<div className="space-y-1">
+		<h3 className="text-sm font-semibold text-foreground">In no entry</h3>
+		<p className="text-xs text-muted-foreground">
+			The next documents run takes these out of the search and the ontology.
+		</p>
+	</div>
+);
 
 const TAB_LABEL: Record<DocumentsTab, string> = {
 	[DocumentsTab.Files]: 'Files',
@@ -208,6 +212,15 @@ export const DocumentsDataView = () => {
 	const open = (document: DocumentSummary) =>
 		show({ tab: DocumentsTab.Files, file: document.id });
 	const nothing = allEntries.length === 0 && allDocuments.length === 0;
+	const entryGroups: DocumentGroup[] = groups.map(({ entry, documents: owned }) => ({
+		key: entry.path,
+		header: <EntryHeader entry={entry} canManage={canManage} onRemove={setRemoving} />,
+		documents: owned,
+		empty: 'No file of it is indexed yet.',
+		footer: entry.available.length > 0 ? <AvailableFiles entry={entry} /> : undefined,
+	}));
+	if (orphans.length > 0)
+		entryGroups.push({ key: '/orphans', header: ORPHANS_HEADER, documents: orphans });
 
 	return (
 		<div className="w-full max-w-6xl space-y-4 px-5 py-5">
@@ -299,35 +312,19 @@ export const DocumentsDataView = () => {
 						/>
 					) : (
 						<>
-							{groups.length === 0 ? (
+							{groups.length === 0 && (
 								<p className="text-sm text-muted-foreground">
 									No entry holds a file of this kind.
 								</p>
-							) : (
-								<ul aria-label="Documents entries" className="space-y-3">
-									{groups.map(({ entry, documents: owned }) => (
-										<EntryCard
-											key={entry.path}
-											entry={entry}
-											owned={owned}
-											canManage={canManage}
-											onRemove={setRemoving}
-											onOpen={open}
-										/>
-									))}
-								</ul>
 							)}
-							{orphans.length > 0 && (
-								<section className="space-y-2 rounded-lg border border-border bg-card p-4">
-									<h3 className="text-sm font-semibold text-foreground">
-										In no entry
-									</h3>
-									<p className="text-xs text-muted-foreground">
-										The next documents run takes these out of the search and the
-										ontology.
-									</p>
-									<DocumentRows documents={orphans} onOpen={open} />
-								</section>
+							{entryGroups.length > 0 && (
+								<div className="rounded-lg border border-border bg-card px-4 pb-3">
+									<DocumentTable
+										label="Documents entries"
+										groups={entryGroups}
+										onOpen={open}
+									/>
+								</div>
 							)}
 						</>
 					)}

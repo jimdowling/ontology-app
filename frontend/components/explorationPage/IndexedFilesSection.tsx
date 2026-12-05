@@ -8,7 +8,7 @@ import { Link } from 'react-router';
 import { Icon, IconName } from '@/common/icons';
 import { SkeletonRows } from '@/common/Skeleton';
 import { DocumentDetails } from '@/components/documents/DocumentDetails';
-import { DocumentRows } from '@/components/documents/DocumentRows';
+import { DocumentTable, type DocumentGroup } from '@/components/documents/DocumentRows';
 import { KindFilterControl } from '@/components/documents/KindFilterControl';
 import { Permission } from '@/enums/auth';
 import { useKindFilter } from '@/hooks/useKindFilter';
@@ -16,7 +16,7 @@ import { useMe } from '@/hooks/useMe';
 import { useRememberedFlag } from '@/hooks/useRememberedFlag';
 import { DOCUMENTS_VIEW, documentsByEntry, filterByKind, kindsLabel } from '@/lib/documents';
 import { documentQueries } from '@/lib/queries/documents';
-import type { DocumentSummary } from '@/types/documents';
+import type { DocumentSummary, DocumentsEntryView } from '@/types/documents';
 
 export const FILES_OPEN_KEY = 'ontology.exploration.files.open';
 
@@ -24,6 +24,42 @@ const LINK_CLASS =
 	'font-medium text-primary-strong underline underline-offset-2 hover:text-foreground';
 
 const GROUP_HEADING_CLASS = 'flex flex-wrap items-center gap-2';
+
+const entryGroup = ({
+	entry,
+	documents,
+}: {
+	entry: DocumentsEntryView;
+	documents: DocumentSummary[];
+}): DocumentGroup => ({
+	key: entry.path,
+	header: (
+		<>
+			<div className={GROUP_HEADING_CLASS}>
+				<h3 className="min-w-0 font-mono text-xs font-semibold wrap-anywhere text-foreground">
+					{entry.path}
+				</h3>
+				<span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium">
+					{kindsLabel(entry.kinds)}
+				</span>
+			</div>
+			{entry.error && (
+				<p className="mt-1 text-xs text-destructive-foreground">{entry.error}</p>
+			)}
+		</>
+	),
+	documents,
+	empty: 'No file of it is indexed yet.',
+});
+
+const ORPHANS_HEADER = (
+	<div className={GROUP_HEADING_CLASS}>
+		<h3 className="text-xs font-semibold text-foreground">In no entry</h3>
+		<span className="text-xs text-muted-foreground">
+			The next documents run takes these out.
+		</span>
+	</div>
+);
 
 /**
  * The files the system's documents entries have indexed, under the Data
@@ -50,6 +86,9 @@ export const IndexedFilesSection = () => {
 	const { groups, orphans } = documentsByEntry(shown.entries, shown.documents);
 	const count = groups.reduce((sum, group) => sum + group.documents.length, 0) + orphans.length;
 	const nothing = loaded && allEntries.length === 0 && orphans.length === 0;
+	const tableGroups = groups.map(entryGroup);
+	if (orphans.length > 0)
+		tableGroups.push({ key: '/orphans', header: ORPHANS_HEADER, documents: orphans });
 	const opened = documents.data?.find((document) => document.id === openedId) ?? null;
 	const openDocument = (document: DocumentSummary) =>
 		setOpenedId((current) => (current === document.id ? null : document.id));
@@ -112,57 +151,13 @@ export const IndexedFilesSection = () => {
 										No file of this kind is indexed.
 									</p>
 								)}
-								{groups.length + orphans.length > 0 && (
-									<ul
-										aria-label="Indexed files by entry"
-										className="divide-y divide-border"
-									>
-										{groups.map(({ entry, documents: owned }) => (
-											<li key={entry.path} className="space-y-1.5 py-2">
-												<div className={GROUP_HEADING_CLASS}>
-													<h3 className="min-w-0 font-mono text-xs font-semibold wrap-anywhere text-foreground">
-														{entry.path}
-													</h3>
-													<span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium">
-														{kindsLabel(entry.kinds)}
-													</span>
-												</div>
-												{entry.error && (
-													<p className="text-xs text-destructive-foreground">
-														{entry.error}
-													</p>
-												)}
-												{owned.length > 0 ? (
-													<DocumentRows
-														documents={owned}
-														onOpen={openDocument}
-														selectedId={openedId}
-													/>
-												) : (
-													<p className="text-xs text-muted-foreground">
-														No file of it is indexed yet.
-													</p>
-												)}
-											</li>
-										))}
-										{orphans.length > 0 && (
-											<li className="space-y-1.5 py-2">
-												<div className={GROUP_HEADING_CLASS}>
-													<h3 className="text-xs font-semibold text-foreground">
-														In no entry
-													</h3>
-													<span className="text-xs text-muted-foreground">
-														The next documents run takes these out.
-													</span>
-												</div>
-												<DocumentRows
-													documents={orphans}
-													onOpen={openDocument}
-													selectedId={openedId}
-												/>
-											</li>
-										)}
-									</ul>
+								{tableGroups.length > 0 && (
+									<DocumentTable
+										label="Indexed files by entry"
+										groups={tableGroups}
+										onOpen={openDocument}
+										selectedId={openedId}
+									/>
 								)}
 							</>
 						)}

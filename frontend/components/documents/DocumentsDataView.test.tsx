@@ -40,6 +40,12 @@ const pressed = (name: string) =>
 		.getByRole('button', { name })
 		.getAttribute('aria-pressed');
 
+/** The Entries table's row groups after its column names: an entry each, then the files in none. */
+const entryGroups = () =>
+	within(screen.getByRole('table', { name: 'Documents entries' }))
+		.getAllByRole('rowgroup')
+		.slice(1);
+
 beforeEach(() => localStorage.clear());
 
 afterEach(() => {
@@ -284,7 +290,7 @@ describe('the kind filter of Data > Documents', () => {
 		cleanup();
 
 		at('/data?view=documents&tab=entries');
-		await screen.findByRole('list', { name: 'Documents entries' });
+		await screen.findByRole('table', { name: 'Documents entries' });
 		expect(pressed('Other')).toBe('true');
 		await waitFor(() => expect(params().get('kind')).toBe('other'));
 		cleanup();
@@ -299,13 +305,14 @@ describe('the kind filter of Data > Documents', () => {
 		mockDocuments();
 		at('/data?view=documents&tab=entries&kind=glossary');
 
-		const list = await screen.findByRole('list', { name: 'Documents entries' });
-		const cards = [...list.children] as HTMLElement[];
+		await screen.findByRole('table', { name: 'Documents entries' });
+		const cards = entryGroups();
 		expect(cards).toHaveLength(1);
 		expect(cards[0].textContent).toContain(DOCS);
+		// The entry's header row, its files, then the files available for indexing.
 		const files = within(cards[0])
 			.getAllByRole('row')
-			.slice(1)
+			.slice(1, -1)
 			.map((tableRow) => within(tableRow).getAllByRole('cell')[0].textContent);
 		expect(files).toEqual([
 			`wwi_glossary.pdf${DOCS}/wwi_glossary.pdf`,
@@ -318,9 +325,7 @@ describe('the kind filter of Data > Documents', () => {
 		expect(screen.queryByText(/In no entry/)).toBeNull();
 
 		fireEvent.click(screen.getByRole('button', { name: 'Other' }));
-		const [notices] = [
-			...screen.getByRole('list', { name: 'Documents entries' }).children,
-		] as HTMLElement[];
+		const [notices] = entryGroups();
 		expect(notices.textContent).toContain(NOTICES);
 		expect(notices.textContent).toContain('wwi_returns_notice.pdf');
 	});
@@ -372,8 +377,8 @@ describe('the entries of Data > Documents', () => {
 		mockDocuments();
 		at('/data?view=documents&tab=entries');
 
-		const list = await screen.findByRole('list', { name: 'Documents entries' });
-		const [card] = within(list).getAllByRole('listitem');
+		await screen.findByRole('table', { name: 'Documents entries' });
+		const [card] = entryGroups();
 		expect(card.textContent).toContain(DOCS);
 		expect(card.textContent).toContain('Both');
 		expect(card.textContent).toContain('6 files listed, with subdirectories · not *draft*');
@@ -399,13 +404,26 @@ describe('the entries of Data > Documents', () => {
 		expect(screen.queryByRole('button', { name: `Remove ${DOCS}` })).toBeNull();
 	});
 
+	it("lists every entry's files and the files in no entry in one table, so they line up", async () => {
+		mockDocuments();
+		at('/data?view=documents&tab=entries');
+
+		await screen.findByRole('table', { name: 'Documents entries' });
+		expect(screen.getAllByRole('table')).toHaveLength(1);
+		expect(
+			entryGroups().map((group) => within(group).getAllByRole('heading')[0].textContent),
+		).toEqual([DOCS, NOTICES, 'In no entry']);
+		const [, , none] = entryGroups();
+		expect(within(none).getAllByRole('row')[1].textContent).toContain('wwi_old_notice.pdf');
+	});
+
 	it('agrees the count of files an entry lists with its number', async () => {
 		mockDocuments([entry({ path: `${DOCS}/wwi_glossary.pdf`, files: 1 })], DOCUMENTS);
 		at('/data?view=documents&tab=entries');
 
-		const list = await screen.findByRole('list', { name: 'Documents entries' });
-		expect(list.textContent).toContain('1 file listed, with subdirectories');
-		expect(list.textContent).not.toContain('1 files');
+		const table = await screen.findByRole('table', { name: 'Documents entries' });
+		expect(table.textContent).toContain('1 file listed, with subdirectories');
+		expect(table.textContent).not.toContain('1 files');
 	});
 
 	it("opens a file's details in the Files tab from its name", async () => {
@@ -413,7 +431,7 @@ describe('the entries of Data > Documents', () => {
 		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
 		at('/data?view=documents&tab=entries');
 
-		await screen.findByRole('list', { name: 'Documents entries' });
+		await screen.findByRole('table', { name: 'Documents entries' });
 		fireEvent.click(screen.getByRole('button', { name: 'wwi_order_guide.docx' }));
 		expect(params().get('tab')).toBe('files');
 		expect(params().get('file')).toBe('doc-guide');
@@ -452,7 +470,7 @@ describe('the entries of Data > Documents', () => {
 	it('gives a Data scientist no add or index', async () => {
 		mockDocuments();
 		at('/data?view=documents&tab=entries', EDITOR);
-		await screen.findByRole('list', { name: 'Documents entries' });
+		await screen.findByRole('table', { name: 'Documents entries' });
 		expect(screen.queryByRole('button', { name: 'Index now' })).toBeNull();
 	});
 

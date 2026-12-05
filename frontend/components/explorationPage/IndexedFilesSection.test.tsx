@@ -98,6 +98,12 @@ const mocked = (entries = ENTRIES, documents = DOCUMENTS) => {
 	});
 };
 
+/** The table's row groups after its column names: one an entry, the last the files in none. */
+const entryGroups = () =>
+	within(screen.getByRole('table', { name: 'Indexed files by entry' }))
+		.getAllByRole('rowgroup')
+		.slice(1);
+
 beforeEach(() => localStorage.clear());
 
 afterEach(() => {
@@ -112,9 +118,7 @@ describe('the indexed files under the Data view', () => {
 
 		const toggle = await screen.findByRole('button', { name: 'Indexed files (4)' });
 		expect(toggle.getAttribute('aria-expanded')).toBe('true');
-		const groups = within(
-			screen.getByRole('list', { name: 'Indexed files by entry' }),
-		).getAllByRole('listitem');
+		const groups = entryGroups();
 		expect(groups.map((group) => within(group).getByRole('heading').textContent)).toEqual([
 			DOCS,
 			NOTICES,
@@ -146,6 +150,25 @@ describe('the indexed files under the Data view', () => {
 		expect(empty.textContent).toContain('No file of it is indexed yet.');
 		expect(none.textContent).toContain('wwi_old_notice.pdf');
 		expect(none.textContent).toContain('Leaves at the next run');
+	});
+
+	it("lists every entry's files in one table under one row of column names, so they line up", async () => {
+		mocked();
+		renderWithMe(<IndexedFilesSection />, READER);
+
+		await screen.findByRole('button', { name: 'Indexed files (4)' });
+		expect(screen.getAllByRole('table')).toHaveLength(1);
+		const [names] = within(
+			screen.getByRole('table', { name: 'Indexed files by entry' }),
+		).getAllByRole('rowgroup');
+		expect(
+			within(names)
+				.getAllByRole('columnheader')
+				.map((name) => name.textContent),
+		).toEqual(['File', 'Kind', 'State', 'Pages', 'Passages', 'Extracted']);
+		expect(entryGroups().map((group) => within(group).getAllByRole('row').length)).toEqual([
+			3, 2, 2, 2,
+		]);
 	});
 
 	it('shows a dash with the reason for a file extracted before the time was recorded', async () => {
@@ -206,7 +229,7 @@ describe('the indexed files under the Data view', () => {
 			within(filter).getByRole('button', { name: 'Other' }).getAttribute('aria-pressed'),
 		).toBe('true');
 		const headings = () =>
-			within(screen.getByRole('list', { name: 'Indexed files by entry' }))
+			within(screen.getByRole('table', { name: 'Indexed files by entry' }))
 				.getAllByRole('heading')
 				.map((heading) => heading.textContent);
 		expect(headings()).toEqual([NOTICES]);
@@ -224,7 +247,8 @@ describe('the indexed files under the Data view', () => {
 		renderWithMe(<IndexedFilesSection />, READER);
 
 		await screen.findByRole('button', { name: 'Indexed files (4)' });
-		expect(screen.getAllByRole('row')).toHaveLength(4 + 3);
+		// The column names, 4 group headers, the line of the entry without files, and 4 files.
+		expect(screen.getAllByRole('row')).toHaveLength(1 + 4 + 1 + 4);
 		expect(screen.queryByText(/doc-refused/)).toBeNull();
 	});
 
@@ -236,15 +260,15 @@ describe('the indexed files under the Data view', () => {
 		expect(
 			screen.getByRole('button', { name: 'Indexed files (4)' }).getAttribute('aria-expanded'),
 		).toBe('false');
-		expect(screen.queryByRole('list', { name: 'Indexed files by entry' })).toBeNull();
+		expect(screen.queryByRole('table', { name: 'Indexed files by entry' })).toBeNull();
 		expect(localStorage.getItem(FILES_OPEN_KEY)).toBe('false');
 		unmount();
 
 		renderWithMe(<IndexedFilesSection />, READER);
 		const toggle = await screen.findByRole('button', { name: 'Indexed files (4)' });
-		expect(screen.queryByRole('list', { name: 'Indexed files by entry' })).toBeNull();
+		expect(screen.queryByRole('table', { name: 'Indexed files by entry' })).toBeNull();
 		fireEvent.click(toggle);
-		expect(screen.getByRole('list', { name: 'Indexed files by entry' })).toBeTruthy();
+		expect(screen.getByRole('table', { name: 'Indexed files by entry' })).toBeTruthy();
 		expect(localStorage.getItem(FILES_OPEN_KEY)).toBe('true');
 	});
 
@@ -268,7 +292,7 @@ describe('the indexed files under the Data view', () => {
 		expect(
 			within(line).getByRole('link', { name: 'Data > Documents' }).getAttribute('href'),
 		).toBe('/data?view=documents');
-		expect(screen.queryByRole('list', { name: 'Indexed files by entry' })).toBeNull();
+		expect(screen.queryByRole('table', { name: 'Indexed files by entry' })).toBeNull();
 	});
 
 	it('tells a member who may not add files who does', async () => {

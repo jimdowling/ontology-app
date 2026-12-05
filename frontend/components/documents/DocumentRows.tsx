@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ReactNode } from 'react';
+
 import { formatDate } from '@/common/date';
 import { Icon, IconName } from '@/common/icons';
 import { Tooltip } from '@/common/Tooltip';
@@ -91,18 +93,36 @@ const ExtractedCell = ({ document }: { document: DocumentSummary }) => {
 	);
 };
 
-type DocumentRowsProps = {
+/** Files under a header row of their own, as an entry and the files indexed from it. */
+export type DocumentGroup = {
+	key: string;
+	header: ReactNode;
 	documents: DocumentSummary[];
+	/** Said in place of the files when there are none. */
+	empty?: ReactNode;
+	/** Under the files, across the columns. */
+	footer?: ReactNode;
+};
+
+const COLUMNS = 6;
+
+type DocumentTableProps = {
+	label: string;
+	groups: DocumentGroup[];
 	/** Opens a file's details from its name. */
 	onOpen?: (document: DocumentSummary) => void;
 	/** The file whose details are open. */
 	selectedId?: string | null;
 };
 
-/** The documents' files in a table: name and path, kind, state, pages, passages and extraction. */
-export const DocumentRows = ({ documents, onOpen, selectedId = null }: DocumentRowsProps) => (
-	<table className="w-full text-left text-xs">
-		<thead className="text-muted-foreground">
+/**
+ * The files of every group in one table, so that their columns line up from
+ * one group to the next: name and path, kind, state, pages, passages and
+ * extraction, the column names staying in view as the list scrolls.
+ */
+export const DocumentTable = ({ label, groups, onOpen, selectedId = null }: DocumentTableProps) => (
+	<table aria-label={label} className="w-full text-left text-xs">
+		<thead className="sticky top-0 z-10 bg-card text-muted-foreground">
 			<tr>
 				<th className="py-1 pr-3 font-medium">File</th>
 				<th className="py-1 pr-3 font-medium">Kind</th>
@@ -112,37 +132,58 @@ export const DocumentRows = ({ documents, onOpen, selectedId = null }: DocumentR
 				<th className="py-1 font-medium">Extracted</th>
 			</tr>
 		</thead>
-		<tbody>
-			{documents.map((document) => (
-				<tr
-					key={document.id}
-					className={`border-t border-border align-top ${
-						document.id === selectedId ? 'bg-muted' : ''
-					}`}
-				>
-					<td className="py-1 pr-3 wrap-anywhere">
-						<FileCell
-							document={document}
-							selected={document.id === selectedId}
-							onOpen={onOpen}
-						/>
-						{document.error && (
-							<span className="block text-destructive-foreground">
-								{document.error}
-							</span>
-						)}
-					</td>
-					<td className="py-1 pr-3">{kindsLabel(document.kinds)}</td>
-					<td className="py-1 pr-3">
-						<StateBadge state={document.state} />
-					</td>
-					<td className="py-1 pr-3 tabular-nums">{document.pages ?? ''}</td>
-					<td className="py-1 pr-3 tabular-nums">{document.passages ?? ''}</td>
-					<td className="py-1 tabular-nums">
-						<ExtractedCell document={document} />
-					</td>
+		{groups.map((group) => (
+			<tbody key={group.key} className="border-t border-border">
+				<tr>
+					<th scope="rowgroup" colSpan={COLUMNS} className="pt-3 pb-1.5 font-normal">
+						{group.header}
+					</th>
 				</tr>
-			))}
-		</tbody>
+				{group.documents.length === 0 && group.empty != null && (
+					<tr>
+						<td colSpan={COLUMNS} className="pb-3 text-muted-foreground">
+							{group.empty}
+						</td>
+					</tr>
+				)}
+				{group.documents.map((document) => (
+					<tr
+						key={document.id}
+						className={`border-t border-border align-top ${
+							document.id === selectedId ? 'bg-muted' : ''
+						}`}
+					>
+						<td className="py-1 pr-3 wrap-anywhere">
+							<FileCell
+								document={document}
+								selected={document.id === selectedId}
+								onOpen={onOpen}
+							/>
+							{document.error && (
+								<span className="block text-destructive-foreground">
+									{document.error}
+								</span>
+							)}
+						</td>
+						<td className="py-1 pr-3">{kindsLabel(document.kinds)}</td>
+						<td className="py-1 pr-3">
+							<StateBadge state={document.state} />
+						</td>
+						<td className="py-1 pr-3 tabular-nums">{document.pages ?? ''}</td>
+						<td className="py-1 pr-3 tabular-nums">{document.passages ?? ''}</td>
+						<td className="py-1 tabular-nums">
+							<ExtractedCell document={document} />
+						</td>
+					</tr>
+				))}
+				{group.footer != null && (
+					<tr>
+						<td colSpan={COLUMNS} className="pt-1 pb-3">
+							{group.footer}
+						</td>
+					</tr>
+				)}
+			</tbody>
+		))}
 	</table>
 );
