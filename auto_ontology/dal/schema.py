@@ -113,6 +113,10 @@ _NOW = text("CURRENT_TIMESTAMP(6)")
 #: Such an item is declared here like any other, and left out of its table's
 #: create step, whose text was recorded before it existed.
 ADDED_BY = "added_by"
+#: ``info`` key naming the alteration step that drops a constraint its table's
+#: create step made. Such a constraint stays declared, since the create's text
+#: keeps it.
+DROPPED_BY = "dropped_by"
 
 
 def _name(table: str) -> str:
@@ -782,8 +786,12 @@ command_history = _table(
     # operation id the history of the graph accepts a generation with
     # (ontology_checkpoint.operation_id).
     Column("operation_id", ID, nullable=True, info={ADDED_BY: COMMAND_APPLYING_STEP}),
-    # The create step's check, without applying: the alteration drops it.
-    CheckConstraint(_state_in(COMMAND_STATES[:-1]), name="state_value"),
+    # The create step's check, without applying.
+    CheckConstraint(
+        _state_in(COMMAND_STATES[:-1]),
+        name="state_value",
+        info={DROPPED_BY: COMMAND_APPLYING_STEP},
+    ),
     CheckConstraint(
         _state_in(COMMAND_STATES),
         name="states",
@@ -838,6 +846,7 @@ __all__ = [
     "CONVERSATION_NODE_SUBJECT",
     "CONVERSATION_NODE_TIMESTAMP",
     "CONVERSATION_SEMANTIC_ROLES",
+    "DROPPED_BY",
     "GROUP_ROLE_ADMIN",
     "GROUP_ROLE_VIEWER",
     "GroupRole",

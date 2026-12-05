@@ -13,16 +13,23 @@ with doubles of the Hopsworks app, as a client and a cluster with and without
 in-memory tables answer. The live tests drive :func:`migrations.migrate` with a
 DDL double that records what it is asked to do, against the session's real
 ``schema_version`` table; every table already exists, so recording a create
-step without running it is the truth.
+step without running it is the truth. The prefixed tests run every step on
+the database under the table prefix a Hopsworks app has, in a process of their
+own (:mod:`~auto_ontology.dal.tests.prefixed_migration`).
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
+import subprocess
+import sys
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -389,3 +396,79 @@ def test_schema_state_reports_a_step_not_yet_recorded(recorded_steps) -> None:
     state = schema_state()
     assert not state.current
     assert state.missing == (last.id,)
+
+
+# --------------------------------------------------------------------------
+# Under a table prefix
+# --------------------------------------------------------------------------
+
+_REPOSITORY = Path(__file__).parents[3]
+
+
+@pytest.fixture
+def prefix() -> Iterator[str]:
+    """A prefix as long as Hopsworks makes one (``app_<app>__``, 30 characters)
+    that nothing else uses; its tables are dropped afterwards."""
+    if not os.environ.get("MYSQL_USER"):
+        pytest.skip("MYSQL_* not set")
+    name = f"app_wwi_order_desk_{uuid.uuid4().hex[:9]}__"
+    yield name
+    tables = [
+        row["name"]
+        for row in store().query_read(
+            "SELECT TABLE_NAME AS name FROM information_schema.TABLES "
+            "WHERE TABLE_SCHEMA = DATABASE()"
+        )
+        if row["name"].startswith(name)
+    ]
+    if tables:
+        store().query_write(
+            f"DROP TABLE IF EXISTS {', '.join(f'`{table}`' for table in tables)}"
+        )
+
+
+def _migrate_prefixed(prefix: str, ddl: str, refused: str | None = None) -> Any:
+    """:mod:`~auto_ontology.dal.tests.prefixed_migration` under ``prefix``."""
+    done = subprocess.run(
+        [sys.executable, "-m", "auto_ontology.dal.tests.prefixed_migration", ddl]
+        + ([refused] if refused else []),
+        env={**os.environ, "ONTOLOGY_TABLE_PREFIX": prefix},
+        cwd=_REPOSITORY,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout.splitlines()[-1])
+
+
+@pytest.mark.parametrize("ddl", ["direct", "app"])
+def test_a_new_system_runs_every_step_under_the_table_prefix(
+    prefix: str, ddl: str
+) -> None:
+    """On Hopsworks every name holds the app's prefix, the constraints' too."""
+    run = _migrate_prefixed(prefix, ddl)
+    assert run["error"] is None
+    assert run["applied"] == [step.id for step in migrations.steps()]
+    assert "operation_id" in run["columns"]
+    assert run["checks"] == [f"ck_{prefix}command_history_states"]
+
+
+@pytest.mark.parametrize("ddl", ["direct", "app"])
+def test_a_system_resumes_at_the_command_history_alteration_under_the_prefix(
+    prefix: str, ddl: str
+) -> None:
+    """A system whose start created the command history's two tables and
+    stopped at the alteration replaces the check its create made."""
+    stopped = _migrate_prefixed(prefix, ddl, refused=s.COMMAND_APPLYING_STEP)
+    assert stopped["error"] == f"refused {s.COMMAND_APPLYING_STEP}"
+    recorded = set(stopped["recorded"])
+    assert {"create:command_history", "create:command_thread"} <= recorded
+    assert s.COMMAND_APPLYING_STEP not in recorded
+    assert stopped["checks"] == [f"ck_{prefix}command_history_state_value"]
+
+    resumed = _migrate_prefixed(prefix, ddl)
+    assert resumed["error"] is None
+    assert resumed["applied"] == [s.COMMAND_APPLYING_STEP]
+    assert "operation_id" in resumed["columns"]
+    assert resumed["checks"] == [f"ck_{prefix}command_history_states"]
