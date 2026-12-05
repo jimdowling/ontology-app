@@ -1073,6 +1073,8 @@ class DocumentSummary(ApiModel):
     to extract them), ``failed`` or ``removing`` (the next run takes it
     out), null when the feature group cannot be read; ``extracted_at`` and
     ``extraction_version`` say when and how its statements were extracted.
+    ``link`` opens the file in the Hopsworks file browser, as a citation's
+    does; null when the project is not known.
     """
 
     id: str
@@ -1097,6 +1099,7 @@ class DocumentSummary(ApiModel):
     state: str | None = None
     extracted_at: datetime | None = None
     extraction_version: int | None = None
+    link: str | None = None
 
 
 class EntityColumn(ApiModel):

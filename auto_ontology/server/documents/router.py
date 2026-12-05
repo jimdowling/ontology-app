@@ -249,6 +249,7 @@ def _summaries(store: Any) -> list[dict[str, Any]]:
     path guard lets the app read now with the entry it belongs to
     (:func:`~auto_ontology.documents.sources.guarded`)."""
     from auto_ontology.documents.sources import guarded
+    from auto_ontology.retrieval.semantic_chat.citations import link
 
     found = {row["id"]: row for row in graph.documents()}
     done = graph.extracted()
@@ -263,6 +264,7 @@ def _summaries(store: Any) -> list[dict[str, Any]]:
     asked = document_requests.requests()
     entries = _entries()
     guard = _guard()
+    project_id = _project_id()
     out = []
     for document_id in sorted(set(found) | set(rows)):
         node = found.get(document_id) or {}
@@ -293,6 +295,7 @@ def _summaries(store: Any) -> list[dict[str, Any]]:
             "state": _state(row, path, extracted, entries) if known else None,
             "extracted_at": node.get("extracted_at"),
             "extraction_version": extracted[1] if extracted else None,
+            "link": link(project_id, path, None),
         }
         if row is not None:
             summary |= {
@@ -340,7 +343,7 @@ def list_documents(request: Request) -> dict:
     extraction, ``failed``, or ``removing`` from the ontology at the next
     run), and when its statements were extracted, at which extraction
     version. The page counts and the state are null when the feature group
-    cannot be read."""
+    cannot be read. ``link`` opens the file in the Hopsworks file browser."""
     rows = _summaries(_store())
     if not _decides(request):
         for row in rows:
