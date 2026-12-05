@@ -21,13 +21,11 @@ import {
 	type TreeFolder,
 	type TreeNode,
 } from '@/lib/fileTree';
+import { plural } from '@/lib/plural';
 import type { AvailableFile, DocumentSummary, DocumentsEntryView } from '@/types/documents';
 
 const FOLDER_KEY = 'd:';
 const FILE_KEY = 'f:';
-
-const plural = (count: number, one: string, many: string) =>
-	`${count.toLocaleString('en')} ${count === 1 ? one : many}`;
 
 type FilesViewProps = {
 	/** The documents and entries the kind filter shows. */
@@ -240,9 +238,9 @@ const FolderSummary = ({ folder, path }: { folder: TreeFolder | null; path: stri
 		<h3 className="font-mono text-sm font-semibold wrap-anywhere text-foreground">{path}</h3>
 		{folder != null && (
 			<p className="text-foreground">
-				{plural(folder.indexed, 'indexed file', 'indexed files')}
+				{plural(folder.indexed, 'indexed file')}
 				{folder.available > 0 &&
-					`, ${plural(folder.available, 'file', 'files')} available for indexing`}
+					`, ${plural(folder.available, 'file')} available for indexing`}
 			</p>
 		)}
 		<p className="text-muted-foreground">Select a file to see its details.</p>
@@ -272,7 +270,7 @@ const AvailableSummary = ({ path, file, entry }: AvailableSummaryProps) => (
 		{entry != null && (
 			<p className="text-muted-foreground">
 				In the entry <span className="font-mono">{entry.path}</span>
-				{file != null && `, ${file.size.toLocaleString('en')} bytes`}.
+				{file != null && `, ${plural(file.size, 'byte')}`}.
 			</p>
 		)}
 	</section>

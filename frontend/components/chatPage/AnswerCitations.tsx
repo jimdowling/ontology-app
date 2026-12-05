@@ -5,6 +5,7 @@ import { IconName } from '@/common/icons';
 import { PassageCitation } from '@/components/documents/PassageCitation';
 import { ReviewStateChip } from '@/components/documents/ReviewStateChip';
 import { statementText } from '@/lib/documents';
+import { plural } from '@/lib/plural';
 import type { SourcePassage } from '@/types/answerSources';
 import { AnswerCard } from './AnswerCard';
 
@@ -65,7 +66,7 @@ export const AnswerCitations = ({ passages, className }: AnswerCitationsProps) =
 			icon={IconName.Document}
 			meta={
 				<span className="shrink-0 text-muted-foreground">
-					{passages.length === 1 ? '1 passage' : `${passages.length} passages`}
+					{plural(passages.length, 'passage')}
 				</span>
 			}
 			className={className}

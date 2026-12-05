@@ -11,6 +11,7 @@ import { ConfirmModal } from '@/common/modal/ConfirmModal';
 import { notify } from '@/common/notifier';
 import { ButtonTheme, Size } from '@/enums/button';
 import { BulkAction, TermSource } from '@/enums/terms';
+import { plural } from '@/lib/plural';
 import type { Term } from '@/types/terms';
 
 type CompactTermListProps = {
@@ -21,8 +22,6 @@ type CompactTermListProps = {
 	/** After a bulk action changed Terms, so the list is read again. */
 	onChanged: () => void;
 };
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 const fromDocument = (term: Term) => term.source === TermSource.Document;
 

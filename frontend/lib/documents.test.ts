@@ -77,6 +77,13 @@ describe('what a member says a file is, and the warning of a large selection', (
 			'These 340 files make about 6,100 passages: on CPU, the first documents run embeds them in about 68 minutes, and extraction reads about 200 sections a run, so their terms and processes reach the ontology over about 6 runs. Their passages are searchable after the first run.',
 		);
 		expect(selectionWarning(12, 5_001)?.strong).toBe(false);
+		expect(selectionWarning(1, 5_001)?.text).toMatch(
+			/^This file makes about 5,001 passages: .* over about 5 runs\./,
+		);
+		expect(selectionWarning(201, 10)?.text).toContain(
+			'These 201 files make about 10 passages: on CPU, the first documents run embeds them in about 1 minute,',
+		);
+		expect(selectionWarning(201, 10)?.text).toContain('over about 1 run.');
 		const strong = selectionWarning(2_001, 100);
 		expect(strong?.strong).toBe(true);
 		expect(strong?.text).toContain("Passages live in the cluster's OpenSearch");

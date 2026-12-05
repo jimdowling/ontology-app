@@ -8,6 +8,7 @@ import {
 	DocumentsTab,
 	KindFilter,
 } from '@/enums/documents';
+import { plural } from '@/lib/plural';
 import type {
 	DocumentItem,
 	DocumentSummary,
@@ -255,10 +256,10 @@ export const selectionWarning = (
 	const minutes = Math.max(1, Math.round(passages / CPU_PASSAGES_A_SECOND / 60));
 	const runs = Math.max(1, Math.ceil(passages / PASSAGES_A_SECTION / EXTRACT_CALLS));
 	const text =
-		`These ${files.toLocaleString('en')} files make about ${passages.toLocaleString('en')} passages: ` +
-		`on CPU, the first documents run embeds them in about ${minutes} minutes, and extraction reads ` +
+		`${files === 1 ? 'This file makes' : `These ${plural(files, 'file')} make`} about ${plural(passages, 'passage')}: ` +
+		`on CPU, the first documents run embeds them in about ${plural(minutes, 'minute')}, and extraction reads ` +
 		`about ${EXTRACT_CALLS} sections a run, so their terms and processes reach the ontology over ` +
-		`about ${runs} ${runs === 1 ? 'run' : 'runs'}. Their passages are searchable after the first run.`;
+		`about ${plural(runs, 'run')}. Their passages are searchable after the first run.`;
 	const strong = files > WARN_STRONGLY.files || passages > WARN_STRONGLY.passages;
 	return {
 		strong,

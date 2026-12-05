@@ -26,6 +26,7 @@ import { TabsVariant } from '@/enums/tabs';
 import { useKindFilter } from '@/hooks/useKindFilter';
 import { useMe } from '@/hooks/useMe';
 import { documentsByEntry, filterByKind, jobErrorTitle, kindsLabel } from '@/lib/documents';
+import { plural } from '@/lib/plural';
 import { documentQueries } from '@/lib/queries/documents';
 import type { DocumentSummary, DocumentsEntryView, DocumentsJob } from '@/types/documents';
 
@@ -76,7 +77,7 @@ const EntryCard = ({ entry, owned, canManage, onRemove, onOpen }: EntryCardProps
 			<p className="text-xs text-muted-foreground">
 				{entry.files == null
 					? null
-					: `${entry.files.toLocaleString('en')} files listed${
+					: `${plural(entry.files, 'file')} listed${
 							entry.recursive ? ', with subdirectories' : ', this directory only'
 						}`}
 				{entry.truncated && '; the listing stopped at 10,000 files'}

@@ -19,6 +19,7 @@ import { ButtonTheme, Size } from '@/enums/button';
 import { DocumentKind, DocumentsTab, ReviewState } from '@/enums/documents';
 import { useMe } from '@/hooks/useMe';
 import { documentsHref, fileName, itemTitle, kindsLabel } from '@/lib/documents';
+import { plural } from '@/lib/plural';
 import { documentQueries } from '@/lib/queries/documents';
 import type { DocumentItem, DocumentSummary, DocumentsEntryView } from '@/types/documents';
 
@@ -39,7 +40,7 @@ const pagesText = (document: DocumentSummary): string | null => {
 	if (document.pages == null) return null;
 	if (document.pages === 0) return 'No pages';
 	return [
-		`${document.pages} ${document.pages === 1 ? 'page' : 'pages'}`,
+		plural(document.pages, 'page'),
 		`${document.pages_with_text ?? 0} with text`,
 		`${document.pages_scanned ?? 0} scanned`,
 		`${document.pages_skipped ?? 0} skipped`,

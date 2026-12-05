@@ -9,7 +9,7 @@ import { documentsApi } from '@/api/documents';
 import { KIND_FILTER_KEY } from '@/hooks/useKindFilter';
 import { jobErrorTitle } from '@/lib/documents';
 import { item } from '@/test/documents';
-import { DOCS, DOCUMENTS, JOB, mockDocuments, NOTICES } from '@/test/documentsData';
+import { DOCS, DOCUMENTS, entry, JOB, mockDocuments, NOTICES } from '@/test/documentsData';
 import { ADMIN, EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
 import type { Me } from '@/types/auth';
 import { DocumentsDataView, jobText } from './DocumentsDataView';
@@ -397,6 +397,15 @@ describe('the entries of Data > Documents', () => {
 		expect(screen.queryByRole('button', { name: 'Add files for indexing' })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Index now' })).toBeNull();
 		expect(screen.queryByRole('button', { name: `Remove ${DOCS}` })).toBeNull();
+	});
+
+	it('agrees the count of files an entry lists with its number', async () => {
+		mockDocuments([entry({ path: `${DOCS}/wwi_glossary.pdf`, files: 1 })], DOCUMENTS);
+		at('/data?view=documents&tab=entries');
+
+		const list = await screen.findByRole('list', { name: 'Documents entries' });
+		expect(list.textContent).toContain('1 file listed, with subdirectories');
+		expect(list.textContent).not.toContain('1 files');
 	});
 
 	it("opens a file's details in the Files tab from its name", async () => {

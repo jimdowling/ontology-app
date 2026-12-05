@@ -7,14 +7,13 @@ import { Icon, IconName } from '@/common/icons';
 import { StateBadge } from '@/components/documents/DocumentRows';
 import { DocumentState, FileChange } from '@/enums/documents';
 import type { TreeFolder, TreeNode, TreeRow } from '@/lib/fileTree';
-
-const files = (count: number) => `${count} indexed ${count === 1 ? 'file' : 'files'}`;
+import { plural } from '@/lib/plural';
 
 /** What a screen reader says a row is. */
 export const rowLabel = (node: TreeNode): string => {
 	if (node.type === 'folder')
 		return [
-			`${node.name}, ${files(node.indexed)}`,
+			`${node.name}, ${plural(node.indexed, 'indexed file')}`,
 			node.available > 0 ? `${node.available} available for indexing` : null,
 		]
 			.filter(Boolean)

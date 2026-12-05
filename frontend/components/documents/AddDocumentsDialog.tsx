@@ -23,6 +23,7 @@ import {
 	kindsOf,
 	selectionWarning,
 } from '@/lib/documents';
+import { plural } from '@/lib/plural';
 import type {
 	DocumentsJob,
 	FileCount,
@@ -69,9 +70,7 @@ const lines = (text: string): string[] =>
 		.filter(Boolean);
 
 const countText = (count: FileCount): string =>
-	`${count.readable} of ${count.files} ${count.files === 1 ? 'file' : 'files'} read, about ${count.passages_estimate} ${
-		count.passages_estimate === 1 ? 'passage' : 'passages'
-	}`;
+	`${count.readable} of ${plural(count.files, 'file')} read, about ${plural(count.passages_estimate, 'passage')}`;
 
 const Chips = ({ label, patterns }: { label: string; patterns: string[] }) =>
 	patterns.length === 0 ? null : (
@@ -166,7 +165,7 @@ const DirectoryOptions = ({ item, onChange }: DirectoryOptionsProps) => {
 					<Chips label="Only:" patterns={proposal.include} />
 					<Chips label="Leave out:" patterns={proposal.exclude} />
 					<p className="text-xs text-muted-foreground">
-						{proposal.count.readable} of {proposal.count.files} files match
+						{proposal.count.readable} of {plural(proposal.count.files, 'file')} match
 						{proposal.count.matched_sample.length > 0 &&
 							`, such as ${proposal.count.matched_sample.slice(0, 3).join(', ')}`}
 						{proposal.count.left_out_sample.length > 0 &&
@@ -486,9 +485,8 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 							})}
 						</ul>
 						<p className="text-sm text-foreground">
-							{readable.toLocaleString('en')} {readable === 1 ? 'file' : 'files'},
-							about {passages.toLocaleString('en')}{' '}
-							{passages === 1 ? 'passage' : 'passages'}, will be indexed for search.
+							{plural(readable, 'file')}, about {plural(passages, 'passage')}, will be
+							indexed for search.
 						</p>
 						{warning != null && (
 							<p

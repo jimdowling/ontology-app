@@ -21,6 +21,7 @@ import { ThinkingMessage } from '@/components/chatPage/ThinkingMessage';
 import { ButtonTheme, Size } from '@/enums/button';
 import { CommandState, CommandTab } from '@/enums/commands';
 import { useRememberedFlag } from '@/hooks/useRememberedFlag';
+import { plural } from '@/lib/plural';
 import type { CommandHistoryEntry } from '@/types/commands';
 
 /** Commands over the wwi order desk's handbook that show what each view takes. */
@@ -45,8 +46,6 @@ const TAB_NAME: Record<CommandTab, string> = {
 export const OPEN_KEY = 'ontology.commands.open';
 /** Entries read at a time; the server keeps a member's newest 200 per view. */
 const PAGE = 50;
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 /**
  * The newest page as the server has it, then the older entries read before

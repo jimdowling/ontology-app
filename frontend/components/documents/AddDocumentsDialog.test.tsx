@@ -224,4 +224,33 @@ describe('the Add files for indexing dialog', () => {
 		);
 		expect(notices.textContent).toContain('*draft*');
 	});
+
+	it('agrees each count of files and passages with its number', async () => {
+		mocked({ notices: [0, 1] });
+		vi.spyOn(documentsApi, 'patterns').mockResolvedValue({
+			data: {
+				include: ['*.pdf'],
+				exclude: [],
+				explanation: 'PDF files',
+				count: counted(
+					{ path: `${ROOT}/notices`, recursive: true, include: [], exclude: [] },
+					0,
+					0,
+				),
+			},
+		});
+		renderWithMe(<AddDocumentsDialog open onClose={vi.fn()} />, ADMIN);
+		await choose('notices');
+
+		const notices = row(`${ROOT}/notices`);
+		await waitFor(() =>
+			expect(notices.textContent).toContain('0 of 1 file read, about 1 passage'),
+		);
+		fireEvent.change(within(notices).getByRole('textbox', { name: 'Which files of notices' }), {
+			target: { value: 'only the PDFs' },
+		});
+		fireEvent.click(within(notices).getByRole('button', { name: 'Turn into patterns' }));
+		const proposal = await within(notices).findByLabelText('Patterns for notices');
+		expect(proposal.textContent).toContain('0 of 1 file match');
+	});
 });
