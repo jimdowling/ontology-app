@@ -254,7 +254,6 @@ export const TaxonomyView = ({
 						})}
 					</div>
 				</div>
-				{canDecide && <CommandPanel tab={CommandTab.Taxonomy} onApplied={onChanged} />}
 			</div>
 			{selected != null && (
 				<StatementCard
@@ -316,6 +315,7 @@ export const TaxonomyView = ({
 					)}
 				</StatementCard>
 			)}
+			{canDecide && <CommandPanel tab={CommandTab.Taxonomy} onApplied={onChanged} />}
 		</div>
 	);
 };

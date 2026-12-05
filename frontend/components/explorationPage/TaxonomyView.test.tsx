@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { commandsApi } from '@/api/commands';
 import { link, node } from '@/test/documents';
 import type { DocumentGraph } from '@/types/documents';
 import { taxonomyLayout, TaxonomyView } from './TaxonomyView';
@@ -28,7 +29,15 @@ const graph: DocumentGraph = {
 	],
 };
 
-afterEach(cleanup);
+// The command panel a member who may decide is given reads the history.
+beforeEach(() => {
+	vi.spyOn(commandsApi, 'history').mockResolvedValue({ data: [], count: 0, total: 0 });
+});
+
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+});
 
 describe('the taxonomy layout', () => {
 	it('draws a forest with each Term under each of its broader Terms', () => {
