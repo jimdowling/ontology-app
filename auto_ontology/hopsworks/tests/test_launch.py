@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import multiprocessing
+import os
 import re
 
 import pytest
@@ -175,3 +176,42 @@ def test_a_model_loaded_when_needed_is_installed_and_not_loaded_until_then(
         assert loads == ["files"]
     finally:
         embedding_cpu.install(None)
+
+
+@pytest.mark.parametrize(
+    ("argv", "config", "rest"),
+    [
+        (["--config", "wwi/ontology.yaml"], "wwi/ontology.yaml", []),
+        (
+            ["--scan-pages", "50", "--config=wwi/ontology.yaml", "-start_time", "t"],
+            "wwi/ontology.yaml",
+            ["--scan-pages", "50"],
+        ),
+        (["--source", "wwi_orders"], None, ["--source", "wwi_orders"]),
+    ],
+)
+def test_a_launcher_reads_one_config_and_leaves_the_rest_to_the_step(
+    argv: list[str], config: str | None, rest: list[str]
+) -> None:
+    assert launch.launch_arguments(argv) == (config, rest)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--config", "wwi/ontology.yaml", "--config", "other/ontology.yaml"],
+        ["--config=wwi/ontology.yaml", "--conf", "other/ontology.yaml"],
+        ["--config"],
+    ],
+)
+def test_a_launcher_refuses_arguments_that_name_no_single_config(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """argparse keeps the last of two, and the app's check of a documents
+    job read the first."""
+    monkeypatch.delenv("ONTOLOGY_CONFIG", raising=False)
+    with pytest.raises(launch.ArgumentsRefused):
+        launch.launch_arguments(argv)
+    with pytest.raises(SystemExit, match="Not started"):
+        launch.bootstrap(argv, job=True)
+    assert "ONTOLOGY_CONFIG" not in os.environ

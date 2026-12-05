@@ -21,8 +21,9 @@ ontology build schedules it, and records it in ``ontology.yaml``'s ``jobs``
 and ``system.yaml``'s ``features.pipelines``. Each of those parts is done
 on every request that sets the job up, unless it is done already, so a
 part one request failed at is done by the next. A job found under
-``<slug>-documents`` that does not run this system's documents script is
-left alone.
+``<slug>-documents`` that does not run this system's documents script with
+one ``--config``, the ingest job's, read as the launcher reads it at start
+(:func:`~auto_ontology.hopsworks.launch.launch_arguments`), is left alone.
 """
 
 from __future__ import annotations
@@ -206,14 +207,12 @@ def _script(path: Any) -> str:
 
 
 def _config_argument(args: Any) -> str | None:
-    """The ``--config`` of a job's default arguments."""
-    words = shlex.split(str(args or ""))
-    for i, word in enumerate(words):
-        if word == "--config" and i + 1 < len(words):
-            return words[i + 1]
-        if word.startswith("--config="):
-            return word.removeprefix("--config=")
-    return None
+    """The ``--config`` of a job's default arguments as the launcher reads
+    it at start; ``None`` when they name none. Raises ``ValueError`` for
+    arguments that name more than one, or that cannot be read."""
+    from auto_ontology.hopsworks.launch import launch_arguments
+
+    return launch_arguments(shlex.split(str(args or "")))[0]
 
 
 def _documents_settings(ingest: Any) -> dict[str, Any]:
@@ -231,18 +230,21 @@ def _documents_settings(ingest: Any) -> dict[str, Any]:
 def _foreign(name: str, job: Any, ingest: Any | None) -> str | None:
     """Why ``job``, found under ``name`` with ``ontology.yaml`` naming no
     documents job, is not this system's: it does not run the script and the
-    ``--config`` the app gives the documents job it makes of the ingest job;
-    ``None`` when it does."""
+    one ``--config`` the app gives the documents job it makes of the ingest
+    job; ``None`` when it does."""
     settings = job.config or {}
     try:
         ours = _documents_settings(ingest) if ingest is not None else None
+        config_path = _config_argument(settings.get("defaultArgs"))
+        if (
+            ours is not None
+            and config_path is not None
+            and (_script(settings.get("appPath")), config_path)
+            == (_script(ours["appPath"]), _config_argument(ours.get("defaultArgs")))
+        ):
+            return None
     except ValueError:
-        ours = None
-    if ours is not None and (
-        _script(settings.get("appPath")),
-        _config_argument(settings.get("defaultArgs")),
-    ) == (_script(ours["appPath"]), _config_argument(ours.get("defaultArgs"))):
-        return None
+        pass
     return (
         f"{name} is a job of the project that is not this system's documents "
         f"job: it runs {settings.get('appPath') or 'nothing'} with the arguments "

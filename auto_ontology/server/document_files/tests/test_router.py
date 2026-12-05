@@ -524,6 +524,35 @@ def test_a_job_under_the_documents_jobs_name_that_is_not_the_systems_is_never_ru
     assert client.post("/api/documents/run", headers=owner).status_code == 409
     assert other_config.executions == []
 
+    # The launcher takes the last of two, a check of the first would pass.
+    mine = ingest_job().config["defaultArgs"]
+    other = "Users/colleague/other-ontology/ontology.yaml"
+    recorded = (system / "system.yaml").read_text()
+    for args in (
+        f"{mine} --config {other}",
+        f"{mine} --config={other}",
+        f"{mine} {mine}",
+        "--config",
+    ):
+        twice = _documents_job(defaultArgs=args)
+        api = job_api(monkeypatch, ingest_job(), twice)
+        for answer in (
+            client.post("/api/documents/run", headers=owner),
+            client.post(
+                "/api/documents/entries",
+                json={"entries": [{"path": f"{ROOT}/notices", "kinds": ["other"]}]},
+                headers=owner,
+            ),
+        ):
+            assert answer.status_code == 409, (args, answer.text)
+        assert (twice.executions, twice.job_schedule.cron_expression) == (
+            [],
+            "0 30 2 * * ?",
+        )
+        assert api.created == []
+        assert (system / "ontology.yaml").read_text() == before
+        assert (system / "system.yaml").read_text() == recorded
+
     ours = _documents_job(
         defaultArgs="--scan-pages 50 --config="
         + (ingest_job().config["defaultArgs"].split()[-1])
