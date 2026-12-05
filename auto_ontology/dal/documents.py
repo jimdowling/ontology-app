@@ -1612,22 +1612,30 @@ class ClosesCycle(Exception):
         super().__init__(f"It would close a cycle of {kind}.")
 
 
-def certify(kind: str, item_id: str, *, by: str | None) -> dict[str, Any] | None:
-    """Certify a statement as person ``by``; returns it, ``None`` when no
-    statement of ``kind`` has the id. A certified Term of a document is
-    certified in name and description too, and so is the description an
-    addition gave its node. Raises ``ValueError`` for an unknown kind and
+def certify(
+    kind: str, item_id: str, *, by: str | None, hidden: Iterable[str] = ()
+) -> dict[str, Any] | None:
+    """Certify a statement as person ``by``; returns it as
+    :func:`list_items` gives it with ``hidden``, ``None``, writing nothing,
+    when no statement of ``kind`` has the id or only documents of
+    ``hidden`` make it. A certified Term of a document is certified in name
+    and description too, and so is the description an addition gave its
+    node. Raises ``ValueError`` for an unknown kind and
     :class:`ClosesCycle`, writing nothing, for a rejected ``IS_A`` or
     ``PART_OF`` that would close a cycle (:func:`closing`)."""
-    return _decide(kind, item_id, CERTIFIED, by)
+    return _decide(kind, item_id, CERTIFIED, by, set(hidden))
 
 
-def reject(kind: str, item_id: str, *, by: str | None) -> dict[str, Any] | None:
-    """Reject a statement as person ``by``; returns it, ``None`` when no
-    statement of ``kind`` has the id. It is kept, so it is not taken from
-    its document again; a rejected addition no longer gives its node a
-    description or synonyms. Raises ``ValueError`` for an unknown kind."""
-    return _decide(kind, item_id, REJECTED, by)
+def reject(
+    kind: str, item_id: str, *, by: str | None, hidden: Iterable[str] = ()
+) -> dict[str, Any] | None:
+    """Reject a statement as person ``by``; returns it as :func:`list_items`
+    gives it with ``hidden``, ``None``, writing nothing, when no statement
+    of ``kind`` has the id or only documents of ``hidden`` make it. It is
+    kept, so it is not taken from its document again; a rejected addition
+    no longer gives its node a description or synonyms. Raises
+    ``ValueError`` for an unknown kind."""
+    return _decide(kind, item_id, REJECTED, by, set(hidden))
 
 
 def decide_terms(term_ids: Iterable[str], state: str, *, by: str | None) -> list[str]:
@@ -1658,10 +1666,14 @@ def _decision(kind: str, state: str, by: str | None) -> dict[str, Any]:
 
 
 def _decide(
-    kind: str, item_id: str, state: str, by: str | None
+    kind: str, item_id: str, state: str, by: str | None, hidden: set[str]
 ) -> dict[str, Any] | None:
     if kind not in KINDS:
         raise ValueError(f"unknown kind {kind!r}")
+    if hidden and not any(
+        item["id"] == item_id for item in list_items(kinds=[kind], hidden=hidden)
+    ):
+        return None
     if state == CERTIFIED and closing(kind, [item_id]):
         raise ClosesCycle(kind)
     decided = _decision(kind, state, by)
@@ -1703,7 +1715,12 @@ def _decide(
     if not rows:
         return None
     return next(
-        (item for item in list_items(kinds=[kind]) if item["id"] == item_id), None
+        (
+            item
+            for item in list_items(kinds=[kind], hidden=hidden)
+            if item["id"] == item_id
+        ),
+        None,
     )
 
 

@@ -669,3 +669,38 @@ def test_the_processes_view_lists_no_refused_document(
         ("An order over 10,000 USD waits for a credit check.", [document_id(GUIDE)])
     ]
     assert passages.asked == {"guide-p1", "guide-p2"}
+
+
+def test_a_decision_answers_without_a_refused_document_and_leaves_its_own(
+    client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Certifying Backorder, which the guide and the notes state, answers
+    with the guide's citation alone. Credit hold and the notes' IS_A, which
+    only the notes state, are not found and are left as they were."""
+    passages = _guide_and_notes(monkeypatch, *_terms())
+    stated = {(i["kind"], i["name"]): i for i in graph.list_items()}
+    notes_only = [
+        stated[("Term", "Credit hold")],
+        stated[("IS_A", "Credit hold IS_A Backorder")],
+    ]
+
+    certified = client.post(
+        f"/api/documents/items/Term/{stated[('Term', 'Backorder')]['id']}/certify",
+        headers=_signed(EDITOR),
+    )
+
+    _shows_no_notes(certified)
+    body = certified.json()["data"]
+    assert (body["state"], body["documents"]) == ("certified", [document_id(GUIDE)])
+    assert [c["quote"] for c in body["citations"]] == ["wwi guide passage 1."]
+    assert passages.asked == {"guide-p1"}
+    for item in notes_only:
+        for decision in ("certify", "reject"):
+            answer = client.post(
+                f"/api/documents/items/{item['kind']}/{item['id']}/{decision}",
+                headers=_signed(EDITOR),
+            )
+            assert answer.status_code == 404, (item["name"], decision)
+            assert answer.json() == {"detail": "Statement not found"}
+    after = {i["id"]: i["state"] for i in graph.list_items()}
+    assert [after[i["id"]] for i in notes_only] == ["extracted"] * 2

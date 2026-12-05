@@ -497,7 +497,9 @@ def _decided(request: Request, kind: str, item_id: str, state: str) -> dict:
         raise HTTPException(status_code=422, detail=f"Unknown kind {kind!r}")
     decide = graph.certify if state == "certified" else graph.reject
     try:
-        found = decide(kind, item_id, by=current_caller(request).username)
+        found = decide(
+            kind, item_id, by=current_caller(request).username, hidden=_refused()
+        )
     except graph.ClosesCycle as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     if found is None:
@@ -511,9 +513,12 @@ def _decided(request: Request, kind: str, item_id: str, state: str) -> dict:
 def certify_document_item(request: Request, kind: str, item_id: str) -> dict:
     """Certify, as the caller, a statement of a document. A certified Term of
     a document is certified in name and description; a certified addition
-    certifies the description it gave. 404 when no statement of the kind
-    has the id; 409 with the reason, leaving it rejected, for a rejected
-    ``IS_A`` or ``PART_OF`` that would close a cycle of its kind."""
+    certifies the description it gave. The statement returned is in no
+    citation of a document the path guard refuses now, or whose entry it
+    refuses. 404 when no statement of the kind has the id, or only such
+    documents make it, which is left as it was; 409 with the reason,
+    leaving it rejected, for a rejected ``IS_A`` or ``PART_OF`` that would
+    close a cycle of its kind."""
     return _decided(request, kind, item_id, "certified")
 
 
@@ -523,5 +528,8 @@ def certify_document_item(request: Request, kind: str, item_id: str) -> dict:
 def reject_document_item(request: Request, kind: str, item_id: str) -> dict:
     """Reject, as the caller, a statement of a document. It is kept and no
     longer shown; a rejected addition no longer gives its node a description
-    or synonyms. 404 when no statement of the kind has the id."""
+    or synonyms. The statement returned is in no citation of a document the
+    path guard refuses now, or whose entry it refuses. 404 when no
+    statement of the kind has the id, or only such documents make it, which
+    is left as it was."""
     return _decided(request, kind, item_id, "rejected")
