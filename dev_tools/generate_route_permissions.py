@@ -68,6 +68,16 @@ EXTRA: dict[str, list[str]] = {
     "POST /api/documents/items/{}/{}/reject": ["catalog:edit"],
     "POST /api/documents/{}/scan": ["catalog:edit"],
     "PUT /api/documents/{}/kinds": ["catalog:edit"],
+    # Adding documents has the owner's job read and index them, with the
+    # system's models: a Data owner's, as document:manage.
+    "GET /api/documents/entries": ["catalog:read"],
+    "POST /api/documents/entries": ["document:manage"],
+    "DELETE /api/documents/entries": ["document:manage"],
+    "POST /api/documents/run": ["document:manage"],
+    "POST /api/documents/files/count": ["document:manage"],
+    "POST /api/documents/classify": ["document:manage"],
+    "POST /api/documents/patterns": ["document:manage"],
+    "GET /api/project-files": ["document:manage"],
 }
 
 #: Routes upstream had that the Hopsworks app does not serve.

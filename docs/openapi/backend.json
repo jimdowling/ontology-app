@@ -124,6 +124,41 @@
         "title": "AnswerSources",
         "type": "object"
       },
+      "AvailableFile": {
+        "properties": {
+          "change": {
+            "title": "Change",
+            "type": "string"
+          },
+          "modified": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "change"
+        ],
+        "title": "AvailableFile",
+        "type": "object"
+      },
       "ChatCancelResponse": {
         "additionalProperties": true,
         "properties": {
@@ -176,6 +211,29 @@
           "question"
         ],
         "title": "ChatRequest",
+        "type": "object"
+      },
+      "ClassifyBody": {
+        "properties": {
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Paths",
+            "type": "array"
+          },
+          "read_text": {
+            "default": true,
+            "title": "Read Text",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "title": "ClassifyBody",
         "type": "object"
       },
       "ColumnAttribute": {
@@ -2583,7 +2641,7 @@
       },
       "DocumentSummary": {
         "additionalProperties": true,
-        "description": "A document of the system: one the documents job read, or one the\ngraph holds statements of (HWORKS-3942).\n\n``kinds`` are what the next run reads it as: an owner's\n(``kinds_set_by`` names who), or its ``documents`` entry's as\n``ontology.yaml`` has it now, or, when no entry covers it any more, what\nthe last run read it as. ``status`` is ``read`` or\n``failed`` with ``error``. ``pages`` is a PDF's page count (0 for other\nformats), of which ``pages_with_text`` have a text layer and the rest\nare ``pages_scanned``, ``pages_failed`` (a scan that failed) or\n``pages_skipped``; the page counts, ``passages`` and ``read_at`` are\nnull when the documents feature group cannot be read or the job has\nnot read the document. ``scan_requested`` says a scan was asked for\nthat the next run does. ``items`` counts its statements by state.",
+        "description": "A document of the system: one the documents job read, or one the\ngraph holds statements of (HWORKS-3942).\n\n``kinds`` are what the next run reads it as: an owner's\n(``kinds_set_by`` names who), or its ``documents`` entry's as\n``ontology.yaml`` has it now, or, when no entry covers it any more, what\nthe last run read it as. ``status`` is ``read`` or\n``failed`` with ``error``. ``pages`` is a PDF's page count (0 for other\nformats), of which ``pages_with_text`` have a text layer and the rest\nare ``pages_scanned``, ``pages_failed`` (a scan that failed) or\n``pages_skipped``; the page counts, ``passages`` and ``read_at`` are\nnull when the documents feature group cannot be read or the job has\nnot read the document. ``scan_requested`` says a scan was asked for\nthat the next run does. ``items`` counts its statements by state.\n``state`` is ``indexed``, ``pending`` (its statements wait for a run\nto extract them), ``failed`` or ``removing`` (the next run takes it\nout), null when the feature group cannot be read; ``extracted_at`` and\n``extraction_version`` say when and how its statements were extracted.",
         "properties": {
           "error": {
             "anyOf": [
@@ -2595,6 +2653,29 @@
               }
             ],
             "title": "Error"
+          },
+          "extracted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extracted At"
+          },
+          "extraction_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extraction Version"
           },
           "format": {
             "anyOf": [
@@ -2757,6 +2838,17 @@
             ],
             "title": "Scan Requested By"
           },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
           "status": {
             "anyOf": [
               {
@@ -2774,6 +2866,81 @@
           "path"
         ],
         "title": "DocumentSummary",
+        "type": "object"
+      },
+      "DocumentsJobStarted": {
+        "properties": {
+          "job": {
+            "$ref": "#/components/schemas/DocumentsJobView"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "title": "DocumentsJobStarted",
+        "type": "object"
+      },
+      "DocumentsJobView": {
+        "description": "The system's documents job: whether it exists, whether the request\ncreated and started it, its quartz schedule and next run (null when it\nis not scheduled), and why it could not be made or started.",
+        "properties": {
+          "created": {
+            "default": false,
+            "title": "Created",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "exists": {
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_run": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule"
+          },
+          "started": {
+            "default": false,
+            "title": "Started",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "exists"
+        ],
+        "title": "DocumentsJobView",
         "type": "object"
       },
       "DraftConfirmation": {
@@ -3166,6 +3333,245 @@
         "title": "EntitySpelling",
         "type": "object"
       },
+      "EntriesBody": {
+        "description": "Entries to add, each in place of one of its path; ``run`` starts the\ndocuments job once they are written.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/EntryBody"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Entries",
+            "type": "array"
+          },
+          "run": {
+            "default": true,
+            "title": "Run",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "EntriesBody",
+        "type": "object"
+      },
+      "EntriesWritten": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EntryBody"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentsJobView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "EntriesWritten",
+        "type": "object"
+      },
+      "EntryBody": {
+        "description": "A ``documents`` entry of ``ontology.yaml``.",
+        "properties": {
+          "exclude": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude",
+            "type": "array"
+          },
+          "include": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Include",
+            "type": "array"
+          },
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "recursive": {
+            "default": true,
+            "title": "Recursive",
+            "type": "boolean"
+          },
+          "role_addresses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Role Addresses",
+            "type": "array"
+          },
+          "scan": {
+            "default": false,
+            "title": "Scan",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "kinds"
+        ],
+        "title": "EntryBody",
+        "type": "object"
+      },
+      "EntryList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/EntryView"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "job": {
+            "$ref": "#/components/schemas/DocumentsJobView"
+          }
+        },
+        "required": [
+          "data",
+          "job"
+        ],
+        "title": "EntryList",
+        "type": "object"
+      },
+      "EntryView": {
+        "description": "An entry, the ids of the documents it owns, and, for one that could\nbe listed, the files it selects that the documents job reads on its\nnext run; ``files`` counts what was listed, null when it could not be\n(``error`` says why).",
+        "properties": {
+          "available": {
+            "items": {
+              "$ref": "#/components/schemas/AvailableFile"
+            },
+            "title": "Available",
+            "type": "array"
+          },
+          "document_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Document Ids",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "exclude": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude",
+            "type": "array"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files"
+          },
+          "include": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Include",
+            "type": "array"
+          },
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "recursive": {
+            "default": true,
+            "title": "Recursive",
+            "type": "boolean"
+          },
+          "role_addresses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Role Addresses",
+            "type": "array"
+          },
+          "scan": {
+            "default": false,
+            "title": "Scan",
+            "type": "boolean"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "kinds"
+        ],
+        "title": "EntryView",
+        "type": "object"
+      },
       "ExplorationEdge": {
         "additionalProperties": true,
         "description": "Two tables connected by a foreign key. ``relationship_types`` names\nthe relationship kind behind the edge (``FOREIGN_KEY``), for labeling\nthe connection in the graph.",
@@ -3434,6 +3840,173 @@
           }
         },
         "title": "ExplorationRelatedNodes",
+        "type": "object"
+      },
+      "FileClass": {
+        "properties": {
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "kinds",
+          "reason"
+        ],
+        "title": "FileClass",
+        "type": "object"
+      },
+      "FileClassList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/FileClass"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "FileClassList",
+        "type": "object"
+      },
+      "FileCount": {
+        "description": "What a selection takes, as\n:class:`~auto_ontology.documents.estimate.Count` says.",
+        "properties": {
+          "by_extension": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Extension",
+            "type": "object"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "left_out_sample": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Left Out Sample",
+            "type": "array"
+          },
+          "matched": {
+            "title": "Matched",
+            "type": "integer"
+          },
+          "matched_sample": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Matched Sample",
+            "type": "array"
+          },
+          "passages_estimate": {
+            "title": "Passages Estimate",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "readable": {
+            "title": "Readable",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "files",
+          "matched",
+          "readable",
+          "bytes",
+          "passages_estimate",
+          "by_extension",
+          "matched_sample",
+          "left_out_sample",
+          "truncated"
+        ],
+        "title": "FileCount",
+        "type": "object"
+      },
+      "FileCountResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FileCount"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "FileCountResponse",
+        "type": "object"
+      },
+      "FilePatterns": {
+        "properties": {
+          "count": {
+            "$ref": "#/components/schemas/FileCount"
+          },
+          "exclude": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude",
+            "type": "array"
+          },
+          "explanation": {
+            "title": "Explanation",
+            "type": "string"
+          },
+          "include": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Include",
+            "type": "array"
+          }
+        },
+        "required": [
+          "include",
+          "exclude",
+          "explanation",
+          "count"
+        ],
+        "title": "FilePatterns",
+        "type": "object"
+      },
+      "FilePatternsResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FilePatterns"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "FilePatternsResponse",
         "type": "object"
       },
       "ForeignKeyRef": {
@@ -3765,7 +4338,7 @@
         "type": "object"
       },
       "KindsBody": {
-        "description": "What a document is: a non-empty list of ``glossary`` and ``guide``,\nor null for what its ``documents`` entry says.",
+        "description": "What a document is: a non-empty list of ``glossary`` and ``guide``,\nor ``other`` alone, or null for what its ``documents`` entry says.",
         "properties": {
           "kinds": {
             "anyOf": [
@@ -4568,6 +5141,92 @@
         "title": "PagedListResponse[Tag]",
         "type": "object"
       },
+      "PatternsBody": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "recursive": {
+            "default": true,
+            "title": "Recursive",
+            "type": "boolean"
+          },
+          "request": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Request",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "request"
+        ],
+        "title": "PatternsBody",
+        "type": "object"
+      },
+      "ProjectFile": {
+        "properties": {
+          "dir": {
+            "title": "Dir",
+            "type": "boolean"
+          },
+          "modified": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "name",
+          "dir",
+          "size"
+        ],
+        "title": "ProjectFile",
+        "type": "object"
+      },
+      "ProjectFileList": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectFile"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data",
+          "count"
+        ],
+        "title": "ProjectFileList",
+        "type": "object"
+      },
       "PromptBody": {
         "properties": {
           "content": {
@@ -4927,6 +5586,39 @@
           "schemas"
         ],
         "title": "SchemasPayload",
+        "type": "object"
+      },
+      "Selection": {
+        "description": "A file, or a directory with its subdirectories unless not\n``recursive``, and the shell patterns matched against a file's path\nbelow it, where ``*`` also matches ``/``.",
+        "properties": {
+          "exclude": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude",
+            "type": "array"
+          },
+          "include": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Include",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "recursive": {
+            "default": true,
+            "title": "Recursive",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "Selection",
         "type": "object"
       },
       "SemanticCompilationRun": {
@@ -9225,7 +9917,7 @@
     },
     "/api/documents": {
       "get": {
-        "description": "The system's documents: each one the documents job read, from the\ndocuments feature group, and each one the graph holds statements of,\nby path. A document has its kinds (an owner's, ``kinds_set_by``, or its\n``documents`` entry's), its status and error, its pages with text,\nscanned, skipped and failed, its passages, whether a scan of it is\nasked for, and how many of its statements are extracted, certified and,\nfor a caller with ``catalog:edit``, rejected. The page counts are null\nwhen the feature group cannot be read.",
+        "description": "The system's documents: each one the documents job read, from the\ndocuments feature group, and each one the graph holds statements of,\nby path. A document has its kinds (an owner's, ``kinds_set_by``, or its\n``documents`` entry's), its status and error, its pages with text,\nscanned, skipped and failed, its passages, whether a scan of it is\nasked for, and how many of its statements are extracted, certified and,\nfor a caller with ``catalog:edit``, rejected; its ``state`` (``indexed``,\n``pending`` extraction, ``failed``, or ``removing`` from the ontology at\nthe next run), and when its statements were extracted, at which\nextraction version. The page counts and the state are null when the\nfeature group cannot be read.",
         "operationId": "list_documents_api_documents_get",
         "responses": {
           "200": {
@@ -9240,6 +9932,195 @@
           }
         },
         "summary": "List Documents",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/documents/classify": {
+      "post": {
+        "description": "What the system's fast model says each file is: ``glossary``,\n``guide``, both or ``other``, with a short reason. It is sent each\nfile's path and, unless ``read_text`` is false, the first 2,000\ncharacters of its text as the documents job reads it, before personal\nidentifiers are removed. A file it did not answer for is left out. 403\nfor a guarded path; 409 when the model does not answer.",
+        "operationId": "classify_files_api_documents_classify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassifyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileClassList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Classify Files",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/documents/entries": {
+      "delete": {
+        "description": "Remove the entry of ``path`` from ``ontology.yaml``'s ``documents``:\nthe documents job's next run takes the passages and statements of its\nfiles out, unless another entry covers them. Answers the entries left.\n404 for no such entry, 409 while ``ontology.yaml`` keeps changing.",
+        "operationId": "remove_entry_api_documents_entries_delete",
+        "parameters": [
+          {
+            "description": "The path of the entry to remove.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "The path of the entry to remove.",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntriesWritten"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Entry",
+        "tags": [
+          "documents"
+        ]
+      },
+      "get": {
+        "description": "``ontology.yaml``'s ``documents`` entries, each with the documents it\nowns (``GET /api/documents`` describes them), and, listed now, the\nfiles it selects that the documents job reads on its next run: ``new``\nones and ``changed`` ones. ``job`` is the documents job, with its\nschedule and next run. No file is available when the documents feature\ngroup cannot be read.",
+        "operationId": "list_entries_api_documents_entries_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Entries",
+        "tags": [
+          "documents"
+        ]
+      },
+      "post": {
+        "description": "Add the entries to ``ontology.yaml``'s ``documents``, each in place of\none of its path, and, with ``run``, start the documents job, created\nfirst from the ingest job's configuration when the system has none;\notherwise the job reads them on its next scheduled run. Every file\nthey select is indexed for search, and a glossary's or guide's\nstatements are extracted into the ontology. Answers the entries\nwritten and the job. 403 for a guarded path, 409 while ``ontology.yaml``\nkeeps changing, 422 for an entry its contract refuses.",
+        "operationId": "add_entries_api_documents_entries_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntriesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntriesWritten"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Entries",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/documents/files/count": {
+      "post": {
+        "description": "What the file or directory ``path`` holds of the files a documents\nentry with these ``recursive``, ``include`` and ``exclude`` reads: the\nfiles listed, those the patterns select, the readable ones among them\nwith their bytes and extensions, the passages a first run makes of\nthem, estimated from their sizes, and up to 20 paths of what is read\nand of what is left out. 403 for a guarded path.",
+        "operationId": "count_files_api_documents_files_count_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Selection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileCountResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Count Files",
         "tags": [
           "documents"
         ]
@@ -9483,6 +10364,48 @@
         ]
       }
     },
+    "/api/documents/patterns": {
+      "post": {
+        "description": "The ``include`` and ``exclude`` patterns the system's fast model\nmakes of ``request``, a description in words of which files of the\ndirectory to read, with what they select. The model is sent the\ndescription and the paths of up to 500 files below the directory, not\ntheir content. 403 for a guarded path; 409 when the model does not\nanswer.",
+        "operationId": "files_patterns_api_documents_patterns_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatternsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilePatternsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Files Patterns",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
     "/api/documents/processes": {
       "get": {
         "description": "The processes the documents state, by name, each with its steps in\norder, the role performing each step and the systems it uses; and\n``rules``, the business rules the processes' documents state, each\nonce, with the documents stating it. Every one has its review state\nand citation, quoted for a caller who may read the passages. Rejected\nstatements are listed for a caller with ``catalog:edit`` only.",
@@ -9505,9 +10428,31 @@
         ]
       }
     },
+    "/api/documents/run": {
+      "post": {
+        "description": "Start the documents job now, created first from the ingest job's\nconfiguration when the system has none, so that the files the entries\nselect are read without waiting for its next scheduled run. Nothing\nis started while a run of it is queued or running.",
+        "operationId": "run_documents_api_documents_run_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentsJobStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Run Documents",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
     "/api/documents/{document_id}/kinds": {
       "put": {
-        "description": "Read the document, from the documents job's next run on, as\n``kinds``, which that run extracts it as again; null gives it back its\n``documents`` entry's. The document returned has the kinds the next run\nreads it as. 404 for an unknown document, 422 for an empty list or\nanother kind than ``glossary`` and ``guide``.",
+        "description": "Read the document, from the documents job's next run on, as\n``kinds``, which that run extracts it as again; null gives it back its\n``documents`` entry's. ``other`` alone has it searched and never\nextracted. The document returned has the kinds the next run reads it\nas. 404 for an unknown document, 422 for an empty list, another kind\nthan ``glossary``, ``guide`` and ``other``, or ``other`` beside\nanother.",
         "operationId": "change_kinds_api_documents__document_id__kinds_put",
         "parameters": [
           {
@@ -10488,6 +11433,75 @@
         "summary": "List Owners",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/project-files": {
+      "get": {
+        "description": "One page of a directory of the project, as the app's login lists it,\nto choose documents from: files and directories, the project's root\nfor an empty path. Another member's home, and the system's own\ndirectory, are left out of a listing. 403 for such a path, 404 for\nnothing there.",
+        "operationId": "list_project_files_api_project_files_get",
+        "parameters": [
+          {
+            "description": "A directory of the project.",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "A directory of the project.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectFileList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Project Files",
+        "tags": [
+          "documents"
         ]
       }
     },

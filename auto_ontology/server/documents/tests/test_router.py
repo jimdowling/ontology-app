@@ -308,3 +308,55 @@ def test_an_editor_changes_a_documents_kinds_and_a_reader_may_not(
 
     back = client.put(path, json={"kinds": None}, headers=_signed(OWNER)).json()
     assert (back["data"]["kinds"], back["data"]["kinds_set_by"]) == (["guide"], None)
+
+
+def test_each_document_says_where_it_is_on_its_way_into_the_ontology(
+    client, world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import copy
+
+    from auto_ontology.documents.extract import EXTRACTION_VERSION
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.documents.tests.world import NOTICE, ROOT
+    from auto_ontology.hopsworks.config import parse
+    from auto_ontology.hopsworks.tests.test_config import DOCUMENT
+    from auto_ontology.jobs.documents import extract_and_write
+
+    configured = copy.deepcopy(DOCUMENT)
+    configured["documents"] = [
+        {"path": ROOT, "kinds": ["guide"], "exclude": ["notices/*"]}
+    ]
+    monkeypatch.setattr(documents, "_config", lambda: parse(configured))
+
+    found = _by_name(client)
+    assert {d["state"] for n, d in found.items() if n != "wwi_returns_notice.pdf"} == {
+        "pending"
+    }
+    assert found["wwi_returns_notice.pdf"]["state"] == "removing"
+    assert found["wwi_handbook.md"]["extracted_at"] is None
+
+    extract_and_write(world.last, oracle_model())
+    handbook = _by_name(client)["wwi_handbook.md"]
+    assert handbook["state"] == "indexed"
+    assert handbook["extraction_version"] == EXTRACTION_VERSION
+    assert handbook["extracted_at"] is not None
+
+    guide = document_id(f"{ROOT}/wwi_order_guide.docx")
+    other = client.put(
+        f"/api/documents/{guide}/kinds",
+        json={"kinds": ["other"]},
+        headers=_signed(EDITOR),
+    )
+    assert other.status_code == 200, other.text
+    assert other.json()["data"]["kinds"] == ["other"]
+    mixed = client.put(
+        f"/api/documents/{guide}/kinds",
+        json={"kinds": ["other", "guide"]},
+        headers=_signed(EDITOR),
+    )
+    assert mixed.status_code == 422
+    assert "other stands alone" in mixed.json()["detail"]
+
+    monkeypatch.setattr(documents, "_store", lambda: None)
+    assert {d["state"] for d in _by_name(client).values()} == {None}
+    assert NOTICE.endswith("wwi_returns_notice.pdf")

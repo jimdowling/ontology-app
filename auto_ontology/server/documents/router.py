@@ -54,7 +54,7 @@ router = APIRouter()
 
 class KindsBody(BaseModel):
     """What a document is: a non-empty list of ``glossary`` and ``guide``,
-    or null for what its ``documents`` entry says."""
+    or ``other`` alone, or null for what its ``documents`` entry says."""
 
     kinds: list[str] | None
 
@@ -210,13 +210,44 @@ def _kinds(
     return list(node.get("kinds") or [])
 
 
+def _state(
+    row: Any,
+    path: str | None,
+    extracted: tuple[Any, ...] | None,
+    entries: tuple[Any, ...],
+) -> str:
+    """Where the document is on its way into the ontology: ``removing``
+    when no entry covers it any more, or its file is gone, which the next
+    run takes out; ``failed`` when it could not be read; ``pending`` while
+    a glossary or guide waits for its statements to be extracted from its
+    passages as they are now; ``indexed`` otherwise."""
+    from auto_ontology.documents.extract import EXTRACTION_VERSION
+    from auto_ontology.documents.items import GLOSSARY, GUIDE
+    from auto_ontology.documents.sources import entry_of
+    from auto_ontology.jobs.documents import extraction_key
+
+    if row is None or path is None or entry_of(path, entries) is None:
+        return "removing"
+    if row.status != "read":
+        return "failed"
+    kinds = tuple(kind for kind in row.kinds.split(",") if kind)
+    if not {GLOSSARY, GUIDE} & set(kinds):
+        return "indexed"
+    if extracted == (extraction_key(row), EXTRACTION_VERSION, kinds):
+        return "indexed"
+    return "pending"
+
+
 def _summaries(store: Any) -> list[dict[str, Any]]:
     """Every document the job read or the graph holds, by path."""
     found = {row["id"]: row for row in graph.documents()}
+    done = graph.extracted()
     rows: dict[str, Any] = {}
+    known = False
     if store is not None:
         try:
             rows = store.documents()
+            known = True
         except Exception:
             logger.warning("Cannot read the documents feature group", exc_info=True)
     asked = document_requests.requests()
@@ -227,6 +258,7 @@ def _summaries(store: Any) -> list[dict[str, Any]]:
         row = rows.get(document_id)
         request = asked.get(document_id) or {}
         path = row.path if row else node.get("path")
+        extracted = done.get(document_id)
         summary: dict[str, Any] = {
             "id": document_id,
             "path": path,
@@ -245,6 +277,9 @@ def _summaries(store: Any) -> list[dict[str, Any]]:
             "scan_requested_at": request.get("scan_requested_at")
             if request.get("scan")
             else None,
+            "state": _state(row, path, extracted, entries) if known else None,
+            "extracted_at": node.get("extracted_at"),
+            "extraction_version": extracted[1] if extracted else None,
         }
         if row is not None:
             summary |= {
@@ -277,8 +312,11 @@ def list_documents(request: Request) -> dict:
     ``documents`` entry's), its status and error, its pages with text,
     scanned, skipped and failed, its passages, whether a scan of it is
     asked for, and how many of its statements are extracted, certified and,
-    for a caller with ``catalog:edit``, rejected. The page counts are null
-    when the feature group cannot be read."""
+    for a caller with ``catalog:edit``, rejected; its ``state`` (``indexed``,
+    ``pending`` extraction, ``failed``, or ``removing`` from the ontology at
+    the next run), and when its statements were extracted, at which
+    extraction version. The page counts and the state are null when the
+    feature group cannot be read."""
     rows = _summaries(_store())
     if not _decides(request):
         for row in rows:
@@ -316,17 +354,17 @@ def ask_for_a_scan(request: Request, document_id: str) -> dict:
 def change_kinds(request: Request, document_id: str, body: KindsBody) -> dict:
     """Read the document, from the documents job's next run on, as
     ``kinds``, which that run extracts it as again; null gives it back its
-    ``documents`` entry's. The document returned has the kinds the next run
-    reads it as. 404 for an unknown document, 422 for an empty list or
-    another kind than ``glossary`` and ``guide``."""
-    from auto_ontology.hopsworks.config import DOCUMENT_KINDS
+    ``documents`` entry's. ``other`` alone has it searched and never
+    extracted. The document returned has the kinds the next run reads it
+    as. 404 for an unknown document, 422 for an empty list, another kind
+    than ``glossary``, ``guide`` and ``other``, or ``other`` beside
+    another."""
+    from auto_ontology.hopsworks.config import DOCUMENT_KINDS, kinds_problem
 
     kinds = body.kinds
-    if kinds is not None and (not kinds or not set(kinds) <= set(DOCUMENT_KINDS)):
-        raise HTTPException(
-            status_code=422,
-            detail="kinds must name what the document is: glossary, guide or both",
-        )
+    refused = kinds_problem(kinds) if kinds is not None else None
+    if refused is not None:
+        raise HTTPException(status_code=422, detail=refused)
     store = _store()
     document = _one(document_id, store)
     ordered = [kind for kind in DOCUMENT_KINDS if kind in (kinds or ())]

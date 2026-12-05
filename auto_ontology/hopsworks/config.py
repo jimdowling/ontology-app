@@ -541,6 +541,13 @@ def config_path() -> str:
     return os.environ.get("ONTOLOGY_CONFIG", "ontology.yaml")
 
 
+def config_file() -> Path:
+    """``ontology.yaml``, absolute: where it is found locally or under
+    ``/hopsfs``, else :func:`config_path` as given."""
+    path = config_path()
+    return (_resolve(path) or Path(path)).absolute()
+
+
 def system_directory() -> Path:
     """The absolute directory of ``ontology.yaml``. The app reads
     ``./ontology.yaml`` in the system directory and a job names it by its
@@ -770,15 +777,23 @@ def current() -> OntologyConfig:
         if _installed:
             return load()
         if _current is None:
-            path = config_path()
             _current = CurrentFile(
-                (_resolve(path) or Path(path)).absolute(),
+                config_file(),
                 parse_file,
                 started=lambda: load(),
                 reader=partial(read_current, mount=_HOPSFS_MOUNT),
             )
         found = _current
     return found.get()
+
+
+def reread() -> None:
+    """Have the next :func:`current` read ``ontology.yaml``, which this
+    process just replaced."""
+    with _lock:
+        found = _current
+    if found is not None:
+        found.expire()
 
 
 def current_state() -> FileState | None:

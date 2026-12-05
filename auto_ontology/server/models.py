@@ -1062,6 +1062,10 @@ class DocumentSummary(ApiModel):
     null when the documents feature group cannot be read or the job has
     not read the document. ``scan_requested`` says a scan was asked for
     that the next run does. ``items`` counts its statements by state.
+    ``state`` is ``indexed``, ``pending`` (its statements wait for a run
+    to extract them), ``failed`` or ``removing`` (the next run takes it
+    out), null when the feature group cannot be read; ``extracted_at`` and
+    ``extraction_version`` say when and how its statements were extracted.
     """
 
     id: str
@@ -1083,6 +1087,9 @@ class DocumentSummary(ApiModel):
     scan_requested_by: str | None = None
     scan_requested_at: datetime | None = None
     items: dict[str, int] = Field(default_factory=dict)
+    state: str | None = None
+    extracted_at: datetime | None = None
+    extraction_version: int | None = None
 
 
 class EntityColumn(ApiModel):

@@ -412,6 +412,7 @@ def _document_values(document: w.DocumentInfo, version: int | None) -> dict[str,
             else document.extraction_key or document.content_hash
         ),
         "extraction_version": version,
+        "extracted_at": None if version is None else utcnow(),
     }
 
 

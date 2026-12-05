@@ -51,3 +51,91 @@ def test_a_run_counts_by_its_state_and_an_argument_it_carries(
     monkeypatch.setattr(jobs, "_job", lambda step: job)
 
     assert jobs.is_running("reset", argument=argument) is expected
+
+
+@pytest.mark.parametrize(
+    ("cron", "later"),
+    [
+        ("0 0 2 * * ?", "0 30 2 * * ?"),
+        ("0 0 2 ? * MON", "0 30 2 ? * MON"),
+        ("0 45 6 * * ?", "0 15 7 * * ?"),
+        ("0 45 23 * * ?", None),
+        ("0 0/15 * * * ?", None),
+        ("bad", None),
+    ],
+)
+def test_the_documents_job_runs_half_an_hour_after_ingest(
+    cron: str, later: str | None
+) -> None:
+    assert jobs.half_an_hour_after(cron) == later
+
+
+def test_a_missing_documents_job_is_made_from_ingest_recorded_and_started_once(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import yaml
+
+    from auto_ontology.hopsworks.tests.system_files import (
+        NEXT_RUN,
+        ingest_job,
+        job_api,
+        system_directory,
+    )
+
+    directory = system_directory(tmp_path, monkeypatch)
+    api = job_api(monkeypatch, ingest_job())
+
+    made = jobs.documents_job(create=True, start=True)
+
+    assert made == jobs.DocumentsJob(
+        "sales-ontology-documents",
+        exists=True,
+        created=True,
+        started=True,
+        schedule="0 30 2 * * ?",
+        next_run=NEXT_RUN,
+    )
+    job = api.jobs["sales-ontology-documents"]
+    ingest = api.jobs["sales-ontology-ingest"]
+    assert job.config["appPath"].endswith("/sales-ontology/jobs/documents.py")
+    assert job.config["appName"] == "sales-ontology-documents"
+    for key in ("environmentName", "defaultArgs", "resourceConfig"):
+        assert job.config[key] == ingest.config[key]
+    assert len(job.executions) == 1
+    written = yaml.safe_load((directory / "ontology.yaml").read_text())
+    assert written["jobs"]["documents"] == "sales-ontology-documents"
+    assert written["jobs"]["ingest"] == "sales-ontology-ingest"
+    record = yaml.safe_load((directory / "system.yaml").read_text())
+    assert record["features"]["pipelines"] == [
+        {
+            "name": "documents",
+            "job": {
+                "name": "sales-ontology-documents",
+                "schedule": "0 30 2 * * ?",
+                "creator": "meb10000",
+            },
+        }
+    ]
+
+    again = jobs.documents_job(create=True, start=True)
+    assert (again.created, again.started) == (False, False)
+    assert api.created == ["sales-ontology-documents"]
+    assert len(job.executions) == 1
+    assert jobs._job("documents") is job
+
+
+def test_without_an_ingest_job_or_a_request_to_create_nothing_is_made(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from auto_ontology.hopsworks.tests.system_files import job_api, system_directory
+
+    system_directory(tmp_path, monkeypatch)
+    api = job_api(monkeypatch)
+
+    assert jobs.documents_job(start=True) == jobs.DocumentsJob(
+        "sales-ontology-documents"
+    )
+    refused = jobs.documents_job(create=True, start=True)
+    assert (refused.exists, refused.created) == (False, False)
+    assert "no ingest job" in (refused.error or "")
+    assert api.created == []

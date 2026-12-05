@@ -279,14 +279,13 @@ class DatasetApi:
         (path,) = path_params[3:]
         if path in self.errors:
             raise self.errors[path]
-        inside = [n for n in self.files.files if n == path or n.startswith(path + "/")]
+        prefix = f"{path}/" if path else ""
+        inside = [n for n in self.files.files if n == path or n.startswith(prefix)]
         if not inside:
             raise ApiError(path)
         if (query_params or {}).get("action") != "listing":
             return {"attributes": self._attributes(path)}
-        children = sorted(
-            {f"{path}/{n[len(path) + 1 :].split('/')[0]}" for n in inside}
-        )
+        children = sorted({f"{prefix}{n[len(prefix) :].split('/')[0]}" for n in inside})
         offset, limit = query_params["offset"], query_params["limit"]
         return {
             "count": len(children),
