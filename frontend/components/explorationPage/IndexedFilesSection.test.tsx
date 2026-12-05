@@ -148,6 +148,24 @@ describe('the indexed files under the Data view', () => {
 		expect(none.textContent).toContain('Leaves at the next run');
 	});
 
+	it('shows a dash with the reason for a file extracted before the time was recorded', async () => {
+		mocked(
+			[entry({ document_ids: ['doc-glossary'] })],
+			[{ ...DOCUMENTS[0], extracted_at: null, extraction_version: 14 }],
+		);
+		renderWithMe(<IndexedFilesSection />, READER);
+
+		await screen.findByRole('button', { name: 'Indexed files (1)' });
+		const row = screen.getByRole('row', { name: /^wwi_glossary\.pdf/ });
+		const extracted = within(row).getAllByRole('cell').at(-1) as HTMLElement;
+		const dash = within(extracted).getByText('–');
+		expect(dash.getAttribute('aria-hidden')).toBe('true');
+		fireEvent.pointerEnter(dash.parentElement as HTMLElement);
+		expect((await screen.findByRole('tooltip')).textContent).toBe(
+			'The date was not recorded for files indexed before this version of the app (extraction version 14).',
+		);
+	});
+
 	it("opens a file's details beside the list from its name, and the file browser from its link", async () => {
 		mocked();
 		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });

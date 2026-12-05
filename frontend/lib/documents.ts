@@ -233,6 +233,21 @@ export const documentsByEntry = (
 	};
 };
 
+/**
+ * Why a document has no `extracted_at`: extracted before the app recorded
+ * the time, which leaves only its version; read as Other; or not yet.
+ */
+export const extractionNote = (
+	document: Pick<DocumentSummary, 'kinds' | 'extraction_version'>,
+): string => {
+	if (document.extraction_version != null)
+		return `The date was not recorded for files indexed before this version of the app (extraction version ${document.extraction_version}).`;
+	const extractable =
+		document.kinds.includes(DocumentKind.Glossary) ||
+		document.kinds.includes(DocumentKind.Guide);
+	return extractable ? 'Not extracted yet.' : 'Read as Other: indexed for search, not extracted.';
+};
+
 /** What being indexed for search means, said wherever documents are added. */
 export const INDEXED_HELP =
 	"Every file chosen here is indexed for search: its text is split into passages, which are embedded and stored in the system's passages feature group, where the app's chat searches them and cites them in its answers. Data owners and Data scientists of the project can search and read the passages. Glossaries and guides are also read for terms, processes, roles and rules; Other is only indexed.";

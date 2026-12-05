@@ -9,6 +9,7 @@ import { DocumentClass, DocumentsTab, KindFilter } from '@/enums/documents';
 import {
 	classOf,
 	documentsHref,
+	extractionNote,
 	filterByKind,
 	matchesKind,
 	itemTitle,
@@ -118,5 +119,19 @@ describe('the kind filter of the documents views', () => {
 		expect(
 			documentsHref({ tab: DocumentsTab.Files, kind: KindFilter.Guide, file: 'doc a&b' }),
 		).toBe('/data?view=documents&tab=files&kind=guide&file=doc+a%26b');
+	});
+});
+
+describe('why a file has no extraction time', () => {
+	it('says an older extraction has only its version, Other is not extracted, and the rest wait', () => {
+		expect(extractionNote({ kinds: ['glossary', 'guide'], extraction_version: 14 })).toBe(
+			'The date was not recorded for files indexed before this version of the app (extraction version 14).',
+		);
+		expect(extractionNote({ kinds: ['other'], extraction_version: null })).toBe(
+			'Read as Other: indexed for search, not extracted.',
+		);
+		expect(extractionNote({ kinds: ['guide'], extraction_version: null })).toBe(
+			'Not extracted yet.',
+		);
 	});
 });

@@ -18,7 +18,7 @@ import { Permission } from '@/enums/auth';
 import { ButtonTheme, Size } from '@/enums/button';
 import { DocumentKind, DocumentsTab, ReviewState } from '@/enums/documents';
 import { useMe } from '@/hooks/useMe';
-import { documentsHref, fileName, itemTitle, kindsLabel } from '@/lib/documents';
+import { documentsHref, extractionNote, fileName, itemTitle, kindsLabel } from '@/lib/documents';
 import { plural } from '@/lib/plural';
 import { documentQueries } from '@/lib/queries/documents';
 import type { DocumentItem, DocumentSummary, DocumentsEntryView } from '@/types/documents';
@@ -370,7 +370,7 @@ export const DocumentDetails = ({ document, entry, onClose }: DocumentDetailsPro
 				<Field label="Extracted">
 					{document.extracted_at
 						? `${formatDate(document.extracted_at, DOCUMENT_TIME)}, extraction version ${document.extraction_version ?? '?'}`
-						: 'Not yet'}
+						: extractionNote(document)}
 				</Field>
 				{document.read_at != null && (
 					<Field label="Read">{formatDate(document.read_at, DOCUMENT_TIME)}</Field>

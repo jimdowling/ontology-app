@@ -91,6 +91,16 @@ describe("an indexed file's details", () => {
 		await screen.findByRole('list', { name: 'What it states' });
 	});
 
+	it('says why a file has no extraction time', () => {
+		const older = details({ ...GLOSSARY, extracted_at: null, extraction_version: 14 }).panel;
+		expect(field(older, 'Extracted')).toBe(
+			'The date was not recorded for files indexed before this version of the app (extraction version 14).',
+		);
+		cleanup();
+		const pending = details(DOCUMENTS[1]).panel;
+		expect(field(pending, 'Extracted')).toBe('Not extracted yet.');
+	});
+
 	it("shows a failed file's error and a file in no entry", () => {
 		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
 		renderWithMe(

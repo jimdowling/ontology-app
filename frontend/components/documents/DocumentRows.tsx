@@ -3,8 +3,9 @@
 
 import { formatDate } from '@/common/date';
 import { Icon, IconName } from '@/common/icons';
+import { Tooltip } from '@/common/Tooltip';
 import { DocumentState } from '@/enums/documents';
-import { fileName, kindsLabel } from '@/lib/documents';
+import { extractionNote, fileName, kindsLabel } from '@/lib/documents';
 import type { DocumentSummary } from '@/types/documents';
 
 export const DOCUMENT_TIME = 'MMM DD YYYY HH:mm';
@@ -75,6 +76,21 @@ const FileCell = ({ document, selected, onOpen }: FileCellProps) => {
 	);
 };
 
+/** When a file was extracted, or a dash whose tooltip says why there is no date. */
+const ExtractedCell = ({ document }: { document: DocumentSummary }) => {
+	if (document.extracted_at)
+		return `${formatDate(document.extracted_at, DOCUMENT_TIME)} (version ${document.extraction_version ?? '?'})`;
+	const note = extractionNote(document);
+	return (
+		<Tooltip content={note}>
+			<span className="cursor-help text-muted-foreground">
+				<span aria-hidden>–</span>
+				<span className="sr-only">{note}</span>
+			</span>
+		</Tooltip>
+	);
+};
+
 type DocumentRowsProps = {
 	documents: DocumentSummary[];
 	/** Opens a file's details from its name. */
@@ -123,9 +139,7 @@ export const DocumentRows = ({ documents, onOpen, selectedId = null }: DocumentR
 					<td className="py-1 pr-3 tabular-nums">{document.pages ?? ''}</td>
 					<td className="py-1 pr-3 tabular-nums">{document.passages ?? ''}</td>
 					<td className="py-1 tabular-nums">
-						{document.extracted_at
-							? `${formatDate(document.extracted_at, DOCUMENT_TIME)} (version ${document.extraction_version ?? '?'})`
-							: ''}
+						<ExtractedCell document={document} />
 					</td>
 				</tr>
 			))}
