@@ -1555,16 +1555,41 @@ def reject(kind: str, item_id: str, *, by: str | None) -> dict[str, Any] | None:
     return _decide(kind, item_id, REJECTED, by)
 
 
+def decide_terms(term_ids: Iterable[str], state: str, *, by: str | None) -> list[str]:
+    """Certify or reject, as :func:`certify` and :func:`reject` do one, each
+    Term a document made among ``term_ids``, in one statement a batch;
+    returns the ids decided. Raises ``ValueError`` for a state other than
+    ``certified`` or ``rejected``."""
+    if state not in (CERTIFIED, REJECTED):
+        raise ValueError(f"cannot decide a Term {state!r}")
+    with graph_transaction(), provenance.source(Source.PERSON, by):
+        rows = cypher.write_rows(
+            f"UNWIND $rows AS term_id\nMATCH (n:{w.TERM} {{id: term_id}})"
+            " WHERE n.source = $document\n"
+            + cypher.changing("n", "SET n += $values")
+            + "\nRETURN n.id AS id",
+            list(dict.fromkeys(term_ids)),
+            values=_decision(w.TERM, state, by),
+            document=graph_schema.DOCUMENT_SOURCE,
+        )
+    return [row["id"] for row in rows]
+
+
+def _decision(kind: str, state: str, by: str | None) -> dict[str, Any]:
+    decided = {"state": state, "decided_by": by, "decided_at": utcnow()}
+    if state == CERTIFIED and kind == w.TERM:
+        decided.update(name_certified=True, description_certified=True)
+    return decided
+
+
 def _decide(
     kind: str, item_id: str, state: str, by: str | None
 ) -> dict[str, Any] | None:
     if kind not in KINDS:
         raise ValueError(f"unknown kind {kind!r}")
-    decided = {"state": state, "decided_by": by, "decided_at": utcnow()}
+    decided = _decision(kind, state, by)
     with graph_transaction(), provenance.source(Source.PERSON, by):
         if kind in NODE_KINDS:
-            if state == CERTIFIED and kind == w.TERM:
-                decided.update(name_certified=True, description_certified=True)
             rows = cypher.write(
                 f"MATCH (n:{kind} {{id: $id}}) WHERE n.state IS NOT NULL\n"
                 + cypher.changing("n", "SET n += $values")

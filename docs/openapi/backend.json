@@ -1098,6 +1098,51 @@
         "title": "CustomAnalysis",
         "type": "object"
       },
+      "CypherQuery": {
+        "properties": {
+          "limit": {
+            "default": 200,
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "description": "Values of the statement's $parameters.",
+            "title": "Parameters",
+            "type": "object"
+          },
+          "query": {
+            "description": "One Cypher statement that reads.",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "store": {
+            "anyOf": [
+              {
+                "enum": [
+                  "graph",
+                  "copy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "graph: the generation the app serves, for the system's owner only; copy: the project's copy. The owner's graph, everyone else's copy without.",
+            "title": "Store"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "CypherQuery",
+        "type": "object"
+      },
       "Dashboard": {
         "additionalProperties": true,
         "description": "The system's one dashboard, its tiles oldest first.",
@@ -6950,6 +6995,28 @@
             ],
             "title": "Schema Names"
           },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
           "synonyms": {
             "anyOf": [
               {
@@ -7080,6 +7147,24 @@
           "dimensions"
         ],
         "title": "TermMetrics",
+        "type": "object"
+      },
+      "TermSkipped": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reason"
+        ],
+        "title": "TermSkipped",
         "type": "object"
       },
       "TermSummary": {
@@ -7227,6 +7312,70 @@
           }
         },
         "title": "TermUpdate",
+        "type": "object"
+      },
+      "TermsBulk": {
+        "properties": {
+          "action": {
+            "description": "certify: certify each Term's name and description; remove: reject each Term a document made.",
+            "enum": [
+              "certify",
+              "remove"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "action",
+          "ids"
+        ],
+        "title": "TermsBulk",
+        "type": "object"
+      },
+      "TermsBulkResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TermsBulkResult"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "TermsBulkResponse",
+        "type": "object"
+      },
+      "TermsBulkResult": {
+        "properties": {
+          "done": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Done",
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/TermSkipped"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "done",
+          "skipped"
+        ],
+        "title": "TermsBulkResult",
         "type": "object"
       },
       "TermsPageResponse": {
@@ -10239,6 +10388,50 @@
         ]
       }
     },
+    "/api/graph/query": {
+      "post": {
+        "description": "Run one Cypher statement that reads, and return its rows.\n\nThe system's owner reads the generation the app serves (``graph``) or\nthe project's copy (``copy``), by default the first; every other member\nthe project's copy, which leaves out what an Observer may not see.\nNothing is written: both are opened read-only, and relate refuses a\nstatement that writes.\n\nThe statement runs for at most 10 s. ``rows`` holds at most ``limit``\nrows, each a list of values in the order of ``columns``: a node as its\n``labels`` and ``properties``, a relationship as its ``type`` and\n``properties``, a path as its ``nodes`` and ``relationships``.\n``truncated`` says that rows were left out, or a value longer than\n4,096 characters was cut, or the rows passed about 2 MB. ``store``,\n``generation`` and ``checkpoint_id`` say what was read, ``ms`` how long\nthe statement took.\n\n400 with relate's message for a statement it refuses or fails, for\n``LOAD CSV`` and for a ``db.create`` procedure; 403 for ``graph`` from\nany member but the owner; 408 past the time limit; 409 before a job has\nbuilt the project's copy; 429 while the pod runs two statements, or one\non the graph store; 503 when the app serves no graph.",
+        "operationId": "query_graph_api_graph_query_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CypherQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Query Graph Api Graph Query Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Query Graph",
+        "tags": [
+          "graph"
+        ]
+      }
+    },
     "/api/graph/restore": {
       "post": {
         "description": "Publish an earlier generation of the ontology graph again, as the next\ngeneration, and serve it.\n\nThe generation is named by its ``checkpoint_id`` in the history (GET\n/api/graph/history); its directory must still be in the graph store's\nroot, as retention left it or as a copy put back there under its\n``checkpoint-<id>`` name. It is verified against the manifest digest the\nhistory recorded, published under the writer's lease as the generation\nafter the current head and the first of a new epoch, and served; the\ngeneration it replaces stays in the history and can be restored in turn.\nThe vectors are reconciled with it in the background, and a job checks\nthem against it when it starts.\n\nReturns the new generation's ``checkpoint_id``, ``generation`` and\n``epoch``, and the ``restored_from`` id and ``restored_generation``. 404\nwhen the history has no accepted, retired or lost generation of that id,\nor its directory is not in the store root; 409 when the directory does\nnot verify, or this build cannot read its graph model, relate version or\nstore format; 423 while a job holds the lease; 503 when the app serves\nno graph.",
@@ -10278,6 +10471,30 @@
           }
         },
         "summary": "Restore Graph",
+        "tags": [
+          "graph"
+        ]
+      }
+    },
+    "/api/graph/stores": {
+      "get": {
+        "description": "What the caller's Cypher statements read (POST /api/graph/query).\n\n``owner`` is whether the caller is the system's owner, the member the\napp runs as. ``stores`` lists what they may read, the default first:\nfor the owner ``graph``, the generation the app serves, then ``copy``;\nfor every other member ``copy`` only, the project's copy of the newest\ngeneration that has one. Each has its ``generation`` and\n``checkpoint_id``, ``null`` for a copy not built yet.",
+        "operationId": "get_graph_stores_api_graph_stores_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Graph Stores Api Graph Stores Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Graph Stores",
         "tags": [
           "graph"
         ]
@@ -11532,7 +11749,7 @@
     },
     "/api/terms": {
       "get": {
-        "description": "Return Term nodes.\n\n*query*, when given, filters to terms whose name contains it\n(case-insensitive). *view* keeps the organisation's glossary or the\nTerms from data that only stand for a table; each Term says which it\nis (``glossary``), and ``view_totals`` how many each view holds under\nthe same filter.\n\nTerms come back ordered by name, and *skip*/*limit* select one page of\nthat order; ``total`` reports how many match in full, so a caller knows\nwhen to stop asking. Omitting *limit* returns every matching term.\n\nEach returned term carries its resolved ``zones``, so the Terms list\nand the Exploration graph can render Zone chips from this single\nresponse without a separate per-page zones request.\n\n``column_attribute_counts``, ``metric_counts`` and ``related_counts`` are\nper-term breakdowns (``[{term_id, count}, ...]``) that let the Terms list\nrender per-card badges without an N+1 fetch, and cover the terms on this\npage (see ``service.list_terms_page``). The underlying ColumnAttributes and\nmetrics are fetched separately, only for the focused Term, via\n``/terms/{term_id}/column-attributes`` and ``/terms/{term_id}/metrics``\nbelow: this endpoint stays counts-only so the Terms list never pulls\nnodes it won't show.",
+        "description": "Return Term nodes.\n\n*query*, when given, filters to terms whose name contains it\n(case-insensitive). *view* keeps the organisation's glossary or the\nTerms from data that only stand for a table; each Term says which it\nis (``glossary``), and ``view_totals`` how many each view holds under\nthe same filter. *certified* keeps the Terms whose name and description\nare both certified, or with ``false`` the others. Each Term carries its\n``source``, ``document`` for a Term a document made and ``semantic``\nfor one compile made for a table, and a document's Term its review\n``state``.\n\nTerms come back ordered by name, and *skip*/*limit* select one page of\nthat order; ``total`` reports how many match in full, so a caller knows\nwhen to stop asking. Omitting *limit* returns every matching term.\n\nEach returned term carries its resolved ``zones``, so the Terms list\nand the Exploration graph can render Zone chips from this single\nresponse without a separate per-page zones request.\n\n``column_attribute_counts``, ``metric_counts`` and ``related_counts`` are\nper-term breakdowns (``[{term_id, count}, ...]``) that let the Terms list\nrender per-card badges without an N+1 fetch, and cover the terms on this\npage (see ``service.list_terms_page``). The underlying ColumnAttributes and\nmetrics are fetched separately, only for the focused Term, via\n``/terms/{term_id}/column-attributes`` and ``/terms/{term_id}/metrics``\nbelow: this endpoint stays counts-only so the Terms list never pulls\nnodes it won't show.",
         "operationId": "list_terms_api_terms_get",
         "parameters": [
           {
@@ -11607,6 +11824,24 @@
               "description": "glossary: the Terms a document made or defines, or a person edited or certified; data: the Terms that only stand for a table. Every Term without.",
               "title": "View"
             }
+          },
+          {
+            "description": "true: the Terms whose name and description are both certified; false: the others. Every Term without.",
+            "in": "query",
+            "name": "certified",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true: the Terms whose name and description are both certified; false: the others. Every Term without.",
+              "title": "Certified"
+            }
           }
         ],
         "responses": {
@@ -11632,6 +11867,48 @@
           }
         },
         "summary": "List Terms",
+        "tags": [
+          "terms"
+        ]
+      }
+    },
+    "/api/terms/bulk": {
+      "post": {
+        "description": "Certify or remove up to 200 Terms as the caller, in one write of the\nontology, published once.\n\n``certify`` certifies each Term's name and description; a Term a\ndocument made is certified in its review, as certifying its statement\ndoes. ``remove`` rejects each Term a document made: it is kept, so its\ndocument does not propose it again, and no longer listed. A Term from\ndata stands for a table and is skipped, since compile makes it again.\n\n``done`` lists the ids changed, ``skipped`` the others with the reason,\neach in the order asked; an id no Term has is skipped. 422 above 200\nids or for another action; 423 while a job holds the ontology.",
+        "operationId": "bulk_terms_api_terms_bulk_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TermsBulk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TermsBulkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bulk Terms",
         "tags": [
           "terms"
         ]

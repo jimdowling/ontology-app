@@ -610,6 +610,11 @@ class TermListItem(Term):
     #: In the organisation's glossary: a document made or defines it, or a
     #: person edited or certified it; otherwise it only stands for a table.
     glossary: bool | None = None
+    #: ``document`` for a Term a document made, ``semantic`` for one compile
+    #: made for a table.
+    source: str | None = None
+    #: A document's Term's review state: ``extracted`` or ``certified``.
+    state: str | None = None
 
 
 class TermCountEntry(ApiModel):
