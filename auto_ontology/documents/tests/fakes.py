@@ -187,14 +187,21 @@ class Files:
     def put(self, path: str, data: bytes, when: datetime | None = None) -> None:
         self.files[path] = (data, when or datetime(2026, 12, 1, tzinfo=UTC))
 
-    def list(self, path: str) -> list[FileInfo]:
+    def list(
+        self, path: str, recursive: bool = True, limit: int | None = None
+    ) -> list[FileInfo]:
         if path in self.unlistable:
             raise ConnectionError(f"listing {path} failed")
-        return [
+        found = [
             FileInfo(name, len(data), when)
             for name, (data, when) in sorted(self.files.items())
-            if name == path or name.startswith(path + "/")
+            if name == path
+            or (
+                name.startswith(path + "/")
+                and (recursive or "/" not in name[len(path) + 1 :])
+            )
         ]
+        return found if limit is None else found[: limit + 1]
 
     def read(self, path: str, max_bytes: int = MAX_BYTES) -> bytes:
         self.reads.append(path)

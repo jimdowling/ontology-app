@@ -224,3 +224,41 @@ def test_a_path_the_dataset_api_finds_nothing_at_lists_no_file(monkeypatch) -> N
         api.errors["Resources/docs/a.md"] = ApiError("a.md", status, code)
         with pytest.raises(ApiError):
             listed.list("Resources/docs/a.md")
+
+
+def test_an_entry_that_is_not_recursive_reaches_its_own_files_only(
+    monkeypatch,
+) -> None:
+    files = Files()
+    for name in ("a.md", "sub/b.md", "sub/deeper/c.pdf"):
+        files.put(f"Resources/docs/{name}", b"one", WHEN)
+    listed, _ = dataset_files(monkeypatch, files)
+    flat = DocumentsEntry("Resources/docs", ("guide",), recursive=False)
+    assert [i.path for i in listed.list("Resources/docs", recursive=False)] == [
+        "Resources/docs/a.md"
+    ]
+    assert [i.path for i in files.list("Resources/docs", recursive=False)] == [
+        "Resources/docs/a.md"
+    ]
+
+    every = listed.list("Resources/docs")
+    assert set(covered([(flat, every)])) == {"Resources/docs/a.md"}
+    assert entry_of("Resources/docs/sub/b.md", [flat]) is None
+    assert entry_of("Resources/docs/a.md", [flat]) == flat
+    assert not owned("Resources/docs/sub/b.md", [flat])
+    assert owned("Resources/docs/a.md", [flat])
+
+
+def test_a_listing_with_a_limit_says_it_was_cut(monkeypatch) -> None:
+    files = Files()
+    for n in range(5):
+        files.put(f"Resources/docs/{n}.md", b"one", WHEN)
+    files.put("Resources/docs/sub/x.md", b"one", WHEN)
+    listed, _ = dataset_files(monkeypatch, files)
+    assert len(listed.list("Resources/docs", limit=3)) == 4
+    assert len(listed.list("Resources/docs", limit=10)) == 6
+    (page, count) = listed.children("Resources/docs")
+    assert count == 6
+    assert [(i.path, i.directory) for i in page if i.directory] == [
+        ("Resources/docs/sub", True)
+    ]

@@ -786,6 +786,37 @@ def test_kinds_an_owner_gave_a_document_replace_its_entrys_and_extract_it_again(
     assert world.store().documents()[document_id(guide)].kinds == "glossary,guide"
 
 
+def test_an_other_document_is_indexed_and_never_extracted(world) -> None:
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.infra.mysql import store_configured
+    from auto_ontology.jobs.documents import extract_and_write
+
+    if not store_configured():
+        pytest.skip("MYSQL_* not set")
+    other = [ENTRIES[0], {"path": f"{ROOT}/notices", "kinds": ["other"]}]
+    report = world.run(other)
+    store = world.store()
+    notice = store.documents()[document_id(NOTICE)]
+    assert (notice.kinds, notice.status) == ("other", "read")
+    assert store.passages(document_id(NOTICE))
+    assert report.passages_embedded == report.passages_written
+
+    model = oracle_model()
+    extraction = extract_and_write(world.last, model)
+    assert extraction["documents"] == 4
+    assert not any("wwi_returns_notice" in user for _, _, user in model.asked)
+    assert document_id(NOTICE) not in graph.extracted()
+
+    world.run(ENTRIES)
+    extract_and_write(world.last, oracle_model())
+    assert document_id(NOTICE) in graph.extracted()
+    world.run(other)
+    again = extract_and_write(world.last, oracle_model())
+    assert again["documents_removed"] == 1
+    assert document_id(NOTICE) not in graph.extracted()
+
+
 @pytest.fixture
 def desk(world) -> str:
     """The two-section desk glossary, alone in its entry's folder."""
@@ -1135,7 +1166,8 @@ def test_every_changed_document_is_split_and_the_embedding_estimated_first(
 
 def test_in_cpu_mode_the_estimate_counts_the_jobs_cores(world, monkeypatch) -> None:
     from auto_ontology.hopsworks import embedding_cpu
-    from auto_ontology.jobs.documents import CPU_RATE_PER_CORE, DocumentsRun
+    from auto_ontology.documents.estimate import CPU_RATE_PER_CORE
+    from auto_ontology.jobs.documents import DocumentsRun
 
     monkeypatch.setattr(embedding_cpu, "cores", lambda: 4)
     world.run(ENTRIES)

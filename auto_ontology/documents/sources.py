@@ -6,9 +6,9 @@
 
 The files of each ``documents`` entry are listed through the dataset API as
 the member who runs the job (:class:`DatasetFiles`), a directory with its
-subdirectories, and each file belongs to the most specific entry that
-covers it (:func:`covered`). A file whose format the reader does not take is
-left out. A path where the dataset API finds nothing lists no file; any
+subdirectories unless the entry says ``recursive: false``, and each file
+belongs to the most specific entry that covers it (:func:`covered`). A file
+whose format the reader does not take is left out. A path where the dataset API finds nothing lists no file; any
 other error it answers is raised, so that the entry's documents are kept
 until it can be listed.
 
@@ -65,18 +65,23 @@ _INDEX_COLUMNS = {"file_id", "hopsfs_path", "content_hash"}
 @dataclass(frozen=True)
 class FileInfo:
     """A file of the project: its project-relative path, size in bytes and
-    modification time."""
+    modification time; ``directory`` for a directory of a one-level listing
+    (:meth:`DatasetFiles.children`)."""
 
     path: str
     size: int
     modified: datetime | None
+    directory: bool = False
 
 
 class Files(Protocol):
-    def list(self, path: str) -> list[FileInfo]:
+    def list(
+        self, path: str, recursive: bool = True, limit: int | None = None
+    ) -> list[FileInfo]:
         """The files at ``path``, a file or a directory read with its
-        subdirectories; none when nothing is there. Raises when it cannot
-        be listed."""
+        subdirectories unless not ``recursive``; none when nothing is
+        there. With ``limit``, at most one file more than it, which says the
+        listing was cut. Raises when it cannot be listed."""
         ...
 
     def read(self, path: str, max_bytes: int = MAX_BYTES) -> bytes:
@@ -110,10 +115,27 @@ def _under(path: str, directory: str) -> str | None:
     return None
 
 
+def _inside(entry: DocumentsEntry, path: str) -> str | None:
+    """``path`` relative to ``entry``'s directory, or ``None`` when the entry
+    does not reach it: outside it, or in a subdirectory of one that is not
+    recursive."""
+    inside = _under(path, entry.path)
+    if inside is None or (not entry.recursive and "/" in inside):
+        return None
+    return inside
+
+
 def _matches(entry: DocumentsEntry, inside: str) -> bool:
     if entry.include and not any(fnmatchcase(inside, p) for p in entry.include):
         return False
     return not any(fnmatchcase(inside, p) for p in entry.exclude)
+
+
+def selects(entry: DocumentsEntry, path: str) -> bool:
+    """Whether ``entry`` reaches the file at ``path`` and its ``include`` and
+    ``exclude`` let it in, whatever its format."""
+    inside = _inside(entry, path)
+    return inside is not None and _matches(entry, inside)
 
 
 def covered(
@@ -125,10 +147,7 @@ def covered(
     found: dict[str, tuple[FileInfo, DocumentsEntry]] = {}
     for entry, files in listings:
         for info in files:
-            inside = _under(info.path, entry.path)
-            if inside is None or format_of(info.path) is None:
-                continue
-            if not _matches(entry, inside):
+            if format_of(info.path) is None or not selects(entry, info.path):
                 continue
             before = found.get(info.path)
             if before is None or len(entry.path) > len(before[1].path):
@@ -141,8 +160,7 @@ def entry_of(path: str, entries: Iterable[DocumentsEntry]) -> DocumentsEntry | N
     it; ``None`` when no entry covers it."""
     found = None
     for entry in entries:
-        inside = _under(path, entry.path)
-        if inside is None or not _matches(entry, inside):
+        if not selects(entry, path):
             continue
         if found is None or len(entry.path) > len(found.path):
             found = entry
@@ -150,8 +168,8 @@ def entry_of(path: str, entries: Iterable[DocumentsEntry]) -> DocumentsEntry | N
 
 
 def owned(path: str, entries: Iterable[DocumentsEntry]) -> bool:
-    """Whether ``path`` is at or under one of ``entries``."""
-    return any(_under(path, entry.path) is not None for entry in entries)
+    """Whether one of ``entries`` reaches ``path``."""
+    return any(_inside(entry, path) is not None for entry in entries)
 
 
 def split_version(entry: DocumentsEntry) -> int:
@@ -261,6 +279,7 @@ class DatasetFiles:
             relative(attributes["path"], self._project.name),
             int(attributes.get("size") or 0),
             _time(attributes.get("modificationTime")),
+            bool(attributes.get("dir")),
         )
 
     def _get(
@@ -281,44 +300,58 @@ class DatasetFiles:
             raise ValueError(f"the dataset API answered {answer!r} for {path}")
         return answer
 
-    def list(self, path: str) -> list[FileInfo]:
+    def children(
+        self, path: str, offset: int = 0, limit: int = _PAGE
+    ) -> tuple[list[FileInfo], int] | None:
+        """One page of the files and directories in the directory ``path``,
+        each with ``directory`` set for a directory, and how many it holds;
+        ``None`` when nothing is there."""
+        page = self._get(
+            path,
+            {
+                "action": "listing",
+                "offset": offset,
+                "limit": limit,
+                "sort_by": "ID:asc",
+                "expand": "inodes",
+            },
+        )
+        if page is None:
+            return None
+        items = [
+            self._info(item.get("attributes") or {}) for item in page.get("items") or ()
+        ]
+        return items, int(page.get("count") or 0)
+
+    def list(
+        self, path: str, recursive: bool = True, limit: int | None = None
+    ) -> list[FileInfo]:
         own = self._get(path)
         if own is None:
             return []
         attributes = own.get("attributes") or {}
         if not attributes.get("dir"):
-            return [self._info({**attributes, "path": path})]
+            return [self._info({**attributes, "path": path, "dir": False})]
         found: list[FileInfo] = []
         directories = [path]
-        while directories:
+        while directories and (limit is None or len(found) <= limit):
             directory = directories.pop()
             offset = 0
             while True:
-                page = self._get(
-                    directory,
-                    {
-                        "action": "listing",
-                        "offset": offset,
-                        "limit": _PAGE,
-                        "sort_by": "ID:asc",
-                        "expand": "inodes",
-                    },
-                )
+                page = self.children(directory, offset)
                 if page is None:
                     break
-                items = page.get("items") or []
-                for item in items:
-                    attributes = item.get("attributes") or {}
-                    if attributes.get("dir"):
-                        directories.append(
-                            relative(attributes["path"], self._project.name)
-                        )
-                    else:
-                        found.append(self._info(attributes))
+                items, count = page
+                for info in items:
+                    if not info.directory:
+                        found.append(info)
+                    elif recursive:
+                        directories.append(info.path)
                 offset += len(items)
-                if not items or offset >= int(page.get("count") or 0):
+                if not items or offset >= count:
                     break
-        return sorted(found, key=lambda info: info.path)
+        found.sort(key=lambda info: info.path)
+        return found if limit is None else found[: limit + 1]
 
     def read(self, path: str, max_bytes: int = MAX_BYTES) -> bytes:
         client = self._client()

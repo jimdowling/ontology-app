@@ -15,6 +15,12 @@ only while it is rooted there; one rooted elsewhere, or a recorded id that no
 longer names a project, stops the publication before anything is written or
 recorded (:class:`ProjectConflict`).
 
+An existing project the system adopted (``semantic_project.root`` in
+``ontology.yaml``) is rooted where it is and keeps its own mode and
+``dbt_project.yml``: it is never created, recorded ``created: false`` so
+deleting the system keeps it, and refused while its ``models/generated.yml``
+was generated from another system.
+
 Its files, and who writes them:
 
   dbt_project.yml, models/time_spine.yml  this module, once
@@ -484,6 +490,8 @@ class Target:
     directory: Path
     record: Any
     system: str
+    #: An existing project the system writes into and never creates.
+    adopted: bool = False
 
 
 def login_target() -> Target:
@@ -507,6 +515,7 @@ def login_target() -> Target:
         directory=directory,
         record=configured_record(),
         system=config.name,
+        adopted=config.semantic_project.adopted,
     )
 
 
@@ -580,8 +589,12 @@ def ensure_project(target: Target, report: list[str]) -> Project:
     there, since the root has to exist; recorded in ``system.yaml``. A
     ``dbt_project.yml`` missing from it is written again: without it the
     parser reads every YAML file under the root. Raises
-    :class:`ProjectConflict` as :func:`find_project` does."""
+    :class:`ProjectConflict` as :func:`find_project` does, and for an
+    adopted project that does not exist or whose generated file another
+    system wrote."""
     found = find_project(target)
+    if target.adopted:
+        return _adopted(target, found)
     created = found is None
     if found is None:
         _write_once(
@@ -601,6 +614,24 @@ def ensure_project(target: Target, report: list[str]) -> Project:
     if not created and DBT_PROJECT not in {f.path for f in project.list_files()}:
         project.save_file(DBT_PROJECT, _DBT_PROJECT_YML.format(name=target.name), None)
         report.append(f"{DBT_PROJECT} was missing and is written again")
+    return project
+
+
+def _adopted(target: Target, found: Any | None) -> Project:
+    if found is None:
+        raise ProjectConflict(
+            f"the adopted semantic project {target.name} does not exist at "
+            f"{target.root}"
+        )
+    project = Project(found)
+    stored = project.read_file(GENERATED)
+    ours = HEADER.format(system=target.system).splitlines()[0]
+    if stored is not None and not (stored.content or "").startswith(ours):
+        raise ProjectConflict(
+            f"{GENERATED} of semantic project {project.name} was not generated "
+            f"from system {target.system}: another system writes it"
+        )
+    target.record.record_semantic_project(project.id, project.name, target.root, False)
     return project
 
 

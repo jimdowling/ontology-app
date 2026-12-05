@@ -409,8 +409,74 @@ def test_documents_entries_say_what_their_files_are() -> None:
     ],
 )
 def test_a_documents_entry_without_its_kinds_names_both(entry: dict) -> None:
-    with pytest.raises(ConfigError, match="glossary, guide or both"):
+    with pytest.raises(ConfigError, match="glossary, guide, both or other"):
         parse(_with_documents([entry]))
+
+
+def test_other_stands_alone_and_an_entry_may_leave_its_subdirectories() -> None:
+    config = parse(
+        _with_documents(
+            [
+                {"path": "Resources/wwi/notices", "kinds": ["other"]},
+                {
+                    "path": "Resources/wwi/handbooks",
+                    "kinds": ["guide"],
+                    "recursive": False,
+                },
+            ]
+        )
+    )
+    notices, handbooks = config.documents
+    assert (notices.kinds, notices.recursive) == (("other",), True)
+    assert (handbooks.kinds, handbooks.recursive) == (("guide",), False)
+    with pytest.raises(ConfigError, match="other stands alone"):
+        parse(_with_documents([{"path": "Resources/x", "kinds": ["other", "guide"]}]))
+    with pytest.raises(ConfigError, match="recursive must be true or false"):
+        parse(
+            _with_documents(
+                [{"path": "Resources/x", "kinds": ["guide"], "recursive": "no"}]
+            )
+        )
+
+
+def test_an_adopted_semantic_project_names_its_root() -> None:
+    document = copy.deepcopy(DOCUMENT)
+    document["semantic_project"] = {
+        "name": "orders_semantic",
+        "root": "/Resources/semantic/orders/",
+        "adopted": True,
+    }
+    project = parse(document).semantic_project
+    assert (project.name, project.root, project.adopted) == (
+        "orders_semantic",
+        "Resources/semantic/orders",
+        True,
+    )
+    own = parse(copy.deepcopy(DOCUMENT)).semantic_project
+    assert (own.root, own.adopted) == (None, False)
+
+
+@pytest.mark.parametrize(
+    ("block", "message"),
+    [
+        ({"name": "s", "root": "Resources/s"}, "root and adopted: true go together"),
+        ({"name": "s", "adopted": True}, "root and adopted: true go together"),
+        ({"root": "Resources/s", "adopted": True}, "must name the adopted project"),
+        ({"name": "s", "root": "Users/meb10000/s", "adopted": True}, "member's home"),
+        (
+            {"name": "s", "root": "Resources/../Users", "adopted": True},
+            "in the project",
+        ),
+        ({"name": "s", "root": "Resources/s", "adopted": "yes"}, "true or false"),
+    ],
+)
+def test_an_adopted_semantic_project_outside_the_shared_project_is_refused(
+    block: dict, message: str
+) -> None:
+    document = copy.deepcopy(DOCUMENT)
+    document["semantic_project"] = block
+    with pytest.raises(ConfigError, match=message):
+        parse(document)
 
 
 @pytest.mark.parametrize(

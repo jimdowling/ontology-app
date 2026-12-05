@@ -50,9 +50,10 @@ graph are not of its passages as they are now (:func:`extraction_key`) and
 of :data:`~auto_ontology.documents.extract.EXTRACTION_VERSION` is extracted
 (:mod:`auto_ontology.documents.extraction`), at most ``--extract-calls``
 model calls a run, the rest on the next run, and written
-(:mod:`auto_ontology.dal.documents`); one a model call failed on keeps
-what the graph holds of it, and stays to extract, until a run extracts it
-whole; one held for a definition the run did not have yet is written and
+(:mod:`auto_ontology.dal.documents`); a document of kind ``other`` is
+never extracted, and leaves the graph as a gone one does; one a model call
+failed on keeps what the graph holds of it, and stays to extract, until a
+run extracts it whole; one held for a definition the run did not have yet is written and
 stays to extract once more; a document gone, or that failed to read, is
 taken out of the graph. The documents to extract go in the order the last
 :data:`HISTORY_RUNS` run reports give: first those none of them left
@@ -69,8 +70,9 @@ time none is configured or recorded.
 
 Every changed document is split before any is embedded, and the run logs
 and reports how many passages it will embed and how long that takes at
-the rate of the system's embedding mode (:data:`EMBED_RATES`), beside how
-long it took.
+the rate of the system's embedding mode
+(:data:`~auto_ontology.documents.estimate.EMBED_RATES`), beside how long it
+took.
 
 When the extraction changed what compile reads (a Term, a description or
 a synonym) and semantic compilation is on, the compile job is started once
@@ -96,6 +98,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from auto_ontology.documents.estimate import embed_rate
 from auto_ontology.documents.model import (
     SCAN,
     DocumentError,
@@ -144,7 +147,7 @@ from auto_ontology.documents.extraction import (
     nearest_by,
 )
 from auto_ontology.documents.extract import reading_order
-from auto_ontology.documents.items import term_id
+from auto_ontology.documents.items import GLOSSARY, GUIDE, term_id
 from auto_ontology.documents.writes import DocumentInfo
 from auto_ontology.hopsworks.config import DocumentsEntry, OntologyConfig
 from auto_ontology.pii_detection.text import redact
@@ -157,16 +160,6 @@ HISTORY_RUNS = 20
 DOCUMENTS_LEASE = "documents"
 #: Pages a run sends to the vision model unless ``--scan-pages`` says.
 SCAN_PAGES = 200
-#: Passages of about 800 characters embedded a second, by embedding mode
-#: (plan section 7 item 9): an endpoint of the OpenAI API, the gateway's or
-#: an external one, 100 (OpenAI's text-embedding-3-small answered 128 and
-#: 395 a second through this client, HWORKS-3942 P3); a deployment of the
-#: project as one of two CPU cores, a hypothesis until a cluster measures it.
-EMBED_RATES = {"gateway": 100.0, "external": 100.0, "deployment": 1.5, "local": 1.5}
-#: Passages a second a CPU core embeds in the job's own process: 1.5 on a
-#: job's two cores (HWORKS-3942 P0).
-CPU_RATE_PER_CORE = 0.75
-
 #: ``texts -> vectors``, each text embedded as a passage.
 Embed = Callable[[list[str]], list[Sequence[float] | None]]
 
@@ -287,7 +280,7 @@ class DocumentsRun:
         unlisted: list[DocumentsEntry] = []
         for entry in self.config.documents:
             try:
-                listed = self.files.list(entry.path)
+                listed = self.files.list(entry.path, entry.recursive)
             except Exception as error:
                 logger.exception("Could not list %s", entry.path)
                 unlisted.append(entry)
@@ -437,14 +430,15 @@ class DocumentsRun:
 
     def estimate(self, passages: int) -> None:
         """Log and report how long embedding ``passages`` takes at the rate
-        of the system's embedding mode (:data:`EMBED_RATES`)."""
+        of the system's embedding mode
+        (:func:`~auto_ontology.documents.estimate.embed_rate`)."""
         mode = self.config.embedding.mode
         if mode == "cpu":
             from auto_ontology.hopsworks.embedding_cpu import cores
 
-            rate = CPU_RATE_PER_CORE * cores()
+            rate = embed_rate(mode, cores())
         else:
-            rate = EMBED_RATES.get(mode, EMBED_RATES["deployment"])
+            rate = embed_rate(mode)
         seconds = passages / rate
         self.report.embed_estimate = {
             "passages": passages,
@@ -899,7 +893,11 @@ def extract_and_write(
     started = time.perf_counter()
     before = graph.compile_inputs()
     rows = run.store.documents()
-    readable = {i: row for i, row in rows.items() if row.status == "read"}
+    readable = {
+        i: row
+        for i, row in rows.items()
+        if row.status == "read" and {GLOSSARY, GUIDE} & set(_kinds(row))
+    }
     done = graph.extracted()
     removed = graph.remove_documents([i for i in done if i not in readable])
     last_failed, was_held = _history(history)
