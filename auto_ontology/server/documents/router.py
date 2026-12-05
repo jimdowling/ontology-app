@@ -463,7 +463,10 @@ def _decided(request: Request, kind: str, item_id: str, state: str) -> dict:
     if kind not in graph.KINDS:
         raise HTTPException(status_code=422, detail=f"Unknown kind {kind!r}")
     decide = graph.certify if state == "certified" else graph.reject
-    found = decide(kind, item_id, by=current_caller(request).username)
+    try:
+        found = decide(kind, item_id, by=current_caller(request).username)
+    except graph.ClosesCycle as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     if found is None:
         raise HTTPException(status_code=404, detail="Statement not found")
     return {"data": _located(found, _store(), readable=_reads_passages(request))}
@@ -476,7 +479,8 @@ def certify_document_item(request: Request, kind: str, item_id: str) -> dict:
     """Certify, as the caller, a statement of a document. A certified Term of
     a document is certified in name and description; a certified addition
     certifies the description it gave. 404 when no statement of the kind
-    has the id."""
+    has the id; 409 with the reason, leaving it rejected, for a rejected
+    ``IS_A`` or ``PART_OF`` that would close a cycle of its kind."""
     return _decided(request, kind, item_id, "certified")
 
 

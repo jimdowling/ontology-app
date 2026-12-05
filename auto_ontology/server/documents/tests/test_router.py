@@ -12,6 +12,7 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
+from auto_ontology.dal import commands
 from auto_ontology.dal import documents as graph
 from auto_ontology.documents.items import (
     Citation,
@@ -131,6 +132,28 @@ def test_an_editor_certifies_and_rejects_and_a_reader_may_not(client, stated) ->
     assert missing.status_code == 404
     unknown = client.post("/api/documents/items/Table/x/reject", headers=_signed(OWNER))
     assert unknown.status_code == 422
+
+
+def test_a_rejected_is_a_that_would_close_a_cycle_is_not_certified(
+    client, stated
+) -> None:
+    (relation,) = graph.list_items(kinds=["IS_A"])
+    path = f"/api/documents/items/IS_A/{relation['id']}"
+    assert client.post(f"{path}/reject", headers=_signed(EDITOR)).status_code == 200
+    terms = {item["name"]: item["id"] for item in graph.list_items(kinds=["Term"])}
+    commands.add_link(
+        commands.IS_A,
+        (commands.TERM, terms["Order line"]),
+        (commands.TERM, terms["Backorder"]),
+        by=EDITOR,
+    )
+
+    refused = client.post(f"{path}/certify", headers=_signed(EDITOR))
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "It would close a cycle of IS_A."
+    (kept,) = [i for i in graph.list_items(kinds=["IS_A"]) if i["id"] == relation["id"]]
+    assert kept["state"] == "rejected"
 
 
 @pytest.fixture

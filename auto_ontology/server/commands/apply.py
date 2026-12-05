@@ -266,7 +266,7 @@ def _decide(operation: Planned, outcome: Outcome, by: str | None) -> None:
         reasons.append(f"{len(from_data)} from data kept: {FROM_DATA}")
     for label, ids in by_label.items():
         if label in dal.LINK_KINDS:
-            closing = _closing(label, ids) if state == CERTIFIED else set()
+            closing = documents_dal.closing(label, ids) if state == CERTIFIED else set()
             if closing:
                 reasons.append(f"It would close a cycle of {label}.")
             ids = [link for link in ids if link not in closing]
@@ -279,25 +279,6 @@ def _decide(operation: Planned, outcome: Outcome, by: str | None) -> None:
         outcome.skip(operation, " ".join(reasons))
     elif not decided:
         outcome.skip(operation, "Nothing it names could be decided.")
-
-
-def _closing(kind: str, ids: Sequence[str]) -> set[str]:
-    """The rejected ``kind`` statements among ``ids`` that certifying makes
-    stated again and that would close a cycle with the stated ones."""
-    if kind not in dal.HIERARCHY:
-        return set()
-    edges = [edge for edge in dal.hierarchy() if edge["kind"] == kind]
-    by_id = {edge["id"]: edge for edge in edges}
-    again = [
-        by_id[link]
-        for link in dict.fromkeys(ids)
-        if link in by_id and by_id[link]["state"] == REJECTED
-    ]
-    stated = [
-        (edge["source"], edge["target"]) for edge in edges if edge["state"] != REJECTED
-    ]
-    allowed = kept(stated, [(edge["source"], edge["target"]) for edge in again])
-    return {edge["id"] for edge, ok in zip(again, allowed, strict=True) if not ok}
 
 
 def _add_link(operation: Planned, outcome: Outcome, by: str | None) -> None:

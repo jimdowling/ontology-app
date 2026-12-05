@@ -105,9 +105,11 @@
     "set_kinds": "(document_id: 'str', path: 'str', kinds: 'Sequence[str] | None', *, by: 'str | None') -> 'dict[str, Any]'"
   },
   "documents": {
+    "ClosesCycle": "class(Exception)",
     "WriteCounts": "class(object)",
     "broader_and_narrower": "(term_ids: 'Iterable[str]') -> 'list[dict[str, Any]]'",
     "certify": "(kind: 'str', item_id: 'str', *, by: 'str | None') -> 'dict[str, Any] | None'",
+    "closing": "(kind: 'str', ids: 'Iterable[str]') -> 'set[str]'",
     "compile_inputs": "() -> 'str'",
     "decide_terms": "(term_ids: 'Iterable[str]', state: 'str', *, by: 'str | None') -> 'list[str]'",
     "document_graph": "(*, rejected: 'bool' = False) -> 'dict[str, list[dict[str, Any]]]'",

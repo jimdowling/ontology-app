@@ -10568,7 +10568,7 @@
     },
     "/api/documents/items/{kind}/{item_id}/certify": {
       "post": {
-        "description": "Certify, as the caller, a statement of a document. A certified Term of\na document is certified in name and description; a certified addition\ncertifies the description it gave. 404 when no statement of the kind\nhas the id.",
+        "description": "Certify, as the caller, a statement of a document. A certified Term of\na document is certified in name and description; a certified addition\ncertifies the description it gave. 404 when no statement of the kind\nhas the id; 409 with the reason, leaving it rejected, for a rejected\n``IS_A`` or ``PART_OF`` that would close a cycle of its kind.",
         "operationId": "certify_document_item_api_documents_items__kind___item_id__certify_post",
         "parameters": [
           {
