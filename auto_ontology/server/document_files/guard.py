@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from auto_ontology.hopsworks.identity import app_owner
+
 USERS = "Users"
 
 
@@ -117,17 +119,10 @@ def normalised(path: str, *, root: bool = False) -> str:
     return found
 
 
-def owner_of(system: str | None) -> str | None:
-    """The member whose home holds the system directory ``system``, the
-    system's owner, whose login the app runs with."""
-    parts = (system or "").split("/")
-    return parts[1] if len(parts) > 2 and parts[0] == USERS else None
-
-
 def configured() -> Guard:
-    """The guard of the system the process runs for."""
+    """The guard of the system the process runs for, whose owner is the
+    member the app runs as (:func:`~auto_ontology.hopsworks.identity.app_owner`)."""
     from auto_ontology.hopsworks.config import system_directory
     from auto_ontology.hopsworks.current_files import project_path
 
-    system = project_path(system_directory())
-    return Guard(system, owner_of(system))
+    return Guard(project_path(system_directory()), app_owner())

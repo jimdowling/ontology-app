@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 
 from auto_ontology.documents.model import document_id
 from auto_ontology.documents.tests.fakes import Files, dataset_files
-from auto_ontology.hopsworks import identity, ontology_yaml
+from auto_ontology.hopsworks import current_files, identity, ontology_yaml
 from auto_ontology.hopsworks.tests.system_files import (
     NEXT_RUN,
     ingest_job,
@@ -29,7 +29,7 @@ from auto_ontology.hopsworks.tests.system_files import (
 )
 from auto_ontology.server import authz
 from auto_ontology.server.document_files import router as files_router
-from auto_ontology.server.document_files.guard import Guard, PathRefused, owner_of
+from auto_ontology.server.document_files.guard import Guard, PathRefused, configured
 from auto_ontology.server.entities.tests.test_router import KEY, _signed
 
 OWNER, SCIENTIST, OBSERVER = "meb10000", "scientist", "observer"
@@ -115,14 +115,31 @@ def test_the_guard_keeps_other_homes_and_the_system_directory_out() -> None:
         GUARD.entry("Users/meb10000")
     with pytest.raises(PathRefused, match="every member's home"):
         GUARD.entry("Users", recursive=False)
-    assert owner_of(SYSTEM) == OWNER
-    assert owner_of("Resources/sales-ontology") is None
     assert GUARD.browsable("") == ""
     assert GUARD.listed("Users", "Users/meb10000")
     assert not GUARD.listed("Users", "Users/colleague")
     assert not GUARD.listed("Users/meb10000", SYSTEM)
     with pytest.raises(PathRefused, match="a member's home"):
         Guard(None, None).readable("Users/meb10000/handbooks")
+
+
+def test_the_configured_guard_opens_only_the_home_of_the_member_the_app_runs_as(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system_directory(tmp_path / "Users" / OWNER, monkeypatch)
+    monkeypatch.setattr(current_files, "HOPSFS_MOUNT", tmp_path)
+    monkeypatch.setenv(identity.HOME_ENV, f"/hopsfs/Users/{OWNER}")
+    guard = configured()
+    assert (guard.system, guard.owner) == (SYSTEM, OWNER)
+    assert guard.readable("Users/meb10000/handbooks") == "Users/meb10000/handbooks"
+    with pytest.raises(PathRefused, match="a member's home"):
+        guard.readable("Users/colleague/private")
+    with pytest.raises(PathRefused, match="system's own directory"):
+        guard.readable(f"{SYSTEM}/chats")
+
+    monkeypatch.delenv(identity.HOME_ENV)
+    with pytest.raises(PathRefused, match="a member's home"):
+        configured().readable("Users/meb10000/handbooks")
 
 
 def test_a_data_owner_browses_the_project_behind_the_guard(client) -> None:
