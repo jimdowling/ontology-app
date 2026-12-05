@@ -386,3 +386,49 @@ def test_a_found_job_with_the_ingest_jobs_blank_config_is_not_the_systems(
 
     assert answer.conflict and not answer.started
     assert (found.executions, found.job_schedule) == ([], None)
+
+
+@pytest.mark.parametrize(
+    ("defaults", "args"),
+    [
+        *((unnamed, None) for unnamed in UNNAMED),
+        *((unnamed, "--scan-pages 50") for unnamed in UNNAMED),
+        (f"--config {CONFIG}", f"--config {CONFIG}"),
+        (f"--config {CONFIG}", "--conf Users/meb10000/other/ontology.yaml"),
+        ("", "--config ''"),
+    ],
+)
+def test_the_shared_launcher_submits_no_documents_run_without_one_config(
+    monkeypatch: pytest.MonkeyPatch, defaults: str, args: str | None
+) -> None:
+    """Started by step name, the wwi system's documents job whose defaults,
+    or the arguments given after them, do not name one ontology.yaml with
+    a --config that is not blank submits no run its launcher would refuse."""
+    from auto_ontology.hopsworks.tests.system_files import FakeJob
+
+    job = FakeJob("sales-ontology-documents", {"defaultArgs": defaults})
+    monkeypatch.setattr(jobs, "_job", lambda step: job)
+
+    with pytest.raises(jobs.SetupError, match="do not name one ontology.yaml"):
+        jobs.start_pipeline_job("documents", args)
+
+    assert job.executions == []
+
+
+@pytest.mark.parametrize("args", [None, "--scan-pages 50"])
+def test_the_shared_launcher_starts_a_documents_run_with_its_one_config(
+    monkeypatch: pytest.MonkeyPatch, args: str | None
+) -> None:
+    from auto_ontology.hopsworks.tests.system_files import FakeJob
+
+    job = FakeJob("sales-ontology-documents", {"defaultArgs": f"--config {CONFIG}"})
+    unchecked = FakeJob("sales-ontology-compile", {"defaultArgs": ""})
+    monkeypatch.setattr(
+        jobs, "_job", lambda step: job if step == "documents" else unchecked
+    )
+
+    assert jobs.start_pipeline_job("documents", args)
+    assert jobs.start_pipeline_job("compile", "--publish-only")
+
+    assert [e.args for e in job.executions] == [run_arguments(job, args)]
+    assert [e.args for e in unchecked.executions] == ["--publish-only"]

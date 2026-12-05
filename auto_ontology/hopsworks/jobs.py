@@ -26,8 +26,9 @@ one ``--config``, the ingest job's, read as the launcher reads it at start
 (:func:`~auto_ontology.hopsworks.launch.launch_arguments`), is left alone.
 Nor is a documents job made, scheduled, recorded or started whose default
 arguments, or the ingest job's it is made of, do not name one
-``ontology.yaml`` with a ``--config`` that is not blank: its launcher
-refuses to start without one.
+``ontology.yaml`` with a ``--config`` that is not blank, nor started by
+:func:`start_pipeline_job` with arguments that, after its defaults, do
+not: its launcher refuses to start without one.
 """
 
 from __future__ import annotations
@@ -121,17 +122,36 @@ def start_pipeline_job(step: str, args: str | None = None) -> bool:
     """Start ``step``'s job unless it already has an active execution.
 
     Returns whether a run was started. Raises :class:`UnknownJobError` for a
-    step ``ontology.yaml`` does not name, and whatever the hopsworks client
-    raises when the job cannot be started.
+    step ``ontology.yaml`` does not name, :class:`SetupError` for a step of
+    :data:`~auto_ontology.hopsworks.launch.CONFIG_REQUIRED` whose run's
+    arguments, its defaults or ``args`` after them, do not name one
+    ``ontology.yaml`` (:func:`_config_argument`), and whatever the
+    hopsworks client raises when the job cannot be started.
     """
     return _start(_job(step), step, args)
 
 
 def _start(job: Any, step: str, args: str | None = None) -> bool:
+    from auto_ontology.hopsworks.launch import CONFIG_REQUIRED
+
+    arguments = run_arguments(job, args)
+    if step in CONFIG_REQUIRED:
+        effective = (
+            arguments
+            if arguments is not None
+            else (job.config or {}).get("defaultArgs")
+        )
+        try:
+            _config_argument(effective)
+        except ValueError as refused:
+            raise SetupError(
+                f"the {step} job is not started: its arguments "
+                f"{effective or 'none'!r} do not name one ontology.yaml ({refused})"
+            ) from refused
     if _latest_state(job) in ACTIVE_STATES:
         logger.info("The %s job is already active; not starting another run", step)
         return False
-    job.run(args=run_arguments(job, args), await_termination=False)
+    job.run(args=arguments, await_termination=False)
     logger.info("Started the %s job", step)
     return True
 
