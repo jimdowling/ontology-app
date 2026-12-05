@@ -38,6 +38,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from auto_ontology.documents.sources import refused_now
 from auto_ontology.documents.store import DocumentStore, PassageRow
 from auto_ontology.store.context import GraphContextError
 
@@ -173,21 +174,6 @@ class GraphReads:
         )
 
 
-def _refused(paths: Mapping[str, str | None]) -> set[str]:
-    """The ids among ``paths``, each document's path by its id, of the
-    documents the path guard refuses now, or whose entry it refuses, by the
-    ``documents`` entries of the process's ``ontology.yaml``."""
-    from auto_ontology.documents.guard import configured
-    from auto_ontology.documents.sources import refused
-    from auto_ontology.hopsworks.config import ConfigError, current
-
-    try:
-        entries = current().documents
-    except ConfigError:
-        entries = ()
-    return refused(paths, entries, configured())
-
-
 def _embed_query(text: str) -> Sequence[float] | None:
     from auto_ontology.utils.retriever import embed_query
 
@@ -206,7 +192,7 @@ class DocumentRetriever:
     embed: Callable[[str], Sequence[float] | None] = _embed_query
     graph: GraphReads = field(default_factory=GraphReads.dal)
     project_id: Callable[[], int | None] = lambda: None
-    refused: Callable[[Mapping[str, str | None]], set[str]] = _refused
+    refused: Callable[[Mapping[str, str | None]], set[str]] = refused_now
     _store: DocumentStore | None = field(default=None, init=False, repr=False)
 
     def _passages(self) -> DocumentStore | None:

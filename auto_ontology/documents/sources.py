@@ -210,6 +210,20 @@ def refused(
     }
 
 
+def refused_now(paths: Mapping[str, str | None]) -> set[str]:
+    """:func:`refused` under the ``documents`` entries of ``ontology.yaml``
+    as the process has it now, none when it has no configuration, and the
+    guard of the system it runs for."""
+    from auto_ontology.documents.guard import configured
+    from auto_ontology.hopsworks.config import ConfigError, current
+
+    try:
+        entries = current().documents
+    except ConfigError:
+        entries = ()
+    return refused(paths, entries, configured())
+
+
 def owned(path: str, entries: Iterable[DocumentsEntry]) -> bool:
     """Whether one of ``entries`` reaches ``path``."""
     return any(_inside(entry, path) is not None for entry in entries)

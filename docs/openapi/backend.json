@@ -9773,6 +9773,7 @@
         ]
       },
       "get": {
+        "description": "The caller's conversation with its messages, oldest first. An\nanswer's ``sources`` cite no passage of a document the path guard\nrefuses now, or whose entry it refuses. 404 for one the caller does not\nown.",
         "operationId": "get_conversation_api_conversations__conversation_id__get",
         "parameters": [
           {

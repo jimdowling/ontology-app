@@ -57,14 +57,40 @@ def create_conversation(
     return dal.create_conversation(caller.username, body.title or "")
 
 
+def _without_refused(conversation: dict[str, Any]) -> dict[str, Any]:
+    """``conversation`` without the passages its answers cite of documents
+    the path guard refuses now, or whose entry it refuses; an answer keeps
+    its text."""
+    from auto_ontology.documents.sources import refused_now
+
+    cited = [
+        message["sources"]
+        for message in conversation["messages"]
+        if (message.get("sources") or {}).get("passages")
+    ]
+    if not cited:
+        return conversation
+    paths = {p.get("path") for found in cited for p in found["passages"]}
+    hidden = refused_now({path: path for path in paths if path})
+    for found in cited:
+        found["passages"] = [
+            p for p in found["passages"] if p.get("path") not in hidden
+        ]
+    return conversation
+
+
 @router.get("/conversations/{conversation_id}")
 def get_conversation(
     conversation_id: str, caller: Caller = Depends(current_caller)
 ) -> dict[str, Any]:
+    """The caller's conversation with its messages, oldest first. An
+    answer's ``sources`` cite no passage of a document the path guard
+    refuses now, or whose entry it refuses. 404 for one the caller does not
+    own."""
     conversation = dal.get_conversation(conversation_id, caller.username)
     if conversation is None:
         raise _not_found()
-    return conversation
+    return _without_refused(conversation)
 
 
 @router.patch("/conversations/{conversation_id}")
