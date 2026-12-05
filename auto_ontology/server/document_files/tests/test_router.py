@@ -445,6 +445,34 @@ def test_every_reader_sees_the_entries_with_what_waits_to_be_indexed(
     )
 
 
+def test_a_file_listed_in_milliseconds_waits_only_when_its_second_changed(
+    client, files: Files, monkeypatch
+) -> None:
+    """The documents row keeps the modification time to the second, with or
+    without a zone, while the dataset API lists it in milliseconds."""
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    listed = datetime(2026, 12, 2, 14, 5, 30, 112000, tzinfo=UTC)
+    kept = {
+        f"{ROOT}/wwi_glossary.pdf": datetime(2026, 12, 2, 14, 5, 30, tzinfo=UTC),
+        f"{ROOT}/wwi_handbook.md": datetime(2026, 12, 2, 14, 5, 30),
+        f"{ROOT}/wwi_order_guide.docx": datetime(2026, 12, 2, 14, 5, 29),
+    }
+    rows = {}
+    for path, modified in kept.items():
+        data = files.files[path][0]
+        files.put(path, data, listed)
+        rows[document_id(path)] = _row(path, len(data), modified)
+    monkeypatch.setattr(files_router, "_rows", lambda: rows)
+    listing = client.get("/api/documents/entries", headers=_signed(OBSERVER))
+    assert listing.status_code == 200, listing.text
+    (entry,) = listing.json()["data"]
+    assert {(a["path"], a["change"]) for a in entry["available"]} == {
+        (f"{ROOT}/wwi_order_guide.docx", "changed"),
+        (f"{ROOT}/drafts/wwi_order_guide_draft.md", "new"),
+        (f"{ROOT}/notices/wwi_notice.txt", "new"),
+    }
+
+
 def _documents_job(**settings: Any) -> Any:
     """The documents job the app makes of the ingest job, scheduled, with
     ``settings`` changed."""
@@ -597,11 +625,11 @@ def test_the_systems_own_documents_directory_is_an_entry_like_any_other(
     assert [a["path"] for a in entry["available"]] == [f"{owned}/wwi_handbook.md"]
 
 
-def _row(path: str, size: int) -> Any:
+def _row(path: str, size: int, modified: datetime = WHEN) -> Any:
     return SimpleNamespace(
         document_id=document_id(path),
         path=path,
         size_bytes=size,
-        modified_at=WHEN,
+        modified_at=modified,
         status="read",
     )

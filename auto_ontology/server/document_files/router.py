@@ -56,6 +56,7 @@ from auto_ontology.documents.estimate import MAX_FILES, count
 from auto_ontology.documents.guard import USERS, Guard, PathRefused, configured
 from auto_ontology.documents.reader import format_of
 from auto_ontology.documents.sources import DatasetFiles, FileInfo, entry_of, selects
+from auto_ontology.documents.store import same_modified
 from auto_ontology.hopsworks.config import (
     ConfigError,
     DocumentsEntry,
@@ -450,7 +451,8 @@ def _available(
         if row is None:
             change = "new"
         elif row.size_bytes != info.size or (
-            info.modified is not None and row.modified_at != info.modified
+            info.modified is not None
+            and not same_modified(row.modified_at, info.modified)
         ):
             change = "changed"
         else:

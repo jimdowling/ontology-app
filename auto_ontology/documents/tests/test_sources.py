@@ -130,6 +130,29 @@ def test_a_touched_file_with_the_same_bytes_is_unchanged_after_one_read() -> Non
     assert files.reads == ["Resources/docs/a.pdf"]
 
 
+def test_a_row_kept_to_the_second_is_unchanged_for_a_listing_in_milliseconds() -> None:
+    """The online column keeps whole seconds, the dataset API lists
+    milliseconds, and a stored value without a zone is UTC."""
+    files = Files()
+    files.put(
+        "Resources/docs/a.pdf",
+        b"one",
+        datetime(2026, 12, 2, 14, 5, 30, 112000, tzinfo=UTC),
+    )
+    (info,) = files.list("Resources/docs")
+    for kept in (
+        datetime(2026, 12, 2, 14, 5, 30, tzinfo=UTC),
+        datetime(2026, 12, 2, 14, 5, 30),
+    ):
+        assert decide(info, _row(info, b"one", modified_at=kept), files).action == (
+            "unchanged"
+        )
+    assert files.reads == []
+    earlier = _row(info, b"one", modified_at=datetime(2026, 12, 2, 14, 5, 29))
+    assert decide(info, earlier, files).action == "unchanged"
+    assert files.reads == ["Resources/docs/a.pdf"]
+
+
 def test_new_changed_and_older_split_files_are_read() -> None:
     files = Files()
     files.put("Resources/docs/a.pdf", b"two", WHEN)

@@ -16,6 +16,7 @@ from auto_ontology.documents.guard import Guard
 from auto_ontology.documents.model import SCAN, document_id
 from auto_ontology.documents.scan import FAILED, SCANNED, SKIPPED, Reading
 from auto_ontology.documents.sources import DOWNLOAD_CHUNK
+from auto_ontology.documents.store import DocumentStore
 from auto_ontology.documents.tests.fakes import ApiError, dataset_files, embedding
 from auto_ontology.documents.tests.world import (
     ENTRIES,
@@ -77,6 +78,28 @@ def test_a_second_run_over_unchanged_files_reads_and_sends_nothing(world) -> Non
     assert world.embedder.texts == []
     assert world.vision.sent == 1
     assert report.pages_scanned == 1
+
+
+def test_files_listed_in_milliseconds_are_neither_read_nor_rewritten_again(
+    world, monkeypatch
+) -> None:
+    """The online table keeps a modification time to the second."""
+    listed = datetime(2026, 12, 2, 14, 5, 30, 112000, tzinfo=UTC)
+    for path, (data, _) in list(world.files.files.items()):
+        world.files.put(path, data, listed)
+    world.run(ENTRIES)
+    written: list = []
+    write = DocumentStore.write_documents
+
+    def recording(store: DocumentStore, rows: list) -> None:
+        written.extend(rows)
+        write(store, rows)
+
+    monkeypatch.setattr(DocumentStore, "write_documents", recording)
+    report = world.run(ENTRIES)
+    assert (report.read, report.unchanged) == (0, 5)
+    assert world.files.reads == []
+    assert written == []
 
 
 def test_a_changed_file_keeps_the_vectors_of_its_unchanged_passages(world) -> None:

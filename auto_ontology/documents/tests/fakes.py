@@ -137,6 +137,8 @@ class FeatureStore(alias_fakes.FeatureStore):
         return found if found is None or getattr(found, "saved", True) else None
 
     def sql(self, query: str, dataframe_type: str, online: bool) -> pd.DataFrame:
+        """The rows as the online table answers: a ``timestamp`` in whole
+        seconds, the fraction cut, without a zone (UTC)."""
         assert online and dataframe_type == "pandas"
         self.queries.append(query)
         (table,) = re.findall(r"FROM `(\w+)_1`", query)
@@ -144,7 +146,12 @@ class FeatureStore(alias_fakes.FeatureStore):
         with sqlite3.connect(":memory:") as connection:
             group.frame.to_sql(f"{group.name}_1", connection, index=False)
             times = [f.name for f in group.features if f.type == "timestamp"]
-            return pd.read_sql_query(query, connection, parse_dates=times)
+            frame = pd.read_sql_query(query, connection, parse_dates=times)
+        for name in times:
+            if name in frame:
+                kept = pd.to_datetime(frame[name], utc=True).dt.floor("s")
+                frame[name] = kept.dt.tz_convert(None)
+        return frame
 
 
 def cosine(a: Any, b: Any) -> float:

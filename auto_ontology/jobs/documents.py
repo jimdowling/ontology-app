@@ -142,6 +142,7 @@ from auto_ontology.documents.store import (
     DocumentRow,
     DocumentStore,
     PassageRow,
+    same_modified,
 )
 from auto_ontology.documents.extract import EXTRACTION_VERSION, Model
 from auto_ontology.documents.extraction import (
@@ -528,7 +529,9 @@ class DocumentsRun:
         now = replace(
             row,
             size_bytes=info.size,
-            modified_at=info.modified,
+            modified_at=row.modified_at
+            if same_modified(row.modified_at, info.modified)
+            else info.modified,
             source_hash=index_hash or row.source_hash,
             content_hash=content_hash or row.content_hash,
             kinds=",".join(entry.kinds),

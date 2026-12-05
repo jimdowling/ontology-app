@@ -38,7 +38,7 @@ from typing import Any, Protocol
 
 from auto_ontology.documents.model import key, rejected_at, too_large
 from auto_ontology.documents.reader import MAX_BYTES, format_of
-from auto_ontology.documents.store import DocumentRow
+from auto_ontology.documents.store import DocumentRow, same_modified
 from auto_ontology.hopsworks.config import DocumentsEntry
 
 logger = logging.getLogger(__name__)
@@ -224,8 +224,7 @@ def decide(
     elif (
         current
         and row.size_bytes == info.size
-        and info.modified is not None
-        and row.modified_at == info.modified
+        and same_modified(row.modified_at, info.modified)
     ):
         return Decision("unchanged")
     if info.size > max_bytes:
