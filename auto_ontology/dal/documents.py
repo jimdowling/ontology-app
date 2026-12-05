@@ -1424,11 +1424,14 @@ def list_items(
     states: Iterable[str] | None = None,
     kinds: Iterable[str] | None = None,
     node_id: str | None = None,
+    hidden: Iterable[str] = (),
 ) -> list[dict[str, Any]]:
     """The statements documents made, of ``kinds`` (all of :data:`KINDS`),
     in ``states`` (all), cited by ``document_id`` (any), about ``node_id``
     (any: a statement whose own id, ``source`` or ``target`` it is), ordered
-    by kind, then name and id.
+    by kind, then name and id. A document of ``hidden`` is in no
+    statement's ``documents`` or ``citations``, and a statement only such
+    documents make is left out.
 
     Each row has ``kind``, ``id``, ``name`` (the name or text), ``state``,
     ``decided_by``, ``decided_at``, ``source_lost``, ``source`` and
@@ -1451,6 +1454,7 @@ def list_items(
             found += _addition_items(allowed)
         else:
             found += _link_items(kind, allowed)
+    found = _without(found, set(hidden))
     if document_id is not None:
         found = [item for item in found if document_id in item["documents"]]
     if node_id is not None:
@@ -1467,6 +1471,22 @@ def list_items(
     return sorted(
         found, key=lambda item: (item["kind"], item["name"] or "", item["id"])
     )
+
+
+def _without(items: list[dict[str, Any]], hidden: set[str]) -> list[dict[str, Any]]:
+    if not hidden:
+        return items
+    kept = []
+    for item in items:
+        stating = [d for d in item["documents"] if d not in hidden]
+        if item["documents"] and not stating:
+            continue
+        item["documents"] = stating
+        item["citations"] = [
+            c for c in item["citations"] if c["document_id"] not in hidden
+        ]
+        kept.append(item)
+    return kept
 
 
 def _node_items(label: str, states: list[str]) -> list[dict[str, Any]]:
@@ -1721,7 +1741,9 @@ def _visible(items: list[dict[str, Any]], rejected: bool) -> list[dict[str, Any]
     ]
 
 
-def document_graph(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]:
+def document_graph(
+    *, rejected: bool = False, hidden: Iterable[str] = ()
+) -> dict[str, list[dict[str, Any]]]:
     """What documents state, as the Exploration page's Semantic layer draws
     it (plan D13).
 
@@ -1743,9 +1765,14 @@ def document_graph(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]
     states it or adds to it (``item`` null).
 
     Rejected statements, and what only they made, are left out unless
-    ``rejected``."""
+    ``rejected``. A document of ``hidden`` is drawn nowhere, as
+    :func:`list_items` leaves it out of the statements."""
+    hidden = set(hidden)
     items = _visible(
-        list_items(kinds=[*GRAPH_NODE_KINDS, *GRAPH_LINK_KINDS, ADDITION]), rejected
+        list_items(
+            kinds=[*GRAPH_NODE_KINDS, *GRAPH_LINK_KINDS, ADDITION], hidden=hidden
+        ),
+        rejected,
     )
     nodes: dict[str, dict[str, Any]] = {}
 
@@ -1767,6 +1794,8 @@ def document_graph(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]
         "MATCH (d:Document) RETURN d.id AS id, d.path AS path, d.name AS name\n"
         "ORDER BY path, id"
     ):
+        if row["id"] in hidden:
+            continue
         node(graph_schema.DOCUMENT, row["id"], row["name"] or row["path"])["text"] = (
             row["path"]
         )
@@ -1846,7 +1875,9 @@ def document_graph(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]
     }
 
 
-def process_view(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]:
+def process_view(
+    *, rejected: bool = False, hidden: Iterable[str] = ()
+) -> dict[str, list[dict[str, Any]]]:
     """The processes documents state, as the Exploration page's Processes
     view draws them (plan D13), and the business rules of their documents.
 
@@ -1859,7 +1890,9 @@ def process_view(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]:
     leads to. ``rules``, as :func:`list_items` orders them: each business
     rule a document of a process states, once, whatever the number of
     processes; its ``documents`` say which. Rejected statements, and what
-    hangs on them, are left out unless ``rejected``."""
+    hangs on them, are left out unless ``rejected``, and so is what only
+    documents of ``hidden`` state, which are in no statement's
+    ``documents`` or citations (:func:`list_items`)."""
     items = _visible(
         list_items(
             kinds=[
@@ -1870,7 +1903,8 @@ def process_view(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]:
                 w.BUSINESS_RULE,
                 w.PERFORMS,
                 w.USES,
-            ]
+            ],
+            hidden=hidden,
         ),
         rejected,
     )

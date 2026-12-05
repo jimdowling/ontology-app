@@ -23,6 +23,7 @@ from auto_ontology.documents.items import (
     Extraction,
     ProcessItem,
     RelationItem,
+    RuleItem,
     StepItem,
     TermItem,
 )
@@ -490,58 +491,31 @@ class _Passages:
         return []
 
 
-def test_the_items_a_refused_document_states_are_listed_without_it(
-    client, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The wwi order guide and another member's wwi notes, read before the
-    guard refused the notes' entry, both state Backorder; only the notes
-    state Credit hold and that it is a kind of backorder. The Documents
-    settings page asks for every statement: Backorder is listed with the
-    guide alone, the notes' own statements are not listed, and none of the
-    notes' passages is read."""
+GUIDE = "Resources/wwi/wwi_order_guide.md"
+NOTES = "Users/colleague/private/wwi_notes.md"
+
+
+def _guide_and_notes(
+    monkeypatch: pytest.MonkeyPatch, guide: Extraction, notes: Extraction
+) -> _Passages:
+    """What the wwi order guide and another member's wwi notes state,
+    written before the guard refused the notes' entry, behind the routes'
+    configuration, guard and passages feature group."""
     import copy
 
-    from auto_ontology.documents.tests.world import ROOT
     from auto_ontology.hopsworks.config import parse
     from auto_ontology.hopsworks.tests.test_config import DOCUMENT
 
-    guide, notes = f"{ROOT}/wwi_order_guide.md", "Users/colleague/private/wwi_notes.md"
-    for path, extraction in (
-        (
-            guide,
-            Extraction(
-                terms=[
-                    TermItem("Backorder", "An order line that waits.", (), _at(1)),
-                    TermItem("Order line", "One product on an order.", (), _at(2)),
-                ],
-                relations=[RelationItem("IS_A", "Backorder", "Order line", _at(1))],
-            ),
-        ),
-        (
-            notes,
-            Extraction(
-                terms=[
-                    TermItem("Backorder", "Waits for stock.", (), _at(7)),
-                    TermItem("Credit hold", "An order held for credit.", (), _at(8)),
-                ],
-                relations=[RelationItem("IS_A", "Credit hold", "Backorder", _at(8))],
-            ),
-        ),
-    ):
+    for path, extraction in ((GUIDE, guide), (NOTES, notes)):
         info = DocumentInfo(
             document_id(path), path, path.rsplit("/", 1)[-1], ("glossary",), "h"
         )
         graph.write_document(build(info, extraction, graph.snapshot()), 1)
-    stating = {
-        item["name"]: item["documents"]
-        for item in graph.list_items()
-        if document_id(notes) in item["documents"]
-    }
-    assert {"Backorder", "Credit hold", "Credit hold IS_A Backorder"} <= set(stating)
+    assert any(document_id(NOTES) in i["documents"] for i in graph.list_items())
     configured = copy.deepcopy(DOCUMENT)
     configured["documents"] = [
-        {"path": ROOT, "kinds": ["glossary"]},
-        {"path": "Users/colleague/private", "kinds": ["glossary"]},
+        {"path": GUIDE.rsplit("/", 1)[0], "kinds": ["glossary"]},
+        {"path": NOTES.rsplit("/", 1)[0], "kinds": ["glossary"]},
     ]
     monkeypatch.setattr(documents, "_config", lambda: parse(configured))
     monkeypatch.setattr(
@@ -549,23 +523,149 @@ def test_the_items_a_refused_document_states_are_listed_without_it(
     )
     passages = _Passages()
     monkeypatch.setattr(documents, "_store", lambda: passages)
+    return passages
+
+
+def _shows_no_notes(response) -> None:
+    assert response.status_code == 200, response.text
+    assert NOTES not in response.text and document_id(NOTES) not in response.text
+    assert "wwi notes passage" not in response.text and "notes-" not in response.text
+
+
+def _at(place: str, number: int) -> Citation:
+    return Citation(f"{place}-p{number}", f"wwi {place} passage {number}.")
+
+
+def _terms() -> tuple[Extraction, Extraction]:
+    """The guide and the notes both state Backorder; only the notes state
+    Credit hold and that it is a kind of backorder."""
+    guide = Extraction(
+        terms=[
+            TermItem("Backorder", "An order line that waits.", (), _at("guide", 1)),
+            TermItem("Order line", "One product on an order.", (), _at("guide", 2)),
+        ],
+        relations=[RelationItem("IS_A", "Backorder", "Order line", _at("guide", 1))],
+    )
+    notes = Extraction(
+        terms=[
+            TermItem("Backorder", "Waits for stock.", (), _at("notes", 7)),
+            TermItem("Credit hold", "An order held for credit.", (), _at("notes", 8)),
+        ],
+        relations=[RelationItem("IS_A", "Credit hold", "Backorder", _at("notes", 8))],
+    )
+    return guide, notes
+
+
+def test_the_items_a_refused_document_states_are_listed_without_it(
+    client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Documents settings page asks for every statement: Backorder is
+    listed with the guide alone, the notes' own statements are not listed,
+    and none of the notes' passages is read."""
+    passages = _guide_and_notes(monkeypatch, *_terms())
 
     listed = client.get("/api/documents/items", headers=_signed(EDITOR))
 
-    assert listed.status_code == 200, listed.text
-    assert notes not in listed.text and document_id(notes) not in listed.text
-    assert "wwi notes passage" not in listed.text and "notes-" not in listed.text
+    _shows_no_notes(listed)
     found = {item["name"]: item for item in listed.json()["data"]}
     assert listed.json()["count"] == len(found)
     assert "Credit hold" not in found and "Credit hold IS_A Backorder" not in found
     backorder = found["Backorder"]
-    assert backorder["documents"] == [document_id(guide)]
+    assert backorder["documents"] == [document_id(GUIDE)]
     assert [(c["path"], c["quote"]) for c in backorder["citations"]] == [
-        (guide, "wwi guide passage 1.")
+        (GUIDE, "wwi guide passage 1.")
     ]
     assert passages.asked == {"guide-p1", "guide-p2"}
 
 
-def _at(number: int) -> Citation:
-    place = "guide" if number < 5 else "notes"
-    return Citation(f"{place}-p{number}", f"wwi {place} passage {number}.")
+def test_the_exploration_graph_draws_no_refused_document(
+    client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Exploration page's Semantic layer draws the guide, Backorder and
+    Order line and the guide's IS_A, each citing the guide alone; the
+    notes, Credit hold and the notes' IS_A are not drawn."""
+    passages = _guide_and_notes(monkeypatch, *_terms())
+
+    drawn = client.get("/api/documents/graph", headers=_signed(EDITOR))
+
+    _shows_no_notes(drawn)
+    found = drawn.json()["data"]
+    nodes = {(n["kind"], n["name"]): n for n in found["nodes"]}
+    assert set(nodes) == {
+        ("Document", "wwi_order_guide.md"),
+        ("Term", "Backorder"),
+        ("Term", "Order line"),
+    }
+    names = {n["id"]: n["name"] for n in found["nodes"]}
+    links = {
+        (link["kind"], names[link["source"]], names[link["target"]])
+        for link in found["links"]
+    }
+    assert links == {
+        ("IS_A", "Backorder", "Order line"),
+        ("CITES", "Backorder", "wwi_order_guide.md"),
+        ("CITES", "Order line", "wwi_order_guide.md"),
+    }
+    cited = {
+        (c["document_id"], c["quote"])
+        for item in nodes[("Term", "Backorder")]["items"]
+        for c in item["citations"]
+    }
+    assert cited == {(document_id(GUIDE), "wwi guide passage 1.")}
+    assert passages.asked == {"guide-p1", "guide-p2"}
+
+
+def test_the_processes_view_lists_no_refused_document(
+    client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guide and the notes each state a process of the order clerk and
+    a business rule. The Processes view lists the guide's process, whose
+    order clerk cites the guide alone, and the guide's rule; not the
+    notes'."""
+
+    def stated(place: str, process: str, step: str, rule: str) -> Extraction:
+        at = _at(place, 1)
+        return Extraction(
+            processes=[
+                ProcessItem(
+                    process,
+                    (StepItem(1, step, at, role="Order clerk", role_citation=at),),
+                    at,
+                )
+            ],
+            rules=[RuleItem(rule, _at(place, 2))],
+        )
+
+    passages = _guide_and_notes(
+        monkeypatch,
+        stated(
+            "guide",
+            "Taking an order",
+            "The order clerk enters the order.",
+            "An order over 10,000 USD waits for a credit check.",
+        ),
+        stated(
+            "notes",
+            "Holding for credit",
+            "The order clerk holds the order.",
+            "A held order is released within a day.",
+        ),
+    )
+
+    listed = client.get("/api/documents/processes", headers=_signed(EDITOR))
+
+    _shows_no_notes(listed)
+    body = listed.json()
+    (process,) = body["data"]
+    assert (process["name"], process["documents"]) == (
+        "Taking an order",
+        [document_id(GUIDE)],
+    )
+    (step,) = process["steps"]
+    (clerk,) = step["roles"]
+    assert clerk["name"] == "Order clerk"
+    assert [c["document_id"] for c in clerk["via"]["citations"]] == [document_id(GUIDE)]
+    assert [(r["name"], r["documents"]) for r in body["rules"]] == [
+        ("An order over 10,000 USD waits for a credit check.", [document_id(GUIDE)])
+    ]
+    assert passages.asked == {"guide-p1", "guide-p2"}

@@ -33,7 +33,7 @@ import hashlib
 import logging
 import posixpath
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
@@ -195,6 +195,19 @@ def guarded(path: str, entries: Iterable[DocumentsEntry], guard: Guard) -> str |
         except PathRefused as refused:
             return f"its entry {owner.path} is refused: {refused}"
     return guard.refusal(path)
+
+
+def refused(
+    paths: Mapping[str, str | None], entries: Iterable[DocumentsEntry], guard: Guard
+) -> set[str]:
+    """The ids among ``paths``, each document's path by its id, of the
+    documents :func:`guarded` refuses; one without a path is not."""
+    entries = tuple(entries)
+    return {
+        document_id
+        for document_id, path in paths.items()
+        if path is not None and guarded(path, entries, guard) is not None
+    }
 
 
 def owned(path: str, entries: Iterable[DocumentsEntry]) -> bool:

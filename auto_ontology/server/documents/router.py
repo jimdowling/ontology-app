@@ -310,31 +310,13 @@ def _summaries(store: Any) -> list[dict[str, Any]]:
     return sorted(out, key=lambda summary: (summary["path"], summary["id"]))
 
 
-def _readable_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """``items`` without what the documents the path guard refuses now
-    state (:func:`~auto_ontology.documents.sources.guarded`): their ids
-    and citations go from an item another document states too, and an item
-    only they state goes."""
-    from auto_ontology.documents.sources import guarded
+def _refused() -> set[str]:
+    """The ids of the documents the graph holds that the path guard refuses
+    now, or whose entry it refuses (``documents.sources.guarded``): what
+    they state is shown without them."""
+    from auto_ontology.documents.sources import refused
 
-    entries = _entries()
-    guard = _guard()
-    refused = {
-        document_id
-        for document_id, path in graph.document_paths().items()
-        if path is not None and guarded(path, entries, guard) is not None
-    }
-    kept = []
-    for item in items:
-        stating = [d for d in item["documents"] if d not in refused]
-        if item["documents"] and not stating:
-            continue
-        item["documents"] = stating
-        item["citations"] = [
-            c for c in item["citations"] if c["document_id"] not in refused
-        ]
-        kept.append(item)
-    return kept
+    return refused(graph.document_paths(), _entries(), _guard())
 
 
 def _one(document_id: str, store: Any) -> dict[str, Any]:
@@ -462,13 +444,13 @@ def list_document_items(
                 states=states,
                 kinds=_listed(kind),
                 node_id=node_id,
+                hidden=_refused(),
             )
             if states != []
             else []
         )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
-    rows = _readable_items(rows)
     located = _located(rows, _store(), readable=_reads_passages(request))
     return {"data": located, "count": len(rows)}
 
@@ -482,9 +464,11 @@ def get_document_graph(request: Request) -> dict:
     from each to the documents stating it. Each node and link carries its
     review state and the statements about it with their citations, quoted
     for a caller who may read the passages. Rejected statements are drawn
-    for a caller with ``catalog:edit`` only. Empty when the system has no
-    documents."""
-    found = graph.document_graph(rejected=_decides(request))
+    for a caller with ``catalog:edit`` only. A document the path guard
+    refuses now, or whose entry it refuses, is not drawn and is in no
+    statement's citations; a node or link only such documents state is not
+    drawn. Empty when the system has no documents."""
+    found = graph.document_graph(rejected=_decides(request), hidden=_refused())
     return {"data": _located(found, _store(), readable=_reads_passages(request))}
 
 
@@ -495,8 +479,11 @@ def list_document_processes(request: Request) -> dict:
     ``rules``, the business rules the processes' documents state, each
     once, with the documents stating it. Every one has its review state
     and citation, quoted for a caller who may read the passages. Rejected
-    statements are listed for a caller with ``catalog:edit`` only."""
-    found = graph.process_view(rejected=_decides(request))
+    statements are listed for a caller with ``catalog:edit`` only. A
+    document the path guard refuses now, or whose entry it refuses, is in
+    no statement's documents or citations, and what only such documents
+    state is not listed."""
+    found = graph.process_view(rejected=_decides(request), hidden=_refused())
     located = _located(found, _store(), readable=_reads_passages(request))
     return {
         "data": located["processes"],

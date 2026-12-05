@@ -10882,7 +10882,7 @@
     },
     "/api/documents/graph": {
       "get": {
-        "description": "What the documents state as a graph, for the Exploration page: the\ndocuments, the Terms, roles, systems and business rules they state and\nwhat those link to, with the stated ``IS_A``, ``PART_OF``,\n``RELATED_TO``, ``ABOUT`` and ``SAME_AS`` between them and a ``CITES``\nfrom each to the documents stating it. Each node and link carries its\nreview state and the statements about it with their citations, quoted\nfor a caller who may read the passages. Rejected statements are drawn\nfor a caller with ``catalog:edit`` only. Empty when the system has no\ndocuments.",
+        "description": "What the documents state as a graph, for the Exploration page: the\ndocuments, the Terms, roles, systems and business rules they state and\nwhat those link to, with the stated ``IS_A``, ``PART_OF``,\n``RELATED_TO``, ``ABOUT`` and ``SAME_AS`` between them and a ``CITES``\nfrom each to the documents stating it. Each node and link carries its\nreview state and the statements about it with their citations, quoted\nfor a caller who may read the passages. Rejected statements are drawn\nfor a caller with ``catalog:edit`` only. A document the path guard\nrefuses now, or whose entry it refuses, is not drawn and is in no\nstatement's citations; a node or link only such documents state is not\ndrawn. Empty when the system has no documents.",
         "operationId": "get_document_graph_api_documents_graph_get",
         "responses": {
           "200": {
@@ -11162,7 +11162,7 @@
     },
     "/api/documents/processes": {
       "get": {
-        "description": "The processes the documents state, by name, each with its steps in\norder, the role performing each step and the systems it uses; and\n``rules``, the business rules the processes' documents state, each\nonce, with the documents stating it. Every one has its review state\nand citation, quoted for a caller who may read the passages. Rejected\nstatements are listed for a caller with ``catalog:edit`` only.",
+        "description": "The processes the documents state, by name, each with its steps in\norder, the role performing each step and the systems it uses; and\n``rules``, the business rules the processes' documents state, each\nonce, with the documents stating it. Every one has its review state\nand citation, quoted for a caller who may read the passages. Rejected\nstatements are listed for a caller with ``catalog:edit`` only. A\ndocument the path guard refuses now, or whose entry it refuses, is in\nno statement's documents or citations, and what only such documents\nstate is not listed.",
         "operationId": "list_document_processes_api_documents_processes_get",
         "responses": {
           "200": {
