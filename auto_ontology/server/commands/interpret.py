@@ -26,6 +26,7 @@ from pydantic import BaseModel
 
 from auto_ontology.dal import commands as dal
 from auto_ontology.documents.items import EXTRACTED, REJECTED, name_key
+from auto_ontology.server.commands.apply import changed_objects
 from auto_ontology.server.commands.operations import (
     MAX_OBJECTS,
     PROCESSES,
@@ -54,14 +55,12 @@ class Unresolved(ValueError):
 @dataclass
 class Plan:
     """The chat's answer and the operations it proposes; none when the
-    command cannot be done as it stands."""
+    command cannot be done as it stands. ``count`` is the objects they
+    change in all, each once."""
 
     answer: str
     operations: list[Planned] = field(default_factory=list)
-
-    @property
-    def count(self) -> int:
-        return sum(operation.count for operation in self.operations)
+    count: int = 0
 
 
 def _strong_model(
@@ -100,7 +99,10 @@ def _checks(rows: Iterable[tuple[str, dict[str, Any], str]]) -> list[Check]:
     prints = dal.fingerprints((label, row["id"]) for label, row, _ in rows)
     return [
         Check(
-            label=label, id=row["id"], name=name, fingerprint=prints.get(row["id"], "")
+            label=label,
+            id=row["id"],
+            name=name,
+            fingerprint=prints.get((label, row["id"]), ""),
         )
         for label, row, name in rows
     ]
@@ -226,7 +228,6 @@ class _Taxonomy:
             targets=[
                 Target(label=kind, id=edge["id"], name=described) for edge in edges
             ],
-            count=len(edges),
             checks=_checks((kind, edge, described) for edge in edges),
         )
 
@@ -354,7 +355,10 @@ class _Processes:
     def _steps_checks(
         self, process: dict[str, Any]
     ) -> list[tuple[str, dict[str, Any], str]]:
-        return [(dal.PROCESS, process, process["name"])] + [
+        return [
+            (dal.PROCESS, process, process["name"]),
+            (dal.HAS_STEP, process, f"the steps of {process['name']}"),
+        ] + [
             (dal.STEP, step, f"step {step['position']} of {process['name']}")
             for step in process["steps"]
         ]
@@ -577,7 +581,6 @@ def _every(
         targets=[
             Target(label=label, id=row["id"], name=name) for label, row, name in kept
         ],
-        count=len(kept),
         checks=_checks(kept),
     )
 
@@ -658,14 +661,19 @@ def interpret(
             problems.append(str(problem))
     if problems:
         return Plan(" ".join(problems) + " Nothing was changed.")
-    plan = Plan("", planned)
-    if plan.count > MAX_OBJECTS:
+    processes = view.processes if isinstance(view, _Processes) else []
+    changed = changed_objects(planned, processes)
+    for operation, objects in zip(planned, changed, strict=True):
+        operation.count = len(objects)
+    count = len(set().union(*changed))
+    if count > MAX_OBJECTS:
         return Plan(
-            f"That changes {plan.count} objects, more than {MAX_OBJECTS} at a time: "
+            f"That changes {count} objects, more than {MAX_OBJECTS} at a time: "
             "narrow the command. Nothing was changed."
         )
-    plan.answer = (
+    return Plan(
         f"{len(planned)} {'change' if len(planned) == 1 else 'changes'}, "
-        f"{plan.count} {'object' if plan.count == 1 else 'objects'}: Apply to make them."
+        f"{count} {'object' if count == 1 else 'objects'}: Apply to make them.",
+        planned,
+        count,
     )
-    return plan

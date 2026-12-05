@@ -27,11 +27,11 @@ const operation = (summary: string, count = 1): PlannedOperation => ({
 	position: null,
 	text: null,
 	count,
-	checks: [],
 });
 
 const PREVIEW: CommandPreview = {
 	answer: '2 changes, 3 objects: Apply to make them.',
+	preview: 'preview-1',
 	operations: [
 		operation('Rename the role Picker to Order picker'),
 		operation('Certify 2 statements in Picking', 2),
@@ -81,11 +81,7 @@ describe('the command panel', () => {
 		fireEvent.click(within(preview).getByRole('button', { name: 'Apply' }));
 
 		await waitFor(() => expect(onApplied).toHaveBeenCalled());
-		expect(apply).toHaveBeenCalledWith(
-			CommandTab.Processes,
-			'rename Picker to Order picker and certify all in Picking',
-			PREVIEW.operations,
-		);
+		expect(apply).toHaveBeenCalledWith(CommandTab.Processes, 'preview-1');
 		expect(screen.getByText('Done: Rename the role Picker to Order picker.')).toBeTruthy();
 		expect(
 			screen.getByText(
@@ -112,6 +108,7 @@ describe('the command panel', () => {
 	it('answers a command it cannot do without a preview', async () => {
 		vi.spyOn(commandsApi, 'interpret').mockResolvedValue({
 			answer: "I found no Term 'Shipment'. Nothing was changed.",
+			preview: null,
 			operations: [],
 			count: 0,
 		});
@@ -144,6 +141,25 @@ describe('the command panel', () => {
 			'changed since the preview',
 		);
 		expect(onApplied).not.toHaveBeenCalled();
+	});
+
+	it('says to ask again when the server no longer holds the preview', async () => {
+		vi.spyOn(commandsApi, 'interpret').mockResolvedValue(PREVIEW);
+		const apply = vi.spyOn(commandsApi, 'apply').mockResolvedValue({
+			error: true,
+			status: 409,
+			message:
+				'This preview is not held any more: a preview is kept for 15 minutes. Nothing was changed: ask again to see what the command would do now.',
+		} as Awaited<ReturnType<typeof commandsApi.apply>>);
+		render(<CommandPanel tab={CommandTab.Taxonomy} />);
+
+		ask('certify all');
+		const preview = await screen.findByLabelText('Preview');
+		fireEvent.click(within(preview).getByRole('button', { name: 'Apply' }));
+
+		expect((await screen.findByRole('alert')).textContent).toContain('ask again');
+		expect(apply).toHaveBeenCalledWith(CommandTab.Taxonomy, 'preview-1');
+		expect(within(preview).getByText('Cancelled')).toBeTruthy();
 	});
 
 	it('fills an example and keeps the conversation for the browser session', async () => {

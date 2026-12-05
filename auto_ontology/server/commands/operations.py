@@ -36,10 +36,17 @@ ProcessOp = Literal[
     "edit_rule",
     "remove_rule",
 ]
+Op = Literal[TaxonomyOp, ProcessOp]
 OPERATIONS: dict[str, frozenset[str]] = {
     TAXONOMY: frozenset(TaxonomyOp.__args__),
     PROCESSES: frozenset(ProcessOp.__args__),
 }
+
+#: The labels and relationship types a preview names, the graph's own
+#: (:mod:`auto_ontology.dal.commands`): every label and type a statement
+#: of a command names comes from these.
+NodeLabel = Literal["Term", "Process", "Step", "Role", "BusinessRule"]
+LinkKind = Literal["IS_A", "PART_OF", "NEXT"]
 
 #: Objects one apply changes at most.
 MAX_OBJECTS = 200
@@ -119,16 +126,17 @@ class Target(BaseModel):
     """An object an operation acts on: a node by its label, or a
     relationship by its type."""
 
-    label: str
+    label: NodeLabel | LinkKind
     id: str
     name: str
 
 
 class Check(BaseModel):
     """What an object was when the preview was made
-    (:func:`auto_ontology.dal.commands.fingerprints`)."""
+    (:func:`auto_ontology.dal.commands.fingerprints`); a ``HAS_STEP``
+    check is the steps of the process ``id``, in their order."""
 
-    label: str
+    label: NodeLabel | LinkKind | Literal["HAS_STEP"]
     id: str
     name: str
     fingerprint: str
@@ -139,11 +147,12 @@ class Planned(BaseModel):
     for ``add_edge`` and ``link_steps`` the two ends, narrower or first
     step first. ``process`` is the process of a step or rule operation,
     ``position`` where ``add_step`` and ``move_step`` put the step, ``text``
-    the new name or text. ``count`` is how many objects it changes."""
+    the new name or text. ``count`` is how many objects it changes, each
+    step whose number it changes among them."""
 
-    op: str
+    op: Op
     summary: str
-    relation: str | None = None
+    relation: LinkKind | None = None
     targets: list[Target] = Field(default_factory=list)
     process: str | None = None
     position: int | None = None

@@ -125,21 +125,14 @@
         "type": "object"
       },
       "ApplyRequest": {
+        "additionalProperties": false,
         "properties": {
-          "command": {
-            "maxLength": 2000,
+          "preview": {
+            "description": "The id of the preview, from POST /api/commands/interpret.",
+            "maxLength": 64,
             "minLength": 1,
-            "title": "Command",
+            "title": "Preview",
             "type": "string"
-          },
-          "operations": {
-            "items": {
-              "$ref": "#/components/schemas/Planned"
-            },
-            "maxItems": 50,
-            "minItems": 1,
-            "title": "Operations",
-            "type": "array"
           },
           "tab": {
             "enum": [
@@ -152,8 +145,7 @@
         },
         "required": [
           "tab",
-          "command",
-          "operations"
+          "preview"
         ],
         "title": "ApplyRequest",
         "type": "object"
@@ -245,35 +237,6 @@
           "question"
         ],
         "title": "ChatRequest",
-        "type": "object"
-      },
-      "Check": {
-        "description": "What an object was when the preview was made\n(:func:`auto_ontology.dal.commands.fingerprints`).",
-        "properties": {
-          "fingerprint": {
-            "title": "Fingerprint",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "label",
-          "id",
-          "name",
-          "fingerprint"
-        ],
-        "title": "Check",
         "type": "object"
       },
       "ClassifyBody": {
@@ -5317,89 +5280,6 @@
         "title": "PatternsBody",
         "type": "object"
       },
-      "Planned": {
-        "description": "One operation of a preview, by ids. ``targets`` are what it changes:\nfor ``add_edge`` and ``link_steps`` the two ends, narrower or first\nstep first. ``process`` is the process of a step or rule operation,\n``position`` where ``add_step`` and ``move_step`` put the step, ``text``\nthe new name or text. ``count`` is how many objects it changes.",
-        "properties": {
-          "checks": {
-            "items": {
-              "$ref": "#/components/schemas/Check"
-            },
-            "title": "Checks",
-            "type": "array"
-          },
-          "count": {
-            "default": 1,
-            "title": "Count",
-            "type": "integer"
-          },
-          "op": {
-            "title": "Op",
-            "type": "string"
-          },
-          "position": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Position"
-          },
-          "process": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Process"
-          },
-          "relation": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Relation"
-          },
-          "summary": {
-            "title": "Summary",
-            "type": "string"
-          },
-          "targets": {
-            "items": {
-              "$ref": "#/components/schemas/Target"
-            },
-            "title": "Targets",
-            "type": "array"
-          },
-          "text": {
-            "anyOf": [
-              {
-                "maxLength": 2000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Text"
-          }
-        },
-        "required": [
-          "op",
-          "summary"
-        ],
-        "title": "Planned",
-        "type": "object"
-      },
       "ProjectFile": {
         "properties": {
           "dir": {
@@ -7312,30 +7192,6 @@
         "title": "TagUpdate",
         "type": "object"
       },
-      "Target": {
-        "description": "An object an operation acts on: a node by its label, or a\nrelationship by its type.",
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "label",
-          "id",
-          "name"
-        ],
-        "title": "Target",
-        "type": "object"
-      },
       "Term": {
         "additionalProperties": true,
         "description": "A Term with its certification rollup and resolved zone chips.",
@@ -8933,7 +8789,7 @@
     },
     "/api/commands/apply": {
       "post": {
-        "description": "Write the operations of a preview of ``POST /api/commands/interpret``\nas the caller, in one write of the ontology, published once.\n\nEach object the preview read is checked first: 409 when one changed\nsince, and nothing is written. An operation the graph no longer allows,\nsuch as an IS_A that would close a cycle, is skipped with its reason.\n``done`` lists the summaries of the operations written, ``skipped`` the\nothers with the reason. What a command adds, renames or rewrites is\ncertified as the caller's; removing what a document states rejects it,\nso the document does not state it again; removing what a person added\ndeletes it. 422 for an operation outside the view's set or one a preview\ndoes not make, and above 200 objects; 423 while a job holds the\nontology.",
+        "description": "Write the operations of the preview ``preview`` of\n``POST /api/commands/interpret`` as the caller, in one write of the\nontology, published once.\n\nOnly a preview the app holds is written, one made for the caller in\nthe view ``tab``: 409 for any other id, an expired one (after 15\nminutes) or one made before the app restarted, and the answer says to\nask again. Each object the preview read is checked first, a process's\nsteps in their order among them: 409 when one changed since, and\nnothing is written. An operation the graph no longer allows, such as\nan IS_A or a PART_OF that would close a cycle, added or certified\nagain after a rejection, is skipped with its reason. ``done`` lists the\nsummaries of the operations written, ``skipped`` the others with the\nreason. What a command adds, renames or rewrites is certified as the\ncaller's; removing what a document states rejects it, so the document\ndoes not state it again; removing what a person added deletes it. A\npreview is written once. 422 above 200 objects changed; 423 while a\njob holds the ontology, and the preview can be applied again later.",
         "operationId": "apply_command_api_commands_apply_post",
         "requestBody": {
           "content": {
@@ -8977,7 +8833,7 @@
     },
     "/api/commands/interpret": {
       "post": {
-        "description": "Propose what a command asks of the Taxonomy or the Processes view,\nwithout writing anything.\n\nThe system's strong model maps ``command`` to operations of the view's\nclosed set, given the names and states of what the view shows; the\nnames are resolved to ids against the graph. ``answer`` is the chat's\nreply; ``operations`` the preview, each with its ``summary``, what it\nchanges (``targets``) and ``count``, empty when the command asks for\nsomething outside the set, the model did not answer, or a name matches\nnothing or several objects, which ``answer`` says with the candidates.\n``count`` is the objects changed in all, at most 200.\n\nTaxonomy: add_edge, remove_edge (IS_A or PART_OF between two Terms),\ncertify and reject a Term or an edge, certify_all and reject_all the\nstatements shown that nobody decided. Processes: rename_role,\nedit_text of a process or a step, certify and reject a process, step,\nrole or rule, certify_all and reject_all in a process or everywhere,\nadd_step, remove_step, move_step, link_steps and unlink_steps (a NEXT\nfrom one step to another), add_rule, edit_rule and remove_rule.",
+        "description": "Propose what a command asks of the Taxonomy or the Processes view,\nwithout writing anything.\n\nThe system's strong model maps ``command`` to operations of the view's\nclosed set, given the names and states of what the view shows; the\nnames are resolved to ids against the graph. ``answer`` is the chat's\nreply; ``operations`` the preview, each with its ``summary``, what it\nchanges (``targets``) and ``count``, empty when the command asks for\nsomething outside the set, the model did not answer, or a name matches\nnothing or several objects, which ``answer`` says with the candidates.\n``count`` is the objects changed in all, each once, a step whose number\nchanges among them, at most 200. ``preview`` is the id that\n``POST /api/commands/apply`` takes, ``null`` without operations: the\napp holds the preview for the caller and the view for 15 minutes.\n\nTaxonomy: add_edge, remove_edge (IS_A or PART_OF between two Terms),\ncertify and reject a Term or an edge, certify_all and reject_all the\nstatements shown that nobody decided. Processes: rename_role,\nedit_text of a process or a step, certify and reject a process, step,\nrole or rule, certify_all and reject_all in a process or everywhere,\nadd_step, remove_step, move_step, link_steps and unlink_steps (a NEXT\nfrom one step to another), add_rule, edit_rule and remove_rule.",
         "operationId": "interpret_command_api_commands_interpret_post",
         "requestBody": {
           "content": {

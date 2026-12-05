@@ -4,10 +4,7 @@
 /** An object an operation acts on: a node by its label, or a relationship by its type. */
 export type CommandTarget = { label: string; id: string; name: string };
 
-/** What an object was when the preview was made, which the apply checks. */
-export type CommandCheck = { label: string; id: string; name: string; fingerprint: string };
-
-/** One operation of a preview, sent back as it came to apply it. */
+/** One operation of a preview, as the chat shows it. */
 export type PlannedOperation = {
 	op: string;
 	summary: string;
@@ -18,13 +15,17 @@ export type PlannedOperation = {
 	text: string | null;
 	/** Objects it changes. */
 	count: number;
-	checks: CommandCheck[];
 };
 
-/** `POST commands/interpret`: the chat's answer and the operations it proposes, none when it cannot. */
+/**
+ * `POST commands/interpret`: the chat's answer and the operations it proposes, none when it cannot.
+ * `preview` is what Apply sends, `null` without operations; the app holds it for 15 minutes.
+ */
 export type CommandPreview = {
 	answer: string;
+	preview: string | null;
 	operations: PlannedOperation[];
+	/** Objects changed in all, each once. */
 	count: number;
 };
 
