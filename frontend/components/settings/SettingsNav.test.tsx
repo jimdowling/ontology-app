@@ -25,11 +25,16 @@ describe('SettingsNav', () => {
 		expect(current.map((link) => link.textContent)).toEqual(['Documents']);
 	});
 
-	it('lists only Documents for every other member', () => {
+	it('lists only Documents and Cypher for every other member', () => {
 		for (const me of [EDITOR, READER]) {
 			renderWithMe(<SettingsNav />, me);
-			expect(links()).toEqual(['Documents']);
+			expect(links()).toEqual(['Documents', 'Cypher']);
 			cleanup();
 		}
+	});
+
+	it('lists Cypher last for an admin', () => {
+		renderWithMe(<SettingsNav />, ADMIN);
+		expect(links().at(-1)).toBe('Cypher');
 	});
 });

@@ -610,6 +610,11 @@ class TermListItem(Term):
     #: In the organisation's glossary: a document made or defines it, or a
     #: person edited or certified it; otherwise it only stands for a table.
     glossary: bool | None = None
+    #: ``document`` for a Term a document made, ``semantic`` for one compile
+    #: made for a table.
+    source: str | None = None
+    #: A document's Term's review state: ``extracted`` or ``certified``.
+    state: str | None = None
 
 
 class TermCountEntry(ApiModel):
@@ -1034,6 +1039,8 @@ class DocumentProcessStep(ApiModel):
     item: DocumentItem
     roles: list[DocumentProcessActor] = Field(default_factory=list)
     systems: list[DocumentProcessActor] = Field(default_factory=list)
+    #: The steps a ``NEXT`` leads to, none rejected.
+    next: list[str] = Field(default_factory=list)
 
 
 class DocumentProcess(ApiModel):

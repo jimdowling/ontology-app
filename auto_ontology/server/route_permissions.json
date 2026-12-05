@@ -125,6 +125,9 @@
   "GET /api/graph/history": [
     "checkpoint:read"
   ],
+  "GET /api/graph/stores": [
+    "catalog:read"
+  ],
   "GET /api/health": [],
   "GET /api/me": [],
   "GET /api/metric-drafts/{}": [
@@ -214,6 +217,12 @@
   "POST /api/chat/completions": [
     "chat:use"
   ],
+  "POST /api/commands/apply": [
+    "catalog:edit"
+  ],
+  "POST /api/commands/interpret": [
+    "catalog:edit"
+  ],
   "POST /api/conversations": [
     "conversation:write"
   ],
@@ -262,6 +271,9 @@
   "POST /api/documents/{}/scan": [
     "catalog:edit"
   ],
+  "POST /api/graph/query": [
+    "catalog:read"
+  ],
   "POST /api/graph/restore": [
     "checkpoint:restore"
   ],
@@ -291,6 +303,9 @@
   ],
   "POST /api/tags/{}/targets": [
     "catalog:read"
+  ],
+  "POST /api/terms/bulk": [
+    "catalog:edit"
   ],
   "POST /api/terms/{}/entities/merge": [
     "catalog:read"

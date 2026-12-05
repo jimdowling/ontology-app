@@ -124,6 +124,40 @@
         "title": "AnswerSources",
         "type": "object"
       },
+      "ApplyRequest": {
+        "properties": {
+          "command": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Command",
+            "type": "string"
+          },
+          "operations": {
+            "items": {
+              "$ref": "#/components/schemas/Planned"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "tab": {
+            "enum": [
+              "taxonomy",
+              "processes"
+            ],
+            "title": "Tab",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tab",
+          "command",
+          "operations"
+        ],
+        "title": "ApplyRequest",
+        "type": "object"
+      },
       "AvailableFile": {
         "properties": {
           "change": {
@@ -211,6 +245,35 @@
           "question"
         ],
         "title": "ChatRequest",
+        "type": "object"
+      },
+      "Check": {
+        "description": "What an object was when the preview was made\n(:func:`auto_ontology.dal.commands.fingerprints`).",
+        "properties": {
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "id",
+          "name",
+          "fingerprint"
+        ],
+        "title": "Check",
         "type": "object"
       },
       "ClassifyBody": {
@@ -1055,6 +1118,42 @@
         "title": "ColumnSummary",
         "type": "object"
       },
+      "CommandRequest": {
+        "properties": {
+          "command": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Command",
+            "type": "string"
+          },
+          "process_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The process open in the Processes view.",
+            "title": "Process Id"
+          },
+          "tab": {
+            "enum": [
+              "taxonomy",
+              "processes"
+            ],
+            "title": "Tab",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tab",
+          "command"
+        ],
+        "title": "CommandRequest",
+        "type": "object"
+      },
       "ConversationCreate": {
         "properties": {
           "title": {
@@ -1154,6 +1253,51 @@
           "id"
         ],
         "title": "CustomAnalysis",
+        "type": "object"
+      },
+      "CypherQuery": {
+        "properties": {
+          "limit": {
+            "default": 200,
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "description": "Values of the statement's $parameters.",
+            "title": "Parameters",
+            "type": "object"
+          },
+          "query": {
+            "description": "One Cypher statement that reads.",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "store": {
+            "anyOf": [
+              {
+                "enum": [
+                  "graph",
+                  "copy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "graph: the generation the app serves, for the system's owner only; copy: the project's copy. The owner's graph, everyone else's copy without.",
+            "title": "Store"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "CypherQuery",
         "type": "object"
       },
       "Dashboard": {
@@ -2590,6 +2734,13 @@
           },
           "item": {
             "$ref": "#/components/schemas/DocumentItem"
+          },
+          "next": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Next",
+            "type": "array"
           },
           "position": {
             "title": "Position",
@@ -5166,6 +5317,89 @@
         "title": "PatternsBody",
         "type": "object"
       },
+      "Planned": {
+        "description": "One operation of a preview, by ids. ``targets`` are what it changes:\nfor ``add_edge`` and ``link_steps`` the two ends, narrower or first\nstep first. ``process`` is the process of a step or rule operation,\n``position`` where ``add_step`` and ``move_step`` put the step, ``text``\nthe new name or text. ``count`` is how many objects it changes.",
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "count": {
+            "default": 1,
+            "title": "Count",
+            "type": "integer"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "process": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Process"
+          },
+          "relation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relation"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/Target"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "op",
+          "summary"
+        ],
+        "title": "Planned",
+        "type": "object"
+      },
       "ProjectFile": {
         "properties": {
           "dir": {
@@ -7078,6 +7312,30 @@
         "title": "TagUpdate",
         "type": "object"
       },
+      "Target": {
+        "description": "An object an operation acts on: a node by its label, or a\nrelationship by its type.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "id",
+          "name"
+        ],
+        "title": "Target",
+        "type": "object"
+      },
       "Term": {
         "additionalProperties": true,
         "description": "A Term with its certification rollup and resolved zone chips.",
@@ -7642,6 +7900,28 @@
             ],
             "title": "Schema Names"
           },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
           "synonyms": {
             "anyOf": [
               {
@@ -7772,6 +8052,24 @@
           "dimensions"
         ],
         "title": "TermMetrics",
+        "type": "object"
+      },
+      "TermSkipped": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reason"
+        ],
+        "title": "TermSkipped",
         "type": "object"
       },
       "TermSummary": {
@@ -7919,6 +8217,70 @@
           }
         },
         "title": "TermUpdate",
+        "type": "object"
+      },
+      "TermsBulk": {
+        "properties": {
+          "action": {
+            "description": "certify: certify each Term's name and description; remove: reject each Term a document made.",
+            "enum": [
+              "certify",
+              "remove"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "action",
+          "ids"
+        ],
+        "title": "TermsBulk",
+        "type": "object"
+      },
+      "TermsBulkResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TermsBulkResult"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "TermsBulkResponse",
+        "type": "object"
+      },
+      "TermsBulkResult": {
+        "properties": {
+          "done": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Done",
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/TermSkipped"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "done",
+          "skipped"
+        ],
+        "title": "TermsBulkResult",
         "type": "object"
       },
       "TermsPageResponse": {
@@ -8566,6 +8928,94 @@
         "summary": "List Columns By Table",
         "tags": [
           "datasources"
+        ]
+      }
+    },
+    "/api/commands/apply": {
+      "post": {
+        "description": "Write the operations of a preview of ``POST /api/commands/interpret``\nas the caller, in one write of the ontology, published once.\n\nEach object the preview read is checked first: 409 when one changed\nsince, and nothing is written. An operation the graph no longer allows,\nsuch as an IS_A that would close a cycle, is skipped with its reason.\n``done`` lists the summaries of the operations written, ``skipped`` the\nothers with the reason. What a command adds, renames or rewrites is\ncertified as the caller's; removing what a document states rejects it,\nso the document does not state it again; removing what a person added\ndeletes it. 422 for an operation outside the view's set or one a preview\ndoes not make, and above 200 objects; 423 while a job holds the\nontology.",
+        "operationId": "apply_command_api_commands_apply_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Apply Command Api Commands Apply Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Command",
+        "tags": [
+          "commands"
+        ]
+      }
+    },
+    "/api/commands/interpret": {
+      "post": {
+        "description": "Propose what a command asks of the Taxonomy or the Processes view,\nwithout writing anything.\n\nThe system's strong model maps ``command`` to operations of the view's\nclosed set, given the names and states of what the view shows; the\nnames are resolved to ids against the graph. ``answer`` is the chat's\nreply; ``operations`` the preview, each with its ``summary``, what it\nchanges (``targets``) and ``count``, empty when the command asks for\nsomething outside the set, the model did not answer, or a name matches\nnothing or several objects, which ``answer`` says with the candidates.\n``count`` is the objects changed in all, at most 200.\n\nTaxonomy: add_edge, remove_edge (IS_A or PART_OF between two Terms),\ncertify and reject a Term or an edge, certify_all and reject_all the\nstatements shown that nobody decided. Processes: rename_role,\nedit_text of a process or a step, certify and reject a process, step,\nrole or rule, certify_all and reject_all in a process or everywhere,\nadd_step, remove_step, move_step, link_steps and unlink_steps (a NEXT\nfrom one step to another), add_rule, edit_rule and remove_rule.",
+        "operationId": "interpret_command_api_commands_interpret_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Interpret Command Api Commands Interpret Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Interpret Command",
+        "tags": [
+          "commands"
         ]
       }
     },
@@ -11184,6 +11634,50 @@
         ]
       }
     },
+    "/api/graph/query": {
+      "post": {
+        "description": "Run one Cypher statement that reads, and return its rows.\n\nThe system's owner reads the generation the app serves (``graph``) or\nthe project's copy (``copy``), by default the first; every other member\nthe project's copy, which leaves out what an Observer may not see.\nNothing is written: both are opened read-only, and relate refuses a\nstatement that writes.\n\nThe statement runs for at most 10 s. ``rows`` holds at most ``limit``\nrows, each a list of values in the order of ``columns``: a node as its\n``labels`` and ``properties``, a relationship as its ``type`` and\n``properties``, a path as its ``nodes`` and ``relationships``.\n``truncated`` says that rows were left out, or a value longer than\n4,096 characters was cut, or the rows passed about 2 MB. ``store``,\n``generation`` and ``checkpoint_id`` say what was read, ``ms`` how long\nthe statement took.\n\n400 with relate's message for a statement it refuses or fails, for\n``LOAD CSV`` and for a ``db.create`` procedure; 403 for ``graph`` from\nany member but the owner; 408 past the time limit; 409 before a job has\nbuilt the project's copy; 429 while the pod runs two statements, or one\non the graph store; 503 when the app serves no graph.",
+        "operationId": "query_graph_api_graph_query_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CypherQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Query Graph Api Graph Query Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Query Graph",
+        "tags": [
+          "graph"
+        ]
+      }
+    },
     "/api/graph/restore": {
       "post": {
         "description": "Publish an earlier generation of the ontology graph again, as the next\ngeneration, and serve it.\n\nThe generation is named by its ``checkpoint_id`` in the history (GET\n/api/graph/history); its directory must still be in the graph store's\nroot, as retention left it or as a copy put back there under its\n``checkpoint-<id>`` name. It is verified against the manifest digest the\nhistory recorded, published under the writer's lease as the generation\nafter the current head and the first of a new epoch, and served; the\ngeneration it replaces stays in the history and can be restored in turn.\nThe vectors are reconciled with it in the background, and a job checks\nthem against it when it starts.\n\nReturns the new generation's ``checkpoint_id``, ``generation`` and\n``epoch``, and the ``restored_from`` id and ``restored_generation``. 404\nwhen the history has no accepted, retired or lost generation of that id,\nor its directory is not in the store root; 409 when the directory does\nnot verify, or this build cannot read its graph model, relate version or\nstore format; 423 while a job holds the lease; 503 when the app serves\nno graph.",
@@ -11223,6 +11717,30 @@
           }
         },
         "summary": "Restore Graph",
+        "tags": [
+          "graph"
+        ]
+      }
+    },
+    "/api/graph/stores": {
+      "get": {
+        "description": "What the caller's Cypher statements read (POST /api/graph/query).\n\n``owner`` is whether the caller is the system's owner, the member the\napp runs as. ``stores`` lists what they may read, the default first:\nfor the owner ``graph``, the generation the app serves, then ``copy``;\nfor every other member ``copy`` only, the project's copy of the newest\ngeneration that has one. Each has its ``generation`` and\n``checkpoint_id``, ``null`` for a copy not built yet.",
+        "operationId": "get_graph_stores_api_graph_stores_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Graph Stores Api Graph Stores Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Graph Stores",
         "tags": [
           "graph"
         ]
@@ -12546,7 +13064,7 @@
     },
     "/api/terms": {
       "get": {
-        "description": "Return Term nodes.\n\n*query*, when given, filters to terms whose name contains it\n(case-insensitive). *view* keeps the organisation's glossary or the\nTerms from data that only stand for a table; each Term says which it\nis (``glossary``), and ``view_totals`` how many each view holds under\nthe same filter.\n\nTerms come back ordered by name, and *skip*/*limit* select one page of\nthat order; ``total`` reports how many match in full, so a caller knows\nwhen to stop asking. Omitting *limit* returns every matching term.\n\nEach returned term carries its resolved ``zones``, so the Terms list\nand the Exploration graph can render Zone chips from this single\nresponse without a separate per-page zones request.\n\n``column_attribute_counts``, ``metric_counts`` and ``related_counts`` are\nper-term breakdowns (``[{term_id, count}, ...]``) that let the Terms list\nrender per-card badges without an N+1 fetch, and cover the terms on this\npage (see ``service.list_terms_page``). The underlying ColumnAttributes and\nmetrics are fetched separately, only for the focused Term, via\n``/terms/{term_id}/column-attributes`` and ``/terms/{term_id}/metrics``\nbelow: this endpoint stays counts-only so the Terms list never pulls\nnodes it won't show.",
+        "description": "Return Term nodes.\n\n*query*, when given, filters to terms whose name contains it\n(case-insensitive). *view* keeps the organisation's glossary or the\nTerms from data that only stand for a table; each Term says which it\nis (``glossary``), and ``view_totals`` how many each view holds under\nthe same filter. *certified* keeps the Terms whose name and description\nare both certified, or with ``false`` the others. Each Term carries its\n``source``, ``document`` for a Term a document made and ``semantic``\nfor one compile made for a table, and a document's Term its review\n``state``.\n\nTerms come back ordered by name, and *skip*/*limit* select one page of\nthat order; ``total`` reports how many match in full, so a caller knows\nwhen to stop asking. Omitting *limit* returns every matching term.\n\nEach returned term carries its resolved ``zones``, so the Terms list\nand the Exploration graph can render Zone chips from this single\nresponse without a separate per-page zones request.\n\n``column_attribute_counts``, ``metric_counts`` and ``related_counts`` are\nper-term breakdowns (``[{term_id, count}, ...]``) that let the Terms list\nrender per-card badges without an N+1 fetch, and cover the terms on this\npage (see ``service.list_terms_page``). The underlying ColumnAttributes and\nmetrics are fetched separately, only for the focused Term, via\n``/terms/{term_id}/column-attributes`` and ``/terms/{term_id}/metrics``\nbelow: this endpoint stays counts-only so the Terms list never pulls\nnodes it won't show.",
         "operationId": "list_terms_api_terms_get",
         "parameters": [
           {
@@ -12621,6 +13139,24 @@
               "description": "glossary: the Terms a document made or defines, or a person edited or certified; data: the Terms that only stand for a table. Every Term without.",
               "title": "View"
             }
+          },
+          {
+            "description": "true: the Terms whose name and description are both certified; false: the others. Every Term without.",
+            "in": "query",
+            "name": "certified",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true: the Terms whose name and description are both certified; false: the others. Every Term without.",
+              "title": "Certified"
+            }
           }
         ],
         "responses": {
@@ -12646,6 +13182,48 @@
           }
         },
         "summary": "List Terms",
+        "tags": [
+          "terms"
+        ]
+      }
+    },
+    "/api/terms/bulk": {
+      "post": {
+        "description": "Certify or remove up to 200 Terms as the caller, in one write of the\nontology, published once.\n\n``certify`` certifies each Term's name and description; a Term a\ndocument made is certified in its review, as certifying its statement\ndoes. ``remove`` rejects each Term a document made: it is kept, so its\ndocument does not propose it again, and no longer listed. A Term from\ndata stands for a table and is skipped, since compile makes it again.\n\n``done`` lists the ids changed, ``skipped`` the others with the reason,\neach in the order asked; an id no Term has is skipped. 422 above 200\nids or for another action; 423 while a job holds the ontology.",
+        "operationId": "bulk_terms_api_terms_bulk_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TermsBulk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TermsBulkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bulk Terms",
         "tags": [
           "terms"
         ]

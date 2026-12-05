@@ -372,6 +372,14 @@ export const ExplorationView = () => {
 		[queryClient],
 	);
 
+	/** A command wrote the ontology: the page reads it again, its own decisions with it. */
+	const handleCommandApplied = useCallback(() => {
+		setDecided(new Map());
+		['document-graph', 'document-processes', 'document-items', 'documents'].forEach((key) =>
+			queryClient.invalidateQueries({ queryKey: [key] }),
+		);
+	}, [queryClient]);
+
 	const loadedSemanticDatabaseIdRef = useRef<string | null | undefined>(undefined);
 
 	useEffect(() => {
@@ -1944,6 +1952,7 @@ export const ExplorationView = () => {
 					canDecide={canDecide}
 					onDecided={handleDecided}
 					onOpenTerm={(termId) => navigate(`/terms?focus=${encodeURIComponent(termId)}`)}
+					onChanged={handleCommandApplied}
 				/>
 			)}
 
@@ -1955,6 +1964,7 @@ export const ExplorationView = () => {
 					resolve={current}
 					canDecide={canDecide}
 					onDecided={handleDecided}
+					onChanged={handleCommandApplied}
 				/>
 			)}
 

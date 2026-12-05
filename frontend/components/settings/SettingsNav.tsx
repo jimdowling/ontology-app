@@ -18,6 +18,7 @@ const NAV_ITEMS: NavItem[] = [
 	{ label: 'Semantic input', href: '/settings/semantic-input' },
 	{ label: 'Semantic compilation', href: '/settings/semantic-compilation' },
 	{ label: 'Agent', href: '/settings/agent-settings' },
+	{ label: 'Cypher', href: '/settings/cypher', everyone: true },
 ];
 
 export const SettingsNav = () => {
