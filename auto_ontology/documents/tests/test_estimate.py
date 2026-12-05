@@ -13,6 +13,7 @@ from auto_ontology.documents.estimate import (
     embed_rate,
     passages,
 )
+from auto_ontology.documents.reader import MAX_BYTES
 from auto_ontology.documents.sources import FileInfo
 from auto_ontology.hopsworks.config import DocumentsEntry
 
@@ -71,3 +72,20 @@ def test_a_count_follows_the_entrys_recursion_and_patterns() -> None:
 
     cut = count(DocumentsEntry(ROOT, ("guide",)), LISTED, limit=3)
     assert (cut.files, cut.truncated) == (3, True)
+
+
+def test_a_file_larger_than_the_reader_reads_is_not_counted_readable() -> None:
+    """The documents job refuses it before downloading it."""
+    listed = [
+        _info("wwi_orders_at_the_limit.txt", MAX_BYTES),
+        _info("wwi_orders_above_the_limit.txt", MAX_BYTES + 1),
+    ]
+
+    counted = count(DocumentsEntry(ROOT, ("guide",)), listed)
+
+    assert (counted.files, counted.matched, counted.readable) == (2, 2, 1)
+    assert counted.bytes == MAX_BYTES
+    assert counted.passages_estimate == passages("a.txt", MAX_BYTES)
+    assert counted.by_extension == {"txt": 1}
+    assert counted.matched_sample == ["wwi_orders_at_the_limit.txt"]
+    assert counted.left_out_sample == ["wwi_orders_above_the_limit.txt"]

@@ -6,7 +6,9 @@ its files, the readable ones, and the passages a first run embeds, from the
 files' sizes alone, as the ontology skill's README estimates them; and how
 fast each embedding mode embeds passages.
 
-A file the reader does not take makes no passage. A PDF makes one per
+A file the reader does not take makes no passage, nor does one larger than
+the largest file it reads (:data:`~auto_ontology.documents.reader.MAX_BYTES`),
+which the documents job refuses before downloading it. A PDF makes one per
 :data:`PDF_BYTES`, the median over a large set of PDFs, whose pages hold
 images and fonts beside their text; Markdown and text one per
 :data:`TEXT_BYTES`, as the splitter cuts long text; a Word or Excel file one
@@ -22,7 +24,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from auto_ontology.documents.reader import format_of
+from auto_ontology.documents.reader import MAX_BYTES, format_of
 from auto_ontology.documents.sources import FileInfo, selects
 from auto_ontology.hopsworks.config import DocumentsEntry
 
@@ -72,7 +74,9 @@ def embed_rate(mode: str, cores: float = JOB_CORES) -> float:
 class Count:
     """What ``entry`` takes of a directory or file listing: ``files``
     listed, ``matched`` by its recursion and patterns, ``readable`` of those
-    the reader takes, with their ``bytes``, extensions and passages; up to
+    the reader takes, of a format it reads and at most
+    :data:`~auto_ontology.documents.reader.MAX_BYTES`, with their
+    ``bytes``, extensions and passages; up to
     :data:`SAMPLE` paths below the entry's path of what it reads and of
     what it leaves out. ``truncated`` when the listing was cut at
     :data:`MAX_FILES`."""
@@ -103,7 +107,11 @@ def count(
     truncated = len(listed) > limit
     files = list(listed[:limit])
     matched = [info for info in files if selects(entry, info.path)]
-    readable = [info for info in matched if format_of(info.path) is not None]
+    readable = [
+        info
+        for info in matched
+        if format_of(info.path) is not None and info.size <= MAX_BYTES
+    ]
     taken = {info.path for info in readable}
     return Count(
         path=entry.path,
