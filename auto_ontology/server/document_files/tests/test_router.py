@@ -249,6 +249,8 @@ def test_patterns_are_made_of_words_and_names_and_counted(client, monkeypatch) -
         (["*.pdf"], [" "], "A pattern is empty"),
         (["*.pdf"], ["drafts/\x01*"], "control character"),
         ([f"{n}.pdf" for n in range(21)], [], "more than 20 patterns"),
+        ([" ../*"], [], "leaves the directory"),
+        (["*.pdf"], [" /wwi_*"], "is absolute"),
     ],
 )
 def test_a_proposal_with_a_pattern_an_entry_cannot_take_is_refused_whole(
@@ -276,8 +278,11 @@ def test_a_proposal_with_a_pattern_an_entry_cannot_take_is_refused_whole(
         (["../*"], [], "leaves the directory"),
         ([], ["/wwi_*"], "is absolute"),
         ([""], [], "A pattern is empty"),
+        (["*.pdf", ""], [], "A pattern is empty"),
         (["x" * 201], [], "longer than 200 characters"),
         ([], ["a\tb"], "control character"),
+        (["*.pdf\n"], [], "control character"),
+        ([" " + "x" * 200], [], "longer than 200 characters"),
     ],
 )
 def test_a_pattern_an_entry_cannot_take_is_refused_by_every_route(
@@ -306,6 +311,40 @@ def test_a_pattern_an_entry_cannot_take_is_refused_by_every_route(
         headers=_signed(OWNER),
     )
     assert longest.status_code == 200, longest.text
+
+
+def test_a_pattern_is_matched_and_written_as_it_was_given(
+    client, system: Path, monkeypatch
+) -> None:
+    """A space is part of a pattern, as the factory form keeps it."""
+    job_api(monkeypatch, ingest_job())
+    owner = _signed(OWNER)
+    spaced = client.post(
+        "/api/documents/files/count",
+        json={"path": ROOT, "include": [" *.pdf"]},
+        headers=owner,
+    ).json()["data"]
+    plain = client.post(
+        "/api/documents/files/count",
+        json={"path": ROOT, "include": ["*.pdf"]},
+        headers=owner,
+    ).json()["data"]
+    assert (spaced["matched"], plain["matched"]) == (0, 1)
+
+    added = client.post(
+        "/api/documents/entries",
+        json={
+            "entries": [
+                {"path": ROOT, "kinds": ["guide"], "include": ["*.pdf "]},
+            ],
+            "run": False,
+        },
+        headers=owner,
+    )
+    assert added.status_code == 200, added.text
+    written = yaml.safe_load((system / "ontology.yaml").read_text())
+    (entry,) = [e for e in written["documents"] if e["path"] == ROOT]
+    assert entry["include"] == ["*.pdf "]
 
 
 def test_entries_are_written_and_the_documents_job_made_and_started(

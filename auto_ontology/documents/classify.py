@@ -339,16 +339,19 @@ class PatternsRefused(ValueError):
 
 
 def _checked(found: Sequence[str]) -> list[str]:
+    """The model's patterns without the spaces around them, each once, as
+    a member would save them; checked as saved."""
     kept: list[str] = []
-    for pattern in found:
+    for answered in found:
+        pattern = answered.strip()
         problem = pattern_problem(pattern)
         if problem is not None:
             raise PatternsRefused(
                 f"The model answered a pattern that cannot be used: {problem} "
                 "Try other words."
             )
-        if pattern.strip() not in kept:
-            kept.append(pattern.strip())
+        if pattern not in kept:
+            kept.append(pattern)
     if len(kept) > MAX_PATTERNS:
         raise PatternsRefused(
             f"The model answered more than {MAX_PATTERNS} patterns. Try other words."

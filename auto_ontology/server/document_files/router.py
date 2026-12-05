@@ -275,8 +275,8 @@ def _selection(guard: Guard, selected: Selection) -> DocumentsEntry:
     return DocumentsEntry(
         path,
         ("other",),
-        include=tuple(p.strip() for p in selected.include),
-        exclude=tuple(p.strip() for p in selected.exclude),
+        include=tuple(selected.include),
+        exclude=tuple(selected.exclude),
         recursive=selected.recursive,
     )
 
