@@ -93,6 +93,24 @@ class Previews:
         with self._lock:
             self._previews.pop(preview_id, None)
 
+    def held(self, *, member: str | None, system: str, tab: str) -> set[str]:
+        """The ids of the previews held for ``member`` in the view ``tab`` of
+        ``system``."""
+        with self._lock:
+            self._expire(self._clock())
+            return {
+                preview_id
+                for preview_id, (_, preview) in self._previews.items()
+                if (preview.member, preview.system, preview.tab)
+                == (member, system, tab)
+            }
+
+    def drop_thread(self, *, member: str | None, system: str, tab: str) -> None:
+        """Drop every preview held for ``member`` in the view ``tab`` of
+        ``system``."""
+        for preview_id in self.held(member=member, system=system, tab=tab):
+            self.drop(preview_id)
+
     def _expire(self, now: float) -> None:
         while self._previews:
             made, _ = next(iter(self._previews.values()))

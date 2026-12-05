@@ -38,6 +38,10 @@ EXTRA: dict[str, list[str]] = {
     "POST /api/terms/bulk": ["catalog:edit"],
     "POST /api/commands/interpret": ["catalog:edit"],
     "POST /api/commands/apply": ["catalog:edit"],
+    "POST /api/commands/cancel": ["catalog:edit"],
+    # A member's own commands only: the routes read and clear the caller's.
+    "GET /api/commands/history": ["catalog:edit"],
+    "DELETE /api/commands/history": ["catalog:edit"],
     "GET /api/custom-analyses/suggestions": ["chat:use"],
     "POST /api/custom-analyses/{}/run": ["chat:use"],
     "POST /api/custom-analyses/{}/certify": ["analysis:manage"],

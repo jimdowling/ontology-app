@@ -2,6 +2,9 @@
   "DELETE /api/acronyms/{}": [
     "acronym:delete"
   ],
+  "DELETE /api/commands/history": [
+    "catalog:edit"
+  ],
   "DELETE /api/conversations/{}": [
     "conversation:write"
   ],
@@ -34,6 +37,9 @@
   ],
   "GET /api/columns/{}": [
     "catalog:read"
+  ],
+  "GET /api/commands/history": [
+    "catalog:edit"
   ],
   "GET /api/configurations/distinct-value-probing": [
     "semanticCompilation:read"
@@ -218,6 +224,9 @@
     "chat:use"
   ],
   "POST /api/commands/apply": [
+    "catalog:edit"
+  ],
+  "POST /api/commands/cancel": [
     "catalog:edit"
   ],
   "POST /api/commands/interpret": [

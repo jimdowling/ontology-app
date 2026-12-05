@@ -44,6 +44,12 @@ from auto_ontology.server.commands.operations import (
 CONTEXT_LINES = 400
 #: Candidates an ambiguous name lists.
 CANDIDATES = 5
+#: The answer in the Processes view before any process: every operation of
+#: its set names a process, or a role, step or rule of one.
+NO_PROCESS = (
+    "There is no process yet: the documents job adds the processes your "
+    "documents describe. Nothing was changed."
+)
 
 Ask = Callable[[list[BaseMessage], type[BaseModel]], BaseModel | None]
 
@@ -645,6 +651,8 @@ def interpret(
     view: _Taxonomy | _Processes = (
         _Taxonomy() if tab == TAXONOMY else _Processes(selected)
     )
+    if isinstance(view, _Processes) and not view.processes:
+        return Plan(NO_PROCESS)
     schema = TaxonomyAnswer if tab == TAXONOMY else ProcessAnswer
     answer = (ask or _strong_model)(_messages(tab, view.context(), command), schema)
     if not isinstance(answer, (TaxonomyAnswer, ProcessAnswer)):
