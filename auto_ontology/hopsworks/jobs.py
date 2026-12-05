@@ -121,12 +121,13 @@ def run_arguments(job: Any, args: str | None) -> str | None:
 def start_pipeline_job(step: str, args: str | None = None) -> bool:
     """Start ``step``'s job unless it already has an active execution.
 
-    Returns whether a run was started. Raises :class:`UnknownJobError` for a
-    step ``ontology.yaml`` does not name, :class:`SetupError` for a step of
-    :data:`~auto_ontology.hopsworks.launch.CONFIG_REQUIRED` whose run's
-    arguments, its defaults or ``args`` after them, do not name one
-    ``ontology.yaml`` (:func:`_config_argument`), and whatever the
-    hopsworks client raises when the job cannot be started.
+    Returns whether a run was started. A step of
+    :data:`~auto_ontology.hopsworks.launch.CONFIG_REQUIRED` is run with its
+    arguments as checked, its defaults and ``args`` after them. Raises
+    :class:`UnknownJobError` for a step ``ontology.yaml`` does not name,
+    :class:`SetupError` for a step of ``CONFIG_REQUIRED`` whose arguments do
+    not name one ``ontology.yaml`` (:func:`_config_argument`), and whatever
+    the hopsworks client raises when the job cannot be started.
     """
     return _start(_job(step), step, args)
 
@@ -136,17 +137,16 @@ def _start(job: Any, step: str, args: str | None = None) -> bool:
 
     arguments = run_arguments(job, args)
     if step in CONFIG_REQUIRED:
-        effective = (
-            arguments
-            if arguments is not None
-            else (job.config or {}).get("defaultArgs")
-        )
+        # Submitted as checked, defaults included: a run given no arguments
+        # takes the job's defaults as they are when it starts.
+        if arguments is None:
+            arguments = (job.config or {}).get("defaultArgs")
         try:
-            _config_argument(effective)
+            _config_argument(arguments)
         except ValueError as refused:
             raise SetupError(
                 f"the {step} job is not started: its arguments "
-                f"{effective or 'none'!r} do not name one ontology.yaml ({refused})"
+                f"{arguments or 'none'!r} do not name one ontology.yaml ({refused})"
             ) from refused
     if _latest_state(job) in ACTIVE_STATES:
         logger.info("The %s job is already active; not starting another run", step)

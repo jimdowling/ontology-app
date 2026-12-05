@@ -430,5 +430,27 @@ def test_the_shared_launcher_starts_a_documents_run_with_its_one_config(
     assert jobs.start_pipeline_job("documents", args)
     assert jobs.start_pipeline_job("compile", "--publish-only")
 
-    assert [e.args for e in job.executions] == [run_arguments(job, args)]
+    checked = f"--config {CONFIG} {args}" if args else f"--config {CONFIG}"
+    assert [e.args for e in job.executions] == [checked]
     assert [e.args for e in unchecked.executions] == ["--publish-only"]
+
+
+def test_the_shared_launcher_submits_the_arguments_it_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The wwi system's documents job's defaults lose their ontology.yaml
+    between the launcher's check and the run it submits: the run is given
+    the defaults it checked, not left to take the job's new ones."""
+    from auto_ontology.hopsworks.tests.system_files import FakeJob
+
+    job = FakeJob("sales-ontology-documents", {"defaultArgs": f"--config {CONFIG}"})
+    monkeypatch.setattr(jobs, "_job", lambda step: job)
+
+    def changed_meanwhile(found: FakeJob) -> None:
+        found.config["defaultArgs"] = "--config ''"
+
+    monkeypatch.setattr(jobs, "_latest_state", changed_meanwhile)
+
+    assert jobs.start_pipeline_job("documents")
+
+    assert [e.args for e in job.executions] == [f"--config {CONFIG}"]
