@@ -19,4 +19,6 @@ export enum Permission {
 	AnalysisManage = 'analysis:manage',
 	/** Add and remove documents, and start the documents job: Data owners. */
 	DocumentManage = 'document:manage',
+	/** Run Cypher on the Cypher tab: Data owners and the system's owner. */
+	CypherQuery = 'cypher:query',
 }

@@ -14,7 +14,8 @@
 		"pii": ["read", "manage"],
 		"modelInterchange": ["export", "import"],
 		"checkpoint": ["read", "restore"],
-		"document": ["manage"]
+		"document": ["manage"],
+		"cypher": ["query"]
 	},
 	"editor": {
 		"acronym": ["read"],

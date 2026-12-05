@@ -6,8 +6,8 @@
 
 The system's owner reads the generation the app serves, on the reader
 threads of the app's :class:`~auto_ontology.store.serving.GraphService`;
-every other member reads the project's copy of the newest generation that
-has one, which leaves out what an Observer may not see
+a Data owner who is not reads the project's copy of the newest generation
+that has one, which leaves out what an Observer may not see
 (:mod:`auto_ontology.store.allowlist`). Both are opened read-only, so relate
 refuses a statement that writes. Earlier generations and the vectors store
 are not offered.

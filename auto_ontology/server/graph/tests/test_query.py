@@ -31,8 +31,9 @@ from auto_ontology.store.allowlist import ALLOWLIST
 from auto_ontology.store.graph_schema import GRAPH_MODEL
 from auto_ontology.store.testing import AppGraph
 
-#: The system's owner, a Data owner who is not, and an Observer.
-OWNER, ANNA, OLLE = "owner", "anna", "olle"
+#: The system's owner, a Data owner who is not, an Observer and a Data
+#: scientist.
+OWNER, ANNA, OLLE, SARA = "owner", "anna", "olle", "sara"
 
 
 def _seed(app_graph: AppGraph) -> None:
@@ -70,13 +71,21 @@ def copies(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def roles() -> dict[str, str]:
+    """Each member's ontology role, which a test may change."""
+    return {OWNER: "admin", ANNA: "admin", OLLE: "reader", SARA: "editor"}
+
+
+@pytest.fixture
 def app(
-    app_graph: AppGraph, copies: Path, monkeypatch: pytest.MonkeyPatch
+    app_graph: AppGraph,
+    copies: Path,
+    roles: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[FastAPI]:
     monkeypatch.setenv(identity.KEY_ENV, KEY)
     monkeypatch.setenv(identity.HOME_ENV, f"/hopsfs/Users/{OWNER}")
     monkeypatch.delenv("ONTOLOGY_DEV_USER", raising=False)
-    roles = {OWNER: "admin", ANNA: "admin", OLLE: "reader"}
     monkeypatch.setattr(identity.member_roles, "role", roles.get)
     app = FastAPI(
         dependencies=[
@@ -139,31 +148,58 @@ def test_the_owner_reads_the_served_generation(ask, app_graph: AppGraph) -> None
     assert ask(OWNER, COUNT_RULES).json()["rows"] == [[1]]
 
 
-def test_every_other_member_reads_the_project_copy(
+def test_a_data_owner_who_is_not_the_owner_reads_the_project_copy(
     ask, app_graph: AppGraph, copied: Path
 ) -> None:
     head = app_graph.service.head
-    for who in (ANNA, OLLE):
-        answer = ask(who, COUNT_RULES)
-        assert answer.status_code == 200, answer.text
-        body = answer.json()
-        assert (body["store"], body["generation"], body["rows"]) == (
-            "copy",
-            head.generation,
-            [[0]],
-        )
-        assert ask(who, "MATCH (t:Term) RETURN count(t) AS n").json()["rows"] == [[2]]
+    answer = ask(ANNA, COUNT_RULES)
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert (body["store"], body["generation"], body["rows"]) == (
+        "copy",
+        head.generation,
+        [[0]],
+    )
+    assert ask(ANNA, "MATCH (t:Term) RETURN count(t) AS n").json()["rows"] == [[2]]
 
-        refused = ask(who, COUNT_RULES, store="graph")
-        assert refused.status_code == 403
-        assert "project's copy" in refused.json()["detail"]
+    refused = ask(ANNA, COUNT_RULES, store="graph")
+    assert refused.status_code == 403
+    assert "project's copy" in refused.json()["detail"]
 
     owned = ask(OWNER, COUNT_RULES, store="copy").json()
     assert (owned["store"], owned["rows"]) == ("copy", [[0]])
 
 
+def test_only_a_data_owner_and_the_systems_owner_use_the_cypher_tab(
+    app: FastAPI, ask, app_graph: AppGraph, copied: Path, roles: dict[str, str]
+) -> None:
+    """An Observer and a Data scientist neither read the stores nor run a
+    statement on either; the system's owner does as a Data scientist too,
+    and reads the served graph."""
+    client = TestClient(app)
+    for who in (OLLE, SARA):
+        stores = client.get("/api/graph/stores", headers=_signed(who))
+        assert stores.status_code == 403, stores.text
+        assert "cypher:query" in stores.json()["detail"]
+        for store in ({}, {"store": "copy"}, {"store": "graph"}):
+            refused = ask(who, COUNT_RULES, **store)
+            assert refused.status_code == 403, refused.text
+            assert "cypher:query" in refused.json()["detail"]
+
+    roles[OWNER] = "editor"
+    owned = ask(OWNER, COUNT_RULES)
+    assert owned.status_code == 200, owned.text
+    assert (owned.json()["store"], owned.json()["rows"]) == ("graph", [[1]])
+    assert ask(OWNER, COUNT_RULES, store="copy").json()["rows"] == [[0]]
+    stores = client.get("/api/graph/stores", headers=_signed(OWNER))
+    assert stores.status_code == 200, stores.text
+    assert stores.json()["owner"] is True
+    head = app_graph.service.head
+    assert stores.json()["stores"][0]["generation"] == head.generation
+
+
 def test_before_a_copy_is_built_a_member_is_told_so(ask) -> None:
-    answer = ask(OLLE, COUNT_RULES)
+    answer = ask(ANNA, COUNT_RULES)
     assert answer.status_code == 409
     assert "not built yet" in answer.json()["detail"]
 
@@ -915,7 +951,7 @@ def test_the_stores_say_who_reads_what(
     }
 
     _copy(app_graph, copies, tmp_path / "scratch")
-    seen = client.get("/api/graph/stores", headers=_signed(OLLE)).json()
+    seen = client.get("/api/graph/stores", headers=_signed(ANNA)).json()
     assert seen == {
         "owner": False,
         "stores": [

@@ -31,10 +31,9 @@ EXTRA: dict[str, list[str]] = {
     "GET /api/graph": ["catalog:read"],
     "GET /api/graph/history": ["checkpoint:read"],
     "POST /api/graph/restore": ["checkpoint:restore"],
-    # Every member reads with Cypher; only the system's owner the graph
-    # store, which the route checks.
-    "GET /api/graph/stores": ["catalog:read"],
-    "POST /api/graph/query": ["catalog:read"],
+    # Data owners and the system's owner: relate 1.5.0 cannot bound a statement's memory.
+    "GET /api/graph/stores": ["cypher:query"],
+    "POST /api/graph/query": ["cypher:query"],
     "POST /api/terms/bulk": ["catalog:edit"],
     "POST /api/commands/interpret": ["catalog:edit"],
     "POST /api/commands/apply": ["catalog:edit"],

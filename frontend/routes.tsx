@@ -177,7 +177,14 @@ export const router = createHashRouter([
 						element: admin(<SemanticCompilationPage />),
 					},
 					{ path: 'agent-settings', element: admin(<AgentSettingsPage />) },
-					{ path: 'cypher', element: <CypherSettingsPage /> },
+					{
+						path: 'cypher',
+						element: (
+							<RequirePermission permission={Permission.CypherQuery}>
+								<CypherSettingsPage />
+							</RequirePermission>
+						),
+					},
 				],
 			},
 			{ path: '*', element: <Navigate to="/" replace /> },

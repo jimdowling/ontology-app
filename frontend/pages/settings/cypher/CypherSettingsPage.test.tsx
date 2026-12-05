@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { graphApi } from '@/api/graph';
 import { GraphStore } from '@/enums/graph';
-import { ADMIN, READER, renderWithMe } from '@/test/renderWithMe';
+import { ADMIN, renderWithMe } from '@/test/renderWithMe';
 import type { CypherAnswer, CypherStores } from '@/types/graph';
 import { CypherSettingsPage, EXAMPLES } from './CypherSettingsPage';
 
@@ -75,12 +75,12 @@ describe('the Cypher tab', () => {
 		await waitFor(() => expect(query.mock.calls.at(-1)?.[0].store).toBe(GraphStore.Copy));
 	});
 
-	it('tells any other member they read the project copy', async () => {
+	it('tells a Data owner who is not the system owner they read the project copy', async () => {
 		vi.spyOn(graphApi, 'stores').mockResolvedValue(MEMBER);
 		const query = vi
 			.spyOn(graphApi, 'query')
 			.mockResolvedValue(answer({ store: GraphStore.Copy, truncated: true }));
-		renderWithMe(<CypherSettingsPage />, READER);
+		renderWithMe(<CypherSettingsPage />, { ...ADMIN, username: 'anna' });
 
 		expect(await screen.findByText('Project’s copy, generation 41')).toBeTruthy();
 		expect(screen.queryByRole('combobox', { name: 'Store' })).toBeNull();

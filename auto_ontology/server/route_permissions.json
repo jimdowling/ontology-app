@@ -126,7 +126,7 @@
     "checkpoint:read"
   ],
   "GET /api/graph/stores": [
-    "catalog:read"
+    "cypher:query"
   ],
   "GET /api/health": [],
   "GET /api/me": [],
@@ -272,7 +272,7 @@
     "catalog:edit"
   ],
   "POST /api/graph/query": [
-    "catalog:read"
+    "cypher:query"
   ],
   "POST /api/graph/restore": [
     "checkpoint:restore"

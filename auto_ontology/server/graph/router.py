@@ -241,13 +241,14 @@ def _copies(request: Request) -> cypher_query.CopyReaders:
 
 @router.get("/graph/stores")
 def get_graph_stores(request: Request) -> dict[str, Any]:
-    """What the caller's Cypher statements read (POST /api/graph/query).
+    """What the caller's Cypher statements read (POST /api/graph/query):
+    a Data owner's or the system owner's, 403 for any other member.
 
     ``owner`` is whether the caller is the system's owner, the member the
     app runs as. ``stores`` lists what they may read, the default first:
     for the owner ``graph``, the generation the app serves, then ``copy``;
-    for every other member ``copy`` only, the project's copy of the newest
-    generation that has one. Each has its ``generation`` and
+    for a Data owner who is not, ``copy`` only, the project's copy of the
+    newest generation that has one. Each has its ``generation`` and
     ``checkpoint_id``, ``null`` for a copy not built yet.
     """
     stores = []
@@ -279,11 +280,13 @@ def get_graph_stores(request: Request) -> dict[str, Any]:
 
 @router.post("/graph/query")
 def query_graph(request: Request, body: CypherQuery) -> dict[str, Any]:
-    """Run one Cypher statement that reads, and return its rows.
+    """Run one Cypher statement that reads, and return its rows: for a
+    Data owner and for the system's owner, whatever their role.
 
     The system's owner reads the generation the app serves (``graph``) or
-    the project's copy (``copy``), by default the first; every other member
-    the project's copy, which leaves out what an Observer may not see.
+    the project's copy (``copy``), by default the first; a Data owner who
+    is not, the project's copy, which leaves out what an Observer may not
+    see.
     Nothing is written: both are opened read-only, and relate refuses a
     statement that writes.
 
@@ -313,8 +316,9 @@ def query_graph(request: Request, body: CypherQuery) -> dict[str, Any]:
     take the appended ``LIMIT`` after, such as one with a ``LIMIT`` of its
     own above ``limit`` or a procedure call without ``YIELD``, and for a
     ``UNION`` of the statement's own branches outside a subquery, the last
-    of which alone the appended ``LIMIT`` caps. 403 for
-    ``graph`` from any member but the owner; 408 past the time limit; 409
+    of which alone the appended ``LIMIT`` caps. 403 for a member who is
+    neither a Data owner nor the system's owner, and for ``graph`` from any
+    member but the owner; 408 past the time limit; 409
     before a job has built the project's copy; 429 while the pod runs two
     statements, or one on the graph store; 503 when the app serves no
     graph.
