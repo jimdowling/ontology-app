@@ -2780,7 +2780,7 @@
       },
       "DocumentSummary": {
         "additionalProperties": true,
-        "description": "A document of the system: one the documents job read, or one the\ngraph holds statements of (HWORKS-3942).\n\n``kinds`` are what the next run reads it as: an owner's\n(``kinds_set_by`` names who), or its ``documents`` entry's as\n``ontology.yaml`` has it now, or, when no entry covers it any more, what\nthe last run read it as. ``status`` is ``read`` or\n``failed`` with ``error``. ``pages`` is a PDF's page count (0 for other\nformats), of which ``pages_with_text`` have a text layer and the rest\nare ``pages_scanned``, ``pages_failed`` (a scan that failed) or\n``pages_skipped``; the page counts, ``passages`` and ``read_at`` are\nnull when the documents feature group cannot be read or the job has\nnot read the document. ``scan_requested`` says a scan was asked for\nthat the next run does. ``items`` counts its statements by state.\n``state`` is ``indexed``, ``pending`` (its statements wait for a run\nto extract them), ``failed`` or ``removing`` (the next run takes it\nout), null when the feature group cannot be read; ``extracted_at`` and\n``extraction_version`` say when and how its statements were extracted.",
+        "description": "A document of the system: one the documents job read, or one the\ngraph holds statements of (HWORKS-3942).\n\n``kinds`` are what the next run reads it as: an owner's\n(``kinds_set_by`` names who), or its ``documents`` entry's as\n``ontology.yaml`` has it now, or, when no entry covers it any more, what\nthe last run read it as. ``status`` is ``read`` or\n``failed`` with ``error``. ``pages`` is a PDF's page count (0 for other\nformats), of which ``pages_with_text`` have a text layer and the rest\nare ``pages_scanned``, ``pages_failed`` (a scan that failed) or\n``pages_skipped``; the page counts, ``passages`` and ``read_at`` are\nnull when the documents feature group cannot be read or the job has\nnot read the document. ``scan_requested`` says a scan was asked for\nthat the next run does. ``items`` counts its statements by state.\n``state`` is ``indexed``, ``pending`` (its statements wait for a run\nto extract them), ``failed`` or ``removing`` (the next run takes it\nout), null when the feature group cannot be read; ``extracted_at`` and\n``extraction_version`` say when and how its statements were extracted.\n``link`` opens the file in the Hopsworks file browser, as a citation's\ndoes; null when the project is not known.",
         "properties": {
           "error": {
             "anyOf": [
@@ -2855,6 +2855,17 @@
               }
             ],
             "title": "Kinds Set By"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
           },
           "name": {
             "anyOf": [
@@ -10672,7 +10683,7 @@
     },
     "/api/documents": {
       "get": {
-        "description": "The system's documents: each one the documents job read, from the\ndocuments feature group, and each one the graph holds statements of,\nby path, but none the path guard refuses now, or whose entry it\nrefuses, which the other routes answer 404 for. A document has its\nkinds (an owner's, ``kinds_set_by``, or its ``documents`` entry's), its\nstatus and error, its pages with text, scanned, skipped and failed, its\npassages, whether a scan of it is asked for, and how many of its\nstatements are extracted, certified and, for a caller with\n``catalog:edit``, rejected; its ``state`` (``indexed``, ``pending``\nextraction, ``failed``, or ``removing`` from the ontology at the next\nrun), and when its statements were extracted, at which extraction\nversion. The page counts and the state are null when the feature group\ncannot be read.",
+        "description": "The system's documents: each one the documents job read, from the\ndocuments feature group, and each one the graph holds statements of,\nby path, but none the path guard refuses now, or whose entry it\nrefuses, which the other routes answer 404 for. A document has its\nkinds (an owner's, ``kinds_set_by``, or its ``documents`` entry's), its\nstatus and error, its pages with text, scanned, skipped and failed, its\npassages, whether a scan of it is asked for, and how many of its\nstatements are extracted, certified and, for a caller with\n``catalog:edit``, rejected; its ``state`` (``indexed``, ``pending``\nextraction, ``failed``, or ``removing`` from the ontology at the next\nrun), and when its statements were extracted, at which extraction\nversion. The page counts and the state are null when the feature group\ncannot be read. ``link`` opens the file in the Hopsworks file browser.",
         "operationId": "list_documents_api_documents_get",
         "responses": {
           "200": {

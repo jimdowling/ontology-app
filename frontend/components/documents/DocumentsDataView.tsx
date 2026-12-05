@@ -12,47 +12,15 @@ import { ConfirmModal } from '@/common/modal/ConfirmModal';
 import { notify } from '@/common/notifier';
 import { SkeletonRows } from '@/common/Skeleton';
 import { AddDocumentsDialog } from '@/components/documents/AddDocumentsDialog';
+import { DOCUMENT_TIME, DocumentRows } from '@/components/documents/DocumentRows';
 import { Permission } from '@/enums/auth';
 import { ButtonTheme, Size } from '@/enums/button';
-import { DocumentState, FileChange } from '@/enums/documents';
+import { FileChange } from '@/enums/documents';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import { useMe } from '@/hooks/useMe';
-import { CLASS_LABEL, classOf, fileName, jobErrorTitle } from '@/lib/documents';
+import { documentsByEntry, jobErrorTitle, kindsLabel } from '@/lib/documents';
+import { documentQueries } from '@/lib/queries/documents';
 import type { DocumentSummary, DocumentsEntryView, DocumentsJob } from '@/types/documents';
-
-const TIME = 'MMM DD YYYY HH:mm';
-
-const STATE_LABEL: Record<DocumentState, string> = {
-	[DocumentState.Indexed]: 'Indexed',
-	[DocumentState.Pending]: 'Indexed; extraction pending',
-	[DocumentState.Failed]: 'Failed',
-	[DocumentState.Removing]: 'Leaves at the next run',
-};
-
-const STATE_CLASS: Record<DocumentState, string> = {
-	[DocumentState.Indexed]: 'border-primary/30 bg-primary/10 text-primary-strong',
-	[DocumentState.Pending]: 'border-border bg-muted text-foreground',
-	[DocumentState.Failed]: 'border-destructive/30 bg-destructive/10 text-destructive-foreground',
-	[DocumentState.Removing]: 'border-warning/40 bg-warning/10 text-warning-foreground',
-};
-
-const kindsLabel = (kinds: readonly string[]): string => {
-	const found = classOf(kinds);
-	return found != null ? CLASS_LABEL[found] : kinds.join(', ');
-};
-
-const readEntries = async () => {
-	const res = await documentsApi.entries();
-	if (res.error || res.data == null)
-		throw new Error(res.message ?? 'Failed to load the documents entries.');
-	return { entries: res.data, job: res.job };
-};
-
-const readDocuments = async (): Promise<DocumentSummary[]> => {
-	const res = await documentsApi.list();
-	if (res.error) throw new Error(res.message ?? 'Failed to load documents.');
-	return res.data ?? [];
-};
 
 /** When the files waiting are read, as the job's schedule says. */
 export const jobText = (job: DocumentsJob | undefined): string => {
@@ -60,68 +28,18 @@ export const jobText = (job: DocumentsJob | undefined): string => {
 		return 'The system has no documents job yet; adding files or Index now makes one.';
 	if (job.error) return `The documents job cannot be read: ${job.error}`;
 	if (job.next_run)
-		return `The documents job reads new and changed files at its next run, ${formatDate(job.next_run, TIME)}, or now with Index now.`;
+		return `The documents job reads new and changed files at its next run, ${formatDate(job.next_run, DOCUMENT_TIME)}, or now with Index now.`;
 	return 'The documents job is not scheduled: new and changed files are read when it is started.';
 };
 
-const StateBadge = ({ state }: { state: DocumentState | null | undefined }) =>
-	state == null ? null : (
-		<span
-			className={`rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${STATE_CLASS[state]}`}
-		>
-			{STATE_LABEL[state]}
-		</span>
-	);
-
-const DocumentRows = ({ documents }: { documents: DocumentSummary[] }) => (
-	<table className="w-full text-left text-xs">
-		<thead className="text-muted-foreground">
-			<tr>
-				<th className="py-1 pr-3 font-medium">File</th>
-				<th className="py-1 pr-3 font-medium">Kind</th>
-				<th className="py-1 pr-3 font-medium">State</th>
-				<th className="py-1 pr-3 font-medium">Pages</th>
-				<th className="py-1 pr-3 font-medium">Passages</th>
-				<th className="py-1 font-medium">Extracted</th>
-			</tr>
-		</thead>
-		<tbody>
-			{documents.map((document) => (
-				<tr key={document.id} className="border-t border-border align-top">
-					<td className="py-1 pr-3 wrap-anywhere text-foreground" title={document.path}>
-						{document.name ?? fileName(document.path)}
-						{document.error && (
-							<span className="block text-destructive-foreground">
-								{document.error}
-							</span>
-						)}
-					</td>
-					<td className="py-1 pr-3">{kindsLabel(document.kinds)}</td>
-					<td className="py-1 pr-3">
-						<StateBadge state={document.state} />
-					</td>
-					<td className="py-1 pr-3 tabular-nums">{document.pages ?? ''}</td>
-					<td className="py-1 pr-3 tabular-nums">{document.passages ?? ''}</td>
-					<td className="py-1 tabular-nums">
-						{document.extracted_at
-							? `${formatDate(document.extracted_at, TIME)} (version ${document.extraction_version ?? '?'})`
-							: ''}
-					</td>
-				</tr>
-			))}
-		</tbody>
-	</table>
-);
-
 type EntryCardProps = {
 	entry: DocumentsEntryView;
-	documents: DocumentSummary[];
+	owned: DocumentSummary[];
 	canManage: boolean;
 	onRemove: (entry: DocumentsEntryView) => void;
 };
 
-const EntryCard = ({ entry, documents, canManage, onRemove }: EntryCardProps) => {
-	const owned = documents.filter((document) => entry.document_ids.includes(document.id));
+const EntryCard = ({ entry, owned, canManage, onRemove }: EntryCardProps) => {
 	const chips = [
 		...entry.include.map((pattern) => `only ${pattern}`),
 		...entry.exclude.map((pattern) => `not ${pattern}`),
@@ -207,8 +125,8 @@ export const DocumentsDataView = () => {
 	const [removing, setRemoving] = useState<DocumentsEntryView | null>(null);
 	const [removeError, setRemoveError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
-	const entries = useQuery({ queryKey: ['document-entries'], queryFn: readEntries });
-	const documents = useQuery({ queryKey: ['documents'], queryFn: readDocuments });
+	const entries = useQuery(documentQueries.entries());
+	const documents = useQuery(documentQueries.list());
 
 	const refresh = () => {
 		void queryClient.invalidateQueries({ queryKey: ['document-entries'] });
@@ -244,11 +162,7 @@ export const DocumentsDataView = () => {
 		refresh();
 	};
 
-	const all = documents.data ?? [];
-	const owned = new Set((entries.data?.entries ?? []).flatMap((entry) => entry.document_ids));
-	const orphans = all.filter(
-		(document) => !owned.has(document.id) && document.state === DocumentState.Removing,
-	);
+	const { groups, orphans } = documentsByEntry(entries.data?.entries ?? [], documents.data ?? []);
 
 	return (
 		<div className="w-full max-w-5xl space-y-4 px-5 py-5">
@@ -295,7 +209,7 @@ export const DocumentsDataView = () => {
 			) : (
 				<>
 					<p className="text-xs text-muted-foreground">{jobText(entries.data?.job)}</p>
-					{(entries.data?.entries ?? []).length === 0 ? (
+					{groups.length === 0 ? (
 						<EmptyState
 							variant={EmptyStateVariant.Inline}
 							title="No documents yet"
@@ -307,11 +221,11 @@ export const DocumentsDataView = () => {
 						/>
 					) : (
 						<ul aria-label="Documents entries" className="space-y-3">
-							{(entries.data?.entries ?? []).map((entry) => (
+							{groups.map(({ entry, documents: owned }) => (
 								<EntryCard
 									key={entry.path}
 									entry={entry}
-									documents={all}
+									owned={owned}
 									canManage={canManage}
 									onRemove={setRemoving}
 								/>

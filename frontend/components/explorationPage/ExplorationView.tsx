@@ -62,6 +62,7 @@ import { DocumentLegend } from './DocumentLegend';
 import { ActiveExpansionCard } from './ActiveExpansionCard';
 import { HoverNodeCard } from './HoverNodeCard';
 import { ActiveDataCard, buildDataGraph } from './ExplorationData';
+import { IndexedFilesSection } from './IndexedFilesSection';
 import { ExplorationLoader } from './ExplorationLoader';
 import { ActiveTermCard, buildSemanticGraph, mergeDocumentGraph } from './ExplorationSemantic';
 import { ProcessesView } from './ProcessesView';
@@ -1869,9 +1870,9 @@ export const ExplorationView = () => {
 	const graphBackground =
 		'bg-[radial-gradient(circle,var(--input)_1px,transparent_1px)] bg-[size:8px_8px]';
 
-	return (
+	const view = (
 		<main
-			className={`relative h-full min-h-0 w-full overflow-hidden bg-background ${graphBackground}`}
+			className={`relative h-full min-h-0 w-full flex-1 overflow-hidden bg-background ${graphBackground}`}
 		>
 			{/* `pointer-events-none` on the row (re-enabled per child below) so the
 			empty space `justify-between` leaves in the middle of this strip lets
@@ -2253,5 +2254,11 @@ export const ExplorationView = () => {
 				onClose={() => setColumnAttributesNodeId(null)}
 			/>
 		</main>
+	);
+	return (
+		<div className="flex h-full min-h-0 w-full flex-col">
+			{view}
+			{layer === ExplorationLayer.Data && <IndexedFilesSection />}
+		</div>
 	);
 };

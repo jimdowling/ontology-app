@@ -58,6 +58,7 @@ const DOCUMENTS = [
 		passages: 4,
 		extracted_at: '2026-12-01T15:00:00Z',
 		extraction_version: 17,
+		link: `/p/119/settings/fb/path/${ROOT}?file=wwi_glossary.pdf`,
 	}),
 	summary({
 		id: 'doc-guide',
@@ -98,6 +99,10 @@ describe('the documents of the Data section', () => {
 		expect(rows[1].textContent).toContain('wwi_glossary.pdf');
 		expect(rows[1].textContent).toContain('Indexed');
 		expect(rows[1].textContent).toContain('(version 17)');
+		expect(
+			within(rows[1]).getByRole('link', { name: 'wwi_glossary.pdf' }).getAttribute('href'),
+		).toBe(`/p/119/settings/fb/path/${ROOT}?file=wwi_glossary.pdf`);
+		expect(within(rows[2]).queryByRole('link')).toBeNull();
 		expect(rows[2].textContent).toContain('Indexed; extraction pending');
 		const waiting = within(card).getByRole('list', {
 			name: `Available for indexing in ${ROOT}`,
@@ -105,7 +110,7 @@ describe('the documents of the Data section', () => {
 		expect(waiting.textContent).toContain('Newwwi_codes.xlsx');
 		expect(waiting.textContent).toContain('Changedwwi_handbook.md');
 		expect(screen.getByText(/In no entry/)).toBeTruthy();
-		expect(screen.getByText(/wwi_old_notice.pdf/)).toBeTruthy();
+		expect(screen.getByText('wwi_old_notice.pdf')).toBeTruthy();
 		expect(screen.getByText(/at its next run, Dec 06 2026/)).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Add files for indexing' })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Index now' })).toBeNull();

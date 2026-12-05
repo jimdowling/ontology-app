@@ -83,6 +83,8 @@ export type DocumentSummary = {
 	state?: DocumentState | null;
 	extracted_at?: string | null;
 	extraction_version?: number | null;
+	/** Opens the file in the Hopsworks file browser; null when the project is not known. */
+	link?: string | null;
 };
 
 /** A file or directory of the project, as `GET api/project-files` lists it. */

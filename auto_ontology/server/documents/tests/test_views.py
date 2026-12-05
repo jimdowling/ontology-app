@@ -442,6 +442,14 @@ def test_a_system_without_documents_has_an_empty_graph_and_no_processes(
     assert _processes(client) == {"data": [], "count": 0, "rules": []}
 
 
+def test_each_document_links_to_its_file_in_the_file_browser(client, wwi) -> None:
+    links = {d["name"]: d["link"] for d in get(client, "/api/documents", READER)}
+    assert len(links) == 5
+    assert links["wwi_glossary.pdf"] == (
+        f"/p/{PROJECT}/settings/fb/path/Resources/wwi?file=wwi_glossary.pdf"
+    )
+
+
 def test_a_file_link_encodes_each_part_as_the_file_browser_reads_it() -> None:
     from auto_ontology.retrieval.semantic_chat.citations import link
 
