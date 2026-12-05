@@ -33,6 +33,8 @@ type Message =
 			id: number;
 			kind: 'preview';
 			command: string;
+			/** The server's id of the preview, which Apply sends. */
+			preview: string;
 			operations: PlannedOperation[];
 			count: number;
 			status: PreviewStatus;
@@ -105,10 +107,11 @@ export const CommandPanel = ({ tab, processId = null, onApplied }: CommandPanelP
 			return;
 		}
 		add({ kind: 'answer', text: res.answer });
-		if (res.operations.length > 0) {
+		if (res.preview != null && res.operations.length > 0) {
 			add({
 				kind: 'preview',
 				command: text,
+				preview: res.preview,
 				operations: res.operations,
 				count: res.count,
 				status: 'open',
@@ -118,7 +121,7 @@ export const CommandPanel = ({ tab, processId = null, onApplied }: CommandPanelP
 
 	const apply = async (preview: Extract<Message, { kind: 'preview' }>) => {
 		setStatus(preview.id, 'applying');
-		const res = await commandsApi.apply(tab, preview.command, preview.operations);
+		const res = await commandsApi.apply(tab, preview.preview);
 		if (res.error || res.data == null) {
 			setStatus(preview.id, 'cancelled');
 			add({ kind: 'answer', text: res.message ?? 'Nothing was changed.', error: true });

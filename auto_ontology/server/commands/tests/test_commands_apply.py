@@ -12,10 +12,12 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from auto_ontology.dal import commands as dal
 from auto_ontology.dal import documents as graph
 from auto_ontology.dal.tests.builders import Ontology, built
+from auto_ontology.documents.items import Extraction, ProcessItem, StepItem
 from auto_ontology.server.commands import apply, interpret
 from auto_ontology.server.commands.operations import PROCESSES, TAXONOMY, Planned
 from auto_ontology.server.commands.tests import desk
@@ -149,6 +151,62 @@ def test_an_edge_stated_already_or_closing_a_cycle_is_skipped(
         },
     ]
     assert ("Pick wave", "IS_A", "Backorder") not in _edges()
+
+
+def test_certifying_a_rejected_edge_that_would_close_a_cycle_is_skipped(
+    ids: dict[str, Any],
+) -> None:
+    _run(
+        TAXONOMY,
+        {
+            "op": "reject",
+            "target": "edge",
+            "relation": "IS_A",
+            "narrower": "Backorder",
+            "broader": "Order line",
+        },
+    )
+    _run(
+        TAXONOMY,
+        {
+            "op": "add_edge",
+            "relation": "IS_A",
+            "narrower": "Order line",
+            "broader": "Backorder",
+        },
+    )
+
+    outcome = _run(
+        TAXONOMY,
+        {
+            "op": "certify",
+            "target": "edge",
+            "relation": "IS_A",
+            "narrower": "Backorder",
+            "broader": "Order line",
+        },
+    )
+
+    assert outcome.done == []
+    assert outcome.skipped == [
+        {
+            "summary": "Certify Backorder IS_A Order line",
+            "reason": "It would close a cycle of IS_A.",
+        }
+    ]
+    edges = _edges()
+    assert edges[("Backorder", "IS_A", "Order line")]["state"] == "rejected"
+    assert edges[("Order line", "IS_A", "Backorder")]["state"] == "certified"
+    again = _run(
+        TAXONOMY,
+        {
+            "op": "add_edge",
+            "relation": "IS_A",
+            "narrower": "Backorder",
+            "broader": "Order line",
+        },
+    )
+    assert again.skipped[0]["reason"] == "It would close a cycle of IS_A."
 
 
 def test_removing_a_documents_edge_rejects_it_for_good_and_a_persons_goes(
@@ -438,6 +496,9 @@ def test_an_operation_no_preview_makes_is_refused(ids: dict[str, Any]) -> None:
             "broader": "Order",
         },
     )
+    (added,) = _plan(
+        PROCESSES, {"op": "add_step", "process": "Picking", "text": "Seal the box."}
+    )
 
     with pytest.raises(apply.Refused, match="not an operation of the processes view"):
         apply.check(PROCESSES, [edge])
@@ -446,14 +507,179 @@ def test_an_operation_no_preview_makes_is_refused(ids: dict[str, Any]) -> None:
     forged = planned.model_copy(update={"checks": []})
     with pytest.raises(apply.Refused, match="was not made by a preview"):
         apply.check(TAXONOMY, [forged])
-    many = planned.model_copy(
-        update={"targets": planned.targets * 201, "checks": planned.checks}
-    )
-    with pytest.raises(apply.Refused, match="201 objects, more than 200"):
-        apply.check(TAXONOMY, [many])
     renamed = planned.model_copy(update={"op": "rename_role"})
     with pytest.raises(apply.Refused):
         apply.check(TAXONOMY, [renamed])
+    unread = added.model_copy(
+        update={"checks": [c for c in added.checks if c.label != dal.PROCESS]}
+    )
+    with pytest.raises(apply.Refused, match="did not read its process"):
+        apply.check(PROCESSES, [unread])
+    unordered = added.model_copy(
+        update={"checks": [c for c in added.checks if c.label != dal.HAS_STEP]}
+    )
+    with pytest.raises(apply.Refused, match="did not read the process's steps"):
+        apply.check(PROCESSES, [unordered])
+
+
+def test_a_label_or_type_outside_the_closed_sets_never_reaches_a_statement(
+    ids: dict[str, Any],
+) -> None:
+    (edge,) = _plan(
+        TAXONOMY,
+        {
+            "op": "certify",
+            "target": "edge",
+            "relation": "IS_A",
+            "narrower": "Backorder",
+            "broader": "Order line",
+        },
+    )
+    injected = "IS_A]->() DETACH DELETE r //"
+    for field, value in (
+        ("relation", injected),
+        ("targets", [{"label": injected, "id": ids["IS_A"], "name": "x"}]),
+        (
+            "checks",
+            [
+                {
+                    "label": "Term`) DETACH DELETE n //",
+                    "id": "x",
+                    "name": "x",
+                    "fingerprint": "",
+                }
+            ],
+        ),
+    ):
+        with pytest.raises(ValidationError):
+            Planned.model_validate({**edge.model_dump(), field: value})
+
+    for call in (
+        lambda: dal.fingerprints([(injected, ids["IS_A"])]),
+        lambda: dal.decide_links(injected, [ids["IS_A"]], "certified", by=BY),
+        lambda: dal.decide_nodes("Term) DETACH DELETE n //", ["x"], "certified", by=BY),
+        lambda: dal.remove_links(injected, [ids["IS_A"]], by=BY),
+        lambda: dal.links_between(
+            dal.IS_A, (dal.TERM, ids["Backorder"]), ("Term) DETACH DELETE a //", "x")
+        ),
+        lambda: dal.add_link(
+            injected, (dal.TERM, ids["Backorder"]), (dal.TERM, ids["Order"]), by=BY
+        ),
+        lambda: dal.rewrite("Term) DETACH DELETE n //", "x", {}, by=BY),
+        lambda: dal.remove_node("Term) DETACH DELETE n //", "x", by=BY),
+    ):
+        with pytest.raises(ValueError, match="is not one of"):
+            call()
+    assert ("Backorder", "IS_A", "Order line") in _edges()
+
+
+def _long_process(steps: int) -> None:
+    desk.write(
+        Extraction(
+            processes=[
+                ProcessItem(
+                    "Picking",
+                    tuple(
+                        StepItem(n, f"The picker checks shelf {n}.", desk.CITED)
+                        for n in range(1, steps + 1)
+                    ),
+                    desk.CITED,
+                )
+            ]
+        )
+    )
+
+
+@pytest.mark.parametrize("steps", [200, 201])
+def test_a_reorder_counts_every_step_it_renumbers(
+    ontology: Ontology, steps: int
+) -> None:
+    _long_process(steps)
+    move = {
+        "op": "move_step",
+        "process": "Picking",
+        "position": steps,
+        "to_position": 1,
+    }
+
+    plan = interpret.interpret(PROCESSES, "last first", ask=processes(move))
+
+    if steps == 200:
+        (planned,) = plan.operations
+        assert (plan.count, planned.count) == (200, 200)
+        apply.apply(PROCESSES, "last first", plan.operations, by=BY)
+        assert _steps()[0][1] == "The picker checks shelf 200."
+    else:
+        assert plan.operations == []
+        assert "That changes 201 objects, more than 200" in plan.answer
+        with pytest.raises(apply.Refused, match="201 objects, more than 200"):
+            apply.apply(PROCESSES, "last first", _planned_move(steps), by=BY)
+        assert _steps()[0][1] == "The picker checks shelf 1."
+
+
+def _planned_move(steps: int) -> list[Planned]:
+    """The move of the last of ``steps`` steps to the first, as a preview
+    would hold it, made without the preview's cap."""
+    picking = _picking()
+    last = picking["steps"][-1]
+    rows = [(dal.PROCESS, picking, "Picking"), (dal.HAS_STEP, picking, "its steps")]
+    rows += [(dal.STEP, step, "a step") for step in picking["steps"]]
+    return [
+        Planned(
+            op="move_step",
+            summary=f"Move step {steps} of Picking to 1",
+            targets=[{"label": dal.STEP, "id": last["id"], "name": "last"}],
+            process=picking["id"],
+            position=1,
+            checks=interpret._checks(rows),
+        )
+    ]
+
+
+def test_counts_take_each_object_once_and_only_the_steps_that_move(
+    ids: dict[str, Any],
+) -> None:
+    (moved,) = _plan(
+        PROCESSES,
+        {"op": "move_step", "process": "Picking", "position": 2, "to_position": 3},
+    )
+    (appended,) = _plan(
+        PROCESSES, {"op": "add_step", "process": "Picking", "text": "Seal the box."}
+    )
+    (inserted,) = _plan(
+        PROCESSES,
+        {"op": "add_step", "process": "Picking", "position": 1, "text": "Read it."},
+    )
+    (rejected,) = _plan(
+        PROCESSES, {"op": "remove_step", "process": "Picking", "position": 1}
+    )
+    plan = interpret.interpret(
+        PROCESSES,
+        "certify Picker twice",
+        ask=processes(
+            {"op": "certify", "target": "role", "name": "Picker"},
+            {"op": "rename_role", "name": "Picker", "text": "Order picker"},
+        ),
+    )
+
+    assert (moved.count, appended.count, inserted.count) == (2, 1, 4)
+    assert rejected.count == 1
+    assert [op.count for op in plan.operations] == [1, 1] and plan.count == 1
+
+
+def test_a_step_appended_since_the_preview_makes_it_stale(
+    ids: dict[str, Any],
+) -> None:
+    plan = _plan(
+        PROCESSES,
+        {"op": "add_step", "process": "Picking", "position": 2, "text": "Weigh it."},
+    )
+    dal.add_step(_picking(), "Seal the box.", by="olle")
+
+    with pytest.raises(apply.Stale, match="the steps of Picking changed"):
+        apply.apply(PROCESSES, "a command", plan, by=BY)
+    assert [text for _, text, _ in _steps()][-1] == "Seal the box."
+    assert "Weigh it." not in [text for _, text, _ in _steps()]
 
 
 # endregion

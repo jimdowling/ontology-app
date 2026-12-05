@@ -47,6 +47,14 @@ LINK_KINDS = (IS_A, PART_OF, NEXT)
 _STATE = "coalesce({}.state, 'extracted')"
 
 
+def _named(name: str, allowed: tuple[str, ...]) -> str:
+    """``name``, a label or relationship type a statement here interpolates,
+    when it is one of ``allowed``; raises ``ValueError`` for any other."""
+    if name not in allowed:
+        raise ValueError(f"{name!r} is not one of {', '.join(allowed)}")
+    return name
+
+
 # region Reads
 
 
@@ -151,9 +159,11 @@ def links_between(
     """The ``kind`` relationships from the node ``source`` to ``target``
     (each ``(label, id)``) a document or a person states: ``id``, ``state``
     and ``document_id``."""
+    start, end = _named(source[0], NODE_LABELS), _named(target[0], NODE_LABELS)
+    kind = _named(kind, LINK_KINDS)
     return cypher.read(
-        f"MATCH (a:{source[0]} {{id: $source}})\n"
-        f"MATCH (a)-[r:{kind}]->(b:{target[0]} {{id: $target}})\n"
+        f"MATCH (a:{start} {{id: $source}})\n"
+        f"MATCH (a)-[r:{kind}]->(b:{end} {{id: $target}})\n"
         "WHERE r.document_id IS NOT NULL OR r.decided_by IS NOT NULL\n"
         f"RETURN r.id AS id, {_STATE.format('r')} AS state,\n"
         "  r.document_id AS document_id\nORDER BY id",
@@ -162,31 +172,64 @@ def links_between(
     )
 
 
-def fingerprints(objects: Iterable[tuple[str, str]]) -> dict[str, str]:
-    """``{id: fingerprint}`` of each ``(label or relationship type, id)`` the
-    graph holds: a hash of what a command reads of it, so that a preview
-    can tell whether it changed since. An object the graph does not hold is
-    absent."""
+def fingerprints(objects: Iterable[tuple[str, str]]) -> dict[tuple[str, str], str]:
+    """``{(kind, id): fingerprint}`` of each ``(label or relationship type,
+    id)`` the graph holds: a hash of what a command reads of it, so that a
+    preview can tell whether it changed since. ``(HAS_STEP, process id)``
+    is the process's steps, by id in their order. An object the graph does
+    not hold is absent. Raises ``ValueError`` for another kind."""
     wanted: dict[str, list[str]] = {}
     for kind, object_id in objects:
+        _named(kind, (*NODE_LABELS, *LINK_KINDS, HAS_STEP))
         wanted.setdefault(kind, []).append(object_id)
-    found: dict[str, str] = {}
+    found: dict[tuple[str, str], str] = {}
     for kind, ids in wanted.items():
-        if kind in NODE_LABELS:
-            statement = (
-                f"UNWIND $rows AS id\nMATCH (n:{kind} {{id: id}})\n"
-                "RETURN n.id AS id, [n.state, n.name, n.text, n.position,\n"
-                "  n.name_certified, n.description_certified] AS facts"
-            )
+        rows = sorted(set(ids))
+        if kind == HAS_STEP:
+            facts = _steps_in_order(rows)
+        elif kind in NODE_LABELS:
+            facts = {
+                row["id"]: row["facts"]
+                for row in cypher.read_rows(
+                    f"UNWIND $rows AS id\nMATCH (n:{kind} {{id: id}})\n"
+                    "RETURN n.id AS id, [n.state, n.name, n.text, n.position,\n"
+                    "  n.name_certified, n.description_certified] AS facts",
+                    rows,
+                )
+            }
         else:
-            statement = (
-                f"UNWIND $rows AS id\nMATCH ()-[r:{kind}]->() WHERE r.id = id\n"
-                "RETURN r.id AS id, [r.state] AS facts"
-            )
-        for row in cypher.read_rows(statement, sorted(set(ids))):
-            facts = json.dumps(row["facts"], default=str)
-            found[row["id"]] = hashlib.sha256(facts.encode()).hexdigest()[:16]
+            facts = {
+                row["id"]: row["facts"]
+                for row in cypher.read_rows(
+                    f"UNWIND $rows AS id\nMATCH ()-[r:{kind}]->() WHERE r.id = id\n"
+                    "RETURN r.id AS id, [r.state] AS facts",
+                    rows,
+                )
+            }
+        for object_id, fact in facts.items():
+            text = json.dumps(fact, default=str)
+            found[(kind, object_id)] = hashlib.sha256(text.encode()).hexdigest()[:16]
     return found
+
+
+def _steps_in_order(process_ids: list[str]) -> dict[str, list[str]]:
+    held = {
+        row["id"]
+        for row in cypher.read_rows(
+            "UNWIND $rows AS id\nMATCH (p:Process {id: id}) RETURN p.id AS id",
+            process_ids,
+        )
+    }
+    steps: dict[str, list[str]] = {process: [] for process in held}
+    for row in cypher.read_rows(
+        "UNWIND $rows AS id\nMATCH (p:Process {id: id})\n"
+        "MATCH (p)-[:HAS_STEP]->(s:Step)\n"
+        "RETURN p.id AS process, s.id AS step, s.position AS position\n"
+        "ORDER BY process, position, step",
+        process_ids,
+    ):
+        steps[row["process"]].append(row["step"])
+    return steps
 
 
 # endregion
@@ -204,6 +247,7 @@ def decide_nodes(
     statement (it has a review state), as certifying or rejecting its
     statement does; returns the ids decided. A Term is decided with
     :func:`auto_ontology.dal.documents.decide_terms` instead."""
+    label = _named(label, NODE_LABELS)
     with graph_transaction():
         rows = cypher.write_rows(
             f"UNWIND $rows AS id\nMATCH (n:{label} {{id: id}})"
@@ -221,6 +265,7 @@ def decide_links(
 ) -> list[str]:
     """Certify or reject each ``kind`` relationship among ``ids``; returns
     the ids decided."""
+    kind = _named(kind, LINK_KINDS)
     with graph_transaction():
         rows = cypher.write_rows(
             f"UNWIND $rows AS id\nMATCH ()-[r:{kind}]->() WHERE r.id = id\n"
@@ -242,10 +287,12 @@ def add_link(
     """A ``kind`` relationship a person states from the node ``source`` to
     ``target`` (each ``(label, id)``), certified; returns its id, ``None``
     when an end is not in the graph."""
+    start, end = _named(source[0], NODE_LABELS), _named(target[0], NODE_LABELS)
+    kind = _named(kind, (*LINK_KINDS, HAS_STEP))
     with graph_transaction():
         rows = cypher.write(
-            f"MATCH (a:{source[0]} {{id: $source}})\n"
-            f"MATCH (b:{target[0]} {{id: $target}})\n"
+            f"MATCH (a:{start} {{id: $source}})\n"
+            f"MATCH (b:{end} {{id: $target}})\n"
             f"CREATE (a)-[r:{kind}]->(b) SET r = $props SET r += $prov\n"
             "RETURN r.id AS id",
             source=source[1],
@@ -259,6 +306,7 @@ def remove_links(kind: str, ids: Iterable[str], *, by: str | None) -> dict[str, 
     """Take out each ``kind`` relationship among ``ids``: one a document
     states is rejected, one a person added is deleted. Returns ``{id:
     "rejected" or "deleted"}``."""
+    kind = _named(kind, LINK_KINDS)
     ids = list(dict.fromkeys(ids))
     with graph_transaction():
         stated = {
@@ -287,6 +335,7 @@ def rewrite(
 ) -> bool:
     """Set ``values`` on the node of ``label`` ``node_id`` as a person's
     statement, which certifies it; ``False`` when it is not in the graph."""
+    label = _named(label, NODE_LABELS)
     stored = graph_schema.node(label).stored({**values, **_decision(CERTIFIED, by)})
     with graph_transaction():
         rows = cypher.write(
@@ -304,6 +353,7 @@ def remove_node(label: str, node_id: str, *, by: str | None) -> str | None:
     rejected, one a person added is deleted with its relationships. Returns
     ``"rejected"`` or ``"deleted"``, ``None`` when it is not in the
     graph."""
+    label = _named(label, NODE_LABELS)
     with graph_transaction():
         found = cypher.read(
             f"MATCH (n:{label} {{id: $id}})\n"

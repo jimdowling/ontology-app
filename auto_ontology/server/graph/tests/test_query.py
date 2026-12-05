@@ -7,6 +7,9 @@ the app's identity check, route permissions and graph binding."""
 
 from __future__ import annotations
 
+import inspect
+import json
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -194,7 +197,7 @@ def test_nothing_writes_on_either_store(
     [
         ("LOAD CSV FROM 'file:///etc/hostname' AS line RETURN line", "LOAD CSV"),
         ("load  csv from 'file:///etc/hostname' as line return line", "LOAD CSV"),
-        ("CALL db.createLabel('Secret')", "db.create"),
+        ("CALL db.createLabel('Secret')", "CALL db.createLabel"),
         ("MATCH (t:Term) RETURN t; MATCH (r:Rule) RETURN r", "syntax error"),
         ("MATCH (t:Term RETURN t", "syntax error"),
     ],
@@ -205,6 +208,98 @@ def test_a_refused_statement_answers_400_with_the_reason(
     refused = ask(OWNER, statement)
     assert refused.status_code == 400
     assert says in refused.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("statement", "refused"),
+    [
+        ("LOAD/* the wwi desk */CSV FROM 'x.csv' AS line RETURN line", "LOAD CSV"),
+        ("LOAD // the wwi desk\nCSV FROM 'x.csv' AS line RETURN line", "LOAD CSV"),
+        ("// it's the wwi desk\nLOAD CSV FROM 'x.csv' AS l RETURN l // '", "LOAD CSV"),
+        ("RETURN 'a\\\\' AS s UNION LOAD CSV FROM 'x.csv' AS s RETURN s", "LOAD CSV"),
+        (
+            "MATCH (t:Term) CALL (t) { LOAD CSV FROM 'x.csv' AS l RETURN l } RETURN l",
+            "LOAD CSV",
+        ),
+        ("CALL db./* wwi */createLabel('Secret')", "db.createLabel"),
+        ("CALL db . createLabel('Secret')", "db.createLabel"),
+        ("CALL `db.createLabel`('Secret')", "db.createLabel"),
+        ("CALL `db`.`createLabel`('Secret')", "db.createLabel"),
+        ("call db.createProperty('secret')", "db.createProperty"),
+        ("CALL { CALL db.createLabel('Secret') } RETURN 1 AS n", "db.createLabel"),
+        ("OPTIONAL CALL tx.setMetaData({desk: 'wwi'})", "tx.setMetaData"),
+        ("CALL apoc.create.addLabels([], ['Secret'])", "apoc.create.addLabels"),
+        ("CALL dbms.listConfig() YIELD name RETURN name", "dbms.listConfig"),
+        (
+            "CALL db.labels() YIELD label CALL db.checkpoint() RETURN label",
+            "db.checkpoint",
+        ),
+    ],
+)
+def test_no_comment_or_quoting_hides_load_csv_or_a_procedure_call(
+    statement: str, refused: str
+) -> None:
+    with pytest.raises(query.Refused, match=refused.replace(".", r"\.")):
+        query.check(statement)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "MATCH (t:Term) WHERE coalesce(t.description, '') <> 'LOAD CSV FROM the desk' "
+        "RETURN count(t) AS n",
+        'RETURN "CALL db.createLabel(\\"Secret\\")" AS said, 2 AS n',
+        "MATCH (t:Term) // LOAD CSV and CALL db.createLabel('x') are not run\n"
+        "RETURN count(t) AS n",
+        "MATCH (t:Term) /* CALL db.createLabel('x') */ RETURN count(t) AS n",
+        "RETURN 'it\\'s LOAD CSV' AS said, 2 AS n",
+        "UNWIND [1] AS call WITH call + 1 AS n RETURN n",
+        "MATCH (t:Term) WITH count(t) AS n CALL (n) { RETURN n AS m } RETURN m AS n",
+    ],
+)
+def test_a_read_that_only_mentions_them_runs(ask, statement: str) -> None:
+    answer = ask(OWNER, statement)
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["rows"][0][-1] == 2
+
+
+def test_the_procedures_that_read_are_called_at_any_depth(ask) -> None:
+    labels = ask(OWNER, "CALL db.labels() YIELD label RETURN label ORDER BY label")
+    nested = ask(
+        OWNER,
+        "CALL { CALL `db`.`labels`() YIELD label RETURN label } "
+        "RETURN label ORDER BY label",
+    )
+
+    assert labels.status_code == 200, labels.text
+    assert ["Term"] in labels.json()["rows"]
+    assert nested.json()["rows"] == labels.json()["rows"]
+
+
+def test_relate_itself_refuses_load_csv_and_has_no_option_for_it(
+    tmp_path: Path,
+) -> None:
+    """relate 1.5.0, without ``RELATE_LOAD_CSV_DIR``, reads no local or
+    remote file; its ``connect`` takes no option for that or for
+    procedures, so :func:`query.check` refuses them too."""
+    relate.connect(str(tmp_path / "store")).close()
+    db = relate.connect(str(tmp_path / "store"), read_only=True)
+    try:
+        for source, says in (
+            ("file:///etc/hostname", "LOAD CSV file unavailable"),
+            ("http://127.0.0.1:9/rows.csv", "remote sources are not enabled"),
+        ):
+            with pytest.raises(relate.Error, match=says):
+                db.execute(f"LOAD CSV FROM '{source}' AS line RETURN line")
+    finally:
+        db.close()
+    assert set(inspect.signature(relate.connect).parameters) == {
+        "database",
+        "namespace",
+        "read_only",
+        "preview",
+    }
 
 
 def test_one_trailing_semicolon_is_one_statement(ask) -> None:
@@ -331,6 +426,106 @@ def test_a_long_value_is_cut(ask) -> None:
     (cell,) = body["rows"][0]
     assert len(cell) == query.CELL_CHARACTERS + len("...")
     assert body["truncated"] is True
+
+
+def test_an_oversized_nested_value_is_cut(ask) -> None:
+    body = ask(
+        OWNER,
+        "RETURN [n IN range(1, 100000) | {line: n, desk: 'wwi order desk'}] AS lines,"
+        " 2 AS n",
+    ).json()
+
+    lines, n = body["rows"][0]
+    assert lines.startswith('[{"desk":"wwi order desk","line":1},{"desk":')
+    assert len(lines) == query.CELL_CHARACTERS + len("...")
+    assert (n, body["truncated"]) == (2, True)
+
+
+def test_the_rows_stop_at_the_answers_bytes_column_names_included(
+    ask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(query, "ANSWER_BYTES", 60_000)
+
+    body = ask(
+        OWNER,
+        "UNWIND range(1, 100) AS n "
+        "RETURN n AS line, reduce(s = '', x IN range(1, 1000) | s + 'å') AS note",
+    ).json()
+
+    answer = json.dumps(
+        [body["columns"], body["rows"]], ensure_ascii=False, separators=(",", ":")
+    ).encode()
+    assert len(answer) <= 60_000 < len(answer) + 2020
+    assert len(body["rows"]) == 29 and body["truncated"] is True
+
+
+def test_a_statement_with_its_own_limit_runs_under_the_deadline(
+    ask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    own = ask(OWNER, "UNWIND range(1, 500) AS n RETURN n LIMIT 300", limit=10).json()
+    assert (len(own["rows"]), own["truncated"]) == (10, True)
+
+    monkeypatch.setattr(query, "TIMEOUT_SECONDS", 0.2)
+    slow = ask(
+        OWNER,
+        "UNWIND range(1, 2000) AS a UNWIND range(1, 2000) AS b "
+        "UNWIND range(1, 50) AS c RETURN count(*) AS n LIMIT 1",
+    )
+    assert slow.status_code == 408, slow.text
+
+
+class _Records:
+    """A read-only connection whose one statement returns ``records``."""
+
+    def __init__(self, records: list[dict[str, Any]]) -> None:
+        self.records = records
+        self.statement_timeout: float | None = None
+        self.columns = list(records[0])
+
+    def execute(self, statement: str, parameters: dict[str, Any]) -> _Records:
+        return self
+
+    def fetchmany(self, size: int) -> list[dict[str, Any]]:
+        return self.records[:size]
+
+
+class _Shelves(list):
+    """The shelves of the wwi order desk, made as they are read."""
+
+    def __init__(self, shelves: int, seconds: float = 0.0) -> None:
+        super().__init__()
+        self.shelves = shelves
+        self.seconds = seconds
+        self.read = 0
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        for shelf in range(self.shelves):
+            time.sleep(self.seconds)
+            self.read += 1
+            yield {"shelf": shelf, "desk": "wwi"}
+
+
+def test_a_value_is_converted_only_as_far_as_its_cut() -> None:
+    shelves = _Shelves(1_000_000)
+
+    answer = query.run(_Records([{"shelves": shelves}]), "RETURN 1", None, 10)
+
+    ((cell,),) = answer.rows
+    assert cell.endswith("...") and answer.truncated is True
+    assert shelves.read < 500
+
+
+def test_the_deadline_runs_through_the_conversion_of_the_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(query, "TIMEOUT_SECONDS", 0.2)
+    shelves = _Shelves(300, seconds=0.01)
+    db = _Records([{"shelves": shelves}])
+
+    with pytest.raises(query.TimedOut):
+        query.run(db, "RETURN 1", None, 10)
+    assert shelves.read < 100
+    assert db.statement_timeout is None
 
 
 def test_the_stores_say_who_reads_what(

@@ -29,7 +29,7 @@
     "add_step": "(process: 'dict[str, Any]', text: 'str', *, by: 'str | None') -> 'str'",
     "decide_links": "(kind: 'str', ids: 'Iterable[str]', state: 'str', *, by: 'str | None') -> 'list[str]'",
     "decide_nodes": "(label: 'str', ids: 'Iterable[str]', state: 'str', *, by: 'str | None') -> 'list[str]'",
-    "fingerprints": "(objects: 'Iterable[tuple[str, str]]') -> 'dict[str, str]'",
+    "fingerprints": "(objects: 'Iterable[tuple[str, str]]') -> 'dict[tuple[str, str], str]'",
     "hierarchy": "() -> 'list[dict[str, Any]]'",
     "links_between": "(kind: 'str', source: 'tuple[str, str]', target: 'tuple[str, str]') -> 'list[dict[str, Any]]'",
     "place_steps": "(process_id: 'str', order: 'list[str]') -> 'None'",

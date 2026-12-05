@@ -287,20 +287,26 @@ def query_graph(request: Request, body: CypherQuery) -> dict[str, Any]:
     Nothing is written: both are opened read-only, and relate refuses a
     statement that writes.
 
-    The statement runs for at most 10 s. ``rows`` holds at most ``limit``
-    rows, each a list of values in the order of ``columns``: a node as its
-    ``labels`` and ``properties``, a relationship as its ``type`` and
-    ``properties``, a path as its ``nodes`` and ``relationships``.
-    ``truncated`` says that rows were left out, or a value longer than
-    4,096 characters was cut, or the rows passed about 2 MB. ``store``,
-    ``generation`` and ``checkpoint_id`` say what was read, ``ms`` how long
-    the statement took.
+    The statement and the reading of its rows run for at most 10 s.
+    ``rows`` holds at most ``limit`` rows, each a list of values in the
+    order of ``columns``: a node as its ``labels`` and ``properties``, a
+    relationship as its ``type`` and ``properties``, a path as its
+    ``nodes`` and ``relationships``. ``truncated`` says that rows were left
+    out, or a value whose JSON is longer than 4,096 characters was cut, or
+    the rows stopped before the columns and rows, as JSON, passed 2 MiB.
+    ``store``, ``generation`` and ``checkpoint_id`` say what was read,
+    ``ms`` how long the statement took.
 
     400 with relate's message for a statement it refuses or fails, for
-    ``LOAD CSV`` and for a ``db.create`` procedure; 403 for ``graph`` from
-    any member but the owner; 408 past the time limit; 409 before a job has
-    built the project's copy; 429 while the pod runs two statements, or one
-    on the graph store; 503 when the app serves no graph.
+    ``LOAD CSV`` and for a call of a procedure other than those that read
+    the graph (``db.labels``, ``db.propertyKeys``,
+    ``db.relationshipTypes``, ``db.schema.*``, ``db.index.fulltext.*``,
+    ``db.index.vector.*``, ``db.info``, ``db.ping``, ``dbms.components``,
+    ``dbms.info``), wherever they are in the statement; a comment or a
+    string literal is not read. 403 for ``graph`` from any member but the
+    owner; 408 past the time limit; 409 before a job has built the
+    project's copy; 429 while the pod runs two statements, or one on the
+    graph store; 503 when the app serves no graph.
     """
     store = body.store or (
         cypher_query.GRAPH if _is_owner(request) else cypher_query.COPY

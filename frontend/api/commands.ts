@@ -3,7 +3,7 @@
 
 import { requests } from './requests';
 import type { CommandTab } from '@/enums/commands';
-import type { CommandOutcome, CommandPreview, PlannedOperation } from '@/types/commands';
+import type { CommandOutcome, CommandPreview } from '@/types/commands';
 
 export const commandsApi = {
 	/** What a command would change; writes nothing. */
@@ -13,7 +13,7 @@ export const commandsApi = {
 			command,
 			process_id: processId ?? null,
 		}),
-	/** Writes a preview's operations in one write of the ontology. */
-	apply: (tab: CommandTab, command: string, operations: PlannedOperation[]) =>
-		requests.post<CommandOutcome>('commands/apply', { tab, command, operations }),
+	/** Writes the operations of the preview the server holds under `preview`, in one write of the ontology. */
+	apply: (tab: CommandTab, preview: string) =>
+		requests.post<CommandOutcome>('commands/apply', { tab, preview }),
 };
