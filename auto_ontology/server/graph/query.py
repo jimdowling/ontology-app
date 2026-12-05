@@ -140,18 +140,15 @@ class Answer:
 def check(statement: str) -> str:
     """The statement as it is run: without a trailing ``;``. Raises
     :class:`Refused` for ``LOAD CSV``, and for a ``CALL`` that may call a
-    procedure not in :data:`READ_PROCEDURES`, wherever they are: a
-    ``CALL`` followed by a name whose parts are joined by dots, or by one
-    name and ``(``. A ``CALL`` after ``.``, ``:``, ``$`` or ``AS`` is a
-    name itself, and what a comment or a string literal holds is not read.
+    procedure not in :data:`READ_PROCEDURES`, wherever they are and
+    whatever comes before them: a ``CALL`` followed by a name whose parts
+    are joined by dots, or by one name and ``(`` unless that name is a
+    word of Cypher's (:data:`_CYPHER_WORDS`), as after a variable named
+    ``call``. What a comment or a string literal holds is not read.
     Inside a subquery this is the only check: relate's plan does not show
     a subquery's clauses (:func:`_judged`)."""
     tokens = list(_tokens(statement))
     for at, token in enumerate(tokens):
-        if token[0] != _KEYWORD or (
-            at and (tokens[at - 1] in _QUALIFIERS or _is(tokens[at - 1], "AS"))
-        ):
-            continue
         if _is(token, "LOAD") and at + 1 < len(tokens) and _is(tokens[at + 1], "CSV"):
             raise Refused(_LOAD_CSV_REFUSED)
         if _is(token, "CALL"):
@@ -183,9 +180,17 @@ _KEYWORD = "word"
 _NAME = "name"
 _SYMBOL = "symbol"
 _LITERAL = "literal"
-#: A word right after one of these, or after ``AS``, is a name: of a
-#: property, a label, a parameter or a variable.
-_QUALIFIERS = {(_SYMBOL, "."), (_SYMBOL, ":"), (_SYMBOL, "$")}
+#: The operators and clause keywords of Cypher 5 and 25: after a variable
+#: named ``call``, one of them followed by ``(`` is not a procedure.
+_CYPHER_WORDS = frozenset(
+    """
+    ALL AND ANY AS ASC ASCENDING BY CALL CASE COLLECT CONTAINS COUNT CREATE
+    DELETE DESC DESCENDING DETACH DISTINCT ELSE END ENDS EXISTS FALSE FILTER
+    FINISH FOREACH IN IS LET LIMIT LOAD MATCH MERGE NEXT NONE NOT NULL OFFSET
+    ON OPTIONAL OR ORDER REMOVE RETURN SET SHORTEST SINGLE SKIP STARTS THEN
+    TRUE UNION UNWIND USE WHEN WHERE WITH XOR YIELD
+    """.split()
+)
 
 
 def _tokens(statement: str) -> Iterator[tuple[str, str]]:
@@ -240,11 +245,13 @@ def _is(token: tuple[str, str], word: str) -> bool:
 
 def _procedure(tokens: list[tuple[str, str]], at: int) -> str | None:
     """The procedure the ``CALL`` before ``tokens[at]`` may call: the names
-    from ``at`` joined by dots, when there are several or ``(`` follows
-    the one; ``None`` otherwise, as for a ``CALL { }`` or ``CALL ( ) { }``
-    subquery and a variable named ``call`` in an expression. relate 1.5.0
-    names every procedure with a dot, and calls one without ``(`` only as
-    the whole statement, which takes no appended ``LIMIT``."""
+    from ``at`` joined by dots, when there are several, or the one when
+    ``(`` follows it and it is not a word of :data:`_CYPHER_WORDS`;
+    ``None`` otherwise, as for a ``CALL { }`` or ``CALL ( ) { }`` subquery
+    and a variable named ``call`` in an expression. relate 1.5.0 names
+    every procedure with a dot, and calls one without ``(`` only as the
+    whole statement, which takes no appended ``LIMIT``."""
+    start = at
     parts: list[str] = []
     while at < len(tokens) and tokens[at][0] in (_KEYWORD, _NAME):
         parts.append(tokens[at][1])
@@ -253,10 +260,13 @@ def _procedure(tokens: list[tuple[str, str]], at: int) -> str | None:
             at += 1
         else:
             break
-    opens = at < len(tokens) and tokens[at] == (_SYMBOL, "(")
-    if len(parts) > 1 or (parts and opens):
+    if len(parts) > 1:
         return ".".join(parts)
-    return None
+    if not parts or at >= len(tokens) or tokens[at] != (_SYMBOL, "("):
+        return None
+    if tokens[start][0] == _KEYWORD and parts[0].upper() in _CYPHER_WORDS:
+        return None
+    return parts[0]
 
 
 _DIGITS = frozenset("0123456789")

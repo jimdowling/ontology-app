@@ -305,6 +305,14 @@ def test_a_refused_statement_answers_400_with_the_reason(
         ),
         ("UNWIND [1] AS call CALL db.createLabel('x') RETURN call", "db.createLabel"),
         (
+            "CALL () { WITH 1 AS as LOAD CSV FROM 'x.csv' AS l RETURN l } RETURN l",
+            "LOAD CSV",
+        ),
+        (
+            "WITH 1 AS as LOAD CSV FROM 'x.csv' AS l RETURN l",
+            "LOAD CSV",
+        ),
+        (
             "MATCH (t:Term) WITH collect(t) AS terms CALL db.createLabel('x') "
             "RETURN terms",
             "db.createLabel",
@@ -777,6 +785,34 @@ def test_a_name_spelled_as_a_keyword_before_a_multiplication_runs(
             "db.createLabel",
             False,
         ),
+        (
+            "WITH 1 AS as CALL db.createLabel('Secret') RETURN as AS desk",
+            "db.createLabel",
+            True,
+        ),
+        (
+            "CALL () { WITH 1 AS as CALL db.createLabel('Secret') "
+            "RETURN as AS desk } RETURN desk",
+            "db.createLabel",
+            False,
+        ),
+        (
+            "RETURN COUNT { WITH 1 AS as CALL db.createLabel('Secret') "
+            "RETURN as } AS n",
+            "db.createLabel",
+            False,
+        ),
+        (
+            "WITH 1 AS as CALL { CALL db.createLabel('Secret') } RETURN as AS desk",
+            "db.createLabel",
+            False,
+        ),
+        (
+            "CALL () { WITH 1 AS call CALL wwiDesk('Secret') "
+            "RETURN call AS desk } RETURN desk",
+            "wwiDesk",
+            False,
+        ),
     ],
 )
 def test_a_call_after_a_keyword_named_alias_is_refused(
@@ -819,6 +855,29 @@ def test_the_plan_refuses_what_it_shows_before_anything_runs(
         query.run(seen, statement, None, 10)
 
     assert all(s.startswith("EXPLAIN\n") for s in seen.statements)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "WITH true AS call RETURN call AND (true) AS orders LIMIT 2",
+        "WITH true AS call RETURN call OR (false) AS orders",
+        "WITH true AS call RETURN call XOR (false) AS orders",
+        "WITH 'wwi order' AS call RETURN call CONTAINS ('order') AS orders",
+        "WITH 2 AS call RETURN call IN ([2]) AS orders",
+        "WITH 2 AS call WITH call WHERE (call > 1) RETURN call > 1 AS orders",
+    ],
+)
+def test_a_variable_named_call_before_an_operator_and_a_parenthesis_runs(
+    ask, statement: str
+) -> None:
+    """Whether the wwi order desk has orders, from a variable named
+    ``call`` followed by an operator or a keyword and ``(``, which no
+    procedure is named."""
+    answer = ask(OWNER, statement)
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["rows"] == [[True]]
 
 
 def test_only_a_limit_last_in_the_top_operators_details_caps_the_rows() -> None:
