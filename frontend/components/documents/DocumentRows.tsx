@@ -1,0 +1,98 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
+// SPDX-License-Identifier: Apache-2.0
+
+import { formatDate } from '@/common/date';
+import { Icon, IconName } from '@/common/icons';
+import { DocumentState } from '@/enums/documents';
+import { fileName, kindsLabel } from '@/lib/documents';
+import type { DocumentSummary } from '@/types/documents';
+
+export const DOCUMENT_TIME = 'MMM DD YYYY HH:mm';
+
+const STATE_LABEL: Record<DocumentState, string> = {
+	[DocumentState.Indexed]: 'Indexed',
+	[DocumentState.Pending]: 'Indexed; extraction pending',
+	[DocumentState.Failed]: 'Failed',
+	[DocumentState.Removing]: 'Leaves at the next run',
+};
+
+const STATE_CLASS: Record<DocumentState, string> = {
+	[DocumentState.Indexed]: 'border-primary/30 bg-primary/10 text-primary-strong',
+	[DocumentState.Pending]: 'border-border bg-muted text-foreground',
+	[DocumentState.Failed]: 'border-destructive/30 bg-destructive/10 text-destructive-foreground',
+	[DocumentState.Removing]: 'border-warning/40 bg-warning/10 text-warning-foreground',
+};
+
+const StateBadge = ({ state }: { state: DocumentState | null | undefined }) =>
+	state == null ? null : (
+		<span
+			className={`rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${STATE_CLASS[state]}`}
+		>
+			{STATE_LABEL[state]}
+		</span>
+	);
+
+const FileCell = ({ document }: { document: DocumentSummary }) => {
+	const name = document.name ?? fileName(document.path);
+	return (
+		<>
+			{document.link ? (
+				<a
+					href={document.link}
+					target="_blank"
+					rel="noopener noreferrer"
+					className="inline-flex items-center gap-1 font-medium text-primary-strong underline-offset-2 hover:underline"
+				>
+					{name}
+					<Icon name={IconName.ExternalLink} className="size-3 shrink-0" />
+				</a>
+			) : (
+				<span className="font-medium text-foreground">{name}</span>
+			)}
+			<span className="block font-mono text-[11px] text-muted-foreground">
+				{document.path}
+			</span>
+		</>
+	);
+};
+
+/** The documents' files in a table: name and path, kind, state, pages, passages and extraction. */
+export const DocumentRows = ({ documents }: { documents: DocumentSummary[] }) => (
+	<table className="w-full text-left text-xs">
+		<thead className="text-muted-foreground">
+			<tr>
+				<th className="py-1 pr-3 font-medium">File</th>
+				<th className="py-1 pr-3 font-medium">Kind</th>
+				<th className="py-1 pr-3 font-medium">State</th>
+				<th className="py-1 pr-3 font-medium">Pages</th>
+				<th className="py-1 pr-3 font-medium">Passages</th>
+				<th className="py-1 font-medium">Extracted</th>
+			</tr>
+		</thead>
+		<tbody>
+			{documents.map((document) => (
+				<tr key={document.id} className="border-t border-border align-top">
+					<td className="py-1 pr-3 wrap-anywhere">
+						<FileCell document={document} />
+						{document.error && (
+							<span className="block text-destructive-foreground">
+								{document.error}
+							</span>
+						)}
+					</td>
+					<td className="py-1 pr-3">{kindsLabel(document.kinds)}</td>
+					<td className="py-1 pr-3">
+						<StateBadge state={document.state} />
+					</td>
+					<td className="py-1 pr-3 tabular-nums">{document.pages ?? ''}</td>
+					<td className="py-1 pr-3 tabular-nums">{document.passages ?? ''}</td>
+					<td className="py-1 tabular-nums">
+						{document.extracted_at
+							? `${formatDate(document.extracted_at, DOCUMENT_TIME)} (version ${document.extraction_version ?? '?'})`
+							: ''}
+					</td>
+				</tr>
+			))}
+		</tbody>
+	</table>
+);

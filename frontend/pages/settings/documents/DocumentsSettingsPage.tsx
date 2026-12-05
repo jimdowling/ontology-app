@@ -21,6 +21,7 @@ import { EmptyStateVariant } from '@/enums/emptyState';
 import { TabsVariant } from '@/enums/tabs';
 import { useMe } from '@/hooks/useMe';
 import { DOCUMENTS_VIEW, ITEM_KIND_LABEL } from '@/lib/documents';
+import { documentQueries } from '@/lib/queries/documents';
 import type { DocumentItem, DocumentSummary } from '@/types/documents';
 
 const KIND_LABEL: Record<DocumentKind, string> = {
@@ -56,12 +57,6 @@ const ITEM_KINDS = [
 ];
 
 const TIME = 'MMM DD YYYY HH:mm';
-
-const readDocuments = async (): Promise<DocumentSummary[]> => {
-	const res = await documentsApi.list();
-	if (res.error) throw new Error(res.message ?? 'Failed to load documents.');
-	return res.data ?? [];
-};
 
 const pagesText = (document: DocumentSummary): string | null => {
 	if (document.pages == null) return null;
@@ -429,14 +424,10 @@ export const DocumentsSettingsPage = () => {
 	const { can } = useMe();
 	const canDecide = can(Permission.CatalogEdit);
 	const [tab, setTab] = useState<'documents' | 'items'>('documents');
-	const {
-		data: documents,
-		error,
-		isPending,
-	} = useQuery({ queryKey: ['documents'], queryFn: readDocuments });
+	const { data: documents, error, isPending } = useQuery(documentQueries.list());
 
 	const changed = (document: DocumentSummary) =>
-		queryClient.setQueryData<DocumentSummary[]>(['documents'], (current) =>
+		queryClient.setQueryData(documentQueries.list().queryKey, (current) =>
 			current?.map((other) => (other.id === document.id ? document : other)),
 		);
 

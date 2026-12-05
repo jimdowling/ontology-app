@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import { act, cleanup, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { commandsApi } from '@/api/commands';
@@ -82,5 +82,35 @@ describe('the document views of a system without documents', () => {
 		await settled();
 		expect(screen.queryByRole('tab', { name: 'Taxonomy' })).toBeNull();
 		expect(screen.queryByText(/No IS_A or PART_OF yet/)).toBeNull();
+	});
+});
+
+describe('the Data view', () => {
+	it('lists the indexed files under the graph, which the Semantic view does not', async () => {
+		vi.spyOn(documentsApi, 'graph').mockResolvedValue(NO_DOCUMENTS);
+		vi.spyOn(documentsApi, 'processes').mockResolvedValue(NO_PROCESSES);
+		vi.spyOn(explorationApi, 'getDataExplorationGraph').mockResolvedValue({
+			data: { nodes: [], links: [] },
+		} as unknown as Awaited<ReturnType<typeof explorationApi.getDataExplorationGraph>>);
+		vi.spyOn(documentsApi, 'entries').mockResolvedValue({
+			data: [],
+			job: {
+				name: 'sales-ontology-documents',
+				exists: false,
+				created: false,
+				started: false,
+				schedule: null,
+				next_run: null,
+				error: null,
+			},
+		});
+		vi.spyOn(documentsApi, 'list').mockResolvedValue({ data: [], count: 0 });
+		renderWithMe(<ExplorationView />, READER, '/exploration?view=data');
+
+		const files = await screen.findByRole('region', { name: 'Indexed files' });
+		expect(await within(files).findByText(/No documents are configured yet/)).toBeTruthy();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Switch to semantic objects' }));
+		expect(screen.queryByRole('region', { name: 'Indexed files' })).toBeNull();
 	});
 });

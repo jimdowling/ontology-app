@@ -20,6 +20,7 @@ import { MessageBubble } from '@/components/chatPage/MessageBubble';
 import { ThinkingMessage } from '@/components/chatPage/ThinkingMessage';
 import { ButtonTheme, Size } from '@/enums/button';
 import { CommandState, CommandTab } from '@/enums/commands';
+import { useRememberedFlag } from '@/hooks/useRememberedFlag';
 import type { CommandHistoryEntry } from '@/types/commands';
 
 /** Commands over the wwi order desk's handbook that show what each view takes. */
@@ -44,14 +45,6 @@ const TAB_NAME: Record<CommandTab, string> = {
 export const OPEN_KEY = 'ontology.commands.open';
 /** Entries read at a time; the server keeps a member's newest 200 per view. */
 const PAGE = 50;
-
-const initiallyOpen = (): boolean => {
-	try {
-		return window.localStorage.getItem(OPEN_KEY) !== 'false';
-	} catch {
-		return true;
-	}
-};
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
@@ -216,7 +209,7 @@ export const CommandPanel = ({
 	processName = null,
 	onApplied,
 }: CommandPanelProps) => {
-	const [open, setOpen] = useState(initiallyOpen);
+	const [open, toggle] = useRememberedFlag(OPEN_KEY, () => true);
 	const [entries, setEntries] = useState<CommandHistoryEntry[]>([]);
 	const [total, setTotal] = useState(0);
 	const [loading, setLoading] = useState(true);
@@ -268,16 +261,6 @@ export const CommandPanel = ({
 	useEffect(() => {
 		listRef.current?.scrollTo?.({ top: listRef.current.scrollHeight });
 	}, [entries.length, pending, failed]);
-
-	const toggle = () =>
-		setOpen((shown) => {
-			try {
-				window.localStorage.setItem(OPEN_KEY, String(!shown));
-			} catch {
-				// The choice lasts until the page is reloaded.
-			}
-			return !shown;
-		});
 
 	const loadEarlier = async () => {
 		const res = await commandsApi.history(tab, { skip: entries.length, limit: PAGE });

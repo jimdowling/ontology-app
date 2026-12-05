@@ -1,8 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import { DocumentClass, DocumentKind } from '@/enums/documents';
-import type { DocumentItem, DocumentsJob } from '@/types/documents';
+import { DocumentClass, DocumentKind, DocumentState } from '@/enums/documents';
+import type {
+	DocumentItem,
+	DocumentSummary,
+	DocumentsEntryView,
+	DocumentsJob,
+} from '@/types/documents';
 
 /** How each kind of statement is named on screen. */
 export const ITEM_KIND_LABEL: Record<string, string> = {
@@ -141,6 +146,33 @@ export const classOf = (kinds: readonly string[]): DocumentClass | null => {
 	return Object.values(DocumentClass).includes(only as DocumentClass)
 		? (only as DocumentClass)
 		: null;
+};
+
+/** What `kinds` say a file is, as a member names it when adding it; the kinds as they are when no choice gives them. */
+export const kindsLabel = (kinds: readonly string[]): string => {
+	const found = classOf(kinds);
+	return found != null ? CLASS_LABEL[found] : kinds.join(', ');
+};
+
+/**
+ * Each entry with the listed documents it owns, and the listed documents no
+ * entry owns that the next run takes out. A document an entry names that
+ * the list leaves out is in no group.
+ */
+export const documentsByEntry = (
+	entries: readonly DocumentsEntryView[],
+	documents: readonly DocumentSummary[],
+) => {
+	const owned = new Set(entries.flatMap((entry) => entry.document_ids));
+	return {
+		groups: entries.map((entry) => ({
+			entry,
+			documents: documents.filter((document) => entry.document_ids.includes(document.id)),
+		})),
+		orphans: documents.filter(
+			(document) => !owned.has(document.id) && document.state === DocumentState.Removing,
+		),
+	};
 };
 
 /** What being indexed for search means, said wherever documents are added. */

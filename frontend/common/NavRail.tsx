@@ -2,7 +2,6 @@
 // All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
 
 import { Button } from '@/common/Button';
@@ -11,6 +10,7 @@ import { Tooltip } from '@/common/Tooltip';
 import { ButtonTheme, Size } from '@/enums/button';
 import { Permission } from '@/enums/auth';
 import { useMe } from '@/hooks/useMe';
+import { useRememberedFlag } from '@/hooks/useRememberedFlag';
 
 type NavItem = {
 	icon: IconName;
@@ -42,16 +42,6 @@ const COLLAPSED_KEY = 'ontology.nav.collapsed';
 // Below this width the navigation starts as icons, leaving the page the room.
 const WIDE_PX = 1024;
 
-const initiallyCollapsed = (): boolean => {
-	try {
-		const stored = window.localStorage.getItem(COLLAPSED_KEY);
-		if (stored != null) return stored === 'true';
-	} catch {
-		// Without storage the width decides.
-	}
-	return window.innerWidth < WIDE_PX;
-};
-
 /**
  * The app's sections, as the Hopsworks side navigation lists them: icon and
  * name, the current one marked, collapsible to a rail of icons whose names
@@ -60,21 +50,10 @@ const initiallyCollapsed = (): boolean => {
 export const NavRail = () => {
 	const { pathname } = useLocation();
 	const { isAdmin, can } = useMe();
-	const [collapsed, setCollapsed] = useState(initiallyCollapsed);
+	const [collapsed, toggle] = useRememberedFlag(COLLAPSED_KEY, () => window.innerWidth < WIDE_PX);
 	const visibleItems = navItems.filter(
 		(item) => (!item.adminOnly || isAdmin) && (item.permission == null || can(item.permission)),
 	);
-
-	const toggle = () => {
-		setCollapsed((value) => {
-			try {
-				window.localStorage.setItem(COLLAPSED_KEY, String(!value));
-			} catch {
-				// The choice lasts until the page is reloaded.
-			}
-			return !value;
-		});
-	};
 
 	return (
 		<nav
