@@ -310,6 +310,33 @@ def _summaries(store: Any) -> list[dict[str, Any]]:
     return sorted(out, key=lambda summary: (summary["path"], summary["id"]))
 
 
+def _readable_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``items`` without what the documents the path guard refuses now
+    state (:func:`~auto_ontology.documents.sources.guarded`): their ids
+    and citations go from an item another document states too, and an item
+    only they state goes."""
+    from auto_ontology.documents.sources import guarded
+
+    entries = _entries()
+    guard = _guard()
+    refused = {
+        document_id
+        for document_id, path in graph.document_paths().items()
+        if path is not None and guarded(path, entries, guard) is not None
+    }
+    kept = []
+    for item in items:
+        stating = [d for d in item["documents"] if d not in refused]
+        if item["documents"] and not stating:
+            continue
+        item["documents"] = stating
+        item["citations"] = [
+            c for c in item["citations"] if c["document_id"] not in refused
+        ]
+        kept.append(item)
+    return kept
+
+
 def _one(document_id: str, store: Any) -> dict[str, Any]:
     found = next((d for d in _summaries(store) if d["id"] == document_id), None)
     if found is None:
@@ -417,7 +444,10 @@ def list_document_items(
     """What the documents state, each with its documents and, for a caller
     who may read the passages, the quote and where its passage is, ordered
     by kind, then name. Rejected statements are listed to a caller with
-    ``catalog:edit`` only. 422 for an unknown state or kind."""
+    ``catalog:edit`` only. A document the path guard refuses now, or whose
+    entry it refuses, is in no statement's documents or citations, and a
+    statement only such documents make is not listed. 422 for an unknown
+    state or kind."""
     states = _listed(state)
     if not _decides(request):
         if states is not None and (unknown := set(states) - set(STATES)):
@@ -438,6 +468,7 @@ def list_document_items(
         )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    rows = _readable_items(rows)
     located = _located(rows, _store(), readable=_reads_passages(request))
     return {"data": located, "count": len(rows)}
 

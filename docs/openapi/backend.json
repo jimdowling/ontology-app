@@ -10902,7 +10902,7 @@
     },
     "/api/documents/items": {
       "get": {
-        "description": "What the documents state, each with its documents and, for a caller\nwho may read the passages, the quote and where its passage is, ordered\nby kind, then name. Rejected statements are listed to a caller with\n``catalog:edit`` only. 422 for an unknown state or kind.",
+        "description": "What the documents state, each with its documents and, for a caller\nwho may read the passages, the quote and where its passage is, ordered\nby kind, then name. Rejected statements are listed to a caller with\n``catalog:edit`` only. A document the path guard refuses now, or whose\nentry it refuses, is in no statement's documents or citations, and a\nstatement only such documents make is not listed. 422 for an unknown\nstate or kind.",
         "operationId": "list_document_items_api_documents_items_get",
         "parameters": [
           {

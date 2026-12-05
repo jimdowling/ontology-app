@@ -1392,6 +1392,12 @@ def documents() -> list[dict[str, Any]]:
     return rows
 
 
+def document_paths() -> dict[str, str | None]:
+    """The path of each document the graph holds, by id."""
+    rows = cypher.read("MATCH (d:Document) RETURN d.id AS id, d.path AS path")
+    return {row["id"]: row["path"] for row in rows}
+
+
 def _citations(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return [
         {

@@ -476,3 +476,96 @@ def test_a_document_the_guard_refuses_now_is_listed_nowhere_even_in_no_entry(
     configured["documents"] = entries[:1]
     leaving = {document_id(gone): "removing", document_id(desk): "removing"}
     assert listed() == {**dict.fromkeys(fixtures, "pending"), **leaving}
+
+
+class _Passages:
+    """A passages feature group that holds none and remembers what it was
+    asked for."""
+
+    def __init__(self) -> None:
+        self.asked: set[str] = set()
+
+    def passages_by_id(self, wanted: set[str]) -> list:
+        self.asked |= set(wanted)
+        return []
+
+
+def test_the_items_a_refused_document_states_are_listed_without_it(
+    client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wwi order guide and another member's wwi notes, read before the
+    guard refused the notes' entry, both state Backorder; only the notes
+    state Credit hold and that it is a kind of backorder. The Documents
+    settings page asks for every statement: Backorder is listed with the
+    guide alone, the notes' own statements are not listed, and none of the
+    notes' passages is read."""
+    import copy
+
+    from auto_ontology.documents.tests.world import ROOT
+    from auto_ontology.hopsworks.config import parse
+    from auto_ontology.hopsworks.tests.test_config import DOCUMENT
+
+    guide, notes = f"{ROOT}/wwi_order_guide.md", "Users/colleague/private/wwi_notes.md"
+    for path, extraction in (
+        (
+            guide,
+            Extraction(
+                terms=[
+                    TermItem("Backorder", "An order line that waits.", (), _at(1)),
+                    TermItem("Order line", "One product on an order.", (), _at(2)),
+                ],
+                relations=[RelationItem("IS_A", "Backorder", "Order line", _at(1))],
+            ),
+        ),
+        (
+            notes,
+            Extraction(
+                terms=[
+                    TermItem("Backorder", "Waits for stock.", (), _at(7)),
+                    TermItem("Credit hold", "An order held for credit.", (), _at(8)),
+                ],
+                relations=[RelationItem("IS_A", "Credit hold", "Backorder", _at(8))],
+            ),
+        ),
+    ):
+        info = DocumentInfo(
+            document_id(path), path, path.rsplit("/", 1)[-1], ("glossary",), "h"
+        )
+        graph.write_document(build(info, extraction, graph.snapshot()), 1)
+    stating = {
+        item["name"]: item["documents"]
+        for item in graph.list_items()
+        if document_id(notes) in item["documents"]
+    }
+    assert {"Backorder", "Credit hold", "Credit hold IS_A Backorder"} <= set(stating)
+    configured = copy.deepcopy(DOCUMENT)
+    configured["documents"] = [
+        {"path": ROOT, "kinds": ["glossary"]},
+        {"path": "Users/colleague/private", "kinds": ["glossary"]},
+    ]
+    monkeypatch.setattr(documents, "_config", lambda: parse(configured))
+    monkeypatch.setattr(
+        documents, "_guard", lambda: Guard("Users/meb10000/sales-ontology", "meb10000")
+    )
+    passages = _Passages()
+    monkeypatch.setattr(documents, "_store", lambda: passages)
+
+    listed = client.get("/api/documents/items", headers=_signed(EDITOR))
+
+    assert listed.status_code == 200, listed.text
+    assert notes not in listed.text and document_id(notes) not in listed.text
+    assert "wwi notes passage" not in listed.text and "notes-" not in listed.text
+    found = {item["name"]: item for item in listed.json()["data"]}
+    assert listed.json()["count"] == len(found)
+    assert "Credit hold" not in found and "Credit hold IS_A Backorder" not in found
+    backorder = found["Backorder"]
+    assert backorder["documents"] == [document_id(guide)]
+    assert [(c["path"], c["quote"]) for c in backorder["citations"]] == [
+        (guide, "wwi guide passage 1.")
+    ]
+    assert passages.asked == {"guide-p1", "guide-p2"}
+
+
+def _at(number: int) -> Citation:
+    place = "guide" if number < 5 else "notes"
+    return Citation(f"{place}-p{number}", f"wwi {place} passage {number}.")
