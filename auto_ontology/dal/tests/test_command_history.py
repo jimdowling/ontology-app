@@ -8,6 +8,9 @@ one system."""
 from __future__ import annotations
 
 import os
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -178,3 +181,85 @@ def test_a_member_reads_and_clears_only_their_own_view() -> None:
     assert history.count_entries("anna", WWI, "taxonomy") == 1
     assert history.count_entries("anna", "other", "processes") == 1
     assert history.count_entries("olle", WWI, "processes") == 1
+
+
+def _record_in_turn(
+    monkeypatch: pytest.MonkeyPatch, wait: Any, *commands: str
+) -> list[threading.Thread]:
+    """Record ``commands`` at once, each in a database session of its own,
+    each calling ``wait`` once it has dropped the thread's older entries,
+    before its transaction ends."""
+    keep_newest = history._keep_newest
+
+    def kept(*thread: str) -> None:
+        keep_newest(*thread)
+        wait()
+
+    monkeypatch.setattr(history, "_keep_newest", kept)
+    started = [
+        threading.Thread(target=_record, args=(command,), kwargs={"preview": None})
+        for command in commands
+    ]
+    for thread in started:
+        thread.start()
+    return started
+
+
+def test_two_commands_recorded_at_once_keep_the_newest_200(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two commands of the wwi desk given at once in two tabs, at 199
+    entries: unserialised, each would see 200 entries in its own
+    transaction, drop none, and leave 201."""
+    for n in range(history.KEPT - 1):
+        _record(f"command {n}", preview=None)
+    both_counted = threading.Barrier(2, timeout=0.5)
+
+    def wait() -> None:
+        try:
+            both_counted.wait()
+        except threading.BrokenBarrierError:
+            pass
+
+    for thread in _record_in_turn(monkeypatch, wait, "tab 1", "tab 2"):
+        thread.join(timeout=30)
+
+    assert history.count_entries("anna", WWI, "processes") == history.KEPT
+    kept = history.entries("anna", WWI, "processes")
+    assert {entry["command"] for entry in kept[:2]} == {"tab 1", "tab 2"}
+    assert kept[-1]["command"] == "command 1"
+
+
+def test_a_command_is_answered_with_its_entry_when_a_clear_follows_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wwi desk command recorded while the member clears the view in
+    another tab, whose clear, in a database session of its own, commits
+    right after the command's transaction: the command is answered with its
+    entry, and the clear deletes it with the older one."""
+    _record("older", preview=None)
+    cleared: list[int] = []
+    clearing: list[threading.Thread] = []
+    transaction = history.write_transaction
+
+    @contextmanager
+    def then_cleared() -> Iterator[None]:
+        with transaction():
+            yield
+        if clearing:
+            return
+        clearing.append(
+            threading.Thread(
+                target=lambda: cleared.append(history.clear("anna", WWI, "processes"))
+            )
+        )
+        clearing[0].start()
+        clearing[0].join(timeout=30)
+
+    monkeypatch.setattr(history, "write_transaction", then_cleared)
+
+    entry = _record("newest", preview=None)
+
+    assert entry["command"] == "newest"
+    assert cleared == [2]
+    assert history.entries("anna", WWI, "processes") == []

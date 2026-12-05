@@ -7,9 +7,10 @@ system, with the chat's answer, the summaries of the operations its preview
 showed, and what became of it.
 
 A thread is one member's commands in one view of one system. It keeps its
-newest :data:`KEPT` entries: recording one drops the older ones. A row holds
-what the preview showed, names, counts, states and the text the member
-gave, never a value of the data.
+newest :data:`KEPT` entries: recording one drops the older ones. Recording
+and clearing lock the thread's row of ``command_thread`` first, so they
+take turns per thread. A row holds what the preview showed, names, counts,
+states and the text the member gave, never a value of the data.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from typing import Any
 
 from sqlalchemy import and_, func, select
 
+from auto_ontology.dal import ops
 from auto_ontology.dal import schema as s
 from auto_ontology.dal.session import store, write_transaction
 from auto_ontology.dal.types import new_id, utcnow
@@ -43,6 +45,31 @@ def _newest_first(query: Any) -> Any:
     return query.order_by(_TABLE.c.created_at.desc(), _TABLE.c.id.desc())
 
 
+def _lock(username: str, system: str, tab: str) -> None:
+    """Lock the thread's row until the open transaction ends, making it
+    first when the thread has none."""
+    thread = s.command_thread
+    key = {"username": username, "system_slug": system, "tab": tab}
+    ops.upsert(thread, key, key=tuple(key))
+    store().query_read(
+        select(thread.c.username)
+        .where(*(thread.c[name] == value for name, value in key.items()))
+        .with_for_update()
+    )
+
+
+def _keep_newest(username: str, system: str, tab: str) -> None:
+    older = store().query_read(
+        _newest_first(select(_TABLE.c.id).where(_thread(username, system, tab))).offset(
+            KEPT
+        )
+    )
+    if older:
+        store().query_write(
+            _TABLE.delete().where(_TABLE.c.id.in_([row["id"] for row in older]))
+        )
+
+
 def record(
     *,
     username: str,
@@ -58,33 +85,31 @@ def record(
     the id of its ``preview``, ``refused`` without one. Drops the thread's
     entries beyond the newest :data:`KEPT`."""
     entry_id = new_id()
-    with write_transaction():
-        store().query_write(
-            _TABLE.insert().values(
-                id=entry_id,
-                username=username,
-                system_slug=system,
-                tab=tab,
-                command=command,
-                answer=answer,
-                operations=list(operations) or None,
-                objects=objects,
-                preview=preview,
-                state=PROPOSED if preview else REFUSED,
-                created_at=utcnow(),
+    values = {
+        "id": entry_id,
+        "username": username,
+        "system_slug": system,
+        "tab": tab,
+        "command": command,
+        "answer": answer,
+        "operations": list(operations) or None,
+        "objects": objects,
+        "preview": preview,
+        "state": PROPOSED if preview else REFUSED,
+        "created_at": utcnow(),
+    }
+
+    def transaction() -> dict[str, Any]:
+        with write_transaction():
+            _lock(username, system, tab)
+            store().query_write(_TABLE.insert().values(**values))
+            _keep_newest(username, system, tab)
+            [entry] = store().query_read(
+                select(*_TABLE.c).where(_TABLE.c.id == entry_id)
             )
-        )
-        older = store().query_read(
-            _newest_first(
-                select(_TABLE.c.id).where(_thread(username, system, tab))
-            ).offset(KEPT)
-        )
-        if older:
-            store().query_write(
-                _TABLE.delete().where(_TABLE.c.id.in_([row["id"] for row in older]))
-            )
-    [entry] = store().query_read(select(*_TABLE.c).where(_TABLE.c.id == entry_id))
-    return entry
+            return entry
+
+    return _db.retrying(transaction)
 
 
 def settle(
@@ -142,4 +167,10 @@ def count_entries(username: str, system: str, tab: str) -> int:
 
 def clear(username: str, system: str, tab: str) -> int:
     """Delete the thread; how many entries it had."""
-    return _db.changed(_TABLE.delete().where(_thread(username, system, tab)))
+
+    def transaction() -> int:
+        with write_transaction():
+            _lock(username, system, tab)
+            return _db.changed(_TABLE.delete().where(_thread(username, system, tab)))
+
+    return _db.retrying(transaction)

@@ -770,6 +770,17 @@ command_history = _table(
     Index("ix_command_history_preview", "preview"),
 )
 
+# One row per thread of command_history, a member's view of a system, which
+# every transaction that adds entries to the thread or deletes them locks
+# first (SELECT ... FOR UPDATE): two commands recorded at once would each
+# count the thread without the other's entry, and keep 201.
+command_thread = _table(
+    "command_thread",
+    Column("username", ID, primary_key=True),
+    Column("system_slug", SHORT, primary_key=True),
+    Column("tab", String(16), primary_key=True),
+)
+
 # The source of truth for which migration steps have landed; see
 # auto_ontology.dal.migrations.
 schema_version = _table(
