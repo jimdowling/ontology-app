@@ -30,6 +30,12 @@ const JUMP_LIFT = 12;
 
 const NO_ROLE = '';
 
+// No command adds a process: before the first, the backend answers every
+// command with interpret.NO_PROCESS.
+const EMPTY = 'No process yet: the documents job adds the processes your documents describe.';
+const EMPTY_EDITABLE =
+	'No process yet: the documents job adds the processes your documents describe, and you change them in Commands.';
+
 export type ProcessLane = { id: string; name: string; actor: DocumentProcessActor | null };
 export type PlacedStep = { step: DocumentProcessStep; lane: number; x: number; y: number };
 export type ProcessLayout = {
@@ -521,6 +527,11 @@ export const ProcessesView = ({
 					className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto"
 					aria-label="Processes"
 				>
+					{shown.length === 0 && (
+						<p className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
+							{canDecide ? EMPTY_EDITABLE : EMPTY}
+						</p>
+					)}
 					{shown.map((group) => (
 						<div key={group.documents.join('\n')} className="space-y-4">
 							{group.processes.map((process) => (

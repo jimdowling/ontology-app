@@ -19,6 +19,10 @@ import { PANEL_CARD_CLASS, StatementCard } from './StatementCard';
 
 const HIERARCHY = new Set(['IS_A', 'PART_OF']);
 
+const EMPTY = 'No IS_A or PART_OF yet.';
+const EMPTY_EDITABLE =
+	'No IS_A or PART_OF yet: ask in Commands, such as Backorder is a kind of Order line.';
+
 // Pixels. A column per level of the hierarchy, a row per Term.
 export const BOX_W = 184;
 export const BOX_H = 34;
@@ -182,6 +186,11 @@ export const TaxonomyView = ({
 					className="min-h-0 min-w-0 flex-1 overflow-auto rounded-lg border border-border bg-card/80"
 					aria-label="Taxonomy"
 				>
+					{layout.boxes.length === 0 && (
+						<p className="p-4 text-sm text-muted-foreground">
+							{canDecide ? EMPTY_EDITABLE : EMPTY}
+						</p>
+					)}
 					<div
 						className="relative"
 						style={{ width: layout.width, height: layout.height + BOX_H }}

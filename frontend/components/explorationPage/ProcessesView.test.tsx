@@ -7,7 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commandsApi } from '@/api/commands';
 import { ReviewState } from '@/enums/documents';
 import { item } from '@/test/documents';
-import type { DocumentProcess, DocumentProcessActor, DocumentProcessStep } from '@/types/documents';
+import type {
+	DocumentItem,
+	DocumentProcess,
+	DocumentProcessActor,
+	DocumentProcessStep,
+} from '@/types/documents';
 import {
 	COL_W,
 	LANE_H,
@@ -298,17 +303,22 @@ describe('the Processes view', () => {
 		expect(screen.queryByRole('region', { name: /^Step / })).toBeNull();
 	});
 
-	it('is not offered without processes', () => {
-		const { container } = render(
-			<ProcessesView
-				processes={[]}
-				rules={[]}
-				graph={null}
-				resolve={(f) => f}
-				canDecide
-				onDecided={vi.fn()}
-			/>,
-		);
+	it('says there is no process yet and where processes come from', () => {
+		const props = { processes: [], rules: [], graph: null, resolve: (f: DocumentItem) => f };
+		const { container } = render(<ProcessesView {...props} canDecide onDecided={vi.fn()} />);
 		expect(container.querySelectorAll('section')).toHaveLength(0);
+		expect(
+			screen.getByText(
+				'No process yet: the documents job adds the processes your documents describe, and you change them in Commands.',
+			),
+		).toBeTruthy();
+		cleanup();
+
+		render(<ProcessesView {...props} canDecide={false} onDecided={vi.fn()} />);
+		expect(
+			screen.getByText(
+				'No process yet: the documents job adds the processes your documents describe.',
+			),
+		).toBeTruthy();
 	});
 });
