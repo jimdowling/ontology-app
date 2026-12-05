@@ -299,19 +299,21 @@ def query_graph(request: Request, body: CypherQuery) -> dict[str, Any]:
 
     The statement runs with ``LIMIT <limit + 1>`` appended, which stops
     relate at the rows asked for; one that ends with a ``LIMIT`` of its
-    own runs as written when that is at most ``limit``.
+    own runs as written when that is at most ``limit``. Either runs only
+    when relate's plan of it shows that ``LIMIT`` capping all of its rows.
 
     400 with relate's message for a statement it refuses or fails, for
     ``LOAD CSV`` and for a call of a procedure other than those that read
     the graph (``db.labels``, ``db.propertyKeys``,
     ``db.relationshipTypes``, ``db.schema.*``, ``db.index.fulltext.*``,
     ``db.index.vector.*``, ``db.info``, ``db.ping``, ``dbms.components``,
-    ``dbms.info``), wherever they are in the statement; a comment or a
-    string literal is not read. 400 too for a statement relate cannot take
-    the appended ``LIMIT`` after, such as one with a ``LIMIT`` of its own
-    above ``limit`` or a procedure call without ``YIELD``, and for a
-    ``UNION`` of the statement's own branches, the last of which alone the
-    appended ``LIMIT`` caps. 403 for
+    ``dbms.info``), wherever they are in the statement, and for ``CALL``
+    followed by any other dotted name, or by a name and ``(``; a comment or
+    a string literal is not read. 400 too for a statement relate cannot
+    take the appended ``LIMIT`` after, such as one with a ``LIMIT`` of its
+    own above ``limit`` or a procedure call without ``YIELD``, and for a
+    ``UNION`` of the statement's own branches outside a subquery, the last
+    of which alone the appended ``LIMIT`` caps. 403 for
     ``graph`` from any member but the owner; 408 past the time limit; 409
     before a job has built the project's copy; 429 while the pod runs two
     statements, or one on the graph store; 503 when the app serves no

@@ -17,19 +17,20 @@ fetched, and a statement wrapped as ``CALL () { ... } RETURN * LIMIT n`` too,
 inside the subquery. So a statement runs with ``LIMIT <limit + 1>``
 appended, which stops the work at the rows asked for when the plan
 streams, or as written when it ends with a ``LIMIT`` of its own of at most
-``limit`` rows; any other, such as one whose own ``LIMIT`` is larger or a
-procedure call without ``YIELD``, is refused (:func:`_execute`). A
-``UNION`` of the statement's own branches is refused before it runs
-(:func:`check`): a ``LIMIT`` at its end caps the last branch only. One
-deadline bounds the statement and the conversion of its rows.
+``limit`` rows; either only once relate's plan of it (``EXPLAIN``) shows
+that ``LIMIT`` capping its top operator, so a ``UNION`` of the statement's
+own branches, the last of which alone it caps, is refused before it runs,
+and so is any other statement (:func:`_execute`). One deadline bounds the
+statement and the conversion of its rows.
 
 relate 1.5.0 refuses ``LOAD CSV`` of a local file unless
 ``RELATE_LOAD_CSV_DIR`` names a directory, and of a remote source, which
 its Python API cannot enable; that API has no option that turns off file
-import or procedures. So the statement
-is also read here, as relate reads it, without its comments and string
-literals: ``LOAD CSV`` is refused, and so is a call of any procedure but
-those that read the graph (:data:`READ_PROCEDURES`), at any depth.
+import or procedures. So ``LOAD CSV`` and a call of any procedure but those
+that read the graph (:data:`READ_PROCEDURES`) are refused where the plan
+shows them (:func:`_judged`), and, since it shows no subquery's clauses,
+wherever the statement holds them, read as relate reads it, without its
+comments and string literals (:func:`check`).
 """
 
 from __future__ import annotations
@@ -138,39 +139,44 @@ class Answer:
 
 def check(statement: str) -> str:
     """The statement as it is run: without a trailing ``;``. Raises
-    :class:`Refused` for ``LOAD CSV`` and for a call of a procedure not in
-    :data:`READ_PROCEDURES`, wherever they are, and for a ``UNION`` of the
-    statement's own branches, outside every ``{ }``; what a comment or a
-    string literal holds is not read, and a ``call`` in an expression,
-    where no clause starts, is a variable's name."""
+    :class:`Refused` for ``LOAD CSV``, and for a ``CALL`` that may call a
+    procedure not in :data:`READ_PROCEDURES`, wherever they are: a
+    ``CALL`` followed by a name whose parts are joined by dots, or by one
+    name and ``(``. A ``CALL`` after ``.``, ``:``, ``$`` or ``AS`` is a
+    name itself, and what a comment or a string literal holds is not read.
+    Inside a subquery this is the only check: relate's plan does not show
+    a subquery's clauses (:func:`_judged`)."""
     tokens = list(_tokens(statement))
-    for at, (kind, text) in enumerate(tokens):
-        if kind != _KEYWORD or (
+    for at, token in enumerate(tokens):
+        if token[0] != _KEYWORD or (
             at and (tokens[at - 1] in _QUALIFIERS or _is(tokens[at - 1], "AS"))
         ):
             continue
-        word = text.upper()
-        if word == "LOAD" and at + 1 < len(tokens) and _is(tokens[at + 1], "CSV"):
-            raise Refused(
-                "LOAD CSV is not run here: the Cypher tab only reads the ontology graph"
-            )
-        if word == "CALL" and not _in_expression(tokens, at):
+        if _is(token, "LOAD") and at + 1 < len(tokens) and _is(tokens[at + 1], "CSV"):
+            raise Refused(_LOAD_CSV_REFUSED)
+        if _is(token, "CALL"):
             name = _procedure(tokens, at + 1)
             if name is not None and name not in READ_PROCEDURES:
-                raise Refused(
-                    f"CALL {name} is not run here: the Cypher tab calls only the "
-                    f"procedures that read the graph: {', '.join(sorted(READ_PROCEDURES))}"
-                )
-    if _unioned(tokens):
-        raise Refused(_UNION_REFUSED)
+                raise Refused(_procedure_refused(name))
     return statement.strip().rstrip(";").rstrip()
 
 
+_LOAD_CSV_REFUSED = (
+    "LOAD CSV is not run here: the Cypher tab only reads the ontology graph"
+)
 _UNION_REFUSED = (
     "UNION is not run here: the Cypher tab bounds a statement by the LIMIT it "
     "appends, which caps only the last branch of a union, and relate builds "
-    "every row of the others; run each branch on its own"
+    "every row of the others; run each branch on its own, or the union in a "
+    "CALL subquery"
 )
+
+
+def _procedure_refused(name: str) -> str:
+    return (
+        f"CALL {name} is not run here: the Cypher tab calls only the "
+        f"procedures that read the graph: {', '.join(sorted(READ_PROCEDURES))}"
+    )
 
 
 _KEYWORD = "word"
@@ -180,39 +186,6 @@ _LITERAL = "literal"
 #: A word right after one of these, or after ``AS``, is a name: of a
 #: property, a label, a parameter or a variable.
 _QUALIFIERS = {(_SYMBOL, "."), (_SYMBOL, ":"), (_SYMBOL, "$")}
-#: The symbols and words an expression follows and no clause ends with, so
-#: that a ``CALL`` after one is a variable. ``*`` is one where it
-#: multiplies, and not after one of :data:`_PROJECTING`.
-_BEFORE_EXPRESSION = {(_SYMBOL, char) for char in ",([+-/%^=<>|!*"}
-#: The words after which ``*`` projects every variable and ends a clause,
-#: as in ``WITH *`` and ``YIELD *``.
-_PROJECTING = frozenset({"DISTINCT", "RETURN", "WITH", "YIELD"})
-_BEFORE_EXPRESSION_WORDS = frozenset(
-    {
-        "AND",
-        "BY",
-        "CASE",
-        "CONTAINS",
-        "DISTINCT",
-        "ELSE",
-        "ENDS",
-        "IN",
-        "IS",
-        "LIMIT",
-        "NOT",
-        "OFFSET",
-        "OR",
-        "RETURN",
-        "SKIP",
-        "STARTS",
-        "THEN",
-        "UNWIND",
-        "WHEN",
-        "WHERE",
-        "WITH",
-        "XOR",
-    }
-)
 
 
 def _tokens(statement: str) -> Iterator[tuple[str, str]]:
@@ -265,55 +238,25 @@ def _is(token: tuple[str, str], word: str) -> bool:
     return token[0] == _KEYWORD and token[1].upper() == word
 
 
-def _in_expression(tokens: list[tuple[str, str]], at: int) -> bool:
-    """Whether ``tokens[at]`` is in an expression, where no clause starts,
-    as ``call`` is in ``RETURN call AS desk`` and ``RETURN 2 * call``."""
-    if not at:
-        return False
-    before = tokens[at - 1]
-    if before == (_SYMBOL, "*"):
-        return not (
-            at > 1
-            and tokens[at - 2][0] == _KEYWORD
-            and tokens[at - 2][1].upper() in _PROJECTING
-        )
-    return before in _BEFORE_EXPRESSION or (
-        before[0] == _KEYWORD and before[1].upper() in _BEFORE_EXPRESSION_WORDS
-    )
-
-
-def _unioned(tokens: list[tuple[str, str]]) -> bool:
-    """Whether a ``UNION`` joins branches of the statement itself, outside
-    every ``{ }``."""
-    depth = 0
-    for at, token in enumerate(tokens):
-        if token == (_SYMBOL, "{"):
-            depth += 1
-        elif token == (_SYMBOL, "}"):
-            depth -= 1
-        elif (
-            depth == 0
-            and _is(token, "UNION")
-            and not (
-                at and (tokens[at - 1] in _QUALIFIERS or _is(tokens[at - 1], "AS"))
-            )
-            and not _in_expression(tokens, at)
-        ):
-            return True
-    return False
-
-
 def _procedure(tokens: list[tuple[str, str]], at: int) -> str | None:
-    """The name of the procedure the ``CALL`` before ``tokens[at]`` calls,
-    its parts joined by dots; ``None`` for a ``CALL { }`` subquery."""
+    """The procedure the ``CALL`` before ``tokens[at]`` may call: the names
+    from ``at`` joined by dots, when there are several or ``(`` follows
+    the one; ``None`` otherwise, as for a ``CALL { }`` or ``CALL ( ) { }``
+    subquery and a variable named ``call`` in an expression. relate 1.5.0
+    names every procedure with a dot, and calls one without ``(`` only as
+    the whole statement, which takes no appended ``LIMIT``."""
     parts: list[str] = []
     while at < len(tokens) and tokens[at][0] in (_KEYWORD, _NAME):
         parts.append(tokens[at][1])
-        if at + 1 < len(tokens) and tokens[at + 1] == (_SYMBOL, "."):
-            at += 2
+        at += 1
+        if at + 1 < len(tokens) and tokens[at] == (_SYMBOL, "."):
+            at += 1
         else:
             break
-    return ".".join(parts) if parts else None
+    opens = at < len(tokens) and tokens[at] == (_SYMBOL, "(")
+    if len(parts) > 1 or (parts and opens):
+        return ".".join(parts)
+    return None
 
 
 _DIGITS = frozenset("0123456789")
@@ -331,6 +274,47 @@ def _own_limit(statement: str) -> int | None:
     return None
 
 
+def _plan(
+    db: relate.Connection, statement: str, parameters: dict[str, Any]
+) -> Mapping[str, Any]:
+    """The top operator of relate's plan of ``statement``, compiled and not
+    run. Raises relate's error for a statement it cannot compile."""
+    return db.execute(f"EXPLAIN\n{statement}", parameters).consume().plan["root"]
+
+
+def _judged(top: Mapping[str, Any]) -> Mapping[str, Any]:
+    """``top`` once no operator of the plan under it is a ``UNION`` of the
+    statement's own branches, a ``LOAD CSV`` or a call of a procedure not
+    in :data:`READ_PROCEDURES`. Raises :class:`Refused`. relate 1.5.0 shows
+    a ``CALL { }`` subquery as one operator without its clauses, an
+    ``EXISTS``, ``COUNT`` or ``COLLECT`` subquery not at all, and a call
+    of ``apoc.*`` or ``db.create.*`` as a subquery: :func:`check` reads
+    those."""
+    found = [top]
+    while found:
+        operator = found.pop()
+        name = str(operator.get("operator") or "")
+        if name.startswith("Union"):
+            raise Refused(_UNION_REFUSED)
+        if "LoadCSV" in name:
+            raise Refused(_LOAD_CSV_REFUSED)
+        if "Procedure" in name:
+            called = str(operator.get("details") or "").split("(", 1)[0].strip()
+            if called not in READ_PROCEDURES:
+                raise Refused(_procedure_refused(called))
+        found.extend(operator.get("children") or [])
+    return top
+
+
+def _limited(top: Mapping[str, Any]) -> bool:
+    """Whether a ``LIMIT`` caps what the plan's top operator answers, all
+    the rows of the statement. relate 1.5.0 writes it as the last of the
+    operator's details, ``limit``, without its rows; a grouping key named
+    ``limit`` is listed before ``aggregation``."""
+    details = str(top.get("details") or "")
+    return details.rsplit(",", 1)[-1].strip() == "limit"
+
+
 def _execute(
     db: relate.Connection,
     statement: str,
@@ -338,35 +322,45 @@ def _execute(
     limit: int,
     deadline: float,
 ) -> relate.Cursor:
-    """``statement`` run with ``LIMIT <limit + 1>`` appended, or as written
-    when relate cannot take that after it and it ends with a ``LIMIT`` of
-    its own of at most ``limit`` rows. Raises :class:`Refused` for a
-    ``UNION`` of its own branches before anything runs, and for any other
-    statement relate compiles; relate's error for one it does not."""
-    if _unioned(list(_tokens(statement))):
-        raise Refused(_UNION_REFUSED)
+    """``statement`` run with ``LIMIT <limit + 1>`` appended, once relate's
+    plan of it shows that ``LIMIT`` capping its top operator; or as written
+    when relate cannot take that after it, it ends with a ``LIMIT`` of its
+    own of at most ``limit`` rows, and the plan shows that one capping its
+    top operator. Raises :class:`Refused` before anything runs for a plan
+    :func:`_judged` refuses and for any other statement relate compiles;
+    relate's error for one it does not."""
     db.statement_timeout = TIMEOUT_SECONDS
+    appended = f"{statement}\nLIMIT {limit + 1}"
     try:
-        # The LIMIT bounds the rows a statement of one branch answers;
-        # nothing bounds what relate holds at once on the way. Each value
-        # it builds, a subquery's rows, the input of a sort or DISTINCT, an
+        top = _judged(_plan(db, appended, parameters))
+    except relate.ProgrammingError as error:
+        if error.stage != "compile":
+            raise
+    else:
+        if not _limited(top):
+            raise Refused(
+                f"relate's plan of the statement does not cap all of its rows by "
+                f"the LIMIT {limit + 1} the Cypher tab appends, and relate would "
+                "build every one of them: write a statement that reads and ends "
+                "with RETURN"
+            )
+        # The LIMIT bounds the rows the statement answers; nothing bounds
+        # what relate holds at once on the way. Each value it builds, a
+        # subquery's rows, the input of a sort or DISTINCT, an
         # aggregation's list or the answer's rows, stops at its own
         # 256 MiB, and the statement at the deadline, 10 s; several values
         # under 256 MiB each may be held together, as by a subquery run per
         # row: five of 240 MB peaked at 750 MiB on relate 1.5.0, under a
         # RELATE_CONCURRENT_LOGICAL_WORKSPACE_LIMIT of 512 MiB too.
-        return db.execute(f"{statement}\nLIMIT {limit + 1}", parameters)
-    except relate.ProgrammingError as error:
-        if error.stage != "compile":
-            raise
+        db.statement_timeout = _left(deadline)
+        return db.execute(appended, parameters)
+    db.statement_timeout = _left(deadline)
+    top = _judged(_plan(db, statement, parameters))
     own = _own_limit(statement)
-    if own is not None and own <= limit:
+    if own is not None and own <= limit and _limited(top):
         db.statement_timeout = _left(deadline)
         return db.execute(statement, parameters)
-    # Compiled only, so that a statement relate cannot read answers its
-    # own error rather than this one.
-    db.execute(f"EXPLAIN\n{statement}", parameters)
-    if own is not None:
+    if own is not None and own > limit:
         raise Refused(
             f"The statement's LIMIT {own} is above the {limit} rows asked for, "
             "and relate would build every one of them: lower it to at most "

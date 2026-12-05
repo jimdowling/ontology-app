@@ -12,6 +12,7 @@ import json
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -580,7 +581,10 @@ def test_a_statement_that_cannot_take_the_limit_is_refused_unrun(
     with pytest.raises(query.Refused, match=says):
         query.run(seen, statement, {"rows": 5}, 10)
 
-    assert seen.statements == [f"{statement}\nLIMIT 11", f"EXPLAIN\n{statement}"]
+    assert seen.statements == [
+        f"EXPLAIN\n{statement}\nLIMIT 11",
+        f"EXPLAIN\n{statement}",
+    ]
 
 
 def test_a_statement_with_a_limit_of_its_own_within_the_rows_asked_runs_as_written(
@@ -590,7 +594,11 @@ def test_a_statement_with_a_limit_of_its_own_within_the_rows_asked_runs_as_writt
 
     answer = query.run(seen, statement, None, 10)
 
-    assert seen.statements == [f"{statement}\nLIMIT 11", statement]
+    assert seen.statements == [
+        f"EXPLAIN\n{statement}\nLIMIT 11",
+        f"EXPLAIN\n{statement}",
+        statement,
+    ]
     assert (answer.rows, answer.truncated) == ([[500], [499], [498], [497]], False)
 
 
@@ -599,6 +607,18 @@ FOUR_ROWS = (
     "RETURN 'order' AS desk UNION ALL RETURN 'line' AS desk "
     "UNION ALL RETURN 'pick' AS desk UNION ALL RETURN 'ship' AS desk"
 )
+
+
+#: Unions whose first branch ends in a name spelled as a keyword: an
+#: alias, a property or a grouping key.
+KEYWORD_NAMED_UNIONS = [
+    "WITH 2 AS with RETURN with AS desk UNION RETURN 3 AS desk",
+    "WITH {with: 2} AS m RETURN m.with AS desk UNION ALL RETURN 3 AS desk",
+    "UNWIND ['order', 'line'] AS desk RETURN desk, count(*) AS limit "
+    "UNION ALL RETURN 'pick' AS desk, 1 AS limit",
+    "WITH {distinct: 'wwi'} AS m RETURN m.distinct AS where "
+    "UNION RETURN 'order' AS where",
+]
 
 
 @pytest.mark.parametrize(
@@ -610,18 +630,21 @@ FOUR_ROWS = (
         "RETURN {desk: 'wwi'} AS m UNION RETURN {desk: 'order'} AS m",
         "RETURN count(*) AS n /* the desk */ UNION ALL RETURN 2 AS n",
         "CALL () { RETURN 1 AS n } RETURN n UNION RETURN 2 AS n",
+        *KEYWORD_NAMED_UNIONS,
+        *(f"{union} LIMIT 1" for union in KEYWORD_NAMED_UNIONS),
     ],
 )
 def test_a_union_of_the_statements_own_branches_is_refused(
     ask, seen: _Seen, statement: str
 ) -> None:
     """relate puts an appended LIMIT on the last branch alone: LIMIT 1
-    after the four branches of the wwi union answers all four rows."""
+    after the four branches of the wwi union answers all four rows. Its
+    plan shows the union, however the branches name their columns, and
+    nothing is run but the plan."""
     with pytest.raises(query.Refused, match="UNION is not run here"):
-        query.check(statement)
-    with pytest.raises(query.Refused, match="UNION is not run here"):
-        query.run(seen, statement, None, 1)
-    assert seen.statements == []
+        query.run(seen, query.check(statement), None, 1)
+    assert seen.statements
+    assert all(s.startswith("EXPLAIN\n") for s in seen.statements)
 
     refused = ask(OWNER, statement, limit=1)
     assert refused.status_code == 400, refused.text
@@ -651,6 +674,126 @@ def test_a_union_inside_a_subquery_or_a_name_union_runs(
     assert answer.json()["rows"] == rows
 
 
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "WITH {with: 2} AS desk, 3 AS call RETURN desk.with * call AS orders",
+        "WITH 2 AS with, 3 AS call RETURN with * call AS orders",
+        "WITH {with: 2, call: 3} AS desk RETURN desk.with * desk.call AS orders",
+        "UNWIND [3] AS call WITH call AS where RETURN 2 * where AS orders",
+        "WITH 2 AS union, 3 AS call RETURN union * call AS orders",
+        "UNWIND [3] AS call RETURN 2 * call AS orders ORDER BY call DESC",
+    ],
+)
+def test_a_name_spelled_as_a_keyword_before_a_multiplication_runs(
+    ask, statement: str
+) -> None:
+    """The wwi order desk's six orders, from a property, an alias or a
+    variable spelled as a clause's keyword, multiplied by one named
+    ``call``."""
+    answer = ask(OWNER, statement)
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["rows"] == [[6]]
+
+
+@pytest.mark.parametrize(
+    ("statement", "called", "planned"),
+    [
+        (
+            "MATCH (t:Term) WITH t.name AS with CALL db.createLabel('Secret') "
+            "RETURN with",
+            "db.createLabel",
+            True,
+        ),
+        (
+            "WITH {with: 2} AS desk, 3 AS call CALL db.createLabel('Secret') "
+            "RETURN desk",
+            "db.createLabel",
+            True,
+        ),
+        (
+            "WITH 1 AS where CALL db.createLabel('Secret') RETURN 2 * where AS desk",
+            "db.createLabel",
+            True,
+        ),
+        (
+            "WITH 'wwi' AS limit CALL tx.setMetaData({desk: limit}) "
+            "RETURN limit AS desk",
+            "tx.setMetaData",
+            True,
+        ),
+        (
+            "WITH {with: 2} AS m WITH m.with AS return "
+            "CALL apoc.create.addLabels([], ['Secret']) YIELD node RETURN node",
+            "apoc.create.addLabels",
+            False,
+        ),
+        (
+            "CALL () { WITH 1 AS with CALL db.createLabel('Secret') "
+            "RETURN with AS desk } RETURN desk",
+            "db.createLabel",
+            False,
+        ),
+        (
+            "RETURN COUNT { WITH 1 AS limit CALL db.createLabel('Secret') "
+            "RETURN limit } AS n",
+            "db.createLabel",
+            False,
+        ),
+    ],
+)
+def test_a_call_after_a_keyword_named_alias_is_refused(
+    ask, seen: _Seen, statement: str, called: str, planned: bool
+) -> None:
+    """A procedure that writes, called after a WITH whose last name is
+    spelled as a keyword, is refused by the statement's text, and where
+    relate's plan shows the call, by the plan alone too, before anything
+    runs. The plan shows neither a subquery's clauses nor a call of
+    ``apoc.*``."""
+    says = f"CALL {called} is not run here"
+    with pytest.raises(query.Refused, match=says.replace(".", r"\.")):
+        query.check(statement)
+    refused = ask(OWNER, statement)
+    assert refused.status_code == 400, refused.text
+    assert says in refused.json()["detail"]
+
+    if planned:
+        with pytest.raises(query.Refused, match=says.replace(".", r"\.")):
+            query.run(seen, statement, None, 10)
+        assert seen.statements == [f"EXPLAIN\n{statement}\nLIMIT 11"]
+
+
+@pytest.mark.parametrize(
+    ("statement", "says"),
+    [
+        ("LOAD CSV FROM 'file:///wwi_orders.csv' AS line RETURN line", "LOAD CSV"),
+        ("CALL db.createLabel('Secret')", "CALL db.createLabel"),
+        ("OPTIONAL CALL tx.setMetaData({desk: 'wwi'})", "CALL tx.setMetaData"),
+        (
+            "RETURN 1 AS n UNION ALL MATCH (t:Term) RETURN count(t) AS n LIMIT 1",
+            "UNION",
+        ),
+    ],
+)
+def test_the_plan_refuses_what_it_shows_before_anything_runs(
+    seen: _Seen, statement: str, says: str
+) -> None:
+    with pytest.raises(query.Refused, match=f"{says} is not run here"):
+        query.run(seen, statement, None, 10)
+
+    assert all(s.startswith("EXPLAIN\n") for s in seen.statements)
+
+
+def test_only_a_limit_last_in_the_top_operators_details_caps_the_rows() -> None:
+    """relate 1.5.0 lists a grouping key named ``limit`` among the
+    operator's details, before ``aggregation``."""
+    grouped = "3 item(s), keys: limit, skip, aggregation"
+    assert not query._limited({"operator": "EagerAggregation", "details": grouped})
+    capped = {"operator": "EagerAggregation", "details": f"{grouped}, limit"}
+    assert query._limited(capped)
+
+
 def test_a_statement_relate_cannot_read_answers_its_own_error(seen: _Seen) -> None:
     with pytest.raises(relate.ProgrammingError, match="expected RightParen") as error:
         query.run(seen, "MATCH (t:Term RETURN t", None, 10)
@@ -671,6 +814,10 @@ class _Records:
 
     def fetchmany(self, size: int) -> list[dict[str, Any]]:
         return self.records[:size]
+
+    def consume(self) -> Any:
+        top = {"operator": "ProduceResults", "details": "1 item(s), limit"}
+        return SimpleNamespace(plan={"root": top})
 
 
 class _Shelves(list):
