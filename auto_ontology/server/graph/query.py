@@ -151,7 +151,7 @@ def check(statement: str) -> str:
             raise Refused(
                 "LOAD CSV is not run here: the Cypher tab only reads the ontology graph"
             )
-        if word == "CALL" and not (at and _in_expression(tokens[at - 1])):
+        if word == "CALL" and not _in_expression(tokens, at):
             name = _procedure(tokens, at + 1)
             if name is not None and name not in READ_PROCEDURES:
                 raise Refused(
@@ -169,9 +169,12 @@ _LITERAL = "literal"
 #: property, a label, a parameter or a variable.
 _QUALIFIERS = {(_SYMBOL, "."), (_SYMBOL, ":"), (_SYMBOL, "$")}
 #: The symbols and words an expression follows and no clause ends with, so
-#: that a ``CALL`` after one is a variable. ``*`` is not one: ``WITH *``
-#: ends a clause.
-_BEFORE_EXPRESSION = {(_SYMBOL, char) for char in ",([+-/%^=<>|!"}
+#: that a ``CALL`` after one is a variable. ``*`` is one where it
+#: multiplies, and not after one of :data:`_PROJECTING`.
+_BEFORE_EXPRESSION = {(_SYMBOL, char) for char in ",([+-/%^=<>|!*"}
+#: The words after which ``*`` projects every variable and ends a clause,
+#: as in ``WITH *`` and ``YIELD *``.
+_PROJECTING = frozenset({"DISTINCT", "RETURN", "WITH", "YIELD"})
 _BEFORE_EXPRESSION_WORDS = frozenset(
     {
         "AND",
@@ -250,9 +253,18 @@ def _is(token: tuple[str, str], word: str) -> bool:
     return token[0] == _KEYWORD and token[1].upper() == word
 
 
-def _in_expression(before: tuple[str, str]) -> bool:
-    """Whether a word right after ``before`` is in an expression, where no
-    clause starts, as ``call`` is in ``RETURN call AS desk``."""
+def _in_expression(tokens: list[tuple[str, str]], at: int) -> bool:
+    """Whether ``tokens[at]`` is in an expression, where no clause starts,
+    as ``call`` is in ``RETURN call AS desk`` and ``RETURN 2 * call``."""
+    if not at:
+        return False
+    before = tokens[at - 1]
+    if before == (_SYMBOL, "*"):
+        return not (
+            at > 1
+            and tokens[at - 2][0] == _KEYWORD
+            and tokens[at - 2][1].upper() in _PROJECTING
+        )
     return before in _BEFORE_EXPRESSION or (
         before[0] == _KEYWORD and before[1].upper() in _BEFORE_EXPRESSION_WORDS
     )

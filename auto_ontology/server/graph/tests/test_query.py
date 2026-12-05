@@ -249,6 +249,15 @@ def test_a_refused_statement_answers_400_with_the_reason(
             "MATCH (t:Term) WITH * CALL db.createLabel('Secret') RETURN t",
             "db.createLabel",
         ),
+        ("MATCH (t:Term) with * call db.createLabel('x') RETURN t", "db.createLabel"),
+        (
+            "MATCH (t:Term) WITH DISTINCT * CALL db.createLabel('x') RETURN t",
+            "db.createLabel",
+        ),
+        (
+            "CALL db.labels() YIELD * CALL db.createLabel('x') RETURN label",
+            "db.createLabel",
+        ),
         (
             "MATCH (t:Term) WHERE t.name = 'Order' CALL db.createLabel('x') RETURN t",
             "db.createLabel",
@@ -288,6 +297,8 @@ def test_no_comment_or_quoting_hides_load_csv_or_a_procedure_call(
         "UNWIND [2] AS call WITH call WHERE call > 1 RETURN DISTINCT call",
         "UNWIND [1] AS call RETURN [x IN [call] | x + call][0] AS n, call AS desk, 2",
         "UNWIND [2] AS call RETURN CASE WHEN call = 2 THEN call ELSE 0 END AS n",
+        "UNWIND [1] AS call RETURN 2 * call AS desk",
+        "UNWIND [2] AS call WITH call, call * call AS desk RETURN desk / call AS n",
     ],
 )
 def test_a_read_that_only_mentions_them_runs(ask, statement: str) -> None:
@@ -295,6 +306,13 @@ def test_a_read_that_only_mentions_them_runs(ask, statement: str) -> None:
 
     assert answer.status_code == 200, answer.text
     assert answer.json()["rows"][0][-1] == 2
+
+
+def test_a_variable_named_call_is_multiplied(ask) -> None:
+    answer = ask(OWNER, "UNWIND [2] AS call RETURN 2 * call AS desk")
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["rows"] == [[4]]
 
 
 def test_the_procedures_that_read_are_called_at_any_depth(ask) -> None:
