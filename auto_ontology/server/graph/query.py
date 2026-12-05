@@ -371,7 +371,13 @@ def run(
     ms = round((time.monotonic() - started) * 1000)
     columns = list(cursor.columns)
     rows, truncated = _rows(columns, records[:limit], deadline)
+    _check_deadline(deadline)
     return Answer(columns, rows, truncated or len(records) > limit, ms)
+
+
+def _check_deadline(deadline: float) -> None:
+    if time.monotonic() > deadline:
+        raise TimedOut("the time limit passed while its rows were read")
 
 
 def _size(found: Any) -> int:
@@ -403,6 +409,7 @@ def _rows(
 
 
 def _cell(found: Any, deadline: float) -> tuple[Any, bool]:
+    _check_deadline(deadline)
     if isinstance(found, str):
         if len(found) <= CELL_CHARACTERS:
             return found, False
@@ -436,8 +443,7 @@ class _Json:
         self.size += len(piece)
         if self.size > self.room:
             raise _Full
-        if time.monotonic() > self.deadline:
-            raise TimedOut("the time limit passed while its rows were read")
+        _check_deadline(self.deadline)
 
     def text(self, found: str) -> None:
         self.put(json.dumps(found[: self.room - self.size + 1], ensure_ascii=False))

@@ -637,6 +637,46 @@ def test_the_deadline_runs_through_the_conversion_of_the_rows(
     assert db.statement_timeout is None
 
 
+class _SlowRecord(dict):
+    """A row of the wwi order desk whose values take a while to read."""
+
+    reads = 0
+
+    def __getitem__(self, column: str) -> Any:
+        time.sleep(0.01)
+        _SlowRecord.reads += 1
+        return super().__getitem__(column)
+
+
+def test_the_deadline_runs_through_rows_of_strings_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(query, "TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(_SlowRecord, "reads", 0)
+    db = _Records([_SlowRecord(desk="wwi") for _ in range(300)])
+
+    with pytest.raises(query.TimedOut):
+        query.run(db, "RETURN 'wwi' AS desk", None, 300)
+    assert _SlowRecord.reads < 100
+
+
+class _Late(_Records):
+    """A connection whose rows arrive after the deadline."""
+
+    def fetchmany(self, size: int) -> list[dict[str, Any]]:
+        time.sleep(0.3)
+        return []
+
+
+def test_rows_read_after_the_deadline_are_not_answered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(query, "TIMEOUT_SECONDS", 0.2)
+
+    with pytest.raises(query.TimedOut):
+        query.run(_Late([{"desk": "wwi"}]), "RETURN 'wwi' AS desk", None, 10)
+
+
 def test_the_stores_say_who_reads_what(
     app: FastAPI, app_graph: AppGraph, copies: Path, tmp_path: Path
 ) -> None:
