@@ -17,8 +17,17 @@ fetched, and a statement wrapped as ``CALL () { ... } RETURN * LIMIT n`` too,
 inside the subquery. So a statement runs with ``LIMIT <limit + 1>`` appended
 when relate takes that, which stops the work at the rows asked for when the
 plan streams, and as written when it does not (a statement with its own
-``LIMIT``, a procedure call without ``YIELD``); a time limit bounds it either
-way.
+``LIMIT``, a procedure call without ``YIELD``). One deadline bounds the
+statement and the conversion of its rows; the rows a statement materialises
+are bounded by it alone, and each value by relate's own limit of 256 MiB.
+
+relate 1.5.0 refuses ``LOAD CSV`` of a local file unless
+``RELATE_LOAD_CSV_DIR`` names a directory, and of a remote source, which
+its Python API cannot enable; that API has no option that turns off file
+import or procedures. So the statement
+is also read here, as relate reads it, without its comments and string
+literals: ``LOAD CSV`` is refused, and so is a call of any procedure but
+those that read the graph (:data:`READ_PROCEDURES`), at any depth.
 """
 
 from __future__ import annotations
@@ -28,7 +37,7 @@ import math
 import re
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, time as clock_time
@@ -45,17 +54,35 @@ COPY = "copy"
 TIMEOUT_SECONDS = 10.0
 DEFAULT_LIMIT = 200
 MAX_LIMIT = 1000
-#: A cell's compact JSON is cut to this many characters, and the rows of an
-#: answer to about this many in all.
+#: A cell's compact JSON is cut to this many characters, and an answer's
+#: columns and rows stop before their JSON passes this many bytes.
 CELL_CHARACTERS = 4096
-ANSWER_CHARACTERS = 2 * 1024 * 1024
+ANSWER_BYTES = 2 * 1024 * 1024
 #: Each reader holds the whole copy in memory: one, and statements queue.
 COPY_READERS = 1
 
-#: ``LOAD CSV`` reads outside the store, which relate allows from a
-#: directory ``RELATE_LOAD_CSV_DIR`` names; ``db.createLabel`` answers on a
-#: read-only open.
-_REFUSED = re.compile(r"\bload\s+csv\b|\bdb\s*\.\s*create", re.IGNORECASE)
+#: The procedures of relate 1.5.0 a statement may call: those that read the
+#: graph, its schema and its indexes, and the engine's version.
+READ_PROCEDURES = frozenset(
+    {
+        "db.index.fulltext.listAvailableAnalyzers",
+        "db.index.fulltext.queryNodes",
+        "db.index.fulltext.queryRelationships",
+        "db.index.vector.queryNodes",
+        "db.index.vector.queryRelationships",
+        "db.info",
+        "db.labels",
+        "db.ping",
+        "db.propertyKeys",
+        "db.relationshipTypes",
+        "db.schema.nodeTypeProperties",
+        "db.schema.relTypeProperties",
+        "db.schema.visualization",
+        "dbms.components",
+        "dbms.info",
+    }
+)
+_WORD = re.compile(r"[^\W\d]\w*")
 _TIMED_OUT = "StatementTimeout"
 
 
@@ -109,24 +136,121 @@ class Answer:
 
 def check(statement: str) -> str:
     """The statement as it is run: without a trailing ``;``. Raises
-    :class:`Refused` for ``LOAD CSV`` and a ``db.create...`` procedure."""
-    if _REFUSED.search(statement):
-        raise Refused(
-            "LOAD CSV and the db.create procedures are not run here: the "
-            "Cypher tab only reads the ontology graph"
-        )
+    :class:`Refused` for ``LOAD CSV`` and for a call of a procedure not in
+    :data:`READ_PROCEDURES`, wherever they are; what a comment or a string
+    literal holds is not read."""
+    tokens = list(_tokens(statement))
+    for at, (kind, text) in enumerate(tokens):
+        if kind != _KEYWORD or (
+            at and (tokens[at - 1] in _QUALIFIERS or _is(tokens[at - 1], "AS"))
+        ):
+            continue
+        word = text.upper()
+        if word == "LOAD" and at + 1 < len(tokens) and _is(tokens[at + 1], "CSV"):
+            raise Refused(
+                "LOAD CSV is not run here: the Cypher tab only reads the ontology graph"
+            )
+        if word == "CALL":
+            name = _procedure(tokens, at + 1)
+            if name is not None and name not in READ_PROCEDURES:
+                raise Refused(
+                    f"CALL {name} is not run here: the Cypher tab calls only the "
+                    f"procedures that read the graph: {', '.join(sorted(READ_PROCEDURES))}"
+                )
     return statement.strip().rstrip(";").rstrip()
 
 
+_KEYWORD = "word"
+_NAME = "name"
+_SYMBOL = "symbol"
+#: A word right after one of these, or after ``AS``, is a name: of a
+#: property, a label, a parameter or a variable.
+_QUALIFIERS = {(_SYMBOL, "."), (_SYMBOL, ":"), (_SYMBOL, "$")}
+
+
+def _tokens(statement: str) -> Iterator[tuple[str, str]]:
+    """The words, quoted names and symbols of ``statement`` as relate 1.5.0
+    splits it, without comments and string literals: a ``//`` comment ends
+    at a newline only, a ``/* */`` one does not nest, a backslash escapes
+    the next character of a string, and a doubled backtick is one backtick
+    of a quoted name."""
+    at, end = 0, len(statement)
+    while at < end:
+        char = statement[at]
+        if char.isspace():
+            at += 1
+        elif statement.startswith("//", at):
+            newline = statement.find("\n", at)
+            at = end if newline < 0 else newline + 1
+        elif statement.startswith("/*", at):
+            close = statement.find("*/", at + 2)
+            at = end if close < 0 else close + 2
+        elif char in "'\"":
+            at += 1
+            while at < end and statement[at] != char:
+                at += 2 if statement[at] == "\\" else 1
+            at += 1
+        elif char == "`":
+            name: list[str] = []
+            at += 1
+            while at < end:
+                if statement.startswith("``", at):
+                    name.append("`")
+                    at += 2
+                elif statement[at] == "`":
+                    break
+                else:
+                    name.append(statement[at])
+                    at += 1
+            at += 1
+            yield _NAME, "".join(name)
+        elif found := _WORD.match(statement, at):
+            at = found.end()
+            yield _KEYWORD, found.group()
+        else:
+            at += 1
+            yield _SYMBOL, char
+
+
+def _is(token: tuple[str, str], word: str) -> bool:
+    return token[0] == _KEYWORD and token[1].upper() == word
+
+
+def _procedure(tokens: list[tuple[str, str]], at: int) -> str | None:
+    """The name of the procedure the ``CALL`` before ``tokens[at]`` calls,
+    its parts joined by dots; ``None`` for a ``CALL { }`` subquery."""
+    parts: list[str] = []
+    while at < len(tokens) and tokens[at][0] in (_KEYWORD, _NAME):
+        parts.append(tokens[at][1])
+        if at + 1 < len(tokens) and tokens[at + 1] == (_SYMBOL, "."):
+            at += 2
+        else:
+            break
+    return ".".join(parts) if parts else None
+
+
 def _execute(
-    db: relate.Connection, statement: str, parameters: dict[str, Any], limit: int
+    db: relate.Connection,
+    statement: str,
+    parameters: dict[str, Any],
+    limit: int,
+    deadline: float,
 ) -> relate.Cursor:
+    db.statement_timeout = TIMEOUT_SECONDS
     try:
         return db.execute(f"{statement}\nLIMIT {limit + 1}", parameters)
     except relate.ProgrammingError as error:
         if error.stage != "compile":
             raise
+    db.statement_timeout = _left(deadline)
     return db.execute(statement, parameters)
+
+
+def _left(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimedOut("the time limit passed")
+    return left
 
 
 def run(
@@ -136,16 +260,23 @@ def run(
     limit: int,
 ) -> Answer:
     """Run the checked ``statement`` on the read-only connection ``db``, on
-    its own thread, with :data:`TIMEOUT_SECONDS`, and return at most
-    ``limit`` rows with each value as JSON (:func:`value`).
+    its own thread, and return at most ``limit`` rows, each value as JSON:
+    a node as its ``labels`` and ``properties``, a relationship as its
+    ``type`` and ``properties``, a path as its ``nodes`` and
+    ``relationships``, a temporal value in ISO 8601, anything else JSON
+    cannot hold as its text. A value whose compact JSON passes
+    :data:`CELL_CHARACTERS` is that JSON cut, and the rows stop before the
+    JSON of the columns and rows passes :data:`ANSWER_BYTES`.
 
-    Raises :class:`TimedOut`, and ``relate.Error`` for a statement relate
-    refuses or fails. The connection's own time limit is restored."""
+    Raises :class:`TimedOut` when the statement and the conversion of its
+    rows run past :data:`TIMEOUT_SECONDS` together, and ``relate.Error``
+    for a statement relate refuses or fails. The connection's own time
+    limit is restored."""
     previous = db.statement_timeout
-    db.statement_timeout = TIMEOUT_SECONDS
     started = time.monotonic()
+    deadline = started + TIMEOUT_SECONDS
     try:
-        cursor = _execute(db, statement, parameters or {}, limit)
+        cursor = _execute(db, statement, parameters or {}, limit, deadline)
         records = cursor.fetchmany(limit + 1)
     except relate.OperationalError as error:
         if error.kind == _TIMED_OUT:
@@ -155,57 +286,127 @@ def run(
         db.statement_timeout = previous
     ms = round((time.monotonic() - started) * 1000)
     columns = list(cursor.columns)
+    rows, truncated = _rows(columns, records[:limit], deadline)
+    return Answer(columns, rows, truncated or len(records) > limit, ms)
+
+
+def _size(found: Any) -> int:
+    return len(json.dumps(found, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+def _rows(
+    columns: list[str], records: list[Any], deadline: float
+) -> tuple[list[list[Any]], bool]:
+    """The cells of ``records`` converted one at a time, and whether any was
+    cut or the rows stopped at :data:`ANSWER_BYTES`: the bytes of
+    ``[columns, rows]`` as compact JSON."""
+    size = _size(columns) + len("[,[]]")
     rows: list[list[Any]] = []
-    size = 0
-    truncated = len(records) > limit
-    for record in records[:limit]:
-        row = []
+    truncated = False
+    for record in records:
+        row: list[Any] = []
+        grown = len("[]") + (1 if rows else 0)
         for column in columns:
-            cell, cut = _cut(value(record[column]))
+            cell, cut = _cell(record[column], deadline)
             truncated |= cut
             row.append(cell)
-            size += len(json.dumps(cell, ensure_ascii=False))
-        if size > ANSWER_CHARACTERS:
-            truncated = True
-            break
+            grown += _size(cell) + (1 if len(row) > 1 else 0)
+            if size + grown > ANSWER_BYTES:
+                return rows, True
         rows.append(row)
-    return Answer(columns, rows, truncated, ms)
+        size += grown
+    return rows, truncated
 
 
-def value(found: Any) -> Any:
-    """A value of a row as JSON: a node as its ``labels`` and
-    ``properties``, a relationship as its ``type`` and ``properties``, a
-    path as its ``nodes`` and ``relationships``, a temporal value in ISO
-    8601, anything else JSON cannot hold as its text."""
-    if found is None or isinstance(found, (bool, int, str)):
-        return found
-    if isinstance(found, float):
-        return found if math.isfinite(found) else str(found)
-    if isinstance(found, relate.Node):
-        return {"labels": list(found.labels), "properties": value(dict(found))}
-    if isinstance(found, relate.Relationship):
-        return {"type": found.type, "properties": value(dict(found))}
-    if isinstance(found, relate.Path):
-        return {
-            "nodes": [value(node) for node in found.nodes],
-            "relationships": [value(link) for link in found.relationships],
-        }
-    if isinstance(found, Mapping):
-        return {str(key): value(inner) for key, inner in found.items()}
-    if isinstance(found, (list, tuple, set, frozenset)):
-        return [value(inner) for inner in found]
-    if isinstance(found, (date, clock_time)):
-        return found.isoformat()
-    if isinstance(found, bytes):
-        return f"<{len(found)} bytes>"
-    return str(found)
+def _cell(found: Any, deadline: float) -> tuple[Any, bool]:
+    if isinstance(found, str):
+        if len(found) <= CELL_CHARACTERS:
+            return found, False
+        return found[:CELL_CHARACTERS] + "...", True
+    text = _Json(CELL_CHARACTERS, deadline)
+    try:
+        text.value(found)
+    except _Full:
+        return "".join(text.pieces)[:CELL_CHARACTERS] + "...", True
+    return json.loads("".join(text.pieces)), False
 
 
-def _cut(cell: Any) -> tuple[Any, bool]:
-    text = cell if isinstance(cell, str) else json.dumps(cell, ensure_ascii=False)
-    if len(text) <= CELL_CHARACTERS:
-        return cell, False
-    return text[:CELL_CHARACTERS] + "...", True
+class _Full(Exception):
+    pass
+
+
+class _Json:
+    """A value's compact JSON, written a piece at a time; raises
+    :class:`_Full` once it passes ``room`` characters, and
+    :class:`TimedOut` once ``deadline`` passes, so a large value costs no
+    more than its first ``room`` characters."""
+
+    def __init__(self, room: int, deadline: float) -> None:
+        self.pieces: list[str] = []
+        self.size = 0
+        self.room = room
+        self.deadline = deadline
+
+    def put(self, piece: str) -> None:
+        self.pieces.append(piece)
+        self.size += len(piece)
+        if self.size > self.room:
+            raise _Full
+        if time.monotonic() > self.deadline:
+            raise TimedOut("the time limit passed while its rows were read")
+
+    def text(self, found: str) -> None:
+        self.put(json.dumps(found[: self.room - self.size + 1], ensure_ascii=False))
+
+    def value(self, found: Any) -> None:
+        if found is None or isinstance(found, (bool, int)):
+            self.put(json.dumps(found))
+        elif isinstance(found, float):
+            self.put(json.dumps(found) if math.isfinite(found) else f'"{found}"')
+        elif isinstance(found, str):
+            self.text(found)
+        elif isinstance(found, relate.Node):
+            self.put('{"labels":')
+            self.value(list(found.labels))
+            self.put(',"properties":')
+            self.entries(found.items())
+            self.put("}")
+        elif isinstance(found, relate.Relationship):
+            self.put('{"type":')
+            self.text(found.type)
+            self.put(',"properties":')
+            self.entries(found.items())
+            self.put("}")
+        elif isinstance(found, relate.Path):
+            self.put('{"nodes":')
+            self.value(found.nodes)
+            self.put(',"relationships":')
+            self.value(found.relationships)
+            self.put("}")
+        elif isinstance(found, Mapping):
+            self.entries(found.items())
+        elif isinstance(found, (list, tuple, set, frozenset)):
+            self.put("[")
+            for n, inner in enumerate(found):
+                if n:
+                    self.put(",")
+                self.value(inner)
+            self.put("]")
+        elif isinstance(found, (date, clock_time)):
+            self.text(found.isoformat())
+        elif isinstance(found, bytes):
+            self.text(f"<{len(found)} bytes>")
+        else:
+            self.text(str(found))
+
+    def entries(self, items: Iterable[tuple[Any, Any]]) -> None:
+        self.put("{")
+        for n, (key, inner) in enumerate(items):
+            self.put(
+                ("," if n else "") + json.dumps(str(key), ensure_ascii=False) + ":"
+            )
+            self.value(inner)
+        self.put("}")
 
 
 # ---------------------------------------------------------------------------
