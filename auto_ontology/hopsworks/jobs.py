@@ -24,6 +24,10 @@ part one request failed at is done by the next. A job found under
 ``<slug>-documents`` that does not run this system's documents script with
 one ``--config``, the ingest job's, read as the launcher reads it at start
 (:func:`~auto_ontology.hopsworks.launch.launch_arguments`), is left alone.
+Nor is a documents job made, scheduled, recorded or started whose default
+arguments, or the ingest job's it is made of, do not name one
+``ontology.yaml`` with a ``--config`` that is not blank: its launcher
+refuses to start without one.
 """
 
 from __future__ import annotations
@@ -207,12 +211,28 @@ def _script(path: Any) -> str:
 
 
 def _config_argument(args: Any) -> str | None:
-    """The ``--config`` of a job's default arguments as the launcher reads
-    it at start; ``None`` when they name none. Raises ``ValueError`` for
-    arguments that name more than one, or that cannot be read."""
+    """The ``--config`` of a documents job's default arguments as its
+    launcher reads it at start. Raises ``ValueError`` for arguments that
+    name none, a blank one or more than one, or that cannot be read."""
     from auto_ontology.hopsworks.launch import launch_arguments
 
-    return launch_arguments(shlex.split(str(args or "")))[0]
+    return launch_arguments(shlex.split(str(args or "")), required=True)[0]
+
+
+def _unconfigured(name: str, job: Any) -> str | None:
+    """Why the documents job ``job`` is neither set up nor started: its
+    default arguments do not name one ``ontology.yaml``
+    (:func:`_config_argument`); ``None`` when they do."""
+    args = (job.config or {}).get("defaultArgs")
+    try:
+        _config_argument(args)
+    except ValueError as refused:
+        return (
+            f"{name} is neither set up nor started: its arguments "
+            f"{args or 'none'!r} do not name one ontology.yaml ({refused}). "
+            "Give it the ingest job's --config."
+        )
+    return None
 
 
 def _documents_settings(ingest: Any) -> dict[str, Any]:
@@ -236,11 +256,9 @@ def _foreign(name: str, job: Any, ingest: Any | None) -> str | None:
     try:
         ours = _documents_settings(ingest) if ingest is not None else None
         config_path = _config_argument(settings.get("defaultArgs"))
-        if (
-            ours is not None
-            and config_path is not None
-            and (_script(settings.get("appPath")), config_path)
-            == (_script(ours["appPath"]), _config_argument(ours.get("defaultArgs")))
+        if ours is not None and (_script(settings.get("appPath")), config_path) == (
+            _script(ours["appPath"]),
+            _config_argument(ours.get("defaultArgs")),
         ):
             return None
     except ValueError:
@@ -256,11 +274,21 @@ def _foreign(name: str, job: Any, ingest: Any | None) -> str | None:
 def _from_ingest(api: Any, ingest: Any | None, name: str) -> Any:
     """``name`` created from the ingest job's configuration. Raises
     :class:`UnknownJobError` without an ingest job, ``ValueError`` for one
-    that does not run the system's ``jobs/ingest.py``, and what the client
-    raises."""
+    that does not run the system's ``jobs/ingest.py``, :class:`SetupError`
+    for one whose default arguments do not name one ``ontology.yaml``
+    (:func:`_config_argument`), and what the client raises."""
     if ingest is None:
         raise UnknownJobError(INGEST)
     settings = _documents_settings(ingest)
+    args = settings.get("defaultArgs")
+    try:
+        _config_argument(args)
+    except ValueError as refused:
+        raise SetupError(
+            f"the ingest job's arguments {args or 'none'!r} do not name one "
+            f"ontology.yaml ({refused}), and {name} would be made with them; "
+            "give the ingest job its --config"
+        ) from refused
     if "appName" in settings:
         settings["appName"] = name
     return api.create_job(name, settings)
@@ -353,7 +381,9 @@ def documents_job(*, create: bool = False, start: bool = False) -> DocumentsJob:
     ``<slug>-documents`` while ``ontology.yaml`` names none, which does not
     run this system's documents script with its configuration, is neither
     recorded nor started: the answer's ``conflict`` and ``error`` say what
-    it runs. Never raises: what failed is the answer's ``error``."""
+    it runs. Nor is a job, found or to be made, whose default arguments do
+    not name one ``ontology.yaml``: ``error`` says so. Never raises: what
+    failed is the answer's ``error``."""
     from auto_ontology.hopsworks.config import current
 
     config = current()
@@ -377,6 +407,12 @@ def documents_job(*, create: bool = False, start: bool = False) -> DocumentsJob:
             created = True
         if job is None:
             return DocumentsJob(name)
+        unconfigured = _unconfigured(name, job)
+        if unconfigured is not None:
+            schedule, next_run = _scheduled(job)
+            return DocumentsJob(
+                name, True, schedule=schedule, next_run=next_run, error=unconfigured
+            )
         if create:
             problems = _set_up(api, config, name, job, ingest)
         if start:

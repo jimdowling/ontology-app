@@ -29,7 +29,10 @@ changing, 422 for one its contract refuses; the documents job is then
 created from the ingest job when the system has none
 (:func:`~auto_ontology.hopsworks.jobs.documents_job`) and started. A job
 under the documents job's name that is not this system's is refused 409,
-before anything is written, and never started.
+before anything is written, and never started. One whose default
+arguments, or the ingest job's it is made of, do not name one
+``ontology.yaml`` with ``--config`` is neither made, set up nor started,
+and the answer's ``job.error`` says why.
 
 Each route is plain ``def``: FastAPI runs it on a worker thread, away from
 the event loop, as the dataset and jobs API calls block.

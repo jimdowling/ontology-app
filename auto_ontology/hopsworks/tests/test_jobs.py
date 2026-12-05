@@ -269,3 +269,120 @@ def test_a_daily_ingest_at_23_45_schedules_the_documents_job_after_midnight(
     job_api(monkeypatch, ingest_job("0 45 23 * * ?"))
     made = jobs.documents_job(create=True)
     assert (made.error, made.schedule) == (None, "0 15 0 * * ?")
+
+
+CONFIG = "Users/meb10000/sales-ontology/ontology.yaml"
+#: Default arguments that do not name one ontology.yaml with a --config
+#: that is not blank: none, an empty or blank one, and two, one of them
+#: abbreviated as argparse takes it.
+UNNAMED = [
+    "",
+    "--scan-pages 50",
+    "--config ''",
+    "--config=",
+    "--config '  '",
+    f"--config {CONFIG} --config {CONFIG}",
+    f"--config {CONFIG} --conf {CONFIG}",
+]
+
+
+@pytest.mark.parametrize("named", [True, False])
+@pytest.mark.parametrize("args", UNNAMED)
+def test_a_found_documents_job_without_one_config_is_never_set_up_or_started(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, args: str, named: bool
+) -> None:
+    """Named in ontology.yaml or found under its default name, the wwi
+    system's documents job whose launcher would load another ontology.yaml,
+    or refuse to start, is neither scheduled, recorded nor run."""
+    from auto_ontology.hopsworks.tests.system_files import (
+        FakeJob,
+        ingest_job,
+        job_api,
+        system_directory,
+    )
+    from auto_ontology.hopsworks.tests.test_config import DOCUMENT
+
+    ingest = ingest_job()
+    assert ingest.config["defaultArgs"] == f"--config {CONFIG}"
+    names = {**DOCUMENT["jobs"], "documents": "sales-ontology-documents"}
+    directory = system_directory(
+        tmp_path, monkeypatch, **({"jobs": names} if named else {})
+    )
+    found = FakeJob(
+        "sales-ontology-documents",
+        {
+            **ingest.config,
+            "appPath": ingest.config["appPath"].replace("ingest.py", "documents.py"),
+            "defaultArgs": args,
+        },
+    )
+    api = job_api(monkeypatch, ingest, found)
+    before = {
+        name: (directory / name).read_text()
+        for name in ("ontology.yaml", "system.yaml")
+    }
+
+    answer = jobs.documents_job(create=True, start=True)
+
+    assert (answer.exists, answer.started, answer.conflict) == (True, False, not named)
+    assert (
+        "do not name one ontology.yaml" if named else "not this system's documents job"
+    ) in (answer.error or "")
+    assert (found.executions, found.job_schedule) == ([], None)
+    assert api.created == []
+    assert {name: (directory / name).read_text() for name in before} == before
+
+
+@pytest.mark.parametrize("args", UNNAMED)
+def test_no_documents_job_is_made_of_an_ingest_job_without_one_config(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, args: str
+) -> None:
+    from auto_ontology.hopsworks.tests.system_files import (
+        ingest_job,
+        job_api,
+        system_directory,
+    )
+
+    directory = system_directory(tmp_path, monkeypatch)
+    ingest = ingest_job()
+    ingest.config["defaultArgs"] = args
+    api = job_api(monkeypatch, ingest)
+    before = (directory / "system.yaml").read_text()
+
+    answer = jobs.documents_job(create=True, start=True)
+
+    assert (answer.exists, answer.created, answer.started) == (False, False, False)
+    assert "the ingest job's arguments" in (answer.error or "")
+    assert api.created == []
+    assert (directory / "system.yaml").read_text() == before
+
+
+@pytest.mark.parametrize("args", ["--config ''", "--config=", "--config '  '"])
+def test_a_found_job_with_the_ingest_jobs_blank_config_is_not_the_systems(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, args: str
+) -> None:
+    """The same blank --config on both is no ontology.yaml of the wwi
+    system's: its launcher would load the environment's."""
+    from auto_ontology.hopsworks.tests.system_files import (
+        FakeJob,
+        ingest_job,
+        job_api,
+        system_directory,
+    )
+
+    system_directory(tmp_path, monkeypatch)
+    ingest = ingest_job()
+    ingest.config["defaultArgs"] = args
+    found = FakeJob(
+        "sales-ontology-documents",
+        {
+            **ingest.config,
+            "appPath": ingest.config["appPath"].replace("ingest.py", "documents.py"),
+        },
+    )
+    job_api(monkeypatch, ingest, found)
+
+    answer = jobs.documents_job(create=True, start=True)
+
+    assert answer.conflict and not answer.started
+    assert (found.executions, found.job_schedule) == ([], None)
