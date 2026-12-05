@@ -17,4 +17,6 @@ export enum Permission {
 	ChatUse = 'chat:use',
 	CatalogEdit = 'catalog:edit',
 	AnalysisManage = 'analysis:manage',
+	/** Add and remove documents, and start the documents job: Data owners. */
+	DocumentManage = 'document:manage',
 }
