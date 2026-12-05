@@ -22,7 +22,9 @@ Every offered statement cites an offered passage: the passages a statement
 cites that are not among the nearest are read by id, at most up to
 :data:`MAX_PASSAGES` in all, and a statement none of whose passages is
 offered is left out. A statement a person rejected is never offered, nor is
-a passage one cites. What is offered is bounded: at most
+a passage one cites. Nor is a passage of a document the path guard refuses
+now, or whose entry it refuses, or one its statements cite, so a statement
+only such documents make is left out. What is offered is bounded: at most
 :data:`MAX_PASSAGES` passages, each shown up to :data:`PASSAGE_CHARS`
 characters, and :data:`MAX_ITEMS` statements, each up to :data:`ITEM_CHARS`.
 """
@@ -153,6 +155,8 @@ class GraphReads:
         [Iterable[str], Iterable[str], Iterable[str]], list[dict[str, Any]]
     ]
     rejected_passages: Callable[[Iterable[str]], set[str]]
+    document_paths: Callable[[], Mapping[str, str | None]]
+    cited_passages: Callable[[Iterable[str]], set[str]]
 
     @classmethod
     def dal(cls) -> GraphReads:
@@ -164,7 +168,24 @@ class GraphReads:
             graph.broader_and_narrower,
             graph.named_items,
             graph.rejected_passages,
+            graph.document_paths,
+            graph.cited_passages,
         )
+
+
+def _refused(paths: Mapping[str, str | None]) -> set[str]:
+    """The ids among ``paths``, each document's path by its id, of the
+    documents the path guard refuses now, or whose entry it refuses, by the
+    ``documents`` entries of the process's ``ontology.yaml``."""
+    from auto_ontology.documents.guard import configured
+    from auto_ontology.documents.sources import refused
+    from auto_ontology.hopsworks.config import ConfigError, current
+
+    try:
+        entries = current().documents
+    except ConfigError:
+        entries = ()
+    return refused(paths, entries, configured())
 
 
 def _embed_query(text: str) -> Sequence[float] | None:
@@ -178,12 +199,14 @@ class DocumentRetriever:
     """Retrieval of one system's documents. ``store`` gives the passage
     store (made on the first question, ``None`` when it cannot be), ``embed``
     embeds a question as a query, ``project_id`` names the Hopsworks project
-    the citations link into."""
+    the citations link into, ``refused`` gives the documents of a question
+    that may not be shown, from their paths by id."""
 
     store: Callable[[], DocumentStore | None]
     embed: Callable[[str], Sequence[float] | None] = _embed_query
     graph: GraphReads = field(default_factory=GraphReads.dal)
     project_id: Callable[[], int | None] = lambda: None
+    refused: Callable[[Mapping[str, str | None]], set[str]] = _refused
     _store: DocumentStore | None = field(default=None, init=False, repr=False)
 
     def _passages(self) -> DocumentStore | None:
@@ -209,6 +232,13 @@ class DocumentRetriever:
         except Exception as error:
             logger.warning("Searching the passages failed", exc_info=True)
             offered.skipped.append(f"passages: {type(error).__name__}: {error}")
+        hidden = self.refused(
+            {
+                **self.graph.document_paths(),
+                **{hit.passage.document_id: hit.passage.path for hit in hits},
+            }
+        )
+        hits = [hit for hit in hits if hit.passage.document_id not in hidden]
         named = self.graph.named_items(
             phrases(question), identifiers(question), tokens(question)
         )
@@ -250,7 +280,7 @@ class DocumentRetriever:
         cited = {p for item, _ in ranked for p in item["passage_ids"]}
         rejected = self.graph.rejected_passages(
             cited | {hit.passage.passage_id for hit in hits}
-        )
+        ) | self.graph.cited_passages(hidden)
         for hit in hits:
             if hit.passage.passage_id not in rejected:
                 offered.passages.append(

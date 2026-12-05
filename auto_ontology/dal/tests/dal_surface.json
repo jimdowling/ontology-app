@@ -118,6 +118,7 @@
     "WriteCounts": "class(object)",
     "broader_and_narrower": "(term_ids: 'Iterable[str]') -> 'list[dict[str, Any]]'",
     "certify": "(kind: 'str', item_id: 'str', *, by: 'str | None', hidden: 'Iterable[str]' = ()) -> 'dict[str, Any] | None'",
+    "cited_passages": "(document_ids: 'Iterable[str]') -> 'set[str]'",
     "closing": "(kind: 'str', ids: 'Iterable[str]') -> 'set[str]'",
     "compile_inputs": "() -> 'str'",
     "decide_terms": "(term_ids: 'Iterable[str]', state: 'str', *, by: 'str | None') -> 'list[str]'",

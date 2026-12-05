@@ -1126,6 +1126,33 @@ def rejected_passages(passage_ids: Iterable[str]) -> set[str]:
     return found
 
 
+def cited_passages(document_ids: Iterable[str]) -> set[str]:
+    """The passages the statements of the documents ``document_ids`` cite."""
+    ids = sorted(set(document_ids))
+    if not ids:
+        return set()
+    found = {
+        row["passage"]
+        for row in cypher.read(
+            "MATCH (d:Document) WHERE d.id IN $ids\n"
+            "MATCH (n)-[c:CITES]->(d)\n"
+            "RETURN DISTINCT c.passage_id AS passage",
+            ids=ids,
+        )
+    }
+    for kind in LINK_KINDS:
+        found |= {
+            row["passage"]
+            for row in cypher.read(
+                f"MATCH ()-[r:{kind}]->()\n"
+                "WHERE r.document_id IN $ids\n"
+                "RETURN DISTINCT r.passage_id AS passage",
+                ids=ids,
+            )
+        }
+    return found - {None}
+
+
 def _terms(where: str, **parameters: Any) -> list[dict[str, Any]]:
     """What documents state of the Terms ``where`` picks among those cited
     (``n`` the Term, ``c`` the citation): a Term of a document with its

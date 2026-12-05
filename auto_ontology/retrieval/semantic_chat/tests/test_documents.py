@@ -265,6 +265,68 @@ def test_a_rejected_statement_and_its_passages_are_never_offered(system) -> None
     assert not cited & {p.row.passage_id for p in after.passages}
 
 
+def test_a_document_the_guard_refuses_now_is_never_offered(
+    system, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another member's wwi notes, read before the guard refused their
+    entry, state Backorder, as the wwi glossary does, and Credit hold,
+    which no other document does. Asked about both, chat offers none of
+    the notes' passages, Backorder with the other documents' passages
+    alone, and not Credit hold."""
+    import copy
+
+    from auto_ontology.documents import guard
+    from auto_ontology.documents.guard import Guard
+    from auto_ontology.documents.items import Citation, Extraction, TermItem
+    from auto_ontology.documents.model import document_id
+    from auto_ontology.documents.writes import DocumentInfo, build
+    from auto_ontology.hopsworks import config
+    from auto_ontology.hopsworks.tests.test_config import DOCUMENT
+    from auto_ontology.server.documents.tests.test_router import _Open
+
+    _, world = system
+    notes = "Users/colleague/private/wwi_notes.md"
+    world.files.put(
+        notes,
+        b"# Desk notes\n\n**Backorder**: A backorder waits for stock.\n\n"
+        b"**Credit hold**: A credit hold stops an order until it is paid.\n",
+    )
+    entries = [*ENTRIES, {"path": "Users/colleague/private", "kinds": ["glossary"]}]
+    world.run(entries, guard=_Open(None, None))
+    (passage,) = world.store().passages(document_id(notes))
+    terms = [
+        TermItem(name, "From the desk notes.", (), Citation(passage.passage_id, quote))
+        for name, quote in (
+            ("Backorder", "A backorder waits for stock."),
+            ("Credit hold", "A credit hold stops an order until it is paid."),
+        )
+    ]
+    info = DocumentInfo(document_id(notes), notes, "wwi_notes.md", ("glossary",), "h")
+    graph.write_document(build(info, Extraction(terms=terms), graph.snapshot()), 1)
+    question = "What are a backorder and a credit hold?"
+
+    def offered(**options: Any) -> tuple[set[str], dict[str, OfferedItem]]:
+        found = offered_for(world, question, **options)
+        return (
+            {p.row.document_id for p in found.passages},
+            {i.name: i for i in found.items},
+        )
+
+    shown, items = offered(refused=lambda paths: set())
+    assert document_id(notes) in shown and "Credit hold" in items
+
+    configured = copy.deepcopy(DOCUMENT)
+    configured["documents"] = entries
+    monkeypatch.setattr(config, "current", lambda: config.parse(configured))
+    monkeypatch.setattr(
+        guard, "configured", lambda: Guard("Users/meb10000/sales-ontology", "meb10000")
+    )
+    shown, items = offered()
+
+    assert document_id(notes) not in shown
+    assert "Credit hold" not in items and "Backorder" in items
+
+
 @dataclass
 class ManyPassages:
     """A passage store of ``count`` passages, each found by meaning."""
@@ -309,6 +371,8 @@ def test_what_is_offered_is_bounded_in_count_and_characters() -> None:
         broader_and_narrower=lambda ids: [],
         named_items=lambda *words: [_item(i) for i in range(20)],
         rejected_passages=lambda ids: set(),
+        document_paths=dict,
+        cited_passages=lambda ids: set(),
     )
     embedded: list[str] = []
     offered = DocumentRetriever(
@@ -347,6 +411,8 @@ def test_the_nearest_passages_and_what_they_state_come_first() -> None:
         broader_and_narrower=lambda ids: [],
         named_items=lambda *words: [],
         rejected_passages=lambda ids: set(),
+        document_paths=dict,
+        cited_passages=lambda ids: set(),
     )
     offered = DocumentRetriever(
         store=lambda: store,  # type: ignore[arg-type, return-value]
@@ -391,6 +457,8 @@ def test_documents_that_offer_nothing_change_neither_the_plan_nor_the_cost() -> 
         broader_and_narrower=lambda ids: [],
         named_items=lambda *words: [],
         rejected_passages=lambda ids: set(),
+        document_paths=dict,
+        cited_passages=lambda ids: set(),
     )
     fake, _ = wwi_system()
     ask = DocumentAsk([reply(metrics=["order_count"])])
