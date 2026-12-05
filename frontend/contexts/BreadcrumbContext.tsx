@@ -33,6 +33,7 @@ const SETTINGS_SECTION_LABELS: Record<string, string> = {
 	'semantic-compilation': 'Semantic compilation',
 	pii: 'PII',
 	'agent-settings': 'Agent',
+	cypher: 'Cypher',
 };
 
 const EMPTY_TRAIL: BreadcrumbItem[] = [];
@@ -74,8 +75,7 @@ const BreadcrumbContext = createContext<BreadcrumbContextValue>({
 
 export const BreadcrumbProvider = ({ children }: { children: ReactNode }) => {
 	const { pathname } = useLocation();
-	const [prevPath, setPrevPath] = useState<string | null>(null);
-	const [routeCrumbs, setRouteCrumbs] = useState<BreadcrumbItem[]>(EMPTY_TRAIL);
+	const [prevPath, setPrevPath] = useState(pathname);
 	const [trail, setTrailRaw] = useState<BreadcrumbItem[]>(EMPTY_TRAIL);
 	const [rightSlot, setRightSlotRaw] = useState<ReactNode>(null);
 
@@ -86,23 +86,11 @@ export const BreadcrumbProvider = ({ children }: { children: ReactNode }) => {
 	}, []);
 
 	if (pathname !== prevPath) {
-		const current = crumbsForPath(pathname);
-		const parent = prevPath == null ? null : sectionForPath(prevPath);
-		const first = current[0];
-		setRouteCrumbs(
-			first != null && parent != null && parent.href !== first.href
-				? [parent, ...current]
-				: current,
-		);
-
 		setTrailRaw(EMPTY_TRAIL);
 		setPrevPath(pathname);
 	}
 
-	const items = useMemo(
-		() => (trail.length === 0 ? routeCrumbs : [...routeCrumbs, ...trail]),
-		[routeCrumbs, trail],
-	);
+	const items = useMemo(() => [...crumbsForPath(pathname), ...trail], [pathname, trail]);
 
 	const value = useMemo(
 		() => ({ items, setTrail, rightSlot, setRightSlot }),
