@@ -10392,7 +10392,7 @@
     },
     "/api/documents/files/count": {
       "post": {
-        "description": "What the file or directory ``path`` holds of the files a documents\nentry with these ``recursive``, ``include`` and ``exclude`` reads: the\nfiles listed, those the patterns select, the readable ones among them\nwith their bytes and extensions, the passages a first run makes of\nthem, estimated from their sizes, and up to 20 paths of what is read\nand of what is left out. 403 for a guarded path.",
+        "description": "What the file or directory ``path`` holds of the files a documents\nentry with these ``recursive``, ``include`` and ``exclude`` reads: the\nfiles listed, those the patterns select, the readable ones among them\nwith their bytes and extensions, the passages a first run makes of\nthem, estimated from their sizes, and up to 20 paths of what is read\nand of what is left out. A file or directory below ``path`` the path\nguard refuses is left out of all of it. 403 for a guarded path.",
         "operationId": "count_files_api_documents_files_count_post",
         "requestBody": {
           "content": {

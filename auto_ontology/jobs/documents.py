@@ -9,7 +9,10 @@ member who runs the job (:mod:`auto_ontology.documents.sources`), each
 entry once the app's path guard takes it
 (:mod:`auto_ontology.documents.guard`): an entry it refuses is a failure of
 the run, its files are neither listed nor read, and they keep their
-documents as an entry's that cannot be listed do. Each new or changed
+documents as an entry's that cannot be listed do. So is each file and
+directory a listing finds below an entry: one the guard refuses is not
+read, nor listed when it is a directory, and is named in the report's
+``skipped``, without failing the run. Each new or changed
 file, and one whose entry's language or role addresses changed, is read,
 split, cleared of personal identifiers
 (:mod:`auto_ontology.pii_detection.text`), embedded in the system's
@@ -200,6 +203,9 @@ class Report:
     compile: str | None = None
     refused: str | None = None
     failures: list[dict[str, str]] = field(default_factory=list)
+    #: The files and directories below an entry that the path guard
+    #: refuses, each with why.
+    skipped: list[dict[str, str]] = field(default_factory=list)
     #: Document ids read in this run.
     changed: list[str] = field(default_factory=list)
     seconds: dict[str, float] = field(default_factory=dict)
@@ -297,7 +303,7 @@ class DocumentsRun:
                 report.fail(entry.path, f"refused: {refused}")
                 continue
             try:
-                listed = self.files.list(entry.path, entry.recursive)
+                listed = self.files.list(entry.path, entry.recursive, keep=self._kept)
             except Exception as error:
                 logger.exception("Could not list %s", entry.path)
                 unlisted.append(entry)
@@ -394,6 +400,18 @@ class DocumentsRun:
             {failure["path"] for failure in report.failures} & set(chosen)
         )
         return report
+
+    def _kept(self, info: FileInfo) -> bool:
+        """Whether the guard lets the run read ``info``, a file or directory
+        a listing found below an entry; one it refuses is named once in the
+        report's ``skipped``."""
+        reason = self._guard.refusal(info.path)
+        if reason is None:
+            return True
+        if all(skipped["path"] != info.path for skipped in self.report.skipped):
+            logger.warning("Not reading %s: %s", info.path, reason)
+            self.report.skipped.append({"path": info.path, "reason": reason})
+        return False
 
     def _document(
         self,

@@ -10,9 +10,11 @@ every path goes through the path guard
 (:mod:`auto_ontology.documents.guard`) first: 403 with the reason for a path
 written otherwise than as the project's datasets name it, in another
 member's home, or in the system's own directory or the directories in it
-that hold what it serves. A directory's listing stops at
-:data:`~auto_ontology.documents.estimate.MAX_FILES` files and says so. An
-``include`` or ``exclude`` pattern is refused 422 by the rules of
+that hold what it serves. A file or directory a directory's listing finds
+that the guard refuses is left out of what the listing counts, samples
+and offers, and a directory left out is not listed. A directory's listing
+stops at :data:`~auto_ontology.documents.estimate.MAX_FILES` files and says
+so. An ``include`` or ``exclude`` pattern is refused 422 by the rules of
 :func:`~auto_ontology.hopsworks.config.pattern_problem`.
 
 The entries are read by every member who reads the catalog, each with the
@@ -279,9 +281,20 @@ def _selection(guard: Guard, selected: Selection) -> DocumentsEntry:
     )
 
 
-def _counted(entry: DocumentsEntry) -> dict[str, Any]:
-    listed = _files().list(entry.path, entry.recursive, limit=MAX_FILES)
-    return asdict(count(entry, listed, MAX_FILES))
+def _listed(guard: Guard, entry: DocumentsEntry) -> list[FileInfo]:
+    """``entry``'s listing with at most one file more than
+    :data:`~auto_ontology.documents.estimate.MAX_FILES`, of the files and
+    directories below its path the guard lets the app read."""
+    return _files().list(
+        entry.path,
+        entry.recursive,
+        limit=MAX_FILES,
+        keep=lambda info: guard.refusal(info.path) is None,
+    )
+
+
+def _counted(guard: Guard, entry: DocumentsEntry) -> dict[str, Any]:
+    return asdict(count(entry, _listed(guard, entry), MAX_FILES))
 
 
 def _job(**asked: bool) -> dict[str, Any]:
@@ -369,8 +382,10 @@ def count_files(body: Selection) -> dict:
     files listed, those the patterns select, the readable ones among them
     with their bytes and extensions, the passages a first run makes of
     them, estimated from their sizes, and up to 20 paths of what is read
-    and of what is left out. 403 for a guarded path."""
-    return {"data": _counted(_selection(_guard(), body))}
+    and of what is left out. A file or directory below ``path`` the path
+    guard refuses is left out of all of it. 403 for a guarded path."""
+    guard = _guard()
+    return {"data": _counted(guard, _selection(guard, body))}
 
 
 @router.post("/documents/classify", response_model=FileClassList)
@@ -406,8 +421,9 @@ def files_patterns(body: PatternsBody) -> dict:
     their content. 403 for a guarded path; 409 when the model does not
     answer, or answers a pattern an entry cannot take, or more than 20 in
     a list, which refuses the whole answer."""
-    entry = _selection(_guard(), Selection(path=body.path, recursive=body.recursive))
-    listed = _files().list(entry.path, entry.recursive, limit=MAX_FILES)
+    guard = _guard()
+    entry = _selection(guard, Selection(path=body.path, recursive=body.recursive))
+    listed = _listed(guard, entry)
     names = [info.path[len(entry.path) + 1 :] for info in listed[:MAX_FILES]]
     try:
         answer = patterns(entry.path, body.request, names, _ask)
@@ -486,7 +502,7 @@ def _view(
     }
     try:
         guard.entry(entry.path, entry.recursive)
-        listed = _files().list(entry.path, entry.recursive, limit=MAX_FILES)
+        listed = _listed(guard, entry)
     except PathRefused as error:
         return {**view, "error": str(error)}
     except Exception as error:

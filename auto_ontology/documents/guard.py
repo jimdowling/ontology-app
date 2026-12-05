@@ -23,7 +23,10 @@ indexed and then read their passages. A path is refused when:
 Another directory of the system directory, such as ``wwi_documents``, may
 be read and made an entry of. A directory entry read with its
 subdirectories is refused as well when it holds one of :data:`DATA`, and
-``Users`` always, which holds every member's home.
+``Users`` always, which holds every member's home. Each file and directory
+a listing finds below an entry is refused by the same rules
+(:meth:`Guard.refusal`), so a name the picker hides is not read through
+the directory that holds it.
 """
 
 from __future__ import annotations
@@ -111,18 +114,21 @@ class Guard:
             )
         return found
 
+    def refusal(self, path: str) -> str | None:
+        """Why ``path``, a file or directory a listing found, may not be
+        read (:meth:`readable`); ``None`` when it may."""
+        try:
+            self.readable(path)
+        except PathRefused as refused:
+            return str(refused)
+        return None
+
     def listed(self, parent: str, path: str) -> bool:
         """Whether ``path``, an item of the listing of ``parent``, is shown:
         of ``Users`` only the owner's home, and nothing refused."""
         if parent == USERS:
             return path == self.owner_home
-        if path == USERS:
-            return True
-        try:
-            self.readable(path)
-        except PathRefused:
-            return False
-        return True
+        return path == USERS or self.refusal(path) is None
 
 
 def _at_or_under(path: str, directory: str) -> bool:

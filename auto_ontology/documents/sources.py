@@ -10,7 +10,10 @@ subdirectories unless the entry says ``recursive: false``, and each file
 belongs to the most specific entry that covers it (:func:`covered`). A file
 whose format the reader does not take is left out. A path where the dataset API finds nothing lists no file; any
 other error it answers is raised, so that the entry's documents are kept
-until it can be listed.
+until it can be listed. A listing keeps only the files and directories
+below the entry's path its caller's ``keep`` takes, as the path guard
+decides them (:meth:`~auto_ontology.documents.guard.Guard.refusal`), and
+does not list a directory it leaves out.
 
 Whether a file changed is decided without reading it where that is safe
 (:func:`decide`): when the directory's sync keeps an index feature group
@@ -30,7 +33,7 @@ import hashlib
 import logging
 import posixpath
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
@@ -74,14 +77,25 @@ class FileInfo:
     directory: bool = False
 
 
+#: Whether a listing keeps a file or directory it found below its path.
+Keep = Callable[[FileInfo], bool]
+
+
 class Files(Protocol):
     def list(
-        self, path: str, recursive: bool = True, limit: int | None = None
+        self,
+        path: str,
+        recursive: bool = True,
+        limit: int | None = None,
+        keep: Keep | None = None,
     ) -> list[FileInfo]:
         """The files at ``path``, a file or a directory read with its
         subdirectories unless not ``recursive``; none when nothing is
         there. With ``limit``, at most one file more than it, which says the
-        listing was cut. Raises when it cannot be listed."""
+        listing was cut. With ``keep``, only the files and directories below
+        ``path`` it takes, asked before a file is counted against ``limit``
+        and before a directory is listed. Raises when it cannot be
+        listed."""
         ...
 
     def read(self, path: str, max_bytes: int = MAX_BYTES) -> bytes:
@@ -331,7 +345,11 @@ class DatasetFiles:
         return self._info({**(own.get("attributes") or {}), "path": path})
 
     def list(
-        self, path: str, recursive: bool = True, limit: int | None = None
+        self,
+        path: str,
+        recursive: bool = True,
+        limit: int | None = None,
+        keep: Keep | None = None,
     ) -> list[FileInfo]:
         """As :meth:`Files.list` says; with ``limit``, no page is asked for
         once a file past it was listed."""
@@ -351,10 +369,14 @@ class DatasetFiles:
                     break
                 items, count = page
                 for info in items:
-                    if not info.directory:
-                        found.append(info)
-                    elif recursive:
+                    if info.directory and not recursive:
+                        continue
+                    if keep is not None and not keep(info):
+                        continue
+                    if info.directory:
                         directories.append(info.path)
+                    else:
+                        found.append(info)
                 offset += len(items)
                 if not items or offset >= count:
                     break

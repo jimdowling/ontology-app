@@ -189,6 +189,46 @@ def test_an_entry_the_path_guard_refuses_is_a_failure_and_none_of_its_files_is_r
     assert report.removed == 0
 
 
+class _Lenient(Guard):
+    """The guard before it looked below an entry: every child is read."""
+
+    def refusal(self, path: str) -> str | None:
+        return None
+
+
+def test_a_child_the_guard_refuses_is_skipped_however_it_is_reached(
+    world, monkeypatch
+) -> None:
+    """The picker hides a name with a % and a directory with a :, so the
+    wwi directory that holds them reads neither, and lists nothing below
+    the directory; one read before loses its documents. Named on its own,
+    the file is a refused entry."""
+    hidden = f"{ROOT}/50%-complete.md"
+    folder = f"{ROOT}/desk:archive"
+    archived = f"{folder}/wwi_orders.md"
+    world.files.put(hidden, b"# Desk\nThe wwi order desk opens at eight.\n")
+    world.files.put(archived, b"# Orders\nThe wwi order desk closes at five.\n")
+    listed, api = dataset_files(monkeypatch, world.files)
+    assert world.run(ENTRIES, files=listed, guard=_Lenient(None, None)).read == 7
+    api.pages.clear()
+
+    report = world.run(ENTRIES, files=listed)
+
+    assert sorted(skipped["path"] for skipped in report.skipped) == [hidden, folder]
+    assert all("not a path in the project" in s["reason"] for s in report.skipped)
+    assert (report.documents, report.failures, report.removed) == (5, [], 2)
+    assert world.files.reads == []
+    assert folder not in {path for path, _ in api.pages}
+    documents = world.store().documents()
+    assert not {document_id(hidden), document_id(archived)} & set(documents)
+
+    direct = world.run([{"path": hidden, "kinds": ["guide"]}], files=listed)
+    assert [(f["path"], f["error"].split(":")[0]) for f in direct.failures] == [
+        (hidden, "refused")
+    ]
+    assert direct.skipped == [] and world.files.reads == []
+
+
 HANDBOOK = f"{ROOT}/wwi_handbook.md"
 #: The handbook named on its own, with the notices.
 NAMED = [{"path": HANDBOOK, "kinds": ["glossary", "guide"]}, ENTRIES[1]]

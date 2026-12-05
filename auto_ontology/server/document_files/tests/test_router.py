@@ -625,6 +625,51 @@ def test_the_systems_own_documents_directory_is_an_entry_like_any_other(
     assert [a["path"] for a in entry["available"]] == [f"{owned}/wwi_handbook.md"]
 
 
+def test_a_child_the_guard_refuses_is_left_out_of_counts_patterns_and_entries(
+    client, files: Files, monkeypatch
+) -> None:
+    """The picker hides a name with a % and a directory with a :; choosing
+    the wwi directory that holds them counts, samples, offers and sends
+    the model neither, and a direct choice of the file is refused."""
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    hidden = f"{ROOT}/50%-complete.md"
+    folder = f"{ROOT}/desk:archive"
+    files.put(hidden, b"# Desk\n", WHEN)
+    files.put(f"{folder}/wwi_orders.md", b"# Orders\n", WHEN)
+    owner = _signed(OWNER)
+
+    def named(paths: list[str]) -> bool:
+        return any("50%" in path or "desk:archive" in path for path in paths)
+
+    shown = client.get("/api/project-files", params={"path": ROOT}, headers=owner)
+    assert not named([item["path"] for item in shown.json()["data"]])
+    counted = client.post(
+        "/api/documents/files/count", json={"path": ROOT}, headers=owner
+    ).json()["data"]
+    assert (counted["files"], counted["readable"]) == (6, 5)
+    assert not named(counted["matched_sample"] + counted["left_out_sample"])
+    model = Model(
+        Patterns={"include": ["*.md"], "exclude": [], "explanation": "Markdown"}
+    )
+    monkeypatch.setattr(files_router, "_ask", model)
+    proposed = client.post(
+        "/api/documents/patterns",
+        json={"path": ROOT, "request": "only the Markdown"},
+        headers=owner,
+    ).json()["data"]
+    ((_, _, sent),) = model.asked
+    assert not named([sent, *proposed["count"]["matched_sample"]])
+    (entry,) = client.get("/api/documents/entries", headers=owner).json()["data"]
+    assert entry["files"] == 6
+    assert not named([available["path"] for available in entry["available"]])
+
+    for path in (hidden, folder):
+        direct = client.post(
+            "/api/documents/files/count", json={"path": path}, headers=owner
+        )
+        assert direct.status_code == 403, direct.text
+
+
 def _row(path: str, size: int, modified: datetime = WHEN) -> Any:
     return SimpleNamespace(
         document_id=document_id(path),

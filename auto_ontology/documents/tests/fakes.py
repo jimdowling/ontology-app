@@ -25,7 +25,7 @@ import pandas as pd
 import pytest
 
 from auto_ontology.documents.reader import MAX_BYTES
-from auto_ontology.documents.sources import DatasetFiles, FileInfo, too_large
+from auto_ontology.documents.sources import DatasetFiles, FileInfo, Keep, too_large
 from auto_ontology.hopsworks.tests import alias_fakes
 
 
@@ -195,7 +195,11 @@ class Files:
         self.files[path] = (data, when or datetime(2026, 12, 1, tzinfo=UTC))
 
     def list(
-        self, path: str, recursive: bool = True, limit: int | None = None
+        self,
+        path: str,
+        recursive: bool = True,
+        limit: int | None = None,
+        keep: Keep | None = None,
     ) -> list[FileInfo]:
         if path in self.unlistable:
             raise ConnectionError(f"listing {path} failed")
@@ -208,6 +212,8 @@ class Files:
                 and (recursive or "/" not in name[len(path) + 1 :])
             )
         ]
+        if keep is not None:
+            found = [info for info in found if info.path == path or keep(info)]
         return found if limit is None else found[: limit + 1]
 
     def read(self, path: str, max_bytes: int = MAX_BYTES) -> bytes:
