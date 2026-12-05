@@ -290,6 +290,46 @@
    "pattern": "é*",
    "name": "école.pdf",
    "matches": true
+  },
+  {
+   "pattern": "?.txt",
+   "name": "📦.txt",
+   "matches": true
+  },
+  {
+   "pattern": "??.txt",
+   "name": "📦.txt",
+   "matches": false
+  },
+  {
+   "pattern": "[📦].txt",
+   "name": "📦.txt",
+   "matches": true
+  },
+  {
+   "pattern": "[!📦].txt",
+   "name": "📦.txt",
+   "matches": false
+  },
+  {
+   "pattern": "[!📦].txt",
+   "name": "a.txt",
+   "matches": true
+  },
+  {
+   "pattern": "[😀-🙏].txt",
+   "name": "🙂.txt",
+   "matches": true
+  },
+  {
+   "pattern": "[😀-🙏].txt",
+   "name": "📦.txt",
+   "matches": false
+  },
+  {
+   "pattern": "wwi_?_codes.xlsx",
+   "name": "wwi_📦_codes.xlsx",
+   "matches": true
   }
  ]
 }

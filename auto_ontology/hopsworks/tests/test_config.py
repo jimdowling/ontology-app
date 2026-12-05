@@ -544,6 +544,7 @@ def test_a_documents_mismatch_is_a_config_error(entries, message: str) -> None:
         ("include", "", "A pattern is empty."),
         ("exclude", "   ", "A pattern is empty."),
         ("include", "x" * 201, "A pattern is longer than 200 characters."),
+        ("exclude", "📦" * 201, "A pattern is longer than 200 characters."),
         ("exclude", "drafts/\x00*", "holds a control character"),
         ("include", "notes\u0085*", "holds a control character"),
         ("include", "/Resources/*.pdf", "is absolute"),
@@ -572,13 +573,13 @@ def test_patterns_the_factory_takes_are_kept_stripped() -> None:
                     "path": "Resources/wwi_documents",
                     "kinds": ["guide"],
                     "include": [f" {longest} ", "orders/..notes*", "?.pdf"],
-                    "exclude": ["drafts/*"],
+                    "exclude": ["drafts/*", "📦" * 200],
                 }
             ]
         )
     ).documents
     assert entry.include == (longest, "orders/..notes*", "?.pdf")
-    assert entry.exclude == ("drafts/*",)
+    assert entry.exclude == ("drafts/*", "📦" * 200)
 
 
 def test_a_vision_model_is_a_name() -> None:
