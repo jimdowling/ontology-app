@@ -262,6 +262,31 @@
         "title": "ClassifyBody",
         "type": "object"
       },
+      "ClearResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Cleared"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ClearResponse",
+        "type": "object"
+      },
+      "Cleared": {
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "title": "Cleared",
+        "type": "object"
+      },
       "ColumnAttribute": {
         "additionalProperties": true,
         "description": "A ColumnAttribute of a Term.\n\n``primary_column`` is the HAS_ATTRIBUTE owner and ``referenced_columns``\nthe SEMANTIC_FK sources; both are absent from the patch response, which\nechoes only the fields it wrote.",
@@ -4436,6 +4461,166 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HistoryEntry": {
+        "description": "A command of the member's history of a view, with what became of it.",
+        "properties": {
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "count": {
+            "description": "Objects the preview changes in all.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "done": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Done",
+            "type": "array"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The generation of the graph an apply was published in.",
+            "title": "Generation"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "operations": {
+            "items": {
+              "$ref": "#/components/schemas/OperationSummary"
+            },
+            "title": "Operations",
+            "type": "array"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What Apply and Cancel name, while the entry is proposed.",
+            "title": "Preview"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it was refused, stale or expired, as the member was told.",
+            "title": "Reason"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedOperation"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "proposed",
+              "applied",
+              "cancelled",
+              "refused",
+              "stale",
+              "expired"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tab": {
+            "enum": [
+              "taxonomy",
+              "processes"
+            ],
+            "title": "Tab",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tab",
+          "command",
+          "answer",
+          "operations",
+          "count",
+          "preview",
+          "state",
+          "generation",
+          "done",
+          "skipped",
+          "reason",
+          "created_at",
+          "decided_at"
+        ],
+        "title": "HistoryEntry",
+        "type": "object"
+      },
+      "HistoryPage": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryEntry"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data",
+          "count",
+          "total"
+        ],
+        "title": "HistoryPage",
+        "type": "object"
+      },
       "IdRef": {
         "additionalProperties": true,
         "description": "``{\"id\": ...}`` \u2014 echoed by the delete endpoints to confirm the target.",
@@ -4449,6 +4634,49 @@
           "id"
         ],
         "title": "IdRef",
+        "type": "object"
+      },
+      "InterpretResponse": {
+        "properties": {
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "entry": {
+            "$ref": "#/components/schemas/HistoryEntry"
+          },
+          "operations": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Operations",
+            "type": "array"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview"
+          }
+        },
+        "required": [
+          "answer",
+          "preview",
+          "operations",
+          "count",
+          "entry"
+        ],
+        "title": "InterpretResponse",
         "type": "object"
       },
       "KindsBody": {
@@ -5040,6 +5268,29 @@
           "total"
         ],
         "title": "ObjectPageResponse[TableColumns]",
+        "type": "object"
+      },
+      "OperationSummary": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "summary",
+          "count"
+        ],
+        "title": "OperationSummary",
         "type": "object"
       },
       "Owner": {
@@ -5985,6 +6236,24 @@
           "last_failure_at"
         ],
         "title": "SemanticStatusResponse",
+        "type": "object"
+      },
+      "SkippedOperation": {
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary",
+          "reason"
+        ],
+        "title": "SkippedOperation",
         "type": "object"
       },
       "SourceEntityResolution": {
@@ -8801,7 +9070,7 @@
     },
     "/api/commands/apply": {
       "post": {
-        "description": "Write the operations of the preview ``preview`` of\n``POST /api/commands/interpret`` as the caller, in one write of the\nontology, published once.\n\nOnly a preview the app holds is written, one made for the caller in\nthe view ``tab``: 409 for any other id, an expired one (after 15\nminutes) or one made before the app restarted, and the answer says to\nask again. Each object the preview read is checked first, a process's\nsteps in their order among them: 409 when one changed since, and\nnothing is written. An operation the graph no longer allows, such as\nan IS_A or a PART_OF that would close a cycle, added or certified\nagain after a rejection, is skipped with its reason. ``done`` lists the\nsummaries of the operations written, ``skipped`` the others with the\nreason. What a command adds, renames or rewrites is certified as the\ncaller's; removing what a document states rejects it, so the document\ndoes not state it again; removing what a person added deletes it. A\npreview is written once. 422 above 200 objects changed; 423 while a\njob holds the ontology, and the preview can be applied again later.",
+        "description": "Write the operations of the preview ``preview`` of\n``POST /api/commands/interpret`` as the caller, in one write of the\nontology, published once.\n\nOnly a preview the app holds is written, one made for the caller in\nthe view ``tab``: 409 for any other id, an expired one (after 15\nminutes), a cancelled one or one made before the app restarted, and the\nanswer says to ask again. Each object the preview read is checked first,\na process's steps in their order among them: 409 when one changed\nsince, and nothing is written. An operation the graph no longer allows,\nsuch as an IS_A or a PART_OF that would close a cycle, added or\ncertified again after a rejection, is skipped with its reason. ``done``\nlists the summaries of the operations written, ``skipped`` the others\nwith the reason. What a command adds, renames or rewrites is certified\nas the caller's; removing what a document states rejects it, so the\ndocument does not state it again; removing what a person added deletes\nit. A preview is written once. 422 above 200 objects changed; 423 while\na job holds the ontology, and the preview can be applied again later.\n\nThe caller's history of the view keeps what became of the command:\n``applied`` with the generation the write was published in once it is\naccepted, ``expired`` for an id the app does not hold, ``stale`` for a\n409 on a changed object, ``refused`` for a 422; after a 423 it stays\n``proposed``.",
         "operationId": "apply_command_api_commands_apply_post",
         "requestBody": {
           "content": {
@@ -8843,9 +9112,176 @@
         ]
       }
     },
+    "/api/commands/cancel": {
+      "post": {
+        "description": "Drop the preview ``preview`` of ``POST /api/commands/interpret``\nwithout writing anything, and keep it ``cancelled`` in the caller's\nhistory of the view ``tab``. 409 when the app does not hold it for the\ncaller and the view, as for an apply: the entry is then ``expired``.",
+        "operationId": "cancel_command_api_commands_cancel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Command Api Commands Cancel Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Command",
+        "tags": [
+          "commands"
+        ]
+      }
+    },
+    "/api/commands/history": {
+      "delete": {
+        "description": "Delete the caller's own commands in the view ``tab``, and drop the\npreviews held for them: none of them can be applied after. ``deleted``\ncounts the entries.",
+        "operationId": "clear_command_history_api_commands_history_delete",
+        "parameters": [
+          {
+            "description": "The view: taxonomy or processes.",
+            "in": "query",
+            "name": "tab",
+            "required": true,
+            "schema": {
+              "description": "The view: taxonomy or processes.",
+              "enum": [
+                "taxonomy",
+                "processes"
+              ],
+              "title": "Tab",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClearResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Command History",
+        "tags": [
+          "commands"
+        ]
+      },
+      "get": {
+        "description": "One page of the caller's own commands in the view ``tab``, newest\nfirst, each with the chat's answer, the summaries of the operations its\npreview showed and what became of it: ``proposed`` (``preview`` names\nit for Apply and Cancel), ``applied`` with ``generation``, ``done`` and\n``skipped``, ``cancelled``, ``refused``, ``stale`` or ``expired`` with\n``reason``. A preview is held for 15 minutes and not across a restart of\nthe app; a proposed entry whose preview is not held any more is\n``expired``. The newest 200 entries of a member's view are kept.\n``total`` counts them.",
+        "operationId": "command_history_api_commands_history_get",
+        "parameters": [
+          {
+            "description": "The view: taxonomy or processes.",
+            "in": "query",
+            "name": "tab",
+            "required": true,
+            "schema": {
+              "description": "The view: taxonomy or processes.",
+              "enum": [
+                "taxonomy",
+                "processes"
+              ],
+              "title": "Tab",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Rows to skip before the page starts.",
+            "in": "query",
+            "name": "skip",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Rows to skip before the page starts.",
+              "minimum": 0,
+              "title": "Skip",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page size.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Page size.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Command History",
+        "tags": [
+          "commands"
+        ]
+      }
+    },
     "/api/commands/interpret": {
       "post": {
-        "description": "Propose what a command asks of the Taxonomy or the Processes view,\nwithout writing anything.\n\nThe system's strong model maps ``command`` to operations of the view's\nclosed set, given the names and states of what the view shows; the\nnames are resolved to ids against the graph. ``answer`` is the chat's\nreply; ``operations`` the preview, each with its ``summary``, what it\nchanges (``targets``) and ``count``, empty when the command asks for\nsomething outside the set, the model did not answer, or a name matches\nnothing or several objects, which ``answer`` says with the candidates.\n``count`` is the objects changed in all, each once, a step whose number\nchanges among them, at most 200. ``preview`` is the id that\n``POST /api/commands/apply`` takes, ``null`` without operations: the\napp holds the preview for the caller and the view for 15 minutes.\n\nTaxonomy: add_edge, remove_edge (IS_A or PART_OF between two Terms),\ncertify and reject a Term or an edge, certify_all and reject_all the\nstatements shown that nobody decided. Processes: rename_role,\nedit_text of a process or a step, certify and reject a process, step,\nrole or rule, certify_all and reject_all in a process or everywhere,\nadd_step, remove_step, move_step, link_steps and unlink_steps (a NEXT\nfrom one step to another), add_rule, edit_rule and remove_rule.",
+        "description": "Propose what a command asks of the Taxonomy or the Processes view,\nwithout writing anything to the ontology.\n\nThe system's strong model maps ``command`` to operations of the view's\nclosed set, given the names and states of what the view shows; the\nnames are resolved to ids against the graph. ``answer`` is the chat's\nreply; ``operations`` the preview, each with its ``summary``, what it\nchanges (``targets``) and ``count``, empty when the command asks for\nsomething outside the set, the model did not answer, a name matches\nnothing or several objects, which ``answer`` says with the candidates,\nor the Processes view has no process yet. ``count`` is the objects\nchanged in all, each once, a step whose number changes among them, at\nmost 200. ``preview`` is the id that ``POST /api/commands/apply`` takes,\n``null`` without operations: the app holds the preview for the caller\nand the view for 15 minutes.\n\n``entry`` is the command as the caller's history of the view keeps it\n(``GET /api/commands/history``): ``proposed`` with its preview,\n``refused`` without one.\n\nTaxonomy: add_edge, remove_edge (IS_A or PART_OF between two Terms),\ncertify and reject a Term or an edge, certify_all and reject_all the\nstatements shown that nobody decided. Processes: rename_role,\nedit_text of a process or a step, certify and reject a process, step,\nrole or rule, certify_all and reject_all in a process or everywhere,\nadd_step, remove_step, move_step, link_steps and unlink_steps (a NEXT\nfrom one step to another), add_rule, edit_rule and remove_rule.",
         "operationId": "interpret_command_api_commands_interpret_post",
         "requestBody": {
           "content": {
@@ -8862,9 +9298,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Interpret Command Api Commands Interpret Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/InterpretResponse"
                 }
               }
             },

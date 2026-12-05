@@ -236,6 +236,18 @@ def test_a_command_outside_the_set_or_unanswered_plans_nothing(
     assert partly.operations == []
 
 
+def test_the_processes_view_without_a_process_answers_without_the_model(
+    ontology: Ontology,
+) -> None:
+    model = processes({"op": "rename_role", "name": "Picker", "text": "Packer"})
+
+    plan = interpret.interpret(PROCESSES, "rename the role Picker to Packer", ask=model)
+
+    assert plan.operations == []
+    assert plan.answer == interpret.NO_PROCESS
+    assert model.asked == []
+
+
 def test_each_process_operation_resolves_by_name_number_and_words(
     ids: dict[str, Any],
 ) -> None:

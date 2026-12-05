@@ -1,5 +1,6 @@
 {
   "DELETE /api/acronyms/{}": "write",
+  "DELETE /api/commands/history": "none",
   "DELETE /api/conversations/{}": "none",
   "DELETE /api/custom-prompts/{}": "none",
   "DELETE /api/dashboard/tiles/{}": "none",
@@ -11,6 +12,7 @@
   "GET /api/analytics": "none",
   "GET /api/chat/watch": "none",
   "GET /api/columns/{}": "read",
+  "GET /api/commands/history": "none",
   "GET /api/configurations/distinct-value-probing": "none",
   "GET /api/configurations/entity-resolution-pii": "none",
   "GET /api/configurations/pii-detection": "none",
@@ -75,6 +77,7 @@
   "POST /api/chat/cancel": "none",
   "POST /api/chat/completions": "read",
   "POST /api/commands/apply": "write",
+  "POST /api/commands/cancel": "none",
   "POST /api/commands/interpret": "read",
   "POST /api/conversations": "none",
   "POST /api/conversations/{}/messages": "none",

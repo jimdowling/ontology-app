@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { commandsApi } from '@/api/commands';
 import { ReviewState } from '@/enums/documents';
 import { item } from '@/test/documents';
 import type { DocumentProcess, DocumentProcessActor, DocumentProcessStep } from '@/types/documents';
@@ -81,7 +82,15 @@ const cancelled = rule('b-1', 'An order with status Cancelled is left out of rev
 	'd-guide',
 ]);
 
-afterEach(cleanup);
+// The command panel a member who may decide is given reads the history.
+beforeEach(() => {
+	vi.spyOn(commandsApi, 'history').mockResolvedValue({ data: [], count: 0, total: 0 });
+});
+
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+});
 
 describe('the process layout', () => {
 	it('puts each step in its role lane and its own column, in order', () => {

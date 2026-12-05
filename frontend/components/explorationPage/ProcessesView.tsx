@@ -511,8 +511,8 @@ export const ProcessesView = ({
 		}
 	}
 	const selectedId = selected?.kind === 'step' ? selected.step.id : null;
-	const openProcessId =
-		selected?.kind === 'process' || selected?.kind === 'step' ? selected.process.id : null;
+	const openProcess =
+		selected?.kind === 'process' || selected?.kind === 'step' ? selected.process : null;
 
 	return (
 		<div className="flex h-full min-h-0 gap-4 px-4 pb-4 pt-20">
@@ -542,15 +542,16 @@ export const ProcessesView = ({
 						</div>
 					))}
 				</div>
-				{canDecide && processes.length > 0 && (
-					<CommandPanel
-						tab={CommandTab.Processes}
-						processId={openProcessId}
-						onApplied={onChanged}
-					/>
-				)}
 			</div>
 			{card}
+			{canDecide && (
+				<CommandPanel
+					tab={CommandTab.Processes}
+					processId={openProcess?.id ?? null}
+					processName={openProcess?.name ?? null}
+					onApplied={onChanged}
+				/>
+			)}
 		</div>
 	);
 };
