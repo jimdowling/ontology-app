@@ -266,7 +266,7 @@ export const TermsView = () => {
 	const [hasLoadedTerms, setHasLoadedTerms] = useState(false);
 	const [searchQuery, setSearchQuery] = useState('');
 	const debouncedSearchQuery = useDebouncedValue(searchQuery.trim(), 1000);
-	const [compact, setCompact] = useState(false);
+	const [detailed, setDetailed] = useState(false);
 	const [notCertified, setNotCertified] = useState(false);
 	// The search, view and filter of the list on screen, which a response in
 	// `fetchTermsPage` compares with its own.
@@ -1060,8 +1060,12 @@ export const TermsView = () => {
 							Not certified
 						</div>
 						<div className="flex items-center gap-2 text-sm text-foreground">
-							<Toggle checked={compact} onChange={setCompact} aria-label="Compact" />
-							Compact
+							<Toggle
+								checked={detailed}
+								onChange={setDetailed}
+								aria-label="Detailed"
+							/>
+							Detailed
 						</div>
 					</div>
 				)}
@@ -1120,7 +1124,7 @@ export const TermsView = () => {
 					/>
 				)}
 
-				{!loading && terms.length > 0 && compact && (
+				{!loading && terms.length > 0 && !detailed && (
 					<CompactTermList
 						key={`${view}|${debouncedSearchQuery}|${notCertified}`}
 						terms={terms}
@@ -1130,7 +1134,7 @@ export const TermsView = () => {
 					/>
 				)}
 
-				{!loading && terms.length > 0 && !compact && (
+				{!loading && terms.length > 0 && detailed && (
 					<ul className="flex flex-col gap-4">
 						{terms.map((term) => (
 							<TermCard

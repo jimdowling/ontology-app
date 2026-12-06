@@ -128,9 +128,26 @@ describe('the compact Terms', () => {
 
 	const openCompact = async () => {
 		expect(await screen.findByText('Backorder')).toBeTruthy();
-		fireEvent.click(screen.getByRole('switch', { name: 'Compact' }));
-		return screen.findByRole('list', { name: 'Terms' });
+		return screen.getByRole('list', { name: 'Terms' });
 	};
+
+	it('lists the Terms compact by default and as cards behind the Detailed switch', async () => {
+		vi.spyOn(termsApi, 'list').mockResolvedValue(page(desk, 1, 1));
+		renderTerms();
+
+		await openCompact();
+		const detailed = screen.getByRole('switch', { name: 'Detailed' });
+		expect(detailed.getAttribute('aria-checked')).toBe('false');
+		expect(screen.queryByText('Column Attributes')).toBeNull();
+
+		fireEvent.click(detailed);
+
+		expect(screen.queryByRole('list', { name: 'Terms' })).toBeNull();
+		expect(screen.getAllByText('Column Attributes').length).toBeGreaterThan(0);
+		expect(screen.getByRole('switch', { name: 'Detailed' }).getAttribute('aria-checked')).toBe(
+			'true',
+		);
+	});
 
 	it('certifies every Term selected in one request and reads the list again', async () => {
 		const list = vi.spyOn(termsApi, 'list').mockResolvedValue(page(desk, 1, 1));
