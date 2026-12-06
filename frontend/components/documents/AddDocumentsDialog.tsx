@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 
 import { documentsApi } from '@/api/documents';
@@ -34,6 +34,8 @@ import type {
 
 /** A file or directory the member chose, and what they say it is. */
 export type ChosenItem = FileSelection & {
+	/** Unique in the dialog: an item removed and chosen again is another item. */
+	id: number;
 	dir: boolean;
 	kind: DocumentClass | null;
 	/** The fast model's reason for `kind`; null once the member chose it. */
@@ -45,7 +47,8 @@ export type ChosenItem = FileSelection & {
 /** Files of a directory classified to say what the directory is. */
 const DIRECTORY_SAMPLE = 5;
 
-const choose = (item: ProjectFile): ChosenItem => ({
+const choose = (item: ProjectFile, id: number): ChosenItem => ({
+	id,
 	path: item.path,
 	dir: item.dir,
 	recursive: true,
@@ -61,6 +64,17 @@ const selectionOf = ({ path, recursive, include, exclude }: ChosenItem): FileSel
 	recursive,
 	include,
 	exclude,
+});
+
+const countQuery = (selection: FileSelection) => ({
+	queryKey: ['document-file-count', selection],
+	queryFn: async (): Promise<FileCount> => {
+		const res = await documentsApi.countFiles(selection);
+		if (res.error || res.data == null)
+			throw new Error(res.message ?? 'The files were not counted.');
+		return res.data;
+	},
+	staleTime: 30_000,
 });
 
 const lines = (text: string): string[] =>
@@ -240,24 +254,13 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 	const queryClient = useQueryClient();
 	const [items, setItems] = useState<ChosenItem[]>([]);
 	const [readText, setReadText] = useState(true);
-	const [classifying, setClassifying] = useState(false);
+	const [running, setRunning] = useState(0);
 	const [adding, setAdding] = useState(false);
 	const [problem, setProblem] = useState<string | null>(null);
 
 	const selections = useDebouncedValue(JSON.stringify(items.map(selectionOf)), 400);
 	const parsed = useMemo(() => JSON.parse(selections) as FileSelection[], [selections]);
-	const counted = useQueries({
-		queries: parsed.map((selection) => ({
-			queryKey: ['document-file-count', selection],
-			queryFn: async (): Promise<FileCount> => {
-				const res = await documentsApi.countFiles(selection);
-				if (res.error || res.data == null)
-					throw new Error(res.message ?? 'The files were not counted.');
-				return res.data;
-			},
-			staleTime: 30_000,
-		})),
-	});
+	const counted = useQueries({ queries: parsed.map(countQuery) });
 	const counts = new Map<string, { count?: FileCount; error?: string }>();
 	parsed.forEach((selection, index) => {
 		const result = counted[index];
@@ -286,35 +289,50 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 		onClose();
 	};
 
-	const toggle = (item: ProjectFile) =>
-		setItems((current) =>
-			current.some((other) => other.path === item.path)
-				? current.filter((other) => other.path !== item.path)
-				: [...current, choose(item)],
-		);
+	const lastId = useRef(0);
+	/** Items a run has asked about, so that the automatic run asks once for each. */
+	const asked = useRef(new Set<number>());
+	const classifying = running > 0;
+
+	const toggle = (file: ProjectFile) => {
+		if (items.some((other) => other.path === file.path)) {
+			setItems((current) => current.filter((other) => other.path !== file.path));
+			return;
+		}
+		lastId.current += 1;
+		const item = choose(file, lastId.current);
+		setItems((current) => [...current, item]);
+	};
 
 	const change = (next: ChosenItem) =>
 		setItems((current) => current.map((item) => (item.path === next.path ? next : item)));
 
-	const classify = async () => {
-		const asked = new Map<string, string[]>();
-		items
-			.filter((item) => !item.chosen)
-			.forEach((item) => {
-				if (!item.dir) asked.set(item.path, [item.path]);
-				else {
-					const sample = counts.get(item.path)?.count?.matched_sample ?? [];
-					asked.set(
-						item.path,
-						sample.slice(0, DIRECTORY_SAMPLE).map((below) => `${item.path}/${below}`),
-					);
-				}
-			});
-		const paths = [...new Set([...asked.values()].flat())];
-		if (paths.length === 0) return;
-		setClassifying(true);
-		const res = await documentsApi.classify(paths, readText);
-		setClassifying(false);
+	/**
+	 * Asks the fast model what each item of `batch` is: a file by its own
+	 * sample, a directory by its first matched files. An answer is applied
+	 * only to an item still chosen whose kind the member has not chosen.
+	 */
+	const classify = async (batch: ChosenItem[]) => {
+		batch.forEach((item) => asked.current.add(item.id));
+		setRunning((count) => count + 1);
+		const samples = await Promise.all(
+			batch.map(async (item): Promise<[number, string[]]> => {
+				if (!item.dir) return [item.id, [item.path]];
+				const count = await queryClient
+					.fetchQuery(countQuery(selectionOf(item)))
+					.catch(() => null);
+				const sample = count?.matched_sample ?? [];
+				return [
+					item.id,
+					sample.slice(0, DIRECTORY_SAMPLE).map((below) => `${item.path}/${below}`),
+				];
+			}),
+		);
+		const pathsOf = new Map(samples);
+		const paths = [...new Set(samples.flatMap(([, below]) => below))];
+		const res = paths.length === 0 ? null : await documentsApi.classify(paths, readText);
+		setRunning((count) => count - 1);
+		if (res == null) return;
 		if (res.error || res.data == null) {
 			setProblem(res.message ?? 'The files were not classified.');
 			return;
@@ -323,7 +341,7 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 		const byPath = new Map(res.data.map((found) => [found.path, found]));
 		setItems((current) =>
 			current.map((item) => {
-				const answers = (asked.get(item.path) ?? [])
+				const answers = (pathsOf.get(item.id) ?? [])
 					.map((path) => byPath.get(path))
 					.filter((found) => found != null);
 				if (item.chosen || answers.length === 0) return item;
@@ -341,6 +359,14 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 			}),
 		);
 	};
+
+	// The items chosen since the last run, once the choice has settled, so
+	// that files chosen one after the other go in one request.
+	const classifyAdded = useEffectEvent(() => {
+		const added = items.filter((item) => !item.chosen && !asked.current.has(item.id));
+		if (added.length > 0) void classify(added);
+	});
+	useEffect(() => classifyAdded(), [selections]);
 
 	const add = async () => {
 		setAdding(true);
@@ -380,34 +406,37 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 			<ModalTitle onClose={close}>Add files for indexing</ModalTitle>
 			<ModalBody>
 				<ProjectFilePicker selected={selected} onToggle={toggle} />
+				<div className="flex flex-wrap items-center gap-3">
+					{items.length > 0 && (
+						<Button
+							theme={ButtonTheme.Outline}
+							size={Size.SMALL}
+							type="button"
+							loading={classifying}
+							disabled={classifying || items.every((item) => item.chosen)}
+							onClick={() => classify(items.filter((item) => !item.chosen))}
+						>
+							Classify
+						</Button>
+					)}
+					<label className="flex items-center gap-2 text-xs text-foreground">
+						<input
+							type="checkbox"
+							className={CHECKBOX_CLASS}
+							checked={readText}
+							onChange={(event) => setReadText(event.target.checked)}
+						/>
+						Read the beginning of each file
+					</label>
+				</div>
+				<p className="text-xs text-muted-foreground">
+					Each file or directory you choose is classified as you choose it: its name, and
+					the first 2,000 characters of its text, go to the system&apos;s fast model,
+					before personal data is removed. Clear Read the beginning of each file to send
+					names only. Classify asks again for every item whose kind you have not chosen.
+				</p>
 				{items.length > 0 && (
 					<>
-						<div className="flex flex-wrap items-center gap-3">
-							<Button
-								theme={ButtonTheme.Outline}
-								size={Size.SMALL}
-								type="button"
-								loading={classifying}
-								disabled={classifying || items.every((item) => item.chosen)}
-								onClick={classify}
-							>
-								Classify
-							</Button>
-							<label className="flex items-center gap-2 text-xs text-foreground">
-								<input
-									type="checkbox"
-									className={CHECKBOX_CLASS}
-									checked={readText}
-									onChange={(event) => setReadText(event.target.checked)}
-								/>
-								Read the beginning of each file
-							</label>
-						</div>
-						<p className="text-xs text-muted-foreground">
-							Classify sends each file&apos;s name, and the first 2,000 characters of
-							its text, to the system&apos;s fast model, before personal data is
-							removed. Clear Read the beginning of each file to send names only.
-						</p>
 						<ul aria-label="Chosen files" className="space-y-2">
 							{items.map((item) => {
 								const found = counts.get(item.path);

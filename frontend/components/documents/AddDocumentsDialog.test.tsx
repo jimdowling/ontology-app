@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { documentsApi } from '@/api/documents';
 import { ADMIN, renderWithMe } from '@/test/renderWithMe';
-import type { FileCount, FileSelection, ProjectFile } from '@/types/documents';
+import type { FileClass, FileCount, FileSelection, ProjectFile } from '@/types/documents';
 import { AddDocumentsDialog } from './AddDocumentsDialog';
 
 const ROOT = 'Resources/wwi_documents';
@@ -53,8 +53,16 @@ const mocked = ({ notices = [3, 7] as [number, number] } = {}) => {
 			? counted(selection, ...notices)
 			: counted(selection, 1, 1),
 	}));
-	return { count };
+	const classify = vi.spyOn(documentsApi, 'classify').mockResolvedValue({ data: [] });
+	return { count, classify };
 };
+
+const ANSWERS: FileClass[] = [
+	{ path: `${ROOT}/wwi_glossary.pdf`, kinds: ['glossary'], reason: 'Terms and codes' },
+	{ path: `${ROOT}/wwi_order_guide.docx`, kinds: ['guide'], reason: 'Steps' },
+	{ path: `${ROOT}/notices/wwi_returns_notice.pdf`, kinds: ['other'], reason: 'A notice' },
+	{ path: `${ROOT}/notices/wwi_closing_notice.pdf`, kinds: ['other'], reason: 'A notice' },
+];
 
 afterEach(() => {
 	cleanup();
@@ -62,11 +70,17 @@ afterEach(() => {
 });
 
 const choose = async (...names: string[]) => {
-	fireEvent.click(await screen.findByRole('button', { name: 'Open Resources' }));
-	fireEvent.click(await screen.findByRole('button', { name: 'Open wwi_documents' }));
+	await openWwiDocuments();
 	for (const name of names)
 		fireEvent.click(await screen.findByRole('checkbox', { name: `Choose ${ROOT}/${name}` }));
 };
+
+const openWwiDocuments = async () => {
+	fireEvent.click(await screen.findByRole('button', { name: 'Open Resources' }));
+	fireEvent.click(await screen.findByRole('button', { name: 'Open wwi_documents' }));
+};
+
+const kind = (path: string) => (within(row(path)).getByRole('combobox') as HTMLSelectElement).value;
 
 const row = (path: string) => {
 	const list = screen.getByRole('list', { name: 'Chosen files' });
@@ -78,28 +92,9 @@ const row = (path: string) => {
 };
 
 describe('the Add files for indexing dialog', () => {
-	it('classifies files and a directory, keeps a kind the member chose, and adds them', async () => {
-		mocked();
-		const classify = vi.spyOn(documentsApi, 'classify').mockResolvedValue({
-			data: [
-				{
-					path: `${ROOT}/wwi_glossary.pdf`,
-					kinds: ['glossary'],
-					reason: 'Terms and codes',
-				},
-				{ path: `${ROOT}/wwi_order_guide.docx`, kinds: ['guide'], reason: 'Steps' },
-				{
-					path: `${ROOT}/notices/wwi_returns_notice.pdf`,
-					kinds: ['other'],
-					reason: 'A notice',
-				},
-				{
-					path: `${ROOT}/notices/wwi_closing_notice.pdf`,
-					kinds: ['other'],
-					reason: 'A notice',
-				},
-			],
-		});
+	it('classifies what is chosen on its own, reruns on Classify, and adds them', async () => {
+		const { classify } = mocked();
+		classify.mockResolvedValue({ data: ANSWERS });
 		const add = vi.spyOn(documentsApi, 'addEntries').mockResolvedValue({
 			data: [],
 			job: {
@@ -122,18 +117,30 @@ describe('the Add files for indexing dialog', () => {
 				screen.getByText('5 files, about 9 passages, will be indexed for search.'),
 			).toBeTruthy(),
 		);
+		await waitFor(() =>
+			expect(row('wwi_glossary.pdf').textContent).toContain('Terms and codes'),
+		);
+		expect(classify).toHaveBeenCalledTimes(1);
+		expect(classify).toHaveBeenCalledWith(
+			ANSWERS.map((answer) => answer.path),
+			true,
+		);
+		expect(kind('wwi_glossary.pdf')).toBe('glossary');
+		expect(kind('wwi_order_guide.docx')).toBe('guide');
+		expect(kind(`${ROOT}/notices`)).toBe('other');
+		expect(row(`${ROOT}/notices`).textContent).toContain('2 of 2 of its files read as Other');
 		const add_button = screen.getByRole('button', { name: 'Add and read now' });
-		expect((add_button as HTMLButtonElement).disabled).toBe(true);
 
 		fireEvent.change(within(row('wwi_order_guide.docx')).getByRole('combobox'), {
 			target: { value: 'both' },
 		});
 		fireEvent.click(screen.getByRole('checkbox', { name: 'Read the beginning of each file' }));
+		classify.mockResolvedValue({
+			data: ANSWERS.map((answer) => ({ ...answer, reason: 'By its name' })),
+		});
 		fireEvent.click(screen.getByRole('button', { name: 'Classify' }));
-		await waitFor(() =>
-			expect(row('wwi_glossary.pdf').textContent).toContain('Terms and codes'),
-		);
-		expect(classify).toHaveBeenCalledWith(
+		await waitFor(() => expect(row('wwi_glossary.pdf').textContent).toContain('By its name'));
+		expect(classify).toHaveBeenLastCalledWith(
 			[
 				`${ROOT}/wwi_glossary.pdf`,
 				`${ROOT}/notices/wwi_returns_notice.pdf`,
@@ -141,12 +148,7 @@ describe('the Add files for indexing dialog', () => {
 			],
 			false,
 		);
-		const kind = (path: string) =>
-			(within(row(path)).getByRole('combobox') as HTMLSelectElement).value;
-		expect(kind('wwi_glossary.pdf')).toBe('glossary');
 		expect(kind('wwi_order_guide.docx')).toBe('both');
-		expect(kind(`${ROOT}/notices`)).toBe('other');
-		expect(row(`${ROOT}/notices`).textContent).toContain('2 of 2 of its files read as Other');
 
 		fireEvent.click(
 			within(row(`${ROOT}/notices`)).getByRole('checkbox', {
@@ -156,6 +158,7 @@ describe('the Add files for indexing dialog', () => {
 		await waitFor(() => expect((add_button as HTMLButtonElement).disabled).toBe(false));
 		fireEvent.click(add_button);
 		await waitFor(() => expect(added).toHaveBeenCalled());
+		expect(classify).toHaveBeenCalledTimes(2);
 		expect(add).toHaveBeenCalledWith(
 			[
 				{
@@ -182,6 +185,54 @@ describe('the Add files for indexing dialog', () => {
 			],
 			true,
 		);
+	});
+
+	it('keeps the kind a member chose before the answer and drops a removed item', async () => {
+		const { classify } = mocked();
+		let answer: (value: { data: FileClass[] }) => void = () => undefined;
+		classify.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+		renderWithMe(<AddDocumentsDialog open onClose={vi.fn()} />, ADMIN);
+
+		await choose('wwi_glossary.pdf', 'wwi_order_guide.docx');
+		await waitFor(() => expect(classify).toHaveBeenCalledTimes(1));
+		fireEvent.change(within(row('wwi_order_guide.docx')).getByRole('combobox'), {
+			target: { value: 'both' },
+		});
+		fireEvent.click(screen.getByRole('button', { name: `Remove ${ROOT}/wwi_glossary.pdf` }));
+		await act(async () => answer({ data: ANSWERS }));
+
+		expect(kind('wwi_order_guide.docx')).toBe('both');
+		expect(row('wwi_order_guide.docx').textContent).not.toContain('Steps');
+		expect(
+			within(screen.getByRole('list', { name: 'Chosen files' })).getAllByRole('listitem'),
+		).toHaveLength(1);
+
+		classify.mockResolvedValue({ data: ANSWERS });
+		fireEvent.click(
+			await screen.findByRole('checkbox', { name: `Choose ${ROOT}/wwi_glossary.pdf` }),
+		);
+		await waitFor(() => expect(kind('wwi_glossary.pdf')).toBe('glossary'));
+		expect(classify).toHaveBeenCalledTimes(2);
+		expect(classify).toHaveBeenLastCalledWith([`${ROOT}/wwi_glossary.pdf`], true);
+	});
+
+	it('sends names only when Read the beginning of each file is cleared first', async () => {
+		const { classify } = mocked();
+		renderWithMe(<AddDocumentsDialog open onClose={vi.fn()} />, ADMIN);
+		await openWwiDocuments();
+		fireEvent.click(screen.getByRole('checkbox', { name: 'Read the beginning of each file' }));
+		fireEvent.click(
+			await screen.findByRole('checkbox', { name: `Choose ${ROOT}/wwi_glossary.pdf` }),
+		);
+		await waitFor(() =>
+			expect(classify).toHaveBeenCalledWith([`${ROOT}/wwi_glossary.pdf`], false),
+		);
+
+		fireEvent.click(
+			screen.getByRole('checkbox', { name: `Choose ${ROOT}/wwi_order_guide.docx` }),
+		);
+		await waitFor(() => expect(classify).toHaveBeenCalledTimes(2));
+		expect(classify).toHaveBeenLastCalledWith([`${ROOT}/wwi_order_guide.docx`], false);
 	});
 
 	it('turns words into patterns a directory then reads, and warns of a large one', async () => {

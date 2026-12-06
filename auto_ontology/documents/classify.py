@@ -378,9 +378,10 @@ You sort an organisation's documents before they are read into an ontology \
 of its data. Say what each file is:
 - glossary: it defines the organisation's terms, codes or abbreviations, as \
 a glossary, a list of codes or a data dictionary does.
-- guide: it describes how work is done: procedures with steps, the roles \
-that perform them and the systems they use, or business rules, as a \
-handbook, a how-to, a process description or a policy does.
+- guide: it describes how work is done or should be done: processes and \
+procedures with their steps, the roles that perform them and the systems \
+they use, guidelines, policies or business rules, as a handbook, a how-to, \
+a process description, a set of guidelines or a policy does.
 - both: it does both, as a handbook with a glossary in it does.
 - other: it does neither but is worth searching, as a notice, a report, \
 minutes or a letter is.

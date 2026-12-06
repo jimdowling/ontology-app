@@ -12,6 +12,7 @@ import sys
 import time
 from multiprocessing.connection import Connection
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -22,6 +23,7 @@ from auto_ontology.documents.classify import (
     READY,
     SAMPLE_CHARS,
     Parser,
+    classify,
     pdf_text,
     samples,
 )
@@ -77,6 +79,24 @@ def test_each_format_is_sampled_by_its_text_or_left_to_its_name() -> None:
     assert "logo.png" not in {path for path, _ in read}
 
     assert samples(paths, reading, read_text=False) == dict.fromkeys(paths)
+
+
+def test_the_model_is_told_each_kind_in_the_terms_members_use() -> None:
+    told: list[str] = []
+
+    def ask(messages: list[Any], schema: Any) -> None:
+        told.append(str(messages[0].content))
+
+    assert classify({"wwi_handbook.md": None}, ask) is None
+    kinds = {
+        line[2:].split(":")[0]: line
+        for line in told[0].splitlines()
+        if line[:2] == "- "
+    }
+    assert list(kinds) == ["glossary", "guide", "both", "other"]
+    assert "defines the organisation's terms" in kinds["glossary"]
+    for word in ("processes", "procedures", "guidelines", "policies"):
+        assert word in kinds["guide"]
 
 
 def test_a_file_that_stalls_its_worker_is_left_and_the_next_one_read() -> None:
