@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 import pytest
 
 from auto_ontology.documents.guard import Guard
-from auto_ontology.documents.model import SCAN, document_id
+from auto_ontology.documents.model import SCAN, EntryKinds, document_id
 from auto_ontology.documents.scan import FAILED, SCANNED, SKIPPED, Reading
 from auto_ontology.documents.sources import DOWNLOAD_CHUNK
 from auto_ontology.documents.store import DocumentStore
@@ -940,6 +940,89 @@ def test_kinds_an_owner_gave_a_document_replace_its_entrys_and_extract_it_again(
     unchanged = world.run(ENTRIES, requests={document_id(guide): {"kinds": None}})
     assert unchanged.read == 0
     assert world.store().documents()[document_id(guide)].kinds == "glossary,guide"
+
+
+class Classified(dict):
+    """What entries whose kinds say ``auto`` were classified as, by path, kept
+    as RonDB keeps them: the first answer for a path stays."""
+
+    def __call__(self, path: str, found: EntryKinds) -> EntryKinds:
+        return self.setdefault(path, found)
+
+
+def test_an_auto_entry_is_classified_once_by_its_file_or_first_files(world) -> None:
+    codes = f"{ROOT}/wwi_codes.xlsx"
+    world.files.put(f"{ROOT}/logo.png", b"png")
+    world.files.put(f"{ROOT}/wwi_zz_desk_notes.md", b"# Desk notes\n\nCall back.\n")
+    asked: list[list[str]] = []
+
+    def classify(paths: list[str]) -> EntryKinds:
+        asked.append(paths)
+        if paths == [codes]:
+            return EntryKinds(("glossary",), "Codes and what they mean")
+        return EntryKinds(("guide",), "3 of 5 of its files read as guide")
+
+    kept = Classified()
+    entries = [{"path": ROOT, "kinds": ["auto"]}, {"path": codes, "kinds": ["auto"]}]
+    report = world.run(entries, classified=kept, record_kinds=kept, classify=classify)
+
+    listed = sorted(path for path in world.files.files if not path.endswith(".png"))
+    assert len(listed) == 6
+    assert asked == [listed[:5], [codes]]
+    assert report.classified == [
+        {
+            "path": ROOT,
+            "kinds": ["guide"],
+            "reason": "3 of 5 of its files read as guide",
+        },
+        {"path": codes, "kinds": ["glossary"], "reason": "Codes and what they mean"},
+    ]
+    rows = world.store().documents()
+    assert rows[document_id(codes)].kinds == "glossary"
+    assert rows[document_id(NOTICE)].kinds == "guide"
+    assert rows[document_id(f"{ROOT}/wwi_handbook.md")].kinds == "guide"
+
+    again = world.run(entries, classified=kept, record_kinds=kept, classify=classify)
+    assert (len(asked), again.classified, again.read) == (2, [], 0)
+
+
+def test_an_auto_entry_the_model_cannot_classify_is_read_as_other_once(
+    world,
+) -> None:
+    asked: list[list[str]] = []
+
+    def classify(paths: list[str]) -> EntryKinds:
+        asked.append(paths)
+        return EntryKinds(None, "the fast model did not answer")
+
+    kept = Classified()
+    entries = [{"path": f"{ROOT}/notices", "kinds": ["auto"]}]
+    report = world.run(entries, classified=kept, record_kinds=kept, classify=classify)
+
+    assert report.classified == [
+        {
+            "path": f"{ROOT}/notices",
+            "kinds": None,
+            "reason": "the fast model did not answer",
+        }
+    ]
+    assert world.store().documents()[document_id(NOTICE)].kinds == "other"
+    world.run(entries, classified=kept, record_kinds=kept, classify=classify)
+    assert asked == [[NOTICE]]
+
+
+def test_an_auto_entry_that_cannot_be_classified_now_is_asked_again(world) -> None:
+    def classify(paths: list[str]) -> EntryKinds:
+        raise ConnectionError("the worker did not start")
+
+    kept = Classified()
+    entries = [{"path": f"{ROOT}/notices", "kinds": ["auto"]}]
+    report = world.run(entries, classified=kept, record_kinds=kept, classify=classify)
+    assert report.failures == [
+        {"path": f"{ROOT}/notices", "error": "not classified: the worker did not start"}
+    ]
+    assert world.store().documents()[document_id(NOTICE)].kinds == "other"
+    assert kept == {}
 
 
 def test_an_other_document_is_indexed_and_never_extracted(world) -> None:

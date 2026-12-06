@@ -18,6 +18,7 @@ from auto_ontology.hopsworks.config import (
     FeatureGroupRef,
     FeatureGroupsEntry,
     SemanticProjectConfig,
+    kinds_problem,
     parse,
 )
 
@@ -437,6 +438,17 @@ def test_other_stands_alone_and_an_entry_may_leave_its_subdirectories() -> None:
                 [{"path": "Resources/x", "kinds": ["guide"], "recursive": "no"}]
             )
         )
+
+
+def test_auto_stands_alone_in_an_entry_and_only_there() -> None:
+    (entry,) = parse(
+        _with_documents([{"path": "Resources/wwi/onboarding", "kinds": ["auto"]}])
+    ).documents
+    assert entry.kinds == ("auto",)
+    with pytest.raises(ConfigError, match="auto stands alone"):
+        parse(_with_documents([{"path": "Resources/x", "kinds": ["auto", "guide"]}]))
+    assert kinds_problem(["auto"], auto=True) is None
+    assert "glossary, guide, both or other" in (kinds_problem(["auto"]) or "")
 
 
 def test_an_adopted_semantic_project_names_its_root() -> None:

@@ -16,7 +16,9 @@ from auto_ontology.documents.classify import (
     READY,
     SAMPLE_CHARS,
     Parser,
+    by_majority,
     classify,
+    classify_entry,
     samples,
 )
 
@@ -97,3 +99,68 @@ def test_a_file_that_stalls_its_worker_is_left_and_the_next_one_read() -> None:
         assert parser.text("stall.pdf", b"%PDF") is None
         assert time.monotonic() - started < 30
         assert parser.text("next.pdf", b"%PDF") == "next.pdf"
+
+
+def _answering(*kinds: str):
+    """A fast model that answers the files asked, in order, as ``kinds``,
+    and how many times it was asked; no answer once ``kinds`` is empty."""
+    asked: list[str] = []
+
+    def ask(messages: list[Any], schema: Any) -> Any:
+        asked.append(str(messages[1].content))
+        if not kinds:
+            return None
+        paths = [
+            line.removeprefix("File: ")
+            for line in asked[-1].splitlines()
+            if line.startswith("File: ")
+        ]
+        return schema.model_validate(
+            {
+                "files": [
+                    {"path": path, "kind": kind, "reason": f"Read as {kind}"}
+                    for path, kind in zip(paths, kinds, strict=False)
+                ]
+            }
+        )
+
+    return ask, asked
+
+
+def _reading(path: str, max_bytes: int) -> bytes:
+    return (FIXTURES / path).read_bytes()
+
+
+def test_an_auto_entry_is_its_files_kind_or_most_of_its_files() -> None:
+    ask, asked = _answering("glossary")
+    found = classify_entry(["wwi_glossary.pdf"], _reading, ask=ask)
+    assert (found.kinds, found.reason) == (("glossary",), "Read as glossary")
+    assert "Text:" in asked[0]
+
+    ask, _ = _answering("glossary", "guide", "guide")
+    paths = ["wwi_glossary.pdf", "wwi_order_guide.docx", "wwi_handbook.md"]
+    found = classify_entry(paths, _reading, ask=ask)
+    assert (found.kinds, found.reason) == (
+        ("guide",),
+        "2 of 3 of its files read as guide",
+    )
+
+    ask, _ = _answering("both", "other")
+    found = classify_entry(paths[:2], _reading, ask=ask)
+    assert found.kinds == ("glossary", "guide")
+
+
+def test_an_auto_entry_without_an_answer_or_a_readable_file_has_no_kinds() -> None:
+    ask, asked = _answering()
+    silent = classify_entry(["wwi_handbook.md"], _reading, ask=ask)
+    assert (silent.kinds, silent.read_as) == (None, ("other",))
+    assert silent.reason == "the fast model did not answer"
+
+    def unreadable(path: str, max_bytes: int) -> bytes:
+        raise OSError("gone")
+
+    asked.clear()
+    gone = classify_entry(["wwi_handbook.md"], unreadable, ask=ask)
+    assert (gone.kinds, gone.reason) == (None, "none of its files could be read")
+    assert asked == []
+    assert by_majority([]) is None

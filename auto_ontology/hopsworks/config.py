@@ -32,10 +32,17 @@ D11, D12), each entry a project directory or a file::
         kinds: [glossary]
       - path: Resources/notices
         kinds: [other]                  # indexed for search only
+      - path: Resources/onboarding
+        kinds: [auto]                   # the app says what they are
 
 ``other`` stands alone: such a document's passages are searched and cited,
-and nothing is extracted from it. ``recursive: false`` reads the files of
-the directory itself and none of its subdirectories.
+and nothing is extracted from it. ``auto`` stands alone too, and only here:
+the first documents run that lists files under the entry classifies it once
+with the system's fast model, as Add documents does
+(:func:`auto_ontology.documents.classify.classify_entry`), and reads it
+with the kinds answered, or as ``other`` when the model gives none
+(:mod:`auto_ontology.dal.entry_kinds`). ``recursive: false`` reads the files
+of the directory itself and none of its subdirectories.
 
 ``language`` at the top level names the system's language, as an ISO
 639-1 code such as ``sv``: what compile writes for the glossary is written
@@ -90,6 +97,9 @@ SEMANTIC_MODES = ("FOLLOW", "PINNED")
 #: how-to or handbook), both, or other, a document only searched.
 DOCUMENT_KINDS = ("glossary", "guide", "other")
 OTHER = "other"
+AUTO = "auto"
+#: The kinds of an entry whose documents the app classifies.
+AUTO_KINDS = (AUTO,)
 
 #: Keys of schema version 1 that version 2 does not have.
 _RETIRED_KEYS = ("mount_tables", "schemas", "table_regex")
@@ -430,7 +440,7 @@ def _documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
         if unknown:
             raise ConfigError(f"{what}: unknown key {unknown[0]}")
         kinds = item.get("kinds")
-        refused = kinds_problem(kinds)
+        refused = kinds_problem(kinds, auto=True)
         if refused:
             raise ConfigError(f"{what}: {refused}")
         language = item.get("language")
@@ -449,7 +459,9 @@ def _documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
         entries.append(
             DocumentsEntry(
                 path=path,
-                kinds=tuple(kind for kind in DOCUMENT_KINDS if kind in kinds),
+                kinds=AUTO_KINDS
+                if kinds == list(AUTO_KINDS)
+                else tuple(kind for kind in DOCUMENT_KINDS if kind in kinds),
                 include=_patterns(item, "include", what),
                 exclude=_patterns(item, "exclude", what),
                 language=language.strip() if language else None,
@@ -461,9 +473,15 @@ def _documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
     return tuple(entries)
 
 
-def kinds_problem(kinds: Any) -> str | None:
+def kinds_problem(kinds: Any, *, auto: bool = False) -> str | None:
     """Why ``kinds`` does not say what a document is; ``None`` when it does:
-    a non-empty list of ``glossary`` and ``guide``, or ``other`` alone."""
+    a non-empty list of ``glossary`` and ``guide``, or ``other`` alone, or,
+    with ``auto``, as an entry of ``ontology.yaml`` may say, ``auto``
+    alone."""
+    if auto and isinstance(kinds, list) and AUTO in kinds:
+        if kinds != list(AUTO_KINDS):
+            return "auto stands alone: the app says what the documents are"
+        return None
     if (
         not isinstance(kinds, list)
         or not kinds

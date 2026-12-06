@@ -39,7 +39,15 @@ scanned once is not sent again while it is unchanged
 (:mod:`auto_ontology.documents.scan`). An owner's request is done once the
 run leaves the document with no page due. A document whose kinds an owner
 changed is read as those kinds instead of its entry's, and so extracted
-again.
+again. An entry whose kinds say ``auto`` is classified by the first run
+that lists a file of a format the reader reads under it, before any of its
+files is read, from that file or the first
+:data:`~auto_ontology.documents.classify.ENTRY_SAMPLE` such files of its
+directory (:func:`~auto_ontology.documents.classify.classify_entry`); what
+it was classified as is kept (:mod:`auto_ontology.dal.entry_kinds`), so no
+later run asks again, and its files are read with those kinds, or as
+``other`` when the model gave none. The report's ``classified`` names the
+entries this run classified.
 A scanned page's passages are placed by its hash and kept across versions of
 the file that leave the page alone.
 
@@ -109,18 +117,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from auto_ontology.documents.classify import ENTRY_SAMPLE, classify_entry
 from auto_ontology.documents.estimate import embed_rate
 from auto_ontology.documents.guard import Guard, PathRefused
 from auto_ontology.documents.model import (
     SCAN,
     DocumentError,
+    EntryKinds,
     Passage,
     ReadDocument,
     document_id,
     key,
     passage_id,
 )
-from auto_ontology.documents.reader import MAX_BYTES, read
+from auto_ontology.documents.reader import MAX_BYTES, format_of, read
 from auto_ontology.documents.scan import (
     FAILED,
     SCANNED,
@@ -141,6 +151,7 @@ from auto_ontology.documents.sources import (
     entry_of,
     guarded,
     owned,
+    selects,
     split_version,
 )
 from auto_ontology.documents.splitter import split, split_scan
@@ -163,7 +174,12 @@ from auto_ontology.documents.extraction import (
 from auto_ontology.documents.extract import reading_order
 from auto_ontology.documents.items import GLOSSARY, GUIDE, term_id
 from auto_ontology.documents.writes import DocumentInfo
-from auto_ontology.hopsworks.config import DocumentsEntry, OntologyConfig
+from auto_ontology.hopsworks.config import (
+    AUTO_KINDS,
+    OTHER,
+    DocumentsEntry,
+    OntologyConfig,
+)
 from auto_ontology.pii_detection.text import redact
 
 logger = logging.getLogger(__name__)
@@ -214,6 +230,9 @@ class Report:
     skipped: list[dict[str, str]] = field(default_factory=list)
     #: Document ids read in this run.
     changed: list[str] = field(default_factory=list)
+    #: The entries whose kinds say ``auto`` this run classified: each
+    #: ``path``, the ``kinds`` answered (null for none) and the ``reason``.
+    classified: list[dict[str, Any]] = field(default_factory=list)
     seconds: dict[str, float] = field(default_factory=dict)
     #: What the second half did (:func:`extract_and_write`).
     extraction: dict[str, Any] = field(default_factory=dict)
@@ -254,7 +273,12 @@ class DocumentsRun:
     ``requests`` are an owner's requests by document id
     (:func:`auto_ontology.dal.document_requests.requests`), and ``guard``
     the path guard each entry passes before it is listed, by default one
-    that opens no member's home.
+    that opens no member's home. ``classified`` are the entries whose kinds
+    say ``auto`` that were classified before, by path
+    (:func:`auto_ontology.dal.entry_kinds.classified`), ``record_kinds``
+    keeps what this run classifies one as and returns what is kept, and
+    ``classify`` classifies one from the paths of its files, by default
+    :func:`~auto_ontology.documents.classify.classify_entry` over ``files``.
     """
 
     def __init__(
@@ -272,6 +296,9 @@ class DocumentsRun:
         max_bytes: int = MAX_BYTES,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         guard: Guard = Guard(None, None),
+        classified: Mapping[str, EntryKinds] | None = None,
+        record_kinds: Callable[[str, EntryKinds], EntryKinds] = lambda _, found: found,
+        classify: Callable[[list[str]], EntryKinds] | None = None,
     ) -> None:
         self.config = config
         self._guard = guard
@@ -285,6 +312,11 @@ class DocumentsRun:
         self._budget = Budget(scan_pages)
         self._max_bytes = max_bytes
         self._now = now
+        self._classified = dict(classified or {})
+        self._record_kinds = record_kinds
+        self._classify = classify or (
+            lambda paths: classify_entry(paths, self.files.read)
+        )
         self.report = Report()
         #: Each processed document's ledger as the run leaves it.
         self._final_ledgers: dict[str, list[PageRecord]] = {}
@@ -317,6 +349,8 @@ class DocumentsRun:
                 continue
             if not listed:
                 logger.warning("No file at %s", entry.path)
+            elif entry.kinds == AUTO_KINDS and entry.path not in self._classified:
+                self._classify_entry(entry, listed)
             listings.append((entry, listed))
         chosen: dict[str, tuple[FileInfo, DocumentsEntry]] = {}
         deferred: set[str] = set()
@@ -510,9 +544,46 @@ class DocumentsRun:
         )
 
     def _as_asked(self, path: str, entry: DocumentsEntry) -> DocumentsEntry:
-        """``entry`` with the kinds an owner gave the document at ``path``."""
+        """``entry`` with the kinds an owner gave the document at ``path``,
+        else, for an entry whose kinds say ``auto``, the kinds it was
+        classified as, ``other`` when it has none."""
         kinds = (self._requests.get(document_id(path)) or {}).get("kinds")
-        return replace(entry, kinds=tuple(kinds)) if kinds else entry
+        if kinds:
+            return replace(entry, kinds=tuple(kinds))
+        if entry.kinds == AUTO_KINDS:
+            found = self._classified.get(entry.path)
+            return replace(entry, kinds=found.read_as if found else (OTHER,))
+        return entry
+
+    def _classify_entry(self, entry: DocumentsEntry, listed: list[FileInfo]) -> None:
+        """Classify ``entry``, whose kinds say ``auto``, from the files of
+        ``listed``, its listing, that it selects and the reader reads, and
+        keep what it was classified as. An entry with no such file is left
+        for a later run; a classification that raises fails this run, which
+        reads the entry as ``other``, and leaves it to the next."""
+        paths = [
+            info.path
+            for info in listed
+            if selects(entry, info.path)
+            and format_of(info.path) is not None
+            and info.size <= self._max_bytes
+        ][:ENTRY_SAMPLE]
+        if not paths:
+            return
+        try:
+            kept = self._record_kinds(entry.path, self._classify(paths))
+        except Exception as error:
+            logger.exception("Could not classify %s", entry.path)
+            self.report.fail(entry.path, f"not classified: {error}")
+            return
+        self._classified[entry.path] = kept
+        self.report.classified.append(
+            {
+                "path": entry.path,
+                "kinds": list(kept.kinds) if kept.kinds is not None else None,
+                "reason": kept.reason,
+            }
+        )
 
     # endregion
     # region One document
@@ -1185,7 +1256,7 @@ def main(argv: list[str]) -> int:
     )
     args = parser.parse_args(argv)
 
-    from auto_ontology.dal import document_requests
+    from auto_ontology.dal import document_requests, entry_kinds
     from auto_ontology.documents.extract import LangchainModel
     from auto_ontology.documents.guard import configured
     from auto_ontology.documents.sources import DatasetFiles, IndexHashes
@@ -1230,6 +1301,8 @@ def main(argv: list[str]) -> int:
             scan_pages=args.scan_pages,
             max_bytes=args.max_bytes,
             guard=configured(),
+            classified=entry_kinds.classified(),
+            record_kinds=entry_kinds.record,
         )
         report = run.run()
         document_requests.scans_done(report.scans_done)

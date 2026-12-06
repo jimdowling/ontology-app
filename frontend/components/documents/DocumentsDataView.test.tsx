@@ -6,7 +6,7 @@ import { useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { documentsApi } from '@/api/documents';
-import { FileChange } from '@/enums/documents';
+import { AppClassificationState, FileChange } from '@/enums/documents';
 import { KIND_FILTER_KEY } from '@/hooks/useKindFilter';
 import { jobErrorTitle } from '@/lib/documents';
 import { item } from '@/test/documents';
@@ -483,6 +483,56 @@ describe('the kind filter of Data > Documents', () => {
 });
 
 describe('the entries of Data > Documents', () => {
+	it('say what the app made of an entry whose kinds say auto', async () => {
+		const classified = (state: AppClassificationState, kinds: string[], reason?: string) => ({
+			state,
+			kinds,
+			reason: reason ?? null,
+		});
+		mockDocuments([
+			entry({
+				kinds: ['glossary'],
+				document_ids: ['doc-glossary', 'doc-guide', 'doc-handbook'],
+				app_classification: classified(
+					AppClassificationState.Classified,
+					['glossary'],
+					'2 of 3 of its files read as glossary',
+				),
+			}),
+			entry({
+				path: NOTICES,
+				kinds: ['other'],
+				document_ids: ['doc-notice'],
+				app_classification: classified(
+					AppClassificationState.Unclassified,
+					['other'],
+					'the fast model did not answer',
+				),
+			}),
+			entry({
+				path: 'Resources/wwi_onboarding',
+				kinds: ['auto'],
+				app_classification: classified(AppClassificationState.Waiting, []),
+			}),
+		]);
+		at('/data?view=documents&tab=entries');
+
+		await screen.findByRole('table', { name: 'Documents entries' });
+		const [docs, notices, onboarding] = entryGroups().map(
+			(group) => within(group).getAllByRole('row')[0].textContent,
+		);
+		expect(docs).toContain('Glossary');
+		expect(docs).toContain(
+			'Classified by the app as Glossary: 2 of 3 of its files read as glossary',
+		);
+		expect(notices).toContain(
+			'The app could not classify it (the fast model did not answer): it is read as Other until its kinds are chosen.',
+		);
+		expect(onboarding).toContain('To be classified');
+		expect(onboarding).toContain('The app classifies it at the next documents run');
+		expect(onboarding).not.toContain('auto');
+	});
+
 	it('shows a member each entry, its indexed files and what waits to be indexed', async () => {
 		mockDocuments();
 		at('/data?view=documents&tab=entries');

@@ -24,18 +24,19 @@ import { FilesView } from '@/components/documents/FilesView';
 import { KindFilterControl } from '@/components/documents/KindFilterControl';
 import { Permission } from '@/enums/auth';
 import { ButtonTheme, Size } from '@/enums/button';
-import { DocumentsTab, FileChange, KindFilter } from '@/enums/documents';
+import { AppClassificationState, DocumentsTab, FileChange, KindFilter } from '@/enums/documents';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import { TabsVariant } from '@/enums/tabs';
 import { useKindFilter } from '@/hooks/useKindFilter';
 import { useMe } from '@/hooks/useMe';
 import {
+	appClassificationText,
 	documentsByEntry,
 	entryFileCounts,
 	entryFilesText,
+	entryKindsLabel,
 	filterByKind,
 	jobErrorTitle,
-	kindsLabel,
 	matchesKind,
 } from '@/lib/documents';
 import { documentQueries } from '@/lib/queries/documents';
@@ -75,7 +76,7 @@ const EntryHeader = ({ entry, counts, canManage, onRemove }: EntryHeaderProps) =
 					{entry.path}
 				</h3>
 				<span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium">
-					{kindsLabel(entry.kinds)}
+					{entryKindsLabel(entry)}
 				</span>
 				{canManage && (
 					<Button
@@ -94,6 +95,17 @@ const EntryHeader = ({ entry, counts, canManage, onRemove }: EntryHeaderProps) =
 				{entry.truncated && '; the listing stopped at 10,000 files'}
 				{chips.length > 0 && ` · ${chips.join(' · ')}`}
 			</p>
+			{entry.app_classification != null && (
+				<p
+					className={`text-xs ${
+						entry.app_classification.state === AppClassificationState.Unclassified
+							? 'text-warning-foreground'
+							: 'text-muted-foreground'
+					}`}
+				>
+					{appClassificationText(entry.app_classification)}
+				</p>
+			)}
 			{entry.error && (
 				<p role="alert" className="text-xs text-destructive-foreground">
 					{entry.error}

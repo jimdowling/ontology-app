@@ -31,6 +31,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from auto_ontology.documents.model import EntryKinds
+
 __all__ = [
     "AnswerSources",
     "ApiModel",
@@ -1054,14 +1056,44 @@ class DocumentProcess(ApiModel):
     steps: list[DocumentProcessStep] = Field(default_factory=list)
 
 
+class AppClassification(ApiModel):
+    """What the app made of a documents entry whose kinds say ``auto``:
+    ``waiting`` until a documents run lists a file under it and classifies
+    it; ``classified`` with the system's fast model's ``kinds`` and
+    ``reason``; ``unclassified`` when the model gave none, or no file could
+    be read, with why in ``reason``: its files are read as ``other`` until
+    an owner chooses their kinds. ``classified_at`` is when the run
+    classified it."""
+
+    state: str
+    kinds: list[str] = Field(default_factory=list)
+    reason: str | None = None
+    classified_at: datetime | None = None
+
+    @staticmethod
+    def of(found: EntryKinds | None) -> dict[str, Any]:
+        """``found``, what an entry was classified as, ``None`` while it
+        waits, as the app shows it."""
+        if found is None:
+            return {"state": "waiting", "kinds": []}
+        return {
+            "state": "classified" if found.kinds else "unclassified",
+            "kinds": list(found.read_as),
+            "reason": found.reason,
+            "classified_at": found.classified_at,
+        }
+
+
 class DocumentSummary(ApiModel):
     """A document of the system: one the documents job read, or one the
     graph holds statements of (HWORKS-3942).
 
     ``kinds`` are what the next run reads it as: an owner's
     (``kinds_set_by`` names who), or its ``documents`` entry's as
-    ``ontology.yaml`` has it now, or, when no entry covers it any more, what
-    the last run read it as. ``status`` is ``read`` or
+    ``ontology.yaml`` has it now, or what the app classified an entry whose
+    kinds say ``auto`` as (``app_classification``, set when no owner chose
+    its kinds), or, when no entry covers it any more, what the last run
+    read it as. ``status`` is ``read`` or
     ``failed`` with ``error``. ``pages`` is a PDF's page count (0 for other
     formats), of which ``pages_with_text`` have a text layer and the rest
     are ``pages_scanned``, ``pages_failed`` (a scan that failed) or
@@ -1082,6 +1114,7 @@ class DocumentSummary(ApiModel):
     name: str | None = None
     kinds: list[str] = Field(default_factory=list)
     kinds_set_by: str | None = None
+    app_classification: AppClassification | None = None
     status: str | None = None
     error: str | None = None
     format: str | None = None

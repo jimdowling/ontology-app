@@ -493,6 +493,51 @@ def test_every_reader_sees_the_entries_with_what_waits_to_be_indexed(
     )
 
 
+def test_an_auto_entry_says_what_the_app_made_of_it(client, monkeypatch) -> None:
+    import copy
+
+    from auto_ontology.dal import entry_kinds
+    from auto_ontology.documents.model import EntryKinds
+    from auto_ontology.hopsworks.config import parse
+    from auto_ontology.hopsworks.tests.test_config import DOCUMENT
+
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    glossary, notices, drafts = (
+        f"{ROOT}/wwi_glossary.pdf",
+        f"{ROOT}/notices",
+        f"{ROOT}/drafts",
+    )
+    configured = copy.deepcopy(DOCUMENT)
+    configured["documents"] = [
+        {"path": path, "kinds": ["auto"]} for path in (glossary, notices, drafts)
+    ]
+    monkeypatch.setattr(files_router, "_config", lambda: parse(configured))
+    monkeypatch.setattr(
+        entry_kinds,
+        "classified",
+        lambda: {
+            glossary: EntryKinds(("glossary",), "Terms and their definitions"),
+            notices: EntryKinds(None, "the fast model did not answer"),
+        },
+    )
+
+    listed = client.get("/api/documents/entries", headers=_signed(OBSERVER))
+    assert listed.status_code == 200, listed.text
+    found = {entry["path"]: entry for entry in listed.json()["data"]}
+    assert [
+        (found[path]["kinds"], found[path]["app_classification"]["state"])
+        for path in (glossary, notices, drafts)
+    ] == [
+        (["glossary"], "classified"),
+        (["other"], "unclassified"),
+        (["auto"], "waiting"),
+    ]
+    assert (
+        found[glossary]["app_classification"]["reason"] == "Terms and their definitions"
+    )
+    assert found[drafts]["app_classification"]["reason"] is None
+
+
 def test_an_entry_says_whether_its_path_is_a_directory(
     client, system: Path, monkeypatch
 ) -> None:

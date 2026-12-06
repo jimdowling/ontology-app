@@ -33,6 +33,15 @@ export enum DocumentState {
 	Removing = 'removing',
 }
 
+/** What the app made of a documents entry whose kinds say `auto`. */
+export enum AppClassificationState {
+	/** The next documents run that lists a file under it classifies it. */
+	Waiting = 'waiting',
+	Classified = 'classified',
+	/** The fast model gave no kinds, or no file could be read: its files are read as Other. */
+	Unclassified = 'unclassified',
+}
+
 /** Why a file of an entry is available for indexing. */
 export enum FileChange {
 	New = 'new',

@@ -63,12 +63,15 @@ from auto_ontology.documents.guard import USERS, Guard, PathRefused, configured
 from auto_ontology.documents.reader import format_of
 from auto_ontology.documents.sources import DatasetFiles, FileInfo, entry_of, selects
 from auto_ontology.documents.store import same_modified
+from auto_ontology.documents.model import EntryKinds
 from auto_ontology.hopsworks.config import (
+    AUTO_KINDS,
     ConfigError,
     DocumentsEntry,
     kinds_problem,
     pattern_problem,
 )
+from auto_ontology.server.models import AppClassification
 
 logger = logging.getLogger(__name__)
 
@@ -230,7 +233,10 @@ class EntryView(EntryBody):
     what was listed, null when it could not be (``error`` says why). An
     entry the guard refuses has no document. ``directory`` says whether its
     path is a directory, as its listing found it, else as its name says:
-    one without the extension of a format the documents job reads."""
+    one without the extension of a format the documents job reads. An
+    entry whose kinds say ``auto`` has ``app_classification``, what the app
+    made of it, and, once a run classified it, the kinds its files are read
+    as in ``kinds``."""
 
     document_ids: list[str] = Field(default_factory=list)
     available: list[AvailableFile] = Field(default_factory=list)
@@ -238,6 +244,7 @@ class EntryView(EntryBody):
     truncated: bool = False
     error: str | None = None
     directory: bool = True
+    app_classification: AppClassification | None = None
 
 
 class DocumentsJobView(BaseModel):
@@ -521,11 +528,17 @@ def _view(
     entries: tuple[DocumentsEntry, ...],
     rows: dict[str, Any] | None,
     guard: Guard,
+    classified: dict[str, EntryKinds],
 ) -> dict[str, Any]:
     from auto_ontology.hopsworks.ontology_yaml import entry_document
 
     view: dict[str, Any] = EntryBody.model_validate(entry_document(entry)).model_dump()
     view["directory"] = format_of(entry.path) is None
+    if entry.kinds == AUTO_KINDS:
+        found = classified.get(entry.path)
+        view["app_classification"] = AppClassification.of(found)
+        if found is not None:
+            view["kinds"] = list(found.read_as)
     try:
         guard.entry(entry.path, entry.recursive)
     except PathRefused as error:
@@ -560,15 +573,21 @@ def list_entries() -> dict:
     ``changed`` ones. ``job`` is the documents job, with its schedule and
     next run, or with ``error``, a job under its name that is not this
     system's. No file is available when the documents feature group cannot
-    be read."""
+    be read. An entry whose kinds say ``auto`` has ``app_classification``:
+    ``waiting`` for the documents run that classifies it, ``classified``
+    with the kinds its files are read as and the model's reason, or
+    ``unclassified``, read as ``other`` until an owner chooses its files'
+    kinds."""
+    from auto_ontology.dal import entry_kinds
     from auto_ontology.hopsworks.jobs import documents_job
 
     config = _config()
     rows = _rows()
     guard = _guard()
     entries = config.documents
+    classified = entry_kinds.classified()
     return {
-        "data": [_view(entry, entries, rows, guard) for entry in entries],
+        "data": [_view(entry, entries, rows, guard, classified) for entry in entries],
         "job": asdict(documents_job()),
     }
 

@@ -16,9 +16,22 @@ import { DOCUMENT_TIME, StateBadge } from '@/components/documents/DocumentRows';
 import { ReviewStateChip } from '@/components/documents/ReviewStateChip';
 import { Permission } from '@/enums/auth';
 import { ButtonTheme, Size } from '@/enums/button';
-import { DocumentKind, DocumentsTab, KindFilter, ReviewState } from '@/enums/documents';
+import {
+	AppClassificationState,
+	DocumentKind,
+	DocumentsTab,
+	KindFilter,
+	ReviewState,
+} from '@/enums/documents';
 import { useMe } from '@/hooks/useMe';
-import { documentsHref, extractionNote, fileName, itemTitle, kindsLabel } from '@/lib/documents';
+import {
+	appClassificationText,
+	documentsHref,
+	extractionNote,
+	fileName,
+	itemTitle,
+	kindsLabel,
+} from '@/lib/documents';
 import { plural } from '@/lib/plural';
 import { documentQueries } from '@/lib/queries/documents';
 import type { DocumentItem, DocumentSummary, DocumentsEntryView } from '@/types/documents';
@@ -404,6 +417,17 @@ export const DocumentDetails = ({ document, entry, kind, onClose }: DocumentDeta
 			{document.kinds_set_by != null && (
 				<p className="text-muted-foreground">
 					Kinds set by {document.kinds_set_by}; the next documents run extracts it again.
+				</p>
+			)}
+			{document.app_classification != null && (
+				<p
+					className={
+						document.app_classification.state === AppClassificationState.Unclassified
+							? 'text-warning-foreground'
+							: 'text-muted-foreground'
+					}
+				>
+					{appClassificationText(document.app_classification)}
 				</p>
 			)}
 			{document.error && (

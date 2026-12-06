@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+	AppClassificationState,
 	DocumentClass,
 	DocumentKind,
 	DocumentState,
@@ -11,6 +12,7 @@ import {
 } from '@/enums/documents';
 import { plural } from '@/lib/plural';
 import type {
+	AppClassification,
 	DocumentItem,
 	DocumentSummary,
 	DocumentsEntryView,
@@ -223,6 +225,21 @@ export const classOf = (kinds: readonly string[]): DocumentClass | null => {
 export const kindsLabel = (kinds: readonly string[]): string => {
 	const found = classOf(kinds);
 	return found != null ? CLASS_LABEL[found] : kinds.join(', ');
+};
+
+/** What an entry's files are read as, or that the app has yet to classify an entry whose kinds say `auto`. */
+export const entryKindsLabel = (entry: DocumentsEntryView): string =>
+	entry.app_classification?.state === AppClassificationState.Waiting
+		? 'To be classified'
+		: kindsLabel(entry.kinds);
+
+/** What the app made of an entry whose kinds say `auto`, as a sentence. */
+export const appClassificationText = (classification: AppClassification): string => {
+	if (classification.state === AppClassificationState.Waiting)
+		return 'The app classifies it at the next documents run that finds a file in it.';
+	if (classification.state === AppClassificationState.Classified)
+		return `Classified by the app as ${kindsLabel(classification.kinds)}: ${classification.reason ?? ''}`;
+	return `The app could not classify it (${classification.reason ?? 'no answer'}): it is read as Other until its kinds are chosen.`;
 };
 
 /**

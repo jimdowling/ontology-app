@@ -124,6 +124,51 @@
         "title": "AnswerSources",
         "type": "object"
       },
+      "AppClassification": {
+        "additionalProperties": true,
+        "description": "What the app made of a documents entry whose kinds say ``auto``:\n``waiting`` until a documents run lists a file under it and classifies\nit; ``classified`` with the system's fast model's ``kinds`` and\n``reason``; ``unclassified`` when the model gave none, or no file could\nbe read, with why in ``reason``: its files are read as ``other`` until\nan owner chooses their kinds. ``classified_at`` is when the run\nclassified it.",
+        "properties": {
+          "classified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classified At"
+          },
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "AppClassification",
+        "type": "object"
+      },
       "ApplyRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2780,8 +2825,18 @@
       },
       "DocumentSummary": {
         "additionalProperties": true,
-        "description": "A document of the system: one the documents job read, or one the\ngraph holds statements of (HWORKS-3942).\n\n``kinds`` are what the next run reads it as: an owner's\n(``kinds_set_by`` names who), or its ``documents`` entry's as\n``ontology.yaml`` has it now, or, when no entry covers it any more, what\nthe last run read it as. ``status`` is ``read`` or\n``failed`` with ``error``. ``pages`` is a PDF's page count (0 for other\nformats), of which ``pages_with_text`` have a text layer and the rest\nare ``pages_scanned``, ``pages_failed`` (a scan that failed) or\n``pages_skipped``; the page counts, ``passages`` and ``read_at`` are\nnull when the documents feature group cannot be read or the job has\nnot read the document. ``scan_requested`` says a scan was asked for\nthat the next run does. ``items`` counts its statements by state.\n``state`` is ``indexed``, ``pending`` (its statements wait for a run\nto extract them), ``failed`` or ``removing`` (the next run takes it\nout), null when the feature group cannot be read; ``extracted_at`` and\n``extraction_version`` say when and how its statements were extracted.\n``link`` opens the file in the Hopsworks file browser, as a citation's\ndoes; null when the project is not known.",
+        "description": "A document of the system: one the documents job read, or one the\ngraph holds statements of (HWORKS-3942).\n\n``kinds`` are what the next run reads it as: an owner's\n(``kinds_set_by`` names who), or its ``documents`` entry's as\n``ontology.yaml`` has it now, or what the app classified an entry whose\nkinds say ``auto`` as (``app_classification``, set when no owner chose\nits kinds), or, when no entry covers it any more, what the last run\nread it as. ``status`` is ``read`` or\n``failed`` with ``error``. ``pages`` is a PDF's page count (0 for other\nformats), of which ``pages_with_text`` have a text layer and the rest\nare ``pages_scanned``, ``pages_failed`` (a scan that failed) or\n``pages_skipped``; the page counts, ``passages`` and ``read_at`` are\nnull when the documents feature group cannot be read or the job has\nnot read the document. ``scan_requested`` says a scan was asked for\nthat the next run does. ``items`` counts its statements by state.\n``state`` is ``indexed``, ``pending`` (its statements wait for a run\nto extract them), ``failed`` or ``removing`` (the next run takes it\nout), null when the feature group cannot be read; ``extracted_at`` and\n``extraction_version`` say when and how its statements were extracted.\n``link`` opens the file in the Hopsworks file browser, as a citation's\ndoes; null when the project is not known.",
         "properties": {
+          "app_classification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppClassification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "error": {
             "anyOf": [
               {
@@ -3618,8 +3673,18 @@
         "type": "object"
       },
       "EntryView": {
-        "description": "An entry, the ids of the documents it owns that the path guard\nlets the app read, and, for one that could be listed, the files it\nselects that the documents job reads on its next run; ``files`` counts\nwhat was listed, null when it could not be (``error`` says why). An\nentry the guard refuses has no document. ``directory`` says whether its\npath is a directory, as its listing found it, else as its name says:\none without the extension of a format the documents job reads.",
+        "description": "An entry, the ids of the documents it owns that the path guard\nlets the app read, and, for one that could be listed, the files it\nselects that the documents job reads on its next run; ``files`` counts\nwhat was listed, null when it could not be (``error`` says why). An\nentry the guard refuses has no document. ``directory`` says whether its\npath is a directory, as its listing found it, else as its name says:\none without the extension of a format the documents job reads. An\nentry whose kinds say ``auto`` has ``app_classification``, what the app\nmade of it, and, once a run classified it, the kinds its files are read\nas in ``kinds``.",
         "properties": {
+          "app_classification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppClassification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "available": {
             "items": {
               "$ref": "#/components/schemas/AvailableFile"
@@ -10688,7 +10753,7 @@
     },
     "/api/documents": {
       "get": {
-        "description": "The system's documents: each one the documents job read, from the\ndocuments feature group, and each one the graph holds statements of,\nby path, but none the path guard refuses now, or whose entry it\nrefuses, which the other routes answer 404 for. A document has its\nkinds (an owner's, ``kinds_set_by``, or its ``documents`` entry's), its\nstatus and error, its pages with text, scanned, skipped and failed, its\npassages, whether a scan of it is asked for, and how many of its\nstatements are extracted, certified and, for a caller with\n``catalog:edit``, rejected; its ``state`` (``indexed``, ``pending``\nextraction, ``failed``, or ``removing`` from the ontology at the next\nrun), and when its statements were extracted, at which extraction\nversion. The page counts and the state are null when the feature group\ncannot be read. ``link`` opens the file in the Hopsworks file browser.",
+        "description": "The system's documents: each one the documents job read, from the\ndocuments feature group, and each one the graph holds statements of,\nby path, but none the path guard refuses now, or whose entry it\nrefuses, which the other routes answer 404 for. A document has its\nkinds (an owner's, ``kinds_set_by``, or its ``documents`` entry's, or,\nfor an entry whose kinds say ``auto``, what the app classified it as,\nwhich ``app_classification`` describes), its\nstatus and error, its pages with text, scanned, skipped and failed, its\npassages, whether a scan of it is asked for, and how many of its\nstatements are extracted, certified and, for a caller with\n``catalog:edit``, rejected; its ``state`` (``indexed``, ``pending``\nextraction, ``failed``, or ``removing`` from the ontology at the next\nrun), and when its statements were extracted, at which extraction\nversion. The page counts and the state are null when the feature group\ncannot be read. ``link`` opens the file in the Hopsworks file browser.",
         "operationId": "list_documents_api_documents_get",
         "responses": {
           "200": {
@@ -10795,7 +10860,7 @@
         ]
       },
       "get": {
-        "description": "``ontology.yaml``'s ``documents`` entries, each with whether its path\nis a directory, the documents it owns that the path guard lets the app\nread (``GET /api/documents`` describes them), none for an entry it\nrefuses, whose ``error`` says why, and, listed now, the files it\nselects that the documents job reads on its next run: ``new`` ones and\n``changed`` ones. ``job`` is the documents job, with its schedule and\nnext run, or with ``error``, a job under its name that is not this\nsystem's. No file is available when the documents feature group cannot\nbe read.",
+        "description": "``ontology.yaml``'s ``documents`` entries, each with whether its path\nis a directory, the documents it owns that the path guard lets the app\nread (``GET /api/documents`` describes them), none for an entry it\nrefuses, whose ``error`` says why, and, listed now, the files it\nselects that the documents job reads on its next run: ``new`` ones and\n``changed`` ones. ``job`` is the documents job, with its schedule and\nnext run, or with ``error``, a job under its name that is not this\nsystem's. No file is available when the documents feature group cannot\nbe read. An entry whose kinds say ``auto`` has ``app_classification``:\n``waiting`` for the documents run that classifies it, ``classified``\nwith the kinds its files are read as and the model's reason, or\n``unclassified``, read as ``other`` until an owner chooses its files'\nkinds.",
         "operationId": "list_entries_api_documents_entries_get",
         "responses": {
           "200": {
@@ -11223,7 +11288,7 @@
     },
     "/api/documents/{document_id}/kinds": {
       "put": {
-        "description": "Read the document, from the documents job's next run on, as\n``kinds``, which that run extracts it as again; null gives it back its\n``documents`` entry's. ``other`` alone has it searched and never\nextracted. The document returned has the kinds the next run reads it\nas. 404 for an unknown document, 422 for an empty list, another kind\nthan ``glossary``, ``guide`` and ``other``, or ``other`` beside\nanother.",
+        "description": "Read the document, from the documents job's next run on, as\n``kinds``, which that run extracts it as again; null gives it back its\n``documents`` entry's, or, for an entry whose kinds say ``auto``, what\nthe app classified the entry as. ``other`` alone has it searched and never\nextracted. The document returned has the kinds the next run reads it\nas. 404 for an unknown document, 422 for an empty list, another kind\nthan ``glossary``, ``guide`` and ``other``, or ``other`` beside\nanother.",
         "operationId": "change_kinds_api_documents__document_id__kinds_put",
         "parameters": [
           {

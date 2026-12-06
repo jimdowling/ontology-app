@@ -5,7 +5,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { documentsApi } from '@/api/documents';
-import { KindFilter, ReviewState } from '@/enums/documents';
+import { AppClassificationState, KindFilter, ReviewState } from '@/enums/documents';
 import { item, summary } from '@/test/documents';
 import { DOCS, DOCUMENTS, ENTRIES, fileLink } from '@/test/documentsData';
 import { EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
@@ -89,6 +89,35 @@ describe("an indexed file's details", () => {
 		expect(field(panel, 'Scan')).toBe('Not asked for');
 		expect(field(panel, 'Statements')).toBe('2 extracted · 0 certified');
 		await screen.findByRole('list', { name: 'What it states' });
+	});
+
+	it('says what the app classified its entry as, or that it could not', () => {
+		const { panel } = details({
+			...HANDBOOK,
+			kinds: ['guide'],
+			app_classification: {
+				state: AppClassificationState.Classified,
+				kinds: ['guide'],
+				reason: '3 of 5 of its files read as guide',
+			},
+		});
+		expect(panel.textContent).toContain(
+			'Classified by the app as Guide or processes: 3 of 5 of its files read as guide',
+		);
+		cleanup();
+
+		const failed = details({
+			...HANDBOOK,
+			kinds: ['other'],
+			app_classification: {
+				state: AppClassificationState.Unclassified,
+				kinds: ['other'],
+				reason: 'none of its files could be read',
+			},
+		});
+		expect(failed.panel.textContent).toContain(
+			'The app could not classify it (none of its files could be read): it is read as Other until its kinds are chosen.',
+		);
 	});
 
 	it('keeps the kind filter it is given on its link to the entries', () => {

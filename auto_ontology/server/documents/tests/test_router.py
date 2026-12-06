@@ -321,6 +321,51 @@ def test_kinds_given_back_to_the_entry_show_at_once(
     assert _by_name(client)["wwi_order_guide.docx"]["kinds"] == ["guide"]
 
 
+def test_a_document_of_an_auto_entry_shows_what_the_app_classified_it_as(
+    client, world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import copy
+
+    from auto_ontology.documents.model import EntryKinds
+    from auto_ontology.documents.tests.world import ROOT
+    from auto_ontology.hopsworks.config import parse
+    from auto_ontology.hopsworks.tests.test_config import DOCUMENT
+
+    configured = copy.deepcopy(DOCUMENT)
+    configured["documents"] = [{"path": ROOT, "kinds": ["auto"]}]
+    monkeypatch.setattr(documents, "_config", lambda: parse(configured))
+    reason = "3 of 5 of its files read as glossary"
+    found = {ROOT: EntryKinds(("glossary",), reason)}
+    monkeypatch.setattr(documents.entry_kinds, "classified", lambda: found)
+
+    guide = _by_name(client)["wwi_order_guide.docx"]
+    assert guide["kinds"] == ["glossary"]
+    assert guide["app_classification"] == {
+        "state": "classified",
+        "kinds": ["glossary"],
+        "reason": reason,
+        "classified_at": None,
+    }
+
+    path = f"/api/documents/{guide['id']}/kinds"
+    auto = client.put(path, json={"kinds": ["auto"]}, headers=_signed(OWNER))
+    assert auto.status_code == 422
+    chosen = client.put(path, json={"kinds": ["guide"]}, headers=_signed(OWNER))
+    assert (
+        chosen.json()["data"]["kinds"],
+        chosen.json()["data"]["app_classification"],
+    ) == (
+        ["guide"],
+        None,
+    )
+
+    found[ROOT] = EntryKinds(None, "the fast model did not answer")
+    client.put(path, json={"kinds": None}, headers=_signed(OWNER))
+    back = _by_name(client)["wwi_order_guide.docx"]
+    assert back["kinds"] == ["other"]
+    assert back["app_classification"]["state"] == "unclassified"
+
+
 def test_an_editor_changes_a_documents_kinds_and_a_reader_may_not(
     client, world
 ) -> None:

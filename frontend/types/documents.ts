@@ -3,7 +3,12 @@
 
 /** Mirrors the document models of `auto_ontology/server/models.py`. Times are ISO 8601 UTC. */
 
-import type { DocumentState, FileChange, ReviewState } from '@/enums/documents';
+import type {
+	AppClassificationState,
+	DocumentState,
+	FileChange,
+	ReviewState,
+} from '@/enums/documents';
 
 /** Where a document states something, and the link that opens the file there. */
 export type DocumentCitation = {
@@ -56,6 +61,14 @@ export type DocumentItem = {
 };
 
 /** A document of the system, as `GET api/documents` lists it. */
+/** What the app made of a documents entry whose kinds say `auto`; `kinds` are what its files are read as. */
+export type AppClassification = {
+	state: AppClassificationState;
+	kinds: string[];
+	reason?: string | null;
+	classified_at?: string | null;
+};
+
 export type DocumentSummary = {
 	id: string;
 	path: string;
@@ -63,6 +76,8 @@ export type DocumentSummary = {
 	kinds: string[];
 	/** Who set the kinds; null when they are the `documents` entry's. */
 	kinds_set_by: string | null;
+	/** Set when its entry's kinds say `auto` and no one chose its kinds. */
+	app_classification?: AppClassification | null;
 	status: string | null;
 	error: string | null;
 	format: string | null;
@@ -173,6 +188,8 @@ export type DocumentsEntryView = DocumentsEntry & {
 	error: string | null;
 	/** Whether its path is a directory, as its listing found it, else as its name says. */
 	directory: boolean;
+	/** Set when its kinds say `auto`. */
+	app_classification?: AppClassification | null;
 };
 
 /** The files an entry shows as its own, and those of what its directory lists that other entries show. */

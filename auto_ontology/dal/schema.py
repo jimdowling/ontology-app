@@ -694,6 +694,21 @@ document_requests = _table(
     ),
 )
 
+# What the app made of a documents entry whose kinds say ``auto``: the kinds
+# the system's fast model answered for it on the first documents run that
+# listed a file under it, with the model's reason, or no kinds and why when
+# it gave none, which has the entry read as ``other``. Written once, so a
+# later run asks no model again. Keyed by the 32-hex key of the entry's
+# project-relative path, which ontology.yaml lists once.
+document_entry_kinds = _table(
+    "document_entry_kinds",
+    Column("entry_id", String(32), primary_key=True),
+    Column("path", Text, nullable=False),
+    Column("kinds", JSONList(), nullable=True),
+    Column("reason", Bounded(255), nullable=False),
+    Column("classified_at", UTCDateTime, nullable=False),
+)
+
 # The tiles of the system's one dashboard: chat answers that ran a query of
 # the semantic layer, saved by the members who may chat and shared between
 # them. A row is what a tile is; what its query returned is a file

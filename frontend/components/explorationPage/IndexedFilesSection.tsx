@@ -19,8 +19,8 @@ import {
 	DOCUMENTS_VIEW,
 	documentsByEntry,
 	documentsHref,
+	entryKindsLabel,
 	filterByKind,
-	kindsLabel,
 	matchesKind,
 } from '@/lib/documents';
 import { documentQueries } from '@/lib/queries/documents';
@@ -48,7 +48,7 @@ const entryGroup = ({
 					{entry.path}
 				</h3>
 				<span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium">
-					{kindsLabel(entry.kinds)}
+					{entryKindsLabel(entry)}
 				</span>
 			</div>
 			{entry.error && (

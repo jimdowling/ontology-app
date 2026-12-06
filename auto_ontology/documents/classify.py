@@ -10,11 +10,16 @@ by its text layer: a file of at most :data:`PARSE_BYTES`, or the first
 :data:`HEAD_BYTES` of Markdown or text, is read in a worker process that is
 killed past :data:`PARSE_SECONDS`, so that a malformed file cannot stall
 the app (:class:`Parser`). A file that cannot be read, or a member's
-choice to send names only, leaves the file's name alone to judge it by. The text goes to the system's own fast model, which reads the same
+choice to send names only, leaves the file's name alone to judge it by.
+The text goes to the system's own fast model, which reads the same
 documents for extraction, before personal identifiers are removed.
 
 :func:`classify` answers one of the kinds a documents entry takes for each
-path asked, and nothing for a path not asked; :func:`patterns` answers the
+path asked, and nothing for a path not asked; :func:`classify_entry` says
+what an entry whose kinds say ``auto`` is, for the documents run that
+first lists a file under it, from its file or the first
+:data:`ENTRY_SAMPLE` files of its directory, by majority as Add documents
+decides a directory; :func:`patterns` answers the
 include and exclude patterns of a directory entry from the sentence and up
 to :data:`MAX_NAMES` paths below the directory, without their content,
 and refuses the whole answer when one pattern cannot be an entry's or a
@@ -35,7 +40,7 @@ from typing import Any, Literal, TypeVar
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
-from auto_ontology.documents.model import ReadDocument
+from auto_ontology.documents.model import EntryKinds, ReadDocument
 from auto_ontology.documents.reader import format_of
 from auto_ontology.hopsworks.config import pattern_problem
 from auto_ontology.utils.llm_invoke import StrictLLMOutputModel
@@ -295,6 +300,51 @@ def classify(
         for path in found
         if path in kinds
     ]
+
+
+#: Files a directory entry whose kinds say ``auto`` is classified by, as
+#: Add documents classifies a directory.
+ENTRY_SAMPLE = 5
+
+
+def by_majority(answers: Sequence[Mapping[str, Any]]) -> EntryKinds | None:
+    """The kinds most of :func:`classify`'s ``answers`` give, the earliest
+    answered among as many, with the model's reason for one answer and how
+    many of the files read so for several; ``None`` for no answer."""
+    if not answers:
+        return None
+    votes = Counter(tuple(answer["kinds"]) for answer in answers)
+    kinds, count = votes.most_common(1)[0]
+    if len(answers) == 1:
+        return EntryKinds(kinds, answers[0]["reason"])
+    return EntryKinds(
+        kinds, f"{count} of {len(answers)} of its files read as {' and '.join(kinds)}"
+    )
+
+
+def classify_entry(
+    paths: Sequence[str],
+    read: Callable[[str, int], bytes],
+    *,
+    ask: Ask = default_ask,
+    parser: Callable[[], Parser] = Parser,
+) -> EntryKinds:
+    """What an entry whose kinds say ``auto`` is, from ``paths``, its file
+    or the first :data:`ENTRY_SAMPLE` files its directory selects, as
+    :func:`samples` reads them and :func:`classify` answers for the ones
+    read, by :func:`by_majority`. ``kinds`` is ``None``, with why, when no
+    sample could be read or the model gave no answer. The system's models
+    already read these documents for extraction, so the samples expose
+    nothing new."""
+    found = {
+        path: text for path, text in samples(paths, read, parser=parser).items() if text
+    }
+    if not found:
+        return EntryKinds(None, "none of its files could be read")
+    answered = by_majority(classify(found, ask) or [])
+    if answered is None:
+        return EntryKinds(None, "the fast model did not answer")
+    return answered
 
 
 # endregion

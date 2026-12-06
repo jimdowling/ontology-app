@@ -30,7 +30,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from auto_ontology.dal import document_requests
+from auto_ontology.dal import document_requests, entry_kinds
 from auto_ontology.dal import documents as graph
 from auto_ontology.documents.items import REJECTED, STATES
 from auto_ontology.server.authz import (
@@ -38,6 +38,7 @@ from auto_ontology.server.authz import (
     has_permission,
     may_read_values,
 )
+from auto_ontology.server.models import AppClassification
 from auto_ontology.server.responses import (
     DocumentGraphResponse,
     DocumentItemListResponse,
@@ -195,19 +196,41 @@ def _kinds(
     row: Any,
     node: dict[str, Any],
     entries: tuple[Any, ...],
+    classified: dict[str, Any],
 ) -> list[str]:
     """What the next run reads a document as: an owner's kinds, else its
-    entry's, else what the last run read it as."""
+    entry's, or what an entry whose kinds say ``auto`` was classified as,
+    else what the last run read it as."""
     from auto_ontology.documents.sources import entry_of
+    from auto_ontology.hopsworks.config import AUTO_KINDS
 
     if request.get("kinds"):
         return list(request["kinds"])
     entry = entry_of(path, entries)
-    if entry is not None:
+    if entry is not None and entry.kinds != AUTO_KINDS:
         return list(entry.kinds)
+    if entry is not None and entry.path in classified:
+        return list(classified[entry.path].read_as)
     if row is not None:
         return [kind for kind in row.kinds.split(",") if kind]
     return list(node.get("kinds") or [])
+
+
+def _app_classification(
+    request: dict[str, Any],
+    path: str,
+    entries: tuple[Any, ...],
+    classified: dict[str, Any],
+) -> dict[str, Any] | None:
+    """What the app made of the document's entry when its kinds say
+    ``auto`` and no owner chose the document's kinds."""
+    from auto_ontology.documents.sources import entry_of
+    from auto_ontology.hopsworks.config import AUTO_KINDS
+
+    entry = entry_of(path, entries)
+    if request.get("kinds") or entry is None or entry.kinds != AUTO_KINDS:
+        return None
+    return AppClassification.of(classified.get(entry.path))
 
 
 def _state(
@@ -263,6 +286,7 @@ def _summaries(store: Any) -> list[dict[str, Any]]:
             logger.warning("Cannot read the documents feature group", exc_info=True)
     asked = document_requests.requests()
     entries = _entries()
+    classified = entry_kinds.classified()
     guard = _guard()
     project_id = _project_id()
     out = []
@@ -278,8 +302,11 @@ def _summaries(store: Any) -> list[dict[str, Any]]:
             "id": document_id,
             "path": path,
             "name": row.name if row else node.get("name"),
-            "kinds": _kinds(request, path, row, node, entries),
+            "kinds": _kinds(request, path, row, node, entries, classified),
             "kinds_set_by": request.get("kinds_set_by"),
+            "app_classification": _app_classification(
+                request, path, entries, classified
+            ),
             "status": row.status if row else node.get("status"),
             "error": (row.error or None) if row else None,
             "format": (row.format or None) if row else None,
@@ -335,7 +362,9 @@ def list_documents(request: Request) -> dict:
     documents feature group, and each one the graph holds statements of,
     by path, but none the path guard refuses now, or whose entry it
     refuses, which the other routes answer 404 for. A document has its
-    kinds (an owner's, ``kinds_set_by``, or its ``documents`` entry's), its
+    kinds (an owner's, ``kinds_set_by``, or its ``documents`` entry's, or,
+    for an entry whose kinds say ``auto``, what the app classified it as,
+    which ``app_classification`` describes), its
     status and error, its pages with text, scanned, skipped and failed, its
     passages, whether a scan of it is asked for, and how many of its
     statements are extracted, certified and, for a caller with
@@ -381,7 +410,8 @@ def ask_for_a_scan(request: Request, document_id: str) -> dict:
 def change_kinds(request: Request, document_id: str, body: KindsBody) -> dict:
     """Read the document, from the documents job's next run on, as
     ``kinds``, which that run extracts it as again; null gives it back its
-    ``documents`` entry's. ``other`` alone has it searched and never
+    ``documents`` entry's, or, for an entry whose kinds say ``auto``, what
+    the app classified the entry as. ``other`` alone has it searched and never
     extracted. The document returned has the kinds the next run reads it
     as. 404 for an unknown document, 422 for an empty list, another kind
     than ``glossary``, ``guide`` and ``other``, or ``other`` beside
