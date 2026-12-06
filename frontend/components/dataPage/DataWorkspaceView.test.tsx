@@ -5,8 +5,10 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { datasources } from '@/api/datasources';
+import { documentsApi } from '@/api/documents';
 import { ownersApi } from '@/api/owners';
-import { DOCUMENTS, mockDocuments } from '@/test/documentsData';
+import { AppClassificationState } from '@/enums/documents';
+import { DOCS, DOCUMENTS, ENTRIES, mockDocuments } from '@/test/documentsData';
 import { READER, renderWithMe } from '@/test/renderWithMe';
 import { DataWorkspaceView } from './DataWorkspaceView';
 
@@ -72,6 +74,76 @@ describe('the Data section', () => {
 
 		expect(await screen.findByRole('heading', { name: 'Documents' })).toBeTruthy();
 		expect(screen.queryByRole('status', { name: 'Loading databases' })).toBeNull();
+	});
+
+	it("links a file's details to its entry, which the Entries tab marks, under the Documents tab and its kind filter", async () => {
+		const classified = {
+			state: AppClassificationState.Classified,
+			kinds: ['glossary'],
+			reason: '2 of 3 of its files read as glossary',
+		};
+		const said = 'Classified by the app as Glossary: 2 of 3 of its files read as glossary';
+		mockDocuments(
+			[{ ...ENTRIES[0], kinds: ['glossary'], app_classification: classified }, ENTRIES[1]],
+			DOCUMENTS.map((document) =>
+				document.id === 'doc-glossary'
+					? { ...document, app_classification: classified }
+					: document,
+			),
+		);
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
+		vi.spyOn(datasources, 'getDBs').mockResolvedValue({ data: [SALES], count: 1 });
+		const scrolled = vi.fn();
+		Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+			value: scrolled,
+			configurable: true,
+		});
+		renderWithMe(
+			<DataWorkspaceView />,
+			READER,
+			'/data?view=documents&kind=glossary&file=doc-glossary',
+		);
+
+		const details = await screen.findByRole('region', { name: 'Details of wwi_glossary.pdf' });
+		expect(details.textContent).toContain(said);
+		expect(documentsTab().getAttribute('aria-current')).toBe('page');
+		expect(documentsTab().getAttribute('href')).toBe('/data?view=documents&kind=glossary');
+
+		fireEvent.click(within(details).getByRole('link', { name: DOCS }));
+		const groups = within(
+			await screen.findByRole('table', { name: 'Documents entries' }),
+		).getAllByRole('rowgroup');
+		const marked = groups.filter((group) => group.getAttribute('aria-current'));
+		expect(marked).toHaveLength(1);
+		expect(within(marked[0]).getByRole('heading', { name: DOCS })).toBeTruthy();
+		expect(marked[0].textContent).toContain(said);
+		await waitFor(() => expect(scrolled.mock.contexts).toEqual([marked[0]]));
+		expect(documentsTab().getAttribute('aria-current')).toBe('page');
+		expect(documentsTab().getAttribute('href')).toBe('/data?view=documents&kind=glossary');
+		Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+	});
+
+	it("keeps a file's folder in view on the Documents tab when its details close", async () => {
+		mockDocuments();
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
+		vi.spyOn(datasources, 'getDBs').mockResolvedValue({ data: [SALES], count: 1 });
+		renderWithMe(<DataWorkspaceView />, READER, '/data?view=documents&kind=all&file=doc-guide');
+
+		const details = await screen.findByRole('region', {
+			name: 'Details of wwi_order_guide.docx',
+		});
+		const crumbs = screen.getByRole('navigation', { name: 'Folder in view' });
+		expect(crumbs.textContent).toBe('ProjectResourceswwi_documentsorders');
+		fireEvent.click(
+			within(details).getByRole('button', {
+				name: 'Close the details of wwi_order_guide.docx',
+			}),
+		);
+		await waitFor(() =>
+			expect(screen.queryByRole('region', { name: /^Details of / })).toBeNull(),
+		);
+		expect(crumbs.textContent).toBe('ProjectResourceswwi_documentsorders');
+		expect(documentsTab().getAttribute('aria-current')).toBe('page');
 	});
 
 	it('gives a system without a database the same two tabs', async () => {
