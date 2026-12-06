@@ -16,21 +16,20 @@ import { PopoverMenu } from '@/common/PopoverMenu';
 import { SearchInput } from '@/common/SearchInput';
 import { SkeletonCard } from '@/common/Skeleton';
 import { Text } from '@/common/Text';
-import { Toast } from '@/common/Toast';
+import { Toggle } from '@/common/Toggle';
+import { notify } from '@/common/notifier';
 import { TextVariant } from '@/enums/text';
-import { ToastVariant } from '@/enums/toast';
-import { AnalysisState } from '@/enums/analysis';
+import { AnalysisBulkAction, AnalysisState } from '@/enums/analysis';
 import { analyses } from '@/api/analyses';
 import type { CustomAnalysis } from '@/types/analysis';
 import { Permission } from '@/enums/auth';
 import { useMe } from '@/hooks/useMe';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { DEFAULT_PAGE_SIZE, useInfiniteList } from '@/hooks/useInfiniteList';
+import { CompactAnalysisList } from './CompactAnalysisList';
 import { PUBLICATION_MESSAGE, SuggestionBadge, SuggestionQuery } from './SuggestionDetails';
 
 export type AnalysisViewProps = Record<string, never>;
-
-type Notice = { message: string; variant: ToastVariant };
 
 const SKELETON_CARD_HEIGHT = 184;
 const SKELETON_CARD_GAP = 16;
@@ -57,9 +56,9 @@ export const AnalysisView = () => {
 	const debouncedSearchQuery = useDebouncedValue(searchQuery.trim(), 1000);
 	const [hasLoaded, setHasLoaded] = useState(false);
 	const [loadingSkeletonCount, setLoadingSkeletonCount] = useState(3);
+	const [detailed, setDetailed] = useState(false);
 
 	const [deciding, setDeciding] = useState<string | null>(null);
-	const [notice, setNotice] = useState<Notice | null>(null);
 
 	useEffect(() => {
 		const updateLoadingSkeletonCount = () => setLoadingSkeletonCount(getLoadingSkeletonCount());
@@ -97,6 +96,7 @@ export const AnalysisView = () => {
 		hasMore,
 		loadMore,
 		reload,
+		removeItems,
 	} = useInfiniteList(fetchAnalysesPage, {
 		pageSize: DEFAULT_PAGE_SIZE,
 		itemKey: (item) => item.id,
@@ -117,29 +117,30 @@ export const AnalysisView = () => {
 		document
 			.getElementById(`analysis-${focusId}`)
 			?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-	}, [focusId, items, loading]);
+	}, [focusId, items, loading, detailed]);
+
+	/** A rejected question leaves the list; a certified one is shown as it now stands. */
+	const applyDecided = (action: AnalysisBulkAction, decided: CustomAnalysis[]) => {
+		const byId = new Map(decided.map((analysis) => [analysis.id, analysis]));
+		if (action === AnalysisBulkAction.Reject) removeItems((analysis) => byId.has(analysis.id));
+		else setItems((prev) => prev.map((analysis) => byId.get(analysis.id) ?? analysis));
+	};
 
 	const handleDecision = async (item: CustomAnalysis, certify: boolean) => {
 		setDeciding(item.id);
 		const res = certify ? await analyses.certify(item.id) : await analyses.reject(item.id);
 		setDeciding(null);
 		if (res.error) {
-			setNotice({
-				message: res.message ?? `Failed to ${certify ? 'certify' : 'reject'} the question`,
-				variant: ToastVariant.Error,
-			});
+			notify.error(`The question was not ${certify ? 'certified' : 'rejected'}`, res.message);
 			return;
 		}
-		setNotice({
-			message: `${certify ? 'Certified' : 'Rejected'}. ${PUBLICATION_MESSAGE[res.data.publication]}`,
-			variant: ToastVariant.Success,
-		});
-		if (certify) {
-			setItems((prev) => prev.map((a) => (a.id === item.id ? res.data.analysis : a)));
-		} else {
-			// A rejected question leaves the list, which shifts every later row up one.
-			reload();
-		}
+		notify.success(
+			certify ? 'Certified' : 'Rejected',
+			PUBLICATION_MESSAGE[res.data.publication],
+		);
+		applyDecided(certify ? AnalysisBulkAction.Certify : AnalysisBulkAction.Reject, [
+			res.data.analysis,
+		]);
 	};
 
 	const menuItems = (a: CustomAnalysis) => {
@@ -180,13 +181,23 @@ export const AnalysisView = () => {
 				error={items.length > 0 ? error : null}
 			>
 				{hasLoaded && (
-					<SearchInput
-						value={searchQuery}
-						onChange={setSearchQuery}
-						placeholder="Search Custom Analyses…"
-						aria-label="Search custom analyses"
-						className="mb-6 w-full"
-					/>
+					<div className="mb-6 flex flex-wrap items-center gap-x-5 gap-y-2">
+						<SearchInput
+							value={searchQuery}
+							onChange={setSearchQuery}
+							placeholder="Search Custom Analyses…"
+							aria-label="Search custom analyses"
+							className="min-w-64 flex-1"
+						/>
+						<div className="flex items-center gap-2 text-sm text-foreground">
+							<Toggle
+								checked={detailed}
+								onChange={setDetailed}
+								aria-label="Detailed"
+							/>
+							Detailed
+						</div>
+					</div>
 				)}
 
 				{loading && (
@@ -236,7 +247,17 @@ export const AnalysisView = () => {
 					/>
 				)}
 
-				{!loading && items.length > 0 && (
+				{!loading && items.length > 0 && !detailed && (
+					<CompactAnalysisList
+						key={debouncedSearchQuery}
+						analyses={items}
+						canManage={canManage}
+						focusId={focusId}
+						onDecided={applyDecided}
+					/>
+				)}
+
+				{!loading && items.length > 0 && detailed && (
 					<ul className="flex flex-col gap-4">
 						{items.map((a) => (
 							<li
@@ -302,13 +323,6 @@ export const AnalysisView = () => {
 					</ul>
 				)}
 			</InfiniteScroll>
-
-			<Toast
-				open={notice != null}
-				message={notice?.message ?? ''}
-				variant={notice?.variant}
-				onClose={() => setNotice(null)}
-			/>
 		</div>
 	);
 };

@@ -38,6 +38,17 @@ export type SuggestionDecision = {
 	publication: SuggestionPublication;
 };
 
+/**
+ * A bulk certify or reject: the questions now in the state asked, as they
+ * stand; the ids that are no suggestion, with the reason; and whether the
+ * publication started, null when no question changed.
+ */
+export type SuggestionsBulkResult = {
+	done: CustomAnalysis[];
+	skipped: { id: string; reason: string }[];
+	publication: SuggestionPublication | null;
+};
+
 export type SavedQueryRows = {
 	semantic_project: string;
 	saved_query: string;

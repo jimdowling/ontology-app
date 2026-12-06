@@ -53,6 +53,12 @@ export type UseInfiniteListResult<T> = {
 	 * to patch rows rather than to add or drop them.
 	 */
 	setItems: Dispatch<SetStateAction<T[]>>;
+	/**
+	 * Drops the rows `drop` picks, for a write that took them out of the
+	 * server's list: `total` and the next page's skip count them out, so the
+	 * rows after them are neither skipped nor read twice.
+	 */
+	removeItems: (drop: (item: T) => boolean) => void;
 };
 
 type State<T> = {
@@ -224,6 +230,19 @@ export function useInfiniteList<T>(
 		}));
 	}, []);
 
+	const removeItems = useCallback((drop: (item: T) => boolean) => {
+		setState((prev) => {
+			const kept = prev.items.filter((item) => !drop(item));
+			const removed = prev.items.length - kept.length;
+			return {
+				...prev,
+				items: kept,
+				total: Math.max(0, prev.total - removed),
+				fetchedCount: Math.max(0, prev.fetchedCount - removed),
+			};
+		});
+	}, []);
+
 	const startOver = useCallback(() => setReload((count) => count + 1), []);
 
 	return {
@@ -239,5 +258,6 @@ export function useInfiniteList<T>(
 		loadMore,
 		reload: startOver,
 		setItems,
+		removeItems,
 	};
 }
