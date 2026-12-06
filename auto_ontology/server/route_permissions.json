@@ -235,6 +235,9 @@
   "POST /api/commands/interpret": [
     "catalog:edit"
   ],
+  "POST /api/commands/stop": [
+    "catalog:edit"
+  ],
   "POST /api/conversations": [
     "conversation:write"
   ],

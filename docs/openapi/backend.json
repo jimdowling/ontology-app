@@ -1171,6 +1171,20 @@
             "description": "The process open in the Processes view.",
             "title": "Process Id"
           },
+          "request_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An id the client gives the command while it is read, which POST /api/commands/stop names.",
+            "title": "Request Id"
+          },
           "tab": {
             "enum": [
               "taxonomy",
@@ -7019,6 +7033,56 @@
         "title": "StatusResponse",
         "type": "object"
       },
+      "StopRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          },
+          "tab": {
+            "enum": [
+              "taxonomy",
+              "processes"
+            ],
+            "title": "Tab",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tab",
+          "request_id"
+        ],
+        "title": "StopRequest",
+        "type": "object"
+      },
+      "StopResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Stopped"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "StopResponse",
+        "type": "object"
+      },
+      "Stopped": {
+        "properties": {
+          "stopped": {
+            "title": "Stopped",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stopped"
+        ],
+        "title": "Stopped",
+        "type": "object"
+      },
       "SuggestionDecision": {
         "additionalProperties": true,
         "description": "A suggestion after a certify or a reject, and whether the compile job\nthat publishes it to the semantic layer started: ``started``,\n``job_active`` (a run already queued or running publishes it only if it\nhas not reached its database yet) or ``not_started``.",
@@ -9082,7 +9146,7 @@
     },
     "/api/chat/cancel": {
       "post": {
-        "description": "Abort the in-flight run for ``conversation_id``, if any.\n\nBacks the chat UI's Stop button. Without this, stopping only detached\nthe browser while the agent kept running and holding the slot, so the\nvery next question in the same conversation was rejected with 409.\n\nKilling the worker makes ``PrewarmedWorker.events()`` return rather\nthan raise, so ``_pump`` appends no error event: the run's buffer ends\nwith whatever steps completed and the stream closes with ``[DONE]``.\nConsumers therefore see a run that stopped without an answer, and the\nconversation keeps its user turn with no assistant reply.",
+        "description": "Stop the caller's question in flight in ``conversation_id``: the\nchat UI's Stop.\n\nIts worker is killed, so it makes no further model call or query, and\nnothing of the run is kept as an answer or sent on: the stream sends a\n``stopped`` event and closes with ``[DONE]``. The conversation keeps the\nquestion with a ``stopped`` message after it, which the conversation's\nhistory leaves out of the turns a later question is planned with, and\nthe next question may be asked at once.\n\n``cancelled`` is false, and nothing changes, when no question of the\ncaller runs there, or its answer or error was already kept: a Stop that\ncomes after the answer. 403 when the conversation is another member's:\nonly the member who asked stops a question.",
         "operationId": "chat_cancel_api_chat_cancel_post",
         "parameters": [
           {
@@ -9499,7 +9563,7 @@
     },
     "/api/commands/interpret": {
       "post": {
-        "description": "Propose what a command asks of the Taxonomy or the Processes view,\nwithout writing anything to the ontology.\n\nThe system's strong model maps ``command`` to operations of the view's\nclosed set, given the names and states of what the view shows; the\nnames are resolved to ids against the graph. ``answer`` is the chat's\nreply; ``operations`` the preview, each with its ``summary``, what it\nchanges (``targets``) and ``count``, empty when the command asks for\nsomething outside the set, the model did not answer, a name matches\nnothing or several objects, which ``answer`` says with the candidates,\nor the Processes view has no process yet. ``count`` is the objects\nchanged in all, each once, a step whose number changes among them, at\nmost 200. ``preview`` is the id that ``POST /api/commands/apply`` takes,\n``null`` without operations: the app holds the preview for the caller\nand the view for 15 minutes.\n\n``entry`` is the command as the caller's history of the view keeps it\n(``GET /api/commands/history``): ``proposed`` with its preview,\n``refused`` without one.\n\nTaxonomy: add_edge, remove_edge (IS_A or PART_OF between two Terms),\ncertify and reject a Term or an edge, certify_all and reject_all the\nstatements shown that nobody decided. Processes: rename_role,\nedit_text of a process or a step, certify and reject a process, step,\nrole or rule, certify_all and reject_all in a process or everywhere,\nadd_step, remove_step, move_step, link_steps and unlink_steps (a NEXT\nfrom one step to another), add_rule, edit_rule and remove_rule.",
+        "description": "Propose what a command asks of the Taxonomy or the Processes view,\nwithout writing anything to the ontology.\n\nThe system's strong model maps ``command`` to operations of the view's\nclosed set, given the names and states of what the view shows; the\nnames are resolved to ids against the graph. ``answer`` is the chat's\nreply; ``operations`` the preview, each with its ``summary``, what it\nchanges (``targets``) and ``count``, empty when the command asks for\nsomething outside the set, the model did not answer, a name matches\nnothing or several objects, which ``answer`` says with the candidates,\nor the Processes view has no process yet. ``count`` is the objects\nchanged in all, each once, a step whose number changes among them, at\nmost 200. ``preview`` is the id that ``POST /api/commands/apply`` takes,\n``null`` without operations: the app holds the preview for the caller\nand the view for 15 minutes.\n\n``entry`` is the command as the caller's history of the view keeps it\n(``GET /api/commands/history``): ``proposed`` with its preview,\n``refused`` without one.\n\nWith ``request_id``, ``POST /api/commands/stop`` stops the command while\nit is read: the answer is then 409, and neither a preview nor an entry\nis kept for it but the one the stop keeps. 409 too for an id another\ncommand being read holds.\n\nTaxonomy: add_edge, remove_edge (IS_A or PART_OF between two Terms),\ncertify and reject a Term or an edge, certify_all and reject_all the\nstatements shown that nobody decided. Processes: rename_role,\nedit_text of a process or a step, certify and reject a process, step,\nrole or rule, certify_all and reject_all in a process or everywhere,\nadd_step, remove_step, move_step, link_steps and unlink_steps (a NEXT\nfrom one step to another), add_rule, edit_rule and remove_rule.",
         "operationId": "interpret_command_api_commands_interpret_post",
         "requestBody": {
           "content": {
@@ -9534,6 +9598,48 @@
           }
         },
         "summary": "Interpret Command",
+        "tags": [
+          "commands"
+        ]
+      }
+    },
+    "/api/commands/stop": {
+      "post": {
+        "description": "Stop the caller's command that ``POST /api/commands/interpret`` is\nreading under ``request_id``: its interpretation keeps no preview and\nno answer, the model call under way being the last it makes, and the\ncaller's history of the view ``tab`` keeps it ``cancelled``, saying it\nwas stopped. ``stopped`` is false, and nothing changes, when no command\nis being read under the id: one whose answer came first included. 403\nfor another member's command.",
+        "operationId": "stop_command_api_commands_stop_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StopResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Command",
         "tags": [
           "commands"
         ]

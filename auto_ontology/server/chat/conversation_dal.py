@@ -50,6 +50,9 @@ _MAX_QUESTION_CHARS = 2_000
 _MAX_RESPONSE_CHARS = 4_000
 _MAX_SQL_CHARS = 6_000
 
+#: The role of the message that says its asker stopped the question before it.
+STOPPED = "stopped"
+
 _CONVERSATION_COLUMNS = (
     s.conversations.c.id,
     s.conversations.c.user_id,
@@ -405,6 +408,17 @@ def persist_result_message(
     )
 
 
+def persist_stopped(*, conversation_id: uuid.UUID, user_id: str) -> None:
+    """Mark the question last asked in the conversation as stopped by its
+    asker: a :data:`STOPPED` message after it, with no content. A stopped
+    question is no turn of :func:`_turns`, and its analytics keep no answer.
+
+    Raises :class:`ConversationAccessError` when the user owns no such
+    conversation, and what writing the message raises.
+    """
+    _append(str(conversation_id), user_id, role=STOPPED)
+
+
 def _complete_analytics(
     analytics_id: str, user_id: str, response: str, sql_code: str | None
 ) -> None:
@@ -550,6 +564,7 @@ def owned(conversation_ids: Iterable[str], user_id: str) -> set[str]:
 
 
 __all__ = [
+    "STOPPED",
     "ConversationAccessError",
     "ConversationTurn",
     "PreparedConversation",
@@ -565,6 +580,7 @@ __all__ = [
     "persist_analytics_result",
     "persist_assistant_result",
     "persist_result_message",
+    "persist_stopped",
     "prepare_conversation",
     "rename_conversation",
 ]

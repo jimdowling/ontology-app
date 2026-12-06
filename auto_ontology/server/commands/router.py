@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
@@ -54,6 +55,28 @@ class CommandRequest(BaseModel):
     process_id: str | None = Field(
         default=None, description="The process open in the Processes view."
     )
+    request_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        description="An id the client gives the command while it is read, "
+        "which POST /api/commands/stop names.",
+    )
+
+
+class StopRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tab: Tab
+    request_id: str = Field(min_length=1, max_length=64)
+
+
+class Stopped(BaseModel):
+    stopped: bool
+
+
+class StopResponse(BaseModel):
+    data: Stopped
 
 
 class ApplyRequest(BaseModel):
@@ -133,6 +156,68 @@ class Cleared(BaseModel):
 
 class ClearResponse(BaseModel):
     data: Cleared
+
+
+#: What the entry of a command stopped while it was read says.
+STOPPED = "Stopped while it was being read: nothing was changed."
+
+
+@dataclass
+class _Reading:
+    member: str | None
+    system: str
+    tab: str
+    command: str
+    stopped: bool = False
+
+
+class Readings:
+    """The commands this process is reading, by the id their client gave
+    each, which a Stop names; safe to share between threads."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._held: dict[str, _Reading] = {}
+
+    def start(self, request_id: str, reading: _Reading) -> None:
+        """Hold ``reading``; 409 when the id is held already."""
+        with self._lock:
+            if request_id in self._held:
+                raise HTTPException(
+                    status_code=409, detail="A command with this id is being read"
+                )
+            self._held[request_id] = reading
+
+    def end(self, request_id: str) -> bool:
+        """Let go of the reading; whether it was not stopped."""
+        with self._lock:
+            reading = self._held.pop(request_id, None)
+        return reading is not None and not reading.stopped
+
+    def stop(self, request_id: str, member: str | None) -> _Reading | None:
+        """Stop the member's reading under the id: the reading, or ``None``
+        when the id names none being read, or one already stopped. 403 for
+        another member's."""
+        with self._lock:
+            reading = self._held.get(request_id)
+            if reading is None or reading.stopped:
+                return None
+            if reading.member != member:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Only the member who gave a command can stop it",
+                )
+            reading.stopped = True
+            return reading
+
+
+def _readings(request: Request) -> Readings:
+    state = request.app.state
+    with _previews_made:
+        readings = getattr(state, "command_readings", None)
+        if readings is None:
+            readings = state.command_readings = Readings()
+    return readings
 
 
 def _previews(request: Request) -> Previews:
@@ -221,6 +306,11 @@ def interpret_command(request: Request, body: CommandRequest) -> InterpretRespon
     (``GET /api/commands/history``): ``proposed`` with its preview,
     ``refused`` without one.
 
+    With ``request_id``, ``POST /api/commands/stop`` stops the command while
+    it is read: the answer is then 409, and neither a preview nor an entry
+    is kept for it but the one the stop keeps. 409 too for an id another
+    command being read holds.
+
     Taxonomy: add_edge, remove_edge (IS_A or PART_OF between two Terms),
     certify and reject a Term or an edge, certify_all and reject_all the
     statements shown that nobody decided. Processes: rename_role,
@@ -231,7 +321,17 @@ def interpret_command(request: Request, body: CommandRequest) -> InterpretRespon
     """
     member = resolve_internal_user(request, required=False)
     system = _system(request)
-    plan = interpreting.interpret(body.tab, body.command, selected=body.process_id)
+    readings = _readings(request)
+    if body.request_id is not None:
+        readings.start(
+            body.request_id, _Reading(member, system, body.tab, body.command)
+        )
+    try:
+        plan = interpreting.interpret(body.tab, body.command, selected=body.process_id)
+    finally:
+        stopped = body.request_id is not None and not readings.end(body.request_id)
+    if stopped:
+        raise HTTPException(status_code=409, detail=STOPPED)
     preview = None
     if plan.operations:
         preview = _previews(request).keep(
@@ -429,6 +529,33 @@ def cancel_command(request: Request, body: ApplyRequest) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     history.settle(body.preview, state=history.CANCELLED, **thread)
     return {"data": {"cancelled": True}}
+
+
+@router.post("/commands/stop", response_model=StopResponse)
+def stop_command(request: Request, body: StopRequest) -> StopResponse:
+    """Stop the caller's command that ``POST /api/commands/interpret`` is
+    reading under ``request_id``: its interpretation keeps no preview and
+    no answer, the model call under way being the last it makes, and the
+    caller's history of the view ``tab`` keeps it ``cancelled``, saying it
+    was stopped. ``stopped`` is false, and nothing changes, when no command
+    is being read under the id: one whose answer came first included. 403
+    for another member's command."""
+    member = resolve_internal_user(request, required=False)
+    reading = _readings(request).stop(body.request_id, member)
+    if reading is None:
+        return StopResponse(data=Stopped(stopped=False))
+    history.record(
+        username=member or "",
+        system=reading.system,
+        tab=reading.tab,
+        command=reading.command,
+        answer="",
+        operations=[],
+        objects=0,
+        preview=None,
+        stopped=STOPPED,
+    )
+    return StopResponse(data=Stopped(stopped=True))
 
 
 @router.get("/commands/history", response_model=HistoryPage)

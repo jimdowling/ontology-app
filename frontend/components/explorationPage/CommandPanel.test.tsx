@@ -205,7 +205,12 @@ describe('the command panel', () => {
 		ask(entry().command);
 
 		const preview = await screen.findByRole('region', { name: 'Preview' });
-		expect(interpret).toHaveBeenCalledWith(CommandTab.Processes, entry().command, 'p-picking');
+		expect(interpret).toHaveBeenCalledWith(
+			CommandTab.Processes,
+			entry().command,
+			'p-picking',
+			expect.any(String),
+		);
 		expect(within(preview).getByText('Certify 2 statements in Picking')).toBeTruthy();
 		expect(within(preview).getByText('3 objects')).toBeTruthy();
 		expect(apply).not.toHaveBeenCalled();
@@ -353,7 +358,12 @@ describe('the command panel', () => {
 		fireEvent.keyDown(input, { key: 'Enter' });
 
 		await waitFor(() =>
-			expect(interpret).toHaveBeenCalledWith(CommandTab.Taxonomy, example, null),
+			expect(interpret).toHaveBeenCalledWith(
+				CommandTab.Taxonomy,
+				example,
+				null,
+				expect.any(String),
+			),
 		);
 		expect(input.value).toBe('');
 	});
@@ -371,6 +381,77 @@ describe('the command panel', () => {
 		expect(await screen.findByRole('list', { name: 'Example commands' })).toBeTruthy();
 		expect(clear).toHaveBeenCalledWith(CommandTab.Processes);
 		expect(screen.queryByText(APPLIED.command)).toBeNull();
+	});
+});
+
+describe('a command being read', () => {
+	const STOPPED_REASON = 'Stopped while it was being read: nothing was changed.';
+
+	it('turns Send into Stop, which stops it on the server and shows it stopped', async () => {
+		let answer: (value: Awaited<ReturnType<typeof commandsApi.interpret>>) => void = () => {};
+		const read = history().mockResolvedValue(page());
+		const interpret = vi.spyOn(commandsApi, 'interpret').mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					answer = resolve;
+				}),
+		);
+		const stop = vi.spyOn(commandsApi, 'stop').mockResolvedValue({ data: { stopped: true } });
+		render(<CommandPanel tab={CommandTab.Taxonomy} />);
+		await waitFor(() => expect(read).toHaveBeenCalled());
+
+		ask('certify all');
+
+		const stopButton = await screen.findByRole('button', { name: 'Stop command' });
+		expect(screen.queryByRole('button', { name: 'Send command' })).toBeNull();
+		const requestId = interpret.mock.calls[0][3];
+		read.mockResolvedValue(
+			page(
+				entry({
+					id: 'e-stopped',
+					tab: CommandTab.Taxonomy,
+					command: 'certify all',
+					answer: '',
+					operations: [],
+					count: 0,
+					preview: null,
+					state: CommandState.Cancelled,
+					reason: STOPPED_REASON,
+				}),
+			),
+		);
+		fireEvent.click(stopButton);
+
+		expect(await screen.findByText(STOPPED_REASON)).toBeTruthy();
+		expect(stop).toHaveBeenCalledWith(CommandTab.Taxonomy, requestId);
+		expect(screen.getByRole('button', { name: 'Send command' })).toBeTruthy();
+		answer({ message: STOPPED_REASON, error: true, status: 409 } as never);
+		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+	});
+
+	it('keeps the answer of a command whose answer came before the stop', async () => {
+		let answer: (value: Awaited<ReturnType<typeof commandsApi.interpret>>) => void = () => {};
+		history().mockResolvedValue(page());
+		vi.spyOn(commandsApi, 'interpret').mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					answer = resolve;
+				}),
+		);
+		vi.spyOn(commandsApi, 'stop').mockResolvedValue({ data: { stopped: false } });
+		render(<CommandPanel tab={CommandTab.Processes} />);
+
+		ask(entry().command);
+		fireEvent.click(await screen.findByRole('button', { name: 'Stop command' }));
+		answer({
+			answer: entry().answer,
+			preview: 'preview-1',
+			operations: [],
+			count: 3,
+			entry: entry(),
+		} as never);
+
+		expect(await screen.findByRole('button', { name: 'Apply' })).toBeTruthy();
 	});
 });
 

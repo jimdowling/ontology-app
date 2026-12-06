@@ -33,6 +33,8 @@ export type ChatEventCallbacks = {
 	onResult: (event: ResultEvent) => void;
 	onCharts?: (event: ChartsEvent) => void;
 	onError: (event: ErrorEvent) => void;
+	/** The asker stopped the question, here or in another tab. */
+	onStopped?: () => void;
 	onDone?: () => void;
 };
 
@@ -104,6 +106,9 @@ const consumeSseStream = async (res: Response, callbacks: ChatEventCallbacks): P
 					case 'error':
 						streamCompleted = true;
 						callbacks.onError(event);
+						break;
+					case 'stopped':
+						callbacks.onStopped?.();
 						break;
 				}
 			} catch {
@@ -218,13 +223,17 @@ export const watchChat = (
 };
 
 /**
- * Aborts the run in flight for `conversationId`, freeing the conversation
- * so the next question isn't rejected with 409. Best-effort: aborting the
- * browser's own stream is what the user sees, and a failed cancel only
- * means the agent finishes on its own.
+ * Stops the caller's question in flight in `conversationId`: its worker is
+ * killed and nothing of the run is kept, which frees the conversation for
+ * the next question. Resolves whether it was stopped: false when nothing
+ * ran, or its answer was kept before the stop came, or the request failed.
  */
-export const cancelChat = async (conversationId: string): Promise<void> => {
-	await fetch(`api/chat/cancel?conversation_id=${encodeURIComponent(conversationId)}`, {
-		method: 'POST',
-	});
+export const cancelChat = async (conversationId: string): Promise<boolean> => {
+	const res = await fetch(
+		`api/chat/cancel?conversation_id=${encodeURIComponent(conversationId)}`,
+		{ method: 'POST' },
+	);
+	if (!res.ok) return false;
+	const body = (await res.json().catch(() => null)) as { cancelled?: boolean } | null;
+	return body?.cancelled === true;
 };

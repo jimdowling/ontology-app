@@ -710,3 +710,121 @@ def test_an_apply_names_its_own_generation_when_a_later_write_is_served_first(
 
 
 # endregion
+
+
+# endregion
+# region Stop while a command is read
+
+
+def _reading(
+    client: TestClient,
+    answers: Callable[[Any], None],
+    model: Any,
+    request_id: str = "read-1",
+) -> tuple[threading.Thread, list[Any], threading.Event, threading.Event]:
+    """Give ``certify all`` with ``request_id`` in another tab, to a model
+    that waits once asked until the test lets it answer as ``model`` does;
+    returns the tab, its answers, and the asked and answer events."""
+    asked, answer = threading.Event(), threading.Event()
+
+    def waiting(*args: Any) -> Any:
+        asked.set()
+        assert answer.wait(timeout=30)
+        return model(*args)
+
+    answers(waiting)
+    tab, answered = _in_another_tab(
+        lambda: client.post(
+            "/api/commands/interpret",
+            json={
+                "tab": "taxonomy",
+                "command": "certify all",
+                "request_id": request_id,
+            },
+            headers=_signed(EDITOR),
+        )
+    )
+    assert asked.wait(timeout=30)
+    return tab, answered, asked, answer
+
+
+def _stop(client: TestClient, request_id: str = "read-1", who: str = EDITOR) -> Any:
+    return client.post(
+        "/api/commands/stop",
+        json={"tab": "taxonomy", "request_id": request_id},
+        headers=_signed(who),
+    )
+
+
+def test_a_command_stopped_while_it_is_read_keeps_no_preview(
+    client: TestClient, answers: Callable[[Any], None]
+) -> None:
+    model = taxonomy({"op": "certify_all"})
+    tab, answered, _, answer = _reading(client, answers, model)
+
+    stopped = _stop(client)
+    answer.set()
+    tab.join(timeout=30)
+
+    assert stopped.status_code == 200, stopped.text
+    assert stopped.json() == {"data": {"stopped": True}}
+    assert answered[0].status_code == 409
+    assert answered[0].json()["detail"] == commands.STOPPED
+    (entry,) = _thread(client, "taxonomy")
+    assert (entry["command"], entry["state"], entry["preview"], entry["answer"]) == (
+        "certify all",
+        "cancelled",
+        None,
+        "",
+    )
+    assert entry["reason"] == commands.STOPPED
+    assert len(model.asked) == 1
+
+    answers(model)
+    again = _preview(client, "taxonomy", "certify all")
+    assert again.status_code == 200, again.text
+    assert again.json()["entry"]["state"] == "proposed"
+
+
+def test_a_stop_after_the_answer_changes_nothing(
+    client: TestClient, answers: Callable[[Any], None]
+) -> None:
+    answers(taxonomy({"op": "certify_all"}))
+    answered = client.post(
+        "/api/commands/interpret",
+        json={"tab": "taxonomy", "command": "certify all", "request_id": "read-2"},
+        headers=_signed(EDITOR),
+    )
+    assert answered.status_code == 200, answered.text
+
+    late = _stop(client, "read-2")
+
+    assert late.json() == {"data": {"stopped": False}}
+    (entry,) = _thread(client, "taxonomy")
+    assert (entry["state"], entry["preview"]) == (
+        "proposed",
+        answered.json()["preview"],
+    )
+
+
+def test_only_the_member_who_gave_a_command_stops_it(
+    client: TestClient, answers: Callable[[Any], None]
+) -> None:
+    tab, answered, _, answer = _reading(
+        client, answers, taxonomy({"op": "certify_all"})
+    )
+
+    refused = _stop(client, who=OTHER)
+    reader = _stop(client, who=READER)
+    answer.set()
+    tab.join(timeout=30)
+
+    assert refused.status_code == 403, refused.text
+    assert reader.status_code == 403
+    assert answered[0].status_code == 200, answered[0].text
+    (entry,) = _thread(client, "taxonomy")
+    assert entry["state"] == "proposed"
+    assert _thread(client, "taxonomy", who=OTHER) == []
+
+
+# endregion

@@ -115,6 +115,11 @@ export const MessageBubble = ({ message, footer, highlighted = false }: MessageB
 				<div className="max-w-full rounded-lg bg-primary/10 px-3 py-2 text-sm whitespace-pre-wrap text-foreground wrap-anywhere">
 					{message.content}
 				</div>
+				{message.stopped && (
+					<p className="text-xs text-muted-foreground">
+						Stopped before it was answered: nothing of it was kept.
+					</p>
+				)}
 				{time}
 			</div>
 		);

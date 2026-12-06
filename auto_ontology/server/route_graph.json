@@ -80,6 +80,7 @@
   "POST /api/commands/apply": "manual",
   "POST /api/commands/cancel": "none",
   "POST /api/commands/interpret": "read",
+  "POST /api/commands/stop": "none",
   "POST /api/conversations": "none",
   "POST /api/conversations/{}/messages": "none",
   "POST /api/custom-analyses/bulk": "manual",

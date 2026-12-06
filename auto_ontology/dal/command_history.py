@@ -80,11 +80,16 @@ def record(
     operations: Sequence[dict[str, Any]],
     objects: int,
     preview: str | None,
+    stopped: str | None = None,
 ) -> dict[str, Any]:
     """Add a command to its thread and return the entry: ``proposed`` with
-    the id of its ``preview``, ``refused`` without one. Drops the thread's
-    entries beyond the newest :data:`KEPT`."""
+    the id of its ``preview``, ``refused`` without one, and ``cancelled``,
+    decided now, with ``stopped`` as its reason, for one its member stopped
+    while it was read. Drops the thread's entries beyond the newest
+    :data:`KEPT`."""
     entry_id = new_id()
+    now = utcnow()
+    state = PROPOSED if preview else REFUSED
     values = {
         "id": entry_id,
         "username": username,
@@ -95,8 +100,10 @@ def record(
         "operations": list(operations) or None,
         "objects": objects,
         "preview": preview,
-        "state": PROPOSED if preview else REFUSED,
-        "created_at": utcnow(),
+        "state": CANCELLED if stopped else state,
+        "reason": stopped,
+        "created_at": now,
+        "decided_at": now if stopped else None,
     }
 
     def transaction() -> dict[str, Any]:

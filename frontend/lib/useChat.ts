@@ -50,6 +50,15 @@ const applyStepEvent = (prev: GraphStep[], event: StepEvent): GraphStep[] => {
 	];
 };
 
+/** `messages` with the last question marked stopped, or no longer marked. */
+const markLastQuestion = (messages: ChatMessage[], stopped: boolean): ChatMessage[] => {
+	const index = messages.findLastIndex((message) => message.role === 'user');
+	if (index < 0 || Boolean(messages[index].stopped) === stopped) return messages;
+	const next = [...messages];
+	next[index] = { ...messages[index], stopped: stopped || undefined };
+	return next;
+};
+
 export const useChat = () => {
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
 	const [steps, setSteps] = useState<GraphStep[]>([]);
@@ -206,10 +215,14 @@ export const useChat = () => {
 		[],
 	);
 
-	// Detaches this tab from the run. `cancel` additionally aborts the run
-	// server-side, which is what the Stop button wants: the agent holds the
-	// conversation's slot until it finishes, so merely dropping the stream
-	// would leave the next question rejected with 409.
+	// Set to `resumeIfRunning` once it is made, for a Stop that came too late.
+	const resumeRef = useRef<((conversationId: string) => void) | null>(null);
+
+	// Detaches this tab from the run. `cancel` is the Stop button: it also
+	// stops the run server-side, which keeps nothing of it and frees the
+	// conversation for the next question, and marks the question stopped. A
+	// Stop the server says came after the answer was kept takes the mark
+	// back and picks the answer up.
 	const stopGeneration = useCallback((cancel = true) => {
 		requestIdRef.current += 1;
 		controllerRef.current?.abort();
@@ -220,7 +233,15 @@ export const useChat = () => {
 		const conversationId = activeRunConvIdRef.current;
 		activeRunConvIdRef.current = null;
 		if (cancel && conversationId) {
-			const pending = cancelChat(conversationId).catch(() => {});
+			setMessages((prev) => markLastQuestion(prev, true));
+			const pending = cancelChat(conversationId).then(
+				(stopped) => {
+					if (stopped) return;
+					setMessages((prev) => markLastQuestion(prev, false));
+					resumeRef.current?.(conversationId);
+				},
+				() => {},
+			);
 			cancelInFlightRef.current = pending;
 			void pending.finally(() => {
 				if (cancelInFlightRef.current === pending) {
@@ -352,6 +373,18 @@ export const useChat = () => {
 					setIsLoading(false);
 				},
 
+				onStopped() {
+					if (resumeControllerRef.current === controller) {
+						activeRunConvIdRef.current = null;
+						resumeControllerRef.current = null;
+					}
+					if (requestId !== requestIdRef.current) return;
+					setMessages((prev) => markLastQuestion(prev, true));
+					updateLiveSql(null);
+					setSteps((prev) => prev.map((s) => ({ ...s, status: 'completed' as const })));
+					setIsLoading(false);
+				},
+
 				onDone() {
 					if (resumeControllerRef.current === controller) {
 						activeRunConvIdRef.current = null;
@@ -394,6 +427,9 @@ export const useChat = () => {
 			updateLiveSql,
 		],
 	);
+	useEffect(() => {
+		resumeRef.current = resumeIfRunning;
+	}, [resumeIfRunning]);
 
 	// Resolves true once the backend accepted the question, false if it was
 	// refused before the stream started — the caller uses that to decide
@@ -494,6 +530,14 @@ export const useChat = () => {
 					// would be stuck on "Building charts" forever.
 					onDone() {
 						if (requestId === requestIdRef.current) finishRun();
+					},
+
+					// Stopped from another tab of the member's.
+					onStopped() {
+						if (requestId !== requestIdRef.current) return;
+						setMessages((prev) => markLastQuestion(prev, true));
+						updateLiveSql(null);
+						finishRun();
 					},
 
 					onError(event) {

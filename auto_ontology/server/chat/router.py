@@ -99,10 +99,12 @@ from auto_ontology.server.chat.helpers import (
 from auto_ontology.server.chat.conversation_dal import (
     ConversationAccessError,
     ConversationTurn,
+    conversation_owner,
     create_stateless_analytics,
     persist_analytics_result,
     persist_assistant_result,
     persist_result_message,
+    persist_stopped,
     prepare_conversation,
 )
 from auto_ontology.server.chat import sources
@@ -239,6 +241,14 @@ class _Slot:
     # The answer sources' fields the worker read in its own generation: the
     # first phase's and the data source of each database.
     worker_sources: dict[str, Any] = field(default_factory=dict)
+    # Decides between a Stop and the run's end: a Stop counts only until the
+    # run's ``result`` or ``error`` is taken, and nothing of the run is taken
+    # into the buffer or kept after a Stop counted.
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    # Whether the run's ``result`` or ``error`` was taken; guarded by ``lock``.
+    answered: bool = False
+    # Whether the question was kept in its conversation; guarded by ``lock``.
+    prepared: bool = False
 
 
 # Keyed by authenticated user + conversation_id (or a per-request unique key
@@ -463,6 +473,10 @@ def _pump(slot: _Slot) -> None:
     worker read and what the worker read in it. A ``result`` kept in a
     conversation goes out with ``message_id``, the id its message is kept
     under, which is what names the answer to the dashboard.
+
+    Once a Stop counted (:func:`chat_cancel`), nothing more of the run goes
+    out or is kept, an event the worker queued before it was killed
+    included.
     """
 
     persisted = False
@@ -518,6 +532,24 @@ def _pump(slot: _Slot) -> None:
         except Exception:  # noqa: BLE001 — persistence must not break SSE
             logger.exception("Failed to persist assistant conversation turn")
 
+    def taken(event: dict) -> bool:
+        """Whether ``event`` still belongs to the run, a Stop not having
+        counted; the run's ``result`` or ``error`` makes any later Stop too
+        late."""
+        with slot.lock:
+            if slot.cancelled.is_set():
+                return False
+            if event.get("type") in ("result", "error"):
+                slot.answered = True
+            return True
+
+    def buffered(event: dict) -> None:
+        with slot.lock:
+            if slot.cancelled.is_set() and not slot.answered:
+                return
+            with slot.buffer_lock:
+                slot.buffer.append(event)
+
     try:
         for item in slot.worker.events():
             if item is None:
@@ -539,9 +571,10 @@ def _pump(slot: _Slot) -> None:
                 slot.last_semantic_query = event.get("semantic_query")
             elif event.get("type") in ("result", "error"):
                 event = _with_sources(slot, event, generation)
+            if not taken(event):
+                break
             persist_event(event)
-            with slot.buffer_lock:
-                slot.buffer.append(event)
+            buffered(event)
             if event.get("type") == "result" and not slot.cancelled.is_set():
                 try:
                     charts_event = _build_charts_event(slot, event.get("answer") or {})
@@ -558,9 +591,9 @@ def _pump(slot: _Slot) -> None:
             {"type": "error", "message": f"Agent stream failed: {exc}"},
             generation,
         )
-        persist_event(error_event)
-        with slot.buffer_lock:
-            slot.buffer.append(error_event)
+        if taken(error_event):
+            persist_event(error_event)
+            buffered(error_event)
     finally:
         slot.finished.set()
         _release(slot)
@@ -757,6 +790,19 @@ async def chat_completions(
         except Exception:  # noqa: BLE001 — analytics is best-effort
             logger.exception("Failed to create stateless conversation analytics")
 
+    with slot.lock:
+        slot.prepared = True
+        stopped = slot.cancelled.is_set()
+    if stopped:
+        # The Stop came before its question was kept, so it could not mark it.
+        await asyncio.to_thread(_keep_stopped, slot)
+        slot.finished.set()
+        return StreamingResponse(
+            _stream_slot(slot),
+            media_type="text/event-stream",
+            headers=_SSE_HEADERS,
+        )
+
     worker.submit(
         request.question,
         conversation_history=conversation_history,
@@ -819,19 +865,32 @@ async def chat_watch(conversation_id: UUID, request: Request) -> StreamingRespon
     )
 
 
+def _keep_stopped(slot: _Slot) -> None:
+    """Mark the slot's question stopped in its conversation, after it."""
+    if slot.conversation_id is None or slot.user_id is None:
+        return
+    try:
+        persist_stopped(conversation_id=slot.conversation_id, user_id=slot.user_id)
+    except Exception:  # noqa: BLE001 — the run is stopped whether or not it is marked
+        logger.exception("Could not mark a stopped question in its conversation")
+
+
 @router.post("/chat/cancel", response_model=ChatCancelResponse)
 async def chat_cancel(conversation_id: UUID, request: Request) -> dict[str, bool]:
-    """Abort the in-flight run for ``conversation_id``, if any.
+    """Stop the caller's question in flight in ``conversation_id``: the
+    chat UI's Stop.
 
-    Backs the chat UI's Stop button. Without this, stopping only detached
-    the browser while the agent kept running and holding the slot, so the
-    very next question in the same conversation was rejected with 409.
+    Its worker is killed, so it makes no further model call or query, and
+    nothing of the run is kept as an answer or sent on: the stream sends a
+    ``stopped`` event and closes with ``[DONE]``. The conversation keeps the
+    question with a ``stopped`` message after it, which the conversation's
+    history leaves out of the turns a later question is planned with, and
+    the next question may be asked at once.
 
-    Killing the worker makes ``PrewarmedWorker.events()`` return rather
-    than raise, so ``_pump`` appends no error event: the run's buffer ends
-    with whatever steps completed and the stream closes with ``[DONE]``.
-    Consumers therefore see a run that stopped without an answer, and the
-    conversation keeps its user turn with no assistant reply.
+    ``cancelled`` is false, and nothing changes, when no question of the
+    caller runs there, or its answer or error was already kept: a Stop that
+    comes after the answer. 403 when the conversation is another member's:
+    only the member who asked stops a question.
     """
 
     user_id = resolve_internal_user(request, required=True)
@@ -840,8 +899,22 @@ async def chat_cancel(conversation_id: UUID, request: Request) -> dict[str, bool
         slot = _active_slots.get(key)
 
     if slot is None:
+        owner = await asyncio.to_thread(conversation_owner, str(conversation_id))
+        if owner is not None and owner != user_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Only the member who asked a question can stop it",
+            )
         return {"cancelled": False}
 
-    slot.cancelled.set()
-    _release(slot)
+    with slot.lock:
+        if slot.answered or slot.finished.is_set() or slot.cancelled.is_set():
+            return {"cancelled": False}
+        slot.cancelled.set()
+        prepared = slot.prepared
+        with slot.buffer_lock:
+            slot.buffer.append({"type": "stopped"})
+    await asyncio.to_thread(_release, slot)
+    if prepared:
+        await asyncio.to_thread(_keep_stopped, slot)
     return {"cancelled": True}

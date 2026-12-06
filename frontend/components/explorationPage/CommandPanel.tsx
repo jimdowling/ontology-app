@@ -89,8 +89,26 @@ type EntryProps = {
 	onCancel: (entry: CommandHistoryEntry) => void;
 };
 
+/** A command its member stopped while it was read: kept cancelled, with no answer. */
+const stoppedWhileRead = (entry: CommandHistoryEntry) =>
+	entry.state === CommandState.Cancelled && entry.operations.length === 0 && entry.answer === '';
+
 const CommandEntry = ({ entry, busy, note, onApply, onCancel }: EntryProps) => {
 	const at = Date.parse(entry.created_at);
+	if (stoppedWhileRead(entry))
+		return (
+			<li className="flex flex-col gap-1">
+				<MessageBubble
+					message={{
+						id: `${entry.id}-command`,
+						role: 'user',
+						content: entry.command,
+						timestamp: at,
+					}}
+				/>
+				<p className="text-xs text-muted-foreground">{entry.reason ?? 'Stopped'}</p>
+			</li>
+		);
 	const proposed = entry.state === CommandState.Proposed && entry.preview != null;
 	const preview =
 		entry.operations.length > 0 ? (
@@ -215,6 +233,9 @@ export const CommandPanel = ({
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [draft, setDraft] = useState('');
 	const [pending, setPending] = useState<{ command: string; at: number } | null>(null);
+	// The command being read, under the id a Stop names it by.
+	const readingRef = useRef<{ id: string; stopped: boolean } | null>(null);
+	const [stopping, setStopping] = useState(false);
 	const [failed, setFailed] = useState<{ command: string; message: string; at: number } | null>(
 		null,
 	);
@@ -279,7 +300,12 @@ export const CommandPanel = ({
 		setDraft('');
 		setFailed(null);
 		setPending({ command: text, at });
-		const res = await commandsApi.interpret(tab, text, processId);
+		const reading = { id: crypto.randomUUID(), stopped: false };
+		readingRef.current = reading;
+		const res = await commandsApi.interpret(tab, text, processId, reading.id);
+		if (readingRef.current === reading) readingRef.current = null;
+		// A Stop that counted showed the command stopped already.
+		if (reading.stopped) return;
 		setPending(null);
 		if (res.error) {
 			setFailed({ command: text, message: res.message ?? 'The command failed.', at });
@@ -287,6 +313,19 @@ export const CommandPanel = ({
 		}
 		setEntries((held) => [res.entry, ...held]);
 		setTotal((count) => count + 1);
+	};
+
+	// Stops the command being read: the server keeps it stopped, with no answer and no preview.
+	const stop = async () => {
+		const reading = readingRef.current;
+		if (reading == null) return;
+		setStopping(true);
+		const res = await commandsApi.stop(tab, reading.id);
+		setStopping(false);
+		if (res.error || res.data?.stopped !== true) return;
+		reading.stopped = true;
+		setPending(null);
+		await load();
 	};
 
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -509,17 +548,34 @@ export const CommandPanel = ({
 								? 'Reading the command'
 								: 'Enter to send, Shift+Enter for a new line'}
 						</span>
-						<Button
-							theme={ButtonTheme.Primary}
-							size={Size.SMALL}
-							iconOnly
-							rounded
-							type="submit"
-							disabled={pending != null || draft.trim() === ''}
-							aria-label="Send command"
-						>
-							<Icon name={IconName.Send} className="size-4" />
-						</Button>
+						{pending != null ? (
+							<Button
+								key="stop"
+								theme={ButtonTheme.Secondary}
+								size={Size.SMALL}
+								iconOnly
+								rounded
+								type="button"
+								disabled={stopping}
+								onClick={() => void stop()}
+								aria-label="Stop command"
+							>
+								<Icon name={IconName.Stop} className="size-3.5 fill-current" />
+							</Button>
+						) : (
+							<Button
+								key="send"
+								theme={ButtonTheme.Primary}
+								size={Size.SMALL}
+								iconOnly
+								rounded
+								type="submit"
+								disabled={draft.trim() === ''}
+								aria-label="Send command"
+							>
+								<Icon name={IconName.Send} className="size-4" />
+							</Button>
+						)}
 					</div>
 				</div>
 			</form>

@@ -7,12 +7,27 @@ import type { CommandTab } from '@/enums/commands';
 import type { CommandHistoryPage, CommandOutcome, CommandPreview } from '@/types/commands';
 
 export const commandsApi = {
-	/** What a command would change; writes nothing but the command's entry in the member's history. */
-	interpret: (tab: CommandTab, command: string, processId?: string | null) =>
+	/**
+	 * What a command would change; writes nothing but the command's entry in the member's history.
+	 * `stop` with the same `requestId` stops it while it is read.
+	 */
+	interpret: (
+		tab: CommandTab,
+		command: string,
+		processId?: string | null,
+		requestId?: string | null,
+	) =>
 		requests.post<CommandPreview>('commands/interpret', {
 			tab,
 			command,
 			process_id: processId ?? null,
+			request_id: requestId ?? null,
+		}),
+	/** Stops the member's command being read under `requestId`; `stopped` is false once it was answered. */
+	stop: (tab: CommandTab, requestId: string) =>
+		requests.post<{ data: { stopped: boolean } }>('commands/stop', {
+			tab,
+			request_id: requestId,
 		}),
 	/** Writes the operations of the preview the server holds under `preview`, in one write of the ontology. */
 	apply: (tab: CommandTab, preview: string) =>

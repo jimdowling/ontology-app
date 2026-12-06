@@ -28,7 +28,7 @@
     "clear": "(username: 'str', system: 'str', tab: 'str') -> 'int'",
     "count_entries": "(username: 'str', system: 'str', tab: 'str') -> 'int'",
     "entries": "(username: 'str', system: 'str', tab: 'str', *, skip: 'int' = 0, limit: 'int' = 200) -> 'list[dict[str, Any]]'",
-    "record": "(*, username: 'str', system: 'str', tab: 'str', command: 'str', answer: 'str', operations: 'Sequence[dict[str, Any]]', objects: 'int', preview: 'str | None') -> 'dict[str, Any]'",
+    "record": "(*, username: 'str', system: 'str', tab: 'str', command: 'str', answer: 'str', operations: 'Sequence[dict[str, Any]]', objects: 'int', preview: 'str | None', stopped: 'str | None' = None) -> 'dict[str, Any]'",
     "reopen": "(preview: 'str', *, username: 'str', system: 'str', tab: 'str') -> 'bool'",
     "settle": "(preview: 'str', *, username: 'str', system: 'str', tab: 'str', state: 'str', generation: 'int | None' = None, outcome: 'dict[str, Any] | None' = None, reason: 'str | None' = None) -> 'bool'"
   },
