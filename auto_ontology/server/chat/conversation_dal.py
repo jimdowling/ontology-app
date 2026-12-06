@@ -187,13 +187,13 @@ def _shown(row: Mapping[str, Any], semantic_query: Any) -> ShownResult | None:
 
 
 def _request_of(semantic_query: Any) -> dict[str, Any] | None:
-    """What a turn's semantic query asked, without what the gateway said of
-    the run."""
+    """What a turn's semantic query, or its graph query, asked, without what
+    the gateway said of the run."""
     if not isinstance(semantic_query, dict):
         return None
     kept = {
         key: semantic_query.get(key)
-        for key in ("kind", "request", "missing", "refers_to")
+        for key in ("kind", "request", "graph", "missing", "refers_to")
         if semantic_query.get(key) is not None
     }
     return kept or None

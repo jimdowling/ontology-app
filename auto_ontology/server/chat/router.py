@@ -371,7 +371,8 @@ def _build_charts_event(slot: _Slot, answer: dict[str, Any]) -> dict[str, Any] |
     ask for it. Returns the SSE event to buffer (so any live/reattached
     consumer renders it immediately), or ``None`` when there's nothing to
     show (no executed result). An answer that shows an earlier result again
-    (``redrawn``) brings its chart, or none for a table, and asks no model.
+    (``redrawn``) brings its chart, or none for a table, and asks no model;
+    so does a graph query's answer (``as_table``), whose rows are a table.
     """
 
     # Stateless calls (no ``conversation_id``) have nowhere to persist a
@@ -388,6 +389,8 @@ def _build_charts_event(slot: _Slot, answer: dict[str, Any]) -> dict[str, Any] |
     redrawn = answer.get("redrawn")
     if isinstance(redrawn, dict):
         charts = redrawn.get("charts") or None
+    elif answer.get("as_table"):
+        charts = None
     elif llm is not None:
         try:
             if is_visualization_enabled():
@@ -680,6 +683,17 @@ async def chat_completions(
     rows and the served definitions; ``no_earlier_turn`` says that the
     conversation has no earlier turn to refer to. Each, and a query built
     from an earlier one, names that turn in ``semantic_query.refers_to``.
+
+    A question about the ontology's structure, a count, a complete list, a
+    process's steps, what an item is related to, a path between two items
+    or the items missing a definition or a source, is answered by one of
+    the app's fixed read-only graph queries (``semantic_query.kind``
+    ``graph``), which the model names with its parameters and never writes
+    as Cypher. It reads the generation the chat reads, within 10 s, and
+    shows at most 200 rows, as a table with no model call; a rejected
+    statement, or one only documents the path guard refuses state, is never
+    shown. ``semantic_query.graph`` keeps the query, its parameters, what
+    each name was taken for, the rows' count and whether they were cut.
 
     A system whose ``ontology.yaml`` names documents also answers from them:
     a question the documents alone answer gets an answer with numbered

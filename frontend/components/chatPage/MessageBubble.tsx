@@ -6,6 +6,7 @@ import { useMemo, type ReactNode } from 'react';
 import type { ChatMessage } from '@/types/chat';
 import { CodeBlock } from '@/common/CodeBlock';
 import { formatDate } from '@/common/date';
+import { GRAPH_LINK_COLUMNS, graphItemHref } from '@/lib/graphItems';
 import { parseSqlResponse, type ParsedTable } from '@/lib/parseSqlResponse';
 import { IconName } from '@/common/icons';
 import { t } from '@/lib/i18n';
@@ -24,12 +25,14 @@ type QueryResultsSectionProps = {
 	sqlResponse: string | undefined;
 	parsedTable: ParsedTable | null;
 	singleCell: SingleCellResult | null;
+	graphItems: boolean;
 };
 
 const QueryResultsSection = ({
 	sqlResponse,
 	parsedTable,
 	singleCell,
+	graphItems,
 }: QueryResultsSectionProps) => {
 	const rows = parsedTable?.rows.length;
 	return (
@@ -56,7 +59,13 @@ const QueryResultsSection = ({
 					</span>
 				</p>
 			)}
-			{sqlResponse && parsedTable && !singleCell && <DynamicTable table={parsedTable} />}
+			{sqlResponse && parsedTable && !singleCell && (
+				<DynamicTable
+					table={parsedTable}
+					hidden={graphItems ? GRAPH_LINK_COLUMNS : undefined}
+					linkOf={graphItems ? graphItemHref : undefined}
+				/>
+			)}
 			{sqlResponse && !parsedTable && (
 				<CodeBlock code={sqlResponse} title={t('chat.results.raw')} />
 			)}
@@ -70,6 +79,8 @@ type MessageBubbleProps = {
 	footer?: ReactNode;
 	/** The message a link led to, which is marked. */
 	highlighted?: boolean;
+	/** Its rows are a graph query's, each naming an item that links to its page. */
+	graphItems?: boolean;
 };
 
 /** The id of the element of the message the server keeps under `persistedId`. */
@@ -81,7 +92,12 @@ const HIGHLIGHT_CLASS = 'rounded-md outline-2 outline-offset-8 outline-primary/5
 const hasEmbeddedChart = (content: string): boolean =>
 	/(^|\n)```(?:chart|chart-carousel)\b/.test(content);
 
-export const MessageBubble = ({ message, footer, highlighted = false }: MessageBubbleProps) => {
+export const MessageBubble = ({
+	message,
+	footer,
+	highlighted = false,
+	graphItems = false,
+}: MessageBubbleProps) => {
 	const isUser = message.role === 'user';
 	const elementId =
 		message.persistedId != null ? messageElementId(message.persistedId) : undefined;
@@ -146,6 +162,7 @@ export const MessageBubble = ({ message, footer, highlighted = false }: MessageB
 					sqlResponse={message.sqlResponse}
 					parsedTable={parsedTable}
 					singleCell={singleCellResult}
+					graphItems={graphItems}
 				/>
 			)}
 			{sources?.passages && sources.passages.length > 0 && (

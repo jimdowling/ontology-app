@@ -6,7 +6,9 @@
 D43): a metric query, a listing, "no metric fits" with a drafted metric,
 "no dimension or join for this", or an answer about the ontology itself;
 the messages that ask for it, and the check of its names against what the
-gateway listed (step 6).
+gateway listed (step 6). A question about the ontology's structure is
+answered by one of the app's fixed graph queries (``graph``,
+:mod:`.graph_queries`), which the reply names with its parameters.
 
 In a conversation the model is shown its earlier turns (:class:`Earlier`):
 each question, answer, query and the rows the turn showed. A change of an
@@ -38,6 +40,7 @@ from auto_ontology.hopsworks.semantic_project import (
     GroupBy,
     QueryRequest,
 )
+from auto_ontology.retrieval.semantic_chat import graph_queries
 from auto_ontology.retrieval.semantic_chat.citations import CitedStatement
 from auto_ontology.retrieval.semantic_chat.documents import Offered, prompt_part
 from auto_ontology.utils.llm_invoke import StrictLLMOutputModel
@@ -53,6 +56,9 @@ REDRAW = "redraw"
 ABOUT_RESULT = "about_result"
 #: A question that refers to an earlier turn of a conversation that has none.
 NO_EARLIER_TURN = "no_earlier_turn"
+#: A question about the ontology's structure, answered by one of the app's
+#: fixed graph queries (:mod:`.graph_queries`).
+GRAPH = "graph"
 #: The kinds of a reply about what an earlier turn showed.
 EARLIER_KINDS = (REDRAW, ABOUT_RESULT)
 KINDS = (
@@ -64,6 +70,7 @@ KINDS = (
     REDRAW,
     ABOUT_RESULT,
     NO_EARLIER_TURN,
+    GRAPH,
 )
 DOCUMENT = "document"
 #: The kinds of a question the documents offer passages.
@@ -125,6 +132,10 @@ metric cannot add a dimension.
 - information: a question about the ontology itself (what a term means, \
 which metrics or tables there are), answered in answer from the ontology \
 shown, with no query.
+- graph: a question about the ontology's structure that needs a count, a \
+complete list, the steps of a process, what an item is related to or a path \
+between two items: answered by one of the app's fixed graph queries, which \
+graph names with its parameters, with no query of the data.
 - redraw: the question asks to see an earlier turn's result another way (a \
 chart, another chart type, a table) and that result's columns hold what it \
 asks for. No query. refers_to is that turn and chart says how: type one of \
@@ -152,6 +163,9 @@ change only what the question changes. refers_to is that turn.
 - A question that asks something new is planned from nothing: it keeps no \
 metric, group-by, filter or time range of an earlier turn, and refers_to is \
 null.
+- A question that changes an earlier graph turn (the next page, only the \
+certified ones) is a graph reply with that turn's graph query and only what \
+the question changes; refers_to is that turn.
 
 Names and values:
 - Use names exactly as listed; never make one up. A time group-by takes one \
@@ -208,6 +222,46 @@ thing a metric counts is counted with a filter that selects the kind. When \
 no listed metric counts the thing, the kind is no_metric_fits, with a draft \
 only over a semantic model whose rows are the thing, and with no such model \
 no draft.
+
+The ontology's graph (kind graph):
+- graph names one query: count, the items of type; list, the items of \
+type by name, page_size of them (at most 200, 50 when null) from offset (0 \
+when null); neighbours, what the item name is related to, depth 1 or 2 \
+steps away, by one relationship when the question names one; process, the \
+steps of the process name in order with their roles and systems, and the \
+business rules of its documents; path, how the item name is related to the \
+item to, in at most 4 steps; gaps, the items of type missing a definition, \
+a source, or whose source was lost (missing: definition, source or \
+source_lost).
+- type is one of Term, Acronym, Process, Step, Role, System, BusinessRule, \
+Table, Column, Metric, Document, Database, Schema or Tag: the items \
+counted, listed or checked; for neighbours and path the type of name, and \
+to_type of to, when the question says it, else null.
+- name and to are an item as the question names it, without "the" or its \
+type: "the returns process" is name "returns". Never an id.
+- state (extracted, waiting for review, or certified), document (the \
+document the items come from, as the question names it) and contains \
+(words of their names, for a list) only when the question asks for them; \
+relationship, for neighbours, one of IS_A, PART_OF, RELATED_TO, HAS_STEP, \
+NEXT, PERFORMS, USES, ABOUT, SAME_AS, REPRESENTS, CONTAINS, READS, TAGGED, \
+FOREIGN_KEY or CITES. Every parameter a query does not take is null.
+- graph or information: information answers what a term means, or which \
+metrics or tables a question can use, from the ontology shown. The ontology \
+shown is only what the search found for the question, so a count, a \
+complete list, the steps of a process, what an item is related to, a path, \
+or the items missing something is graph, even when passages describe it. A \
+count or list of the data's own rows (orders, customers) is a metric_query \
+or a listing, never graph.
+- Examples: "How many processes are there?" is count of Process. "List the \
+acronyms" is list of Acronym. "What are the steps of the returns process?" \
+is process, name "returns". "What is a frog run related to?" is neighbours, \
+name "frog run", depth 1. "How is a frog run related to a customer?" is \
+path, name "frog run", to "customer". "Which Terms have no definition?" is \
+gaps of Term, missing definition. "How many certified Terms come from the \
+order guide?" is count of Term, state certified, document "order guide". \
+"What does backorder mean?" is information. "How many orders were placed?" \
+is a metric_query.
+- graph is null for every other kind.
 
 explanation says in one sentence what the query computes and any \
 assumption made."""
@@ -288,6 +342,25 @@ class ChartAsked(StrictLLMOutputModel):
     hue: str | None
 
 
+class GraphAsked(StrictLLMOutputModel):
+    """The fixed graph query a ``graph`` reply asks for, with its parameters
+    (:mod:`.graph_queries`)."""
+
+    query: str
+    type: str | None
+    name: str | None
+    to: str | None
+    to_type: str | None
+    state: str | None
+    document: str | None
+    contains: str | None
+    depth: int | None
+    relationship: str | None
+    missing: str | None
+    offset: int | None
+    page_size: int | None
+
+
 class SemanticPlan(StrictLLMOutputModel):
     """The model's reply."""
 
@@ -316,6 +389,8 @@ class SemanticPlan(StrictLLMOutputModel):
     refers_to: int | None
     #: How a redraw shows the earlier result.
     chart: ChartAsked | None
+    #: The graph query of a ``graph`` reply.
+    graph: GraphAsked | None
     explanation: str
 
 
@@ -364,6 +439,8 @@ class Earlier:
     answers: str | None = None
     #: The id the answer's message is kept under.
     message_id: str | None = None
+    #: For a graph answer, its graph query (:meth:`.graph_queries.Answer.record`).
+    graph: Mapping[str, Any] | None = None
 
     @property
     def subject(self) -> str:
@@ -506,6 +583,8 @@ def _turn_text(turn: Earlier) -> str:
         lines.append(f"Answered: {_clip(turn.answer, CONTEXT_ANSWER_CHARS)}")
     if turn.request is not None:
         lines.append(f"Query ({turn.kind}): {request_text(turn.request)}")
+    elif turn.graph is not None:
+        lines.append(f"Graph query: {graph_queries.prompt_text(turn.graph)}")
     elif turn.kind:
         lines.append(f"Kind: {turn.kind}, no query")
     if turn.shown:

@@ -21,7 +21,7 @@ from typing import Any
 import pandas as pd
 
 from auto_ontology.hopsworks.semantic_project import QueryRequest
-from auto_ontology.retrieval.semantic_chat import plan
+from auto_ontology.retrieval.semantic_chat import graph_queries, plan
 from auto_ontology.retrieval.visualization.chart_specs import build_chart_spec
 from auto_ontology.retrieval.visualization.helpers import (
     clean_and_convert,
@@ -65,8 +65,8 @@ _SCALE = {
 def turns(history: Sequence[Mapping[str, Any]]) -> list[plan.Earlier]:
     """The earlier turns of ``history``, oldest first, as the router hands
     them to the chat (``question``, ``response``, ``semantic_query`` with its
-    ``kind`` and ``request``, ``message_id`` and ``shown``), each numbered
-    from 1."""
+    ``kind`` and ``request``, or ``graph`` for a graph answer, ``message_id``
+    and ``shown``), each numbered from 1."""
     found = []
     for number, turn in enumerate(history, start=1):
         semantic = turn.get("semantic_query") or {}
@@ -79,6 +79,7 @@ def turns(history: Sequence[Mapping[str, Any]]) -> list[plan.Earlier]:
         source = (
             semantic.get("refers_to") if semantic.get("kind") == plan.REDRAW else None
         )
+        graph = semantic.get("graph")
         found.append(
             plan.Earlier(
                 number=number,
@@ -94,6 +95,7 @@ def turns(history: Sequence[Mapping[str, Any]]) -> list[plan.Earlier]:
                 answers=str(source["question"])
                 if isinstance(source, Mapping)
                 else None,
+                graph=graph if isinstance(graph, Mapping) else None,
             )
         )
     return found
@@ -255,6 +257,8 @@ def explanation_prompt(
     query = (
         f"Its query ({turn.kind}): {plan.request_text(turn.request)}\n"
         if turn.request is not None
+        else f"Its graph query: {graph_queries.prompt_text(turn.graph)}\n"
+        if turn.graph is not None
         else ""
     )
     return (

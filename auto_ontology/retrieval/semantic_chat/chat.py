@@ -26,6 +26,13 @@ data half is refused (no metric fits, no dimension, a drafted metric or a
 query refused after the repairs) is answered with what they state and
 which part the data could not answer, and why.
 
+A question about the ontology's structure (``graph``) is answered by one of
+the app's fixed graph queries (:mod:`.graph_queries`) on the generation the
+chat reads, which the reply names with its parameters: the answer's text is
+the app's sentence above the rows, which the router keeps as its table with
+no model call (``as_table``), and ``semantic_query.graph`` keeps the query,
+its parameters and what each name it gives was taken for.
+
 In a conversation the plan is shown its earlier turns (:mod:`.earlier`),
 and a reply about what one of them showed runs no query: a ``redraw``
 answer carries the turn's rows and ``redrawn``, the chart the router keeps
@@ -66,7 +73,13 @@ from auto_ontology.hopsworks.semantic_project import (
     Project,
     QueryRequest,
 )
-from auto_ontology.retrieval.semantic_chat import citations, drafts, earlier, plan
+from auto_ontology.retrieval.semantic_chat import (
+    citations,
+    drafts,
+    earlier,
+    graph_queries,
+    plan,
+)
 from auto_ontology.retrieval.semantic_chat.documents import (
     DocumentRetriever,
     Offered,
@@ -84,12 +97,14 @@ RETRIEVE = "semantic_retrieve"
 PLAN = "semantic_plan"
 QUERY = "semantic_query"
 EXPLAIN = "semantic_explain"
+GRAPH = "semantic_graph"
 #: Labels of the steps, for the UI.
 NODE_LABELS = {
     RETRIEVE: "Finding metrics and dimensions",
     PLAN: "Writing the semantic query",
     QUERY: "Running the semantic query",
     EXPLAIN: "Answering from the result shown",
+    GRAPH: "Querying the ontology graph",
 }
 #: Repairs of a refused reply, at most (plan D42 step 6, D43 step 1).
 REPAIRS = 3
@@ -278,6 +293,9 @@ class SemanticChat:
     draft_turn: Callable[[], AbstractContextManager[Any]] = _default_lease
     documents: DocumentRetriever | None = None
     cite: Cite | None = _default_cite
+    graph: graph_queries.GraphQueries = field(
+        default_factory=graph_queries.GraphQueries
+    )
     _project: Project | None = field(default=None, init=False, repr=False)
 
     # -- the question -------------------------------------------------------
@@ -538,6 +556,21 @@ class SemanticChat:
                     return
                 citing = True
                 uncited = reason
+            elif reply.kind == plan.GRAPH:
+                checked = graph_queries.check(reply.graph)
+                if isinstance(checked, str):
+                    reason = checked
+                    told = (
+                        f"The graph query cannot run: {checked}.\n"
+                        "Answer again with a graph query and parameters as the "
+                        "instructions give them, or choose another kind."
+                    )
+                else:
+                    yield _step(
+                        PLAN, "end", f"a {checked.query} query of the ontology graph"
+                    )
+                    yield from self._graph(turn, reply, checked)
+                    return
             elif reply.kind == plan.INFORMATION:
                 yield _step(PLAN, "end", "answered from the ontology")
                 yield self._result(turn, reply, response=reply.answer or "")
@@ -694,6 +727,44 @@ class SemanticChat:
             question, turn, reply, with_documents, response=response, kind="refused"
         )
 
+    # -- a graph query --------------------------------------------------------
+
+    def _graph(
+        self, turn: _Turn, reply: plan.SemanticPlan, asked: graph_queries.Asked
+    ) -> Iterator[dict[str, Any]]:
+        """The answer of a graph query: the sentence the app composes, and
+        its rows, which the router keeps as the answer's table with no
+        model call (``as_table``). A name that fits nothing ends the answer
+        with no query and no rows."""
+        yield _step(GRAPH, "start")
+        try:
+            found = self.graph.answer(asked)
+        except graph_queries.TimedOut as error:
+            raise _Stop(
+                "The graph query ran past "
+                f"{graph_queries.TIMEOUT_SECONDS:g} s and was stopped: {error}"
+            ) from error
+        yield _step(
+            GRAPH,
+            "end",
+            f"{plural(len(found.rows), 'row')} from the graph"
+            if found.ran
+            else "a name fits nothing in the graph, so no query ran",
+        )
+        result = self._result(turn, reply, kind=plan.GRAPH, response=found.text)
+        answer = result["answer"]
+        record = answer["semantic_query"]
+        record["graph"] = found.record()
+        record["refers_to"] = self._reference(turn, reply)
+        if found.ran:
+            record["rows"] = len(found.rows)
+            record["cut"] = found.cut
+        if found.rows:
+            answer["sql_columns"] = found.columns
+            answer["sql_response_from_db"] = [json.dumps(found.rows, default=str)]
+            answer["as_table"] = True
+        yield result
+
     # -- a reply about an earlier turn ---------------------------------------
 
     def _unreferred(self, turn: _Turn, reply: plan.SemanticPlan) -> str | None:
@@ -739,6 +810,8 @@ class SemanticChat:
         result = self._result(turn, reply, kind=kind, response=response)
         record = result["answer"]["semantic_query"]
         record["request"] = before.request.record() if before.request else None
+        if before.graph is not None:
+            record["graph"] = dict(before.graph)
         record["refers_to"] = before.reference()
         return result
 

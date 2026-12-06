@@ -129,6 +129,7 @@ def reply(kind: str = "metric_query", **fields: Any) -> SemanticPlan:
         "counts": None,
         "refers_to": None,
         "chart": None,
+        "graph": None,
         "explanation": "",
     }
     values.update(fields)

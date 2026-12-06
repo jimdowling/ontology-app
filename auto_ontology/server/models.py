@@ -744,7 +744,9 @@ class SourceSemanticQuery(ApiModel):
     system's documents alone, HWORKS-3942), ``redraw`` (an earlier result
     shown again another way, from its rows), ``about_result`` (an answer
     about an earlier result, from its rows), ``no_earlier_turn`` (nothing
-    earlier to refer to) or ``refused``; ``request`` the query
+    earlier to refer to), ``graph`` (an answer from one of the app's fixed
+    graph queries of the ontology; ``graph`` says which) or ``refused``;
+    ``request`` the query
     (metrics, group-bys, filters, time range); ``sql`` what the gateway
     planned, the statement Trino ran; ``rows`` how many it returned, ``cut``
     whether the answer keeps fewer, ``truncated`` whether the gateway's cap
@@ -786,6 +788,12 @@ class SourceSemanticQuery(ApiModel):
     #: was shown), ``message_id`` and ``question``, the question its rows
     #: answer.
     refers_to: dict[str, Any] | None = None
+    #: A graph answer's query: ``query`` (count, list, neighbours, process,
+    #: path or gaps), its ``parameters``, ``resolved``, what each name it
+    #: gives was taken for (``asked``, ``item``, ``how`` and the ``others``
+    #: that fit as well), ``rows``, ``total`` (of a list or the gaps),
+    #: ``cut`` and ``ran``, false when a name fit nothing and no query ran.
+    graph: dict[str, Any] | None = None
 
 
 class SourceModels(ApiModel):

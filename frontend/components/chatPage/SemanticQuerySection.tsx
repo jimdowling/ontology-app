@@ -4,8 +4,8 @@
 
 import { IconName } from '@/common/icons';
 import { SqlBlock } from '@/common/SqlBlock';
-import { t, type TextKey } from '@/lib/i18n';
-import type { SemanticQuery, SemanticRequest } from '@/types/semanticQuery';
+import { formatNumber, t, type TextKey } from '@/lib/i18n';
+import type { GraphItem, GraphRecord, SemanticQuery, SemanticRequest } from '@/types/semanticQuery';
 import { AnswerCard } from './AnswerCard';
 
 const KINDS: Record<string, TextKey> = {
@@ -20,6 +20,64 @@ const KINDS: Record<string, TextKey> = {
 	redraw: 'chat.query.kind.redraw',
 	about_result: 'chat.query.kind.aboutResult',
 	no_earlier_turn: 'chat.query.kind.noEarlierTurn',
+	graph: 'chat.query.kind.graph',
+};
+
+const GRAPH_QUERIES: Record<string, TextKey> = {
+	count: 'chat.query.graph.queries.count',
+	list: 'chat.query.graph.queries.list',
+	neighbours: 'chat.query.graph.queries.neighbours',
+	process: 'chat.query.graph.queries.process',
+	path: 'chat.query.graph.queries.path',
+	gaps: 'chat.query.graph.queries.gaps',
+};
+
+const GRAPH_PARAMETERS: Record<string, TextKey> = {
+	type: 'chat.query.graph.parameters.type',
+	state: 'chat.query.graph.parameters.state',
+	contains: 'chat.query.graph.parameters.contains',
+	depth: 'chat.query.graph.parameters.depth',
+	relationship: 'chat.query.graph.parameters.relationship',
+	missing: 'chat.query.graph.parameters.missing',
+	offset: 'chat.query.graph.parameters.offset',
+	page_size: 'chat.query.graph.parameters.pageSize',
+};
+
+const NAMES: Record<string, TextKey> = {
+	name: 'chat.query.graph.names.name',
+	to: 'chat.query.graph.names.to',
+	document: 'chat.query.graph.names.document',
+};
+
+const graphItem = (item: GraphItem): string =>
+	t('chat.query.graph.item', { name: item.name, type: item.type });
+
+const graphRowsText = (graph: GraphRecord): string => {
+	const rows =
+		graph.total != null
+			? t('chat.query.graph.rowsOfTotal', { rows: graph.rows, total: graph.total })
+			: formatNumber(graph.rows);
+	return graph.cut ? t('chat.query.graph.rowsCut', { rows }) : rows;
+};
+
+const graphRows = (graph: GraphRecord): [string, string][] => {
+	const query = graph.query in GRAPH_QUERIES ? t(GRAPH_QUERIES[graph.query]) : graph.query;
+	const rows: [string, string][] = [[t('chat.query.graph.query'), query]];
+	for (const [key, label] of Object.entries(GRAPH_PARAMETERS)) {
+		const value = graph.parameters[key];
+		if (value != null) rows.push([t(label), String(value)]);
+	}
+	for (const [key, label] of Object.entries(NAMES)) {
+		const found = graph.resolved[key];
+		if (found == null) continue;
+		const taken = found.item ? graphItem(found.item) : t('chat.query.graph.nothingFits');
+		rows.push([t(label), t('chat.query.graph.taken', { asked: found.asked, taken })]);
+		if (found.others.length > 0) {
+			rows.push([t('chat.query.graph.alsoFits'), found.others.map(graphItem).join(', ')]);
+		}
+	}
+	if (graph.ran) rows.push([t('chat.query.rows'), graphRowsText(graph)]);
+	return rows;
 };
 
 // The kinds whose answer says why no query ran: shown as a notice.
@@ -79,6 +137,8 @@ const requestRows = (request: SemanticRequest): [string, string][] => {
 const runRows = (query: SemanticQuery): [string, string][] => {
 	const rows: [string, string][] = [];
 	if (query.refers_to) rows.push([t('chat.query.from'), `“${query.refers_to.question}”`]);
+	// A graph answer reads the ontology, not the semantic project.
+	if (query.graph) return rows;
 	const where = [
 		query.project,
 		query.build != null ? t('chat.query.build', { build: String(query.build) }) : null,
@@ -127,7 +187,11 @@ type SemanticQuerySectionProps = {
 /** What an answer asked of the semantic layer, and the SQL the gateway planned for it. */
 export const SemanticQuerySection = ({ query, sql, className }: SemanticQuerySectionProps) => {
 	const planned = sql || query.sql || undefined;
-	const rows = [...(query.request ? requestRows(query.request) : []), ...runRows(query)];
+	const rows = [
+		...(query.request ? requestRows(query.request) : []),
+		...(query.graph ? graphRows(query.graph) : []),
+		...runRows(query),
+	];
 	const kind = query.kind
 		? query.kind in KINDS
 			? t(KINDS[query.kind])
@@ -144,8 +208,10 @@ export const SemanticQuerySection = ({ query, sql, className }: SemanticQuerySec
 		>
 			{query.explanation && <p className="text-foreground">{query.explanation}</p>}
 			<dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5">
-				{rows.map(([term, text]) => (
-					<div key={term} className="contents">
+				{/* A term can repeat: "Also fits" under each name of a path, "From" for
+				    a list's offset and for the turn a redraw is from. */}
+				{rows.map(([term, text], index) => (
+					<div key={`${index}-${term}`} className="contents">
 						<dt className="text-muted-foreground">{term}</dt>
 						<dd className="wrap-anywhere text-foreground">{text}</dd>
 					</div>
