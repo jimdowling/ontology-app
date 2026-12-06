@@ -39,6 +39,7 @@ const entry = (overrides: Partial<DocumentsEntryView>): DocumentsEntryView => ({
 	files: 3,
 	truncated: false,
 	error: null,
+	directory: true,
 	...overrides,
 });
 

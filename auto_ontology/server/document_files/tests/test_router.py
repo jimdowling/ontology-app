@@ -493,6 +493,39 @@ def test_every_reader_sees_the_entries_with_what_waits_to_be_indexed(
     )
 
 
+def test_an_entry_says_whether_its_path_is_a_directory(
+    client, system: Path, monkeypatch
+) -> None:
+    """As its listing found it, a file whatever its recursion; a path that
+    holds nothing as its name says."""
+    from auto_ontology.hopsworks import config
+
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    document = yaml.safe_load((system / "ontology.yaml").read_text())
+    document["documents"] += [
+        {"path": f"{ROOT}/wwi_glossary.pdf", "kinds": ["glossary"]},
+        {"path": f"{ROOT}/notices", "kinds": ["other"], "recursive": False},
+        {"path": "Resources/wwi_returns_notice.pdf", "kinds": ["other"]},
+        {"path": "Resources/wwi_archive", "kinds": ["other"]},
+    ]
+    (system / "ontology.yaml").write_text(yaml.safe_dump(document, sort_keys=False))
+    monkeypatch.setattr(config, "_current", None)
+
+    listed = client.get("/api/documents/entries", headers=_signed(OBSERVER))
+
+    assert listed.status_code == 200, listed.text
+    assert {
+        entry["path"]: (entry["directory"], entry["recursive"], entry["files"])
+        for entry in listed.json()["data"]
+    } == {
+        ROOT: (True, True, 6),
+        f"{ROOT}/wwi_glossary.pdf": (False, True, 1),
+        f"{ROOT}/notices": (True, False, 1),
+        "Resources/wwi_returns_notice.pdf": (False, True, 0),
+        "Resources/wwi_archive": (True, True, 0),
+    }
+
+
 def test_a_file_listed_in_milliseconds_waits_only_when_its_second_changed(
     client, files: Files, monkeypatch
 ) -> None:

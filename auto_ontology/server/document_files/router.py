@@ -228,13 +228,16 @@ class EntryView(EntryBody):
     lets the app read, and, for one that could be listed, the files it
     selects that the documents job reads on its next run; ``files`` counts
     what was listed, null when it could not be (``error`` says why). An
-    entry the guard refuses has no document."""
+    entry the guard refuses has no document. ``directory`` says whether its
+    path is a directory, as its listing found it, else as its name says:
+    one without the extension of a format the documents job reads."""
 
     document_ids: list[str] = Field(default_factory=list)
     available: list[AvailableFile] = Field(default_factory=list)
     files: int | None = None
     truncated: bool = False
     error: str | None = None
+    directory: bool = True
 
 
 class DocumentsJobView(BaseModel):
@@ -522,6 +525,7 @@ def _view(
     from auto_ontology.hopsworks.ontology_yaml import entry_document
 
     view: dict[str, Any] = EntryBody.model_validate(entry_document(entry)).model_dump()
+    view["directory"] = format_of(entry.path) is None
     try:
         guard.entry(entry.path, entry.recursive)
     except PathRefused as error:
@@ -538,6 +542,9 @@ def _view(
         return {**view, "error": f"not listed: {error}"}
     view["files"] = min(len(listed), MAX_FILES)
     view["truncated"] = len(listed) > MAX_FILES
+    if listed:
+        # A file's listing is the file itself; a directory's, what is below it.
+        view["directory"] = listed[0].path != entry.path
     if rows is not None:
         view["available"] = _available(entry, entries, listed[:MAX_FILES], rows)
     return view
@@ -545,14 +552,15 @@ def _view(
 
 @router.get("/documents/entries", response_model=EntryList)
 def list_entries() -> dict:
-    """``ontology.yaml``'s ``documents`` entries, each with the documents it
-    owns that the path guard lets the app read (``GET /api/documents``
-    describes them), none for an entry it refuses, whose ``error`` says
-    why, and, listed now, the files it selects that the documents job
-    reads on its next run: ``new`` ones and ``changed`` ones. ``job`` is
-    the documents job, with its schedule and next run, or with ``error``,
-    a job under its name that is not this system's. No file is available
-    when the documents feature group cannot be read."""
+    """``ontology.yaml``'s ``documents`` entries, each with whether its path
+    is a directory, the documents it owns that the path guard lets the app
+    read (``GET /api/documents`` describes them), none for an entry it
+    refuses, whose ``error`` says why, and, listed now, the files it
+    selects that the documents job reads on its next run: ``new`` ones and
+    ``changed`` ones. ``job`` is the documents job, with its schedule and
+    next run, or with ``error``, a job under its name that is not this
+    system's. No file is available when the documents feature group cannot
+    be read."""
     from auto_ontology.hopsworks.jobs import documents_job
 
     config = _config()

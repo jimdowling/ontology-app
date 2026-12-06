@@ -171,6 +171,8 @@ export type DocumentsEntryView = DocumentsEntry & {
 	files: number | null;
 	truncated: boolean;
 	error: string | null;
+	/** Whether its path is a directory, as its listing found it, else as its name says. */
+	directory: boolean;
 };
 
 /** The system's documents job. */

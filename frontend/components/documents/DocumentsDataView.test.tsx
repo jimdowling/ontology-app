@@ -418,12 +418,37 @@ describe('the entries of Data > Documents', () => {
 	});
 
 	it('agrees the count of files an entry lists with its number', async () => {
-		mockDocuments([entry({ path: `${DOCS}/wwi_glossary.pdf`, files: 1 })], DOCUMENTS);
+		mockDocuments(
+			[entry({ path: `${DOCS}/wwi_glossary.pdf`, files: 1, directory: false })],
+			DOCUMENTS,
+		);
 		at('/data?view=documents&tab=entries');
 
 		const table = await screen.findByRole('table', { name: 'Documents entries' });
-		expect(table.textContent).toContain('1 file listed, with subdirectories');
+		expect(table.textContent).toContain('1 file listed');
 		expect(table.textContent).not.toContain('1 files');
+	});
+
+	it('says how a directory entry is read, and nothing of it for a file entry', async () => {
+		mockDocuments(
+			[
+				entry({ path: `${DOCS}/wwi_glossary.pdf`, files: 1, directory: false }),
+				entry({ path: NOTICES, files: 2, recursive: false }),
+				entry({ path: `${DOCS}/orders`, files: 1 }),
+			],
+			DOCUMENTS,
+		);
+		at('/data?view=documents&tab=entries');
+
+		await screen.findByRole('table', { name: 'Documents entries' });
+		const lines = entryGroups()
+			.slice(0, 3)
+			.map((group) => within(group).getByText(/listed/, { selector: 'p' }).textContent);
+		expect(lines).toEqual([
+			'1 file listed',
+			'2 files listed, this directory only',
+			'1 file listed, with subdirectories',
+		]);
 	});
 
 	it("opens a file's details in the Files tab from its name", async () => {

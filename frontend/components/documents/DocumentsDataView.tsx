@@ -80,7 +80,11 @@ const EntryHeader = ({ entry, canManage, onRemove }: EntryHeaderProps) => {
 				{entry.files == null
 					? null
 					: `${plural(entry.files, 'file')} listed${
-							entry.recursive ? ', with subdirectories' : ', this directory only'
+							!entry.directory
+								? ''
+								: entry.recursive
+									? ', with subdirectories'
+									: ', this directory only'
 						}`}
 				{entry.truncated && '; the listing stopped at 10,000 files'}
 				{chips.length > 0 && ` · ${chips.join(' · ')}`}

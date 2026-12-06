@@ -40,6 +40,7 @@ export const entry = (overrides: Partial<DocumentsEntryView>): DocumentsEntryVie
 	files: 6,
 	truncated: false,
 	error: null,
+	directory: true,
 	...overrides,
 });
 
