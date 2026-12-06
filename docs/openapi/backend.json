@@ -8998,6 +8998,43 @@
         "title": "Toggle",
         "type": "object"
       },
+      "UiMessagesResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "string"
+          },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "messages": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                }
+              ]
+            },
+            "title": "Messages",
+            "type": "object"
+          }
+        },
+        "required": [
+          "language",
+          "configured",
+          "messages"
+        ],
+        "title": "UiMessagesResponse",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -14832,6 +14869,28 @@
         "summary": "List Term Metrics",
         "tags": [
           "terms"
+        ]
+      }
+    },
+    "/api/ui/messages": {
+      "get": {
+        "description": "The app's own text in its language: the keys translated into\n``language``, which the UI shows in place of the English it ships, and\nnone for English. ``configured`` is ``ui.language`` in\n``ontology.yaml``; ``language`` is ``en`` while that language has no\ncatalog. Read as the app started, so a new translation is served from\nthe app's next start.",
+        "operationId": "get_ui_messages_api_ui_messages_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiMessagesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Ui Messages",
+        "tags": [
+          "ui"
         ]
       }
     }

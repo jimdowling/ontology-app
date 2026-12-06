@@ -65,6 +65,7 @@
   "GET /api/terms/{}/entities": "read",
   "GET /api/terms/{}/entity-columns": "read",
   "GET /api/terms/{}/metrics": "read",
+  "GET /api/ui/messages": "none",
   "PATCH /api/acronyms/{}": "write",
   "PATCH /api/conversations/{}": "none",
   "PATCH /api/custom-prompts/{}": "none",

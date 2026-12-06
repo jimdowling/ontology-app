@@ -43,6 +43,7 @@ _ALIAS_DECISION = (
 )
 EXCEPTIONS: dict[str, str] = {
     "GET /api/analytics": "reads the chat files only",
+    "GET /api/ui/messages": "the UI's catalog, read as the app started",
     "GET /api/chat/watch": "the chat runs this process holds",
     "POST /api/chat/cancel": "the chat runs this process holds",
     "POST /api/chat/completions": (

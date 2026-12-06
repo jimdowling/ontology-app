@@ -190,6 +190,9 @@
   "GET /api/terms/{}/metrics": [
     "catalog:read"
   ],
+  "GET /api/ui/messages": [
+    "catalog:read"
+  ],
   "PATCH /api/acronyms/{}": [
     "acronym:update"
   ],

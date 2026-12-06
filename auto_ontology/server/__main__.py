@@ -63,6 +63,7 @@ from auto_ontology.server.document_files.router import router as document_files_
 from auto_ontology.server.entities.router import router as entities_router  # noqa: E402
 from auto_ontology.server.search.router import router as search_router  # noqa: E402
 from auto_ontology.server.sources.router import router as sources_router  # noqa: E402
+from auto_ontology.server.ui import router as ui  # noqa: E402
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -96,6 +97,7 @@ async def lifespan(_app: FastAPI):
     # Here rather than in `create_app`: the OpenAPI spec generator builds the
     # app with no database at all, and the lifespan runs only when it is served.
     _prepare_store_on_hopsworks()
+    _app.state.ui_messages = ui.read_at_start()
     # Before anything is served: a system whose directory may not hold chat
     # transcripts does not start.
     chats = ontology_store.chat_files()
@@ -168,6 +170,7 @@ def create_app() -> FastAPI:
     app.include_router(sources_router, prefix="/api", tags=["sources"])
     app.include_router(graph_router, prefix="/api", tags=["graph"])
     app.include_router(commands_router, prefix="/api", tags=["commands"])
+    app.include_router(ui.router, prefix="/api", tags=["ui"])
 
     # Last, so every API route matches before the UI's catch-all mount. The
     # directory exists in the image (the Vite build writes it), not in a

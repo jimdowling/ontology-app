@@ -26,6 +26,8 @@ OUTPUT = ROOT / "auto_ontology" / "server" / "route_permissions.json"
 #: Routes added on Hopsworks, or that only the backend served upstream.
 EXTRA: dict[str, list[str]] = {
     "GET /api/me": [],
+    # The UI's own text, which every member's UI reads before it renders.
+    "GET /api/ui/messages": ["catalog:read"],
     "GET /api/sources": ["connection:read"],
     "POST /api/semantic-compilation/trigger": ["semanticCompilation:manage"],
     "GET /api/graph": ["catalog:read"],
