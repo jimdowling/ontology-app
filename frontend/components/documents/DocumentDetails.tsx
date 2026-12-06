@@ -16,7 +16,7 @@ import { DOCUMENT_TIME, StateBadge } from '@/components/documents/DocumentRows';
 import { ReviewStateChip } from '@/components/documents/ReviewStateChip';
 import { Permission } from '@/enums/auth';
 import { ButtonTheme, Size } from '@/enums/button';
-import { DocumentKind, DocumentsTab, ReviewState } from '@/enums/documents';
+import { DocumentKind, DocumentsTab, KindFilter, ReviewState } from '@/enums/documents';
 import { useMe } from '@/hooks/useMe';
 import { documentsHref, extractionNote, fileName, itemTitle, kindsLabel } from '@/lib/documents';
 import { plural } from '@/lib/plural';
@@ -277,6 +277,8 @@ type DocumentDetailsProps = {
 	document: DocumentSummary;
 	/** The entry that owns it; null when none does. */
 	entry: DocumentsEntryView | null;
+	/** The kind filter its links to Data > Documents keep. */
+	kind?: KindFilter;
 	onClose?: () => void;
 };
 
@@ -285,7 +287,7 @@ type DocumentDetailsProps = {
  * ontology and what it states there, each statement linking to where it is
  * shown; and, for a member who may, its kinds and a scan of its pages.
  */
-export const DocumentDetails = ({ document, entry, onClose }: DocumentDetailsProps) => {
+export const DocumentDetails = ({ document, entry, kind, onClose }: DocumentDetailsProps) => {
 	const queryClient = useQueryClient();
 	const { can } = useMe();
 	const canDecide = can(Permission.CatalogEdit);
@@ -351,7 +353,7 @@ export const DocumentDetails = ({ document, entry, onClose }: DocumentDetailsPro
 				<Field label="Entry">
 					{entry != null ? (
 						<Link
-							to={documentsHref({ tab: DocumentsTab.Entries })}
+							to={documentsHref({ tab: DocumentsTab.Entries, kind })}
 							className={`font-mono ${LINK_CLASS}`}
 						>
 							{entry.path}

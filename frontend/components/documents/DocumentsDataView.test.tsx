@@ -277,6 +277,22 @@ describe('the details beside the files', () => {
 		expect(screen.queryByRole('region', { name: /^Details of / })).toBeNull();
 	});
 
+	it('link to the entries under the filter of the page', async () => {
+		mockDocuments();
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
+		at('/data?view=documents&kind=glossary&file=doc-glossary');
+
+		const details = await screen.findByRole('region', { name: 'Details of wwi_glossary.pdf' });
+		const entryLink = within(details).getByRole('link', { name: DOCS });
+		expect(entryLink.getAttribute('href')).toBe(
+			'/data?view=documents&tab=entries&kind=glossary',
+		);
+		fireEvent.click(entryLink);
+		await screen.findByRole('table', { name: 'Documents entries' });
+		expect(params().get('kind')).toBe('glossary');
+		expect(pressed('Glossary')).toBe('true');
+	});
+
 	it('open the file a link names, whatever the filter', async () => {
 		mockDocuments();
 		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
@@ -364,6 +380,17 @@ describe('the kind filter of Data > Documents', () => {
 		const [notices] = entryGroups();
 		expect(notices.textContent).toContain(NOTICES);
 		expect(notices.textContent).toContain('wwi_returns_notice.pdf');
+	});
+
+	it("keeps the filter on the links of a statement's citations to its files", async () => {
+		mockDocuments();
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [item({})], count: 1 });
+		at('/data?view=documents&tab=items&kind=glossary');
+
+		const list = await screen.findByRole('list', { name: 'Extracted items' });
+		expect(
+			within(list).getByRole('link', { name: 'wwi_handbook.md' }).getAttribute('href'),
+		).toBe('/data?view=documents&tab=files&kind=glossary&file=doc-handbook');
 	});
 
 	it('filters what the documents state by the documents stating it', async () => {

@@ -43,4 +43,17 @@ describe('the Data section', () => {
 		expect(await screen.findByRole('heading', { name: 'Documents' })).toBeTruthy();
 		expect(await screen.findByText('No documents yet')).toBeTruthy();
 	});
+
+	it("keeps the documents' kind filter on the link to them while they are open", async () => {
+		mocked();
+		vi.spyOn(datasources, 'getDBs').mockResolvedValue({
+			data: [{ id: 'db-sales', name: 'sales_featurestore', num_of_schemas: 0, schemas: [] }],
+			count: 1,
+		});
+		renderWithMe(<DataWorkspaceView />, READER, '/data?view=documents&tab=entries&kind=guide');
+
+		const link = await screen.findByRole('link', { name: 'Documents' });
+		expect(link.getAttribute('aria-current')).toBe('page');
+		expect(link.getAttribute('href')).toBe('/data?view=documents&kind=guide');
+	});
 });

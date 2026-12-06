@@ -5,7 +5,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { documentsApi } from '@/api/documents';
-import { ReviewState } from '@/enums/documents';
+import { KindFilter, ReviewState } from '@/enums/documents';
 import { item, summary } from '@/test/documents';
 import { DOCS, DOCUMENTS, ENTRIES, fileLink } from '@/test/documentsData';
 import { EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
@@ -89,6 +89,17 @@ describe("an indexed file's details", () => {
 		expect(field(panel, 'Scan')).toBe('Not asked for');
 		expect(field(panel, 'Statements')).toBe('2 extracted · 0 certified');
 		await screen.findByRole('list', { name: 'What it states' });
+	});
+
+	it('keeps the kind filter it is given on its link to the entries', () => {
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
+		renderWithMe(
+			<DocumentDetails document={GLOSSARY} entry={ENTRIES[0]} kind={KindFilter.Guide} />,
+			READER,
+		);
+		expect(screen.getByRole('link', { name: DOCS }).getAttribute('href')).toBe(
+			'/data?view=documents&tab=entries&kind=guide',
+		);
 	});
 
 	it('says why a file has no extraction time', () => {

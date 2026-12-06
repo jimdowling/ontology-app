@@ -11,10 +11,11 @@ import type { BreadcrumbItem } from '@/common/Breadcrumbs';
 import { EmptyState } from '@/common/EmptyState';
 import { Icon, IconName } from '@/common/icons';
 import { DocumentsDataView } from '@/components/documents/DocumentsDataView';
-import { DOCUMENTS_VIEW } from '@/lib/documents';
+import { DOCUMENTS_VIEW, documentsHref, kindFilterOf } from '@/lib/documents';
 import { useBreadcrumbTrail } from '@/contexts/BreadcrumbContext';
 import { SkeletonBlock, SkeletonCard, SkeletonRows } from '@/common/Skeleton';
 import { DataModels } from '@/enums/datasources';
+import type { KindFilter } from '@/enums/documents';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import { TagItemType } from '@/enums/tags';
 import { ToastVariant } from '@/enums/toast';
@@ -40,9 +41,9 @@ import { datasources } from '@/api/datasources';
 
 export type DataWorkspaceViewProps = Record<string, never>;
 
-const DocumentsLink = ({ selected }: { selected: boolean }) => (
+const DocumentsLink = ({ selected, kind }: { selected: boolean; kind?: KindFilter | null }) => (
 	<Link
-		to={DOCUMENTS_VIEW}
+		to={documentsHref({ kind })}
 		aria-current={selected ? 'page' : undefined}
 		className={`mx-3 mb-2 flex min-h-9 items-center gap-2 rounded-lg px-3 text-sm font-medium sm:mx-4 ${
 			selected ? 'bg-muted text-foreground' : 'text-foreground hover:bg-muted/90'
@@ -474,7 +475,10 @@ export function DataWorkspaceView() {
 						pathBase="/data"
 						onTreeDataUpdated={handleTreeDataUpdated}
 					/>
-					<DocumentsLink selected={documentsView} />
+					<DocumentsLink
+						selected={documentsView}
+						kind={kindFilterOf(searchParams.get('kind'))}
+					/>
 				</div>
 			}
 		>

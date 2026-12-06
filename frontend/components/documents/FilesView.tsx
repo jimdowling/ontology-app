@@ -7,7 +7,7 @@ import { Icon, IconName } from '@/common/icons';
 import { SearchInput } from '@/common/SearchInput';
 import { DocumentDetails } from '@/components/documents/DocumentDetails';
 import { FileTree } from '@/components/documents/FileTree';
-import { FileChange } from '@/enums/documents';
+import { FileChange, type KindFilter } from '@/enums/documents';
 import { fileName } from '@/lib/documents';
 import {
 	allFolders,
@@ -37,6 +37,8 @@ type FilesViewProps = {
 	/** The document whose details are open. */
 	fileId: string | null;
 	onOpenFile: (documentId: string | null) => void;
+	/** The kind filter, which the details' links keep. */
+	kind: KindFilter;
 };
 
 /**
@@ -51,6 +53,7 @@ export const FilesView = ({
 	allEntries,
 	fileId,
 	onOpenFile,
+	kind,
 }: FilesViewProps) => {
 	const [search, setSearch] = useState('');
 	const [localKey, setLocalKey] = useState<string | null>(null);
@@ -215,6 +218,7 @@ export const FilesView = ({
 							allEntries.find((entry) => entry.document_ids.includes(opened.id)) ??
 							null
 						}
+						kind={kind}
 						onClose={() => onOpenFile(null)}
 					/>
 				) : selectedKey?.startsWith(FOLDER_KEY) ? (

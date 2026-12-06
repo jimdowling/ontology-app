@@ -125,6 +125,10 @@ export const statementText = (kind: string, name: string | null): string => {
 /** The Data section's view of the documents, beside the catalog. */
 export const DOCUMENTS_VIEW = '/data?view=documents';
 
+/** `value` as a kind filter; null for anything else. */
+export const kindFilterOf = (value: string | null): KindFilter | null =>
+	Object.values(KindFilter).find((kind) => kind === value) ?? null;
+
 /** Data > Documents at a tab, with a kind filter and a file open; what is left out the view decides. */
 export const documentsHref = ({
 	tab,
@@ -132,7 +136,7 @@ export const documentsHref = ({
 	file,
 }: {
 	tab?: DocumentsTab;
-	kind?: KindFilter;
+	kind?: KindFilter | null;
 	file?: string | null;
 }): string => {
 	const params = new URLSearchParams({ view: 'documents' });
@@ -142,9 +146,9 @@ export const documentsHref = ({
 	return `/data?${params}`;
 };
 
-/** A document's details, in the Files tab of Data > Documents. */
-export const documentHref = (documentId: string): string =>
-	documentsHref({ tab: DocumentsTab.Files, file: documentId });
+/** A document's details, in the Files tab of Data > Documents, under `kind` when given. */
+export const documentHref = (documentId: string, kind?: KindFilter | null): string =>
+	documentsHref({ tab: DocumentsTab.Files, kind, file: documentId });
 
 /** Whether a document of `kinds` shows under `filter`: one of a glossary and a guide shows under both. */
 export const matchesKind = (kinds: readonly string[], filter: KindFilter): boolean =>

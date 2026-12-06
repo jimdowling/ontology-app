@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 
 import { Badge } from '@/common/Badge';
 import { Icon, IconName } from '@/common/icons';
 import { BadgeVariant } from '@/enums/badge';
 import { PassageOrigin } from '@/enums/documents';
-import { documentHref, passagePlace } from '@/lib/documents';
+import { documentHref, kindFilterOf, passagePlace } from '@/lib/documents';
 
 type PassageCitationProps = {
 	/** The document's file name. */
 	name: string;
-	/** Makes the name open the document's details in Data > Documents. */
+	/** Makes the name open the document's details in Data > Documents, under the URL's kind filter. */
 	documentId?: string | null;
 	page?: number | null;
 	heading?: string | null;
@@ -42,6 +42,7 @@ export const PassageCitation = ({
 	marker,
 	children,
 }: PassageCitationProps) => {
+	const [searchParams] = useSearchParams();
 	const place = passagePlace({ page, heading, sheet, cell_range });
 	return (
 		<div className="min-w-0 space-y-1.5 text-xs leading-relaxed">
@@ -49,7 +50,7 @@ export const PassageCitation = ({
 				{marker}
 				{documentId ? (
 					<Link
-						to={documentHref(documentId)}
+						to={documentHref(documentId, kindFilterOf(searchParams.get('kind')))}
 						className="font-medium text-foreground underline-offset-2 hover:text-primary-strong hover:underline"
 					>
 						{name}

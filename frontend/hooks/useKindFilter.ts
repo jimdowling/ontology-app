@@ -5,15 +5,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { KindFilter } from '@/enums/documents';
+import { kindFilterOf } from '@/lib/documents';
 
 export const KIND_FILTER_KEY = 'ontology.documents.kind';
 
-const parse = (value: string | null): KindFilter | null =>
-	Object.values(KindFilter).includes(value as KindFilter) ? (value as KindFilter) : null;
-
 const stored = (): KindFilter | null => {
 	try {
-		return parse(window.localStorage.getItem(KIND_FILTER_KEY));
+		return kindFilterOf(window.localStorage.getItem(KIND_FILTER_KEY));
 	} catch {
 		return null;
 	}
@@ -37,7 +35,7 @@ const store = (filter: KindFilter) => {
 export const useKindFilter = ({ inUrl }: { inUrl: boolean }) => {
 	const [searchParams, setSearchParams] = useSearchParams();
 	const [remembered, setRemembered] = useState<KindFilter>(() => stored() ?? KindFilter.All);
-	const fromUrl = inUrl ? parse(searchParams.get('kind')) : null;
+	const fromUrl = inUrl ? kindFilterOf(searchParams.get('kind')) : null;
 
 	useEffect(() => {
 		if (!inUrl) return;

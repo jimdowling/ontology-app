@@ -8,9 +8,9 @@ import { createHashRouter, Navigate, useParams, useSearchParams } from 'react-ro
 import { AppShell } from '@/components/AppShell';
 import { SettingsPanelLayout } from '@/components/settings/SettingsPanelLayout';
 import { Permission } from '@/enums/auth';
-import { DocumentsTab, KindFilter } from '@/enums/documents';
+import { DocumentsTab } from '@/enums/documents';
 import { useMe } from '@/hooks/useMe';
-import { DOCUMENTS_VIEW, documentsHref } from '@/lib/documents';
+import { DOCUMENTS_VIEW, documentsHref, kindFilterOf } from '@/lib/documents';
 
 const ChatView = lazy(() =>
 	import('@/components/chatPage/ChatView').then((m) => ({ default: m.ChatView })),
@@ -90,9 +90,6 @@ export const SettingsIndex = () => {
 	return <Navigate to={DOCUMENTS_VIEW} replace />;
 };
 
-const asKind = (value: string | null): KindFilter | undefined =>
-	Object.values(KindFilter).find((kind) => kind === value);
-
 /**
  * Settings > Documents moved to Data > Documents: a link to it, to its
  * Extracted items tab or to one of its documents, opens the same there.
@@ -109,7 +106,7 @@ export const SettingsDocumentsRedirect = () => {
 				: undefined;
 	return (
 		<Navigate
-			to={documentsHref({ tab, kind: asKind(searchParams.get('kind')), file })}
+			to={documentsHref({ tab, kind: kindFilterOf(searchParams.get('kind')), file })}
 			replace
 		/>
 	);

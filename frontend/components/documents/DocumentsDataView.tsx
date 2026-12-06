@@ -335,6 +335,7 @@ export const DocumentsDataView = () => {
 							onOpenFile={(id) => {
 								if (id !== fileId) show({ file: id });
 							}}
+							kind={kind}
 						/>
 					) : (
 						<>
