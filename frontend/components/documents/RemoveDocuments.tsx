@@ -64,6 +64,7 @@ export const RemovalCheckbox = ({ document, selection }: RemovalCheckboxProps) =
 		aria-label={`Select ${document.name ?? fileName(document.path)}`}
 		disabled={!removable(document)}
 		checked={selection.selected.has(document.id)}
+		// Inside a row whose click opens the file's details.
 		onClick={(event) => event.stopPropagation()}
 		onChange={(event) => selection.toggle(document.id, event.target.checked)}
 	/>
