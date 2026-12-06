@@ -10,6 +10,7 @@ import { Icon, IconName } from '@/common/icons';
 import { PropertyRow } from '@/common/PropertyRow';
 import { Text } from '@/common/Text';
 import { TextVariant } from '@/enums/text';
+import { midSentence, t, type TextKey } from '@/lib/i18n';
 import type {
 	ExpansionEntity,
 	ExpansionEntityKind,
@@ -25,13 +26,13 @@ const TYPE_ICON: Record<ExpansionEntityKind, IconName> = {
 	connection: IconName.Connection,
 };
 
-const TYPE_LABEL: Record<ExpansionEntityKind, string> = {
-	schema: 'Schema',
-	column: 'Column',
-	term: 'Term',
-	table: 'Table',
-	columnAttribute: 'Column Attribute',
-	connection: 'Connection',
+const TYPE_LABEL: Record<ExpansionEntityKind, TextKey> = {
+	schema: 'exploration.kind.schema',
+	column: 'exploration.kind.column',
+	term: 'exploration.kind.term',
+	table: 'exploration.kind.table',
+	columnAttribute: 'exploration.kind.columnAttribute',
+	connection: 'exploration.kind.connection',
 };
 
 const TYPE_ICON_COLOR: Record<ExpansionEntityKind, string> = {
@@ -64,12 +65,12 @@ const displayId = (node: ExpansionEntity): string => {
 // entity (it names *two* terms, not one) — see the button's own guard
 // below, which skips rendering it entirely for that kind instead of
 // reading this map.
-const TYPE_VIEW_LABEL: Record<Exclude<ExpansionEntityKind, 'connection'>, string> = {
-	schema: 'View in Data',
-	column: 'View in Data',
-	term: 'View Term',
-	table: 'View in Data',
-	columnAttribute: 'View in Data',
+const TYPE_VIEW_LABEL: Record<Exclude<ExpansionEntityKind, 'connection'>, TextKey> = {
+	schema: 'exploration.dataCard.view',
+	column: 'exploration.dataCard.view',
+	term: 'exploration.termCard.view',
+	table: 'exploration.dataCard.view',
+	columnAttribute: 'exploration.dataCard.view',
 };
 
 // Matches `ExplorationLinkPathNodeDto.type`/this file's own `TYPE_ICON`/
@@ -131,7 +132,7 @@ const ConnectionDetails = ({ hops }: { hops: ExplorationLinkPathHopDto[] | null 
 	if (hops == null) {
 		return (
 			<Text as="p" variant={TextVariant.Caption}>
-				Loading connection…
+				{t('exploration.expansionCard.loadingConnection')}
 			</Text>
 		);
 	}
@@ -140,15 +141,15 @@ const ConnectionDetails = ({ hops }: { hops: ExplorationLinkPathHopDto[] | null 
 			<EmptyState
 				variant={EmptyStateVariant.Inline}
 				icon={IconName.Link}
-				title="No Connection Found"
-				description="These terms no longer share a common table."
+				title={t('exploration.expansionCard.noConnection')}
+				description={t('exploration.expansionCard.noConnectionHint')}
 			/>
 		);
 	}
 	return (
 		<div className="flex flex-col gap-1.5">
 			<Text as="p" variant={TextVariant.Caption}>
-				Details
+				{t('exploration.expansionCard.details')}
 			</Text>
 			<PathChain hops={hops} />
 		</div>
@@ -180,7 +181,7 @@ export const ActiveExpansionCard = ({ node, onClose, onView }: ActiveExpansionCa
 	<section className="absolute right-4 top-20 bottom-28 z-20 flex w-[380px] flex-col overflow-hidden rounded-lg border border-border bg-card shadow-xl">
 		<header className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2.5">
 			<p className="text-xs font-semibold text-foreground">
-				Showing info on this {TYPE_LABEL[node.kind]}
+				{t('exploration.statementCard.showing', { kind: t(TYPE_LABEL[node.kind]) })}
 			</p>
 			<Button
 				theme={ButtonTheme.IconNeutral}
@@ -188,7 +189,9 @@ export const ActiveExpansionCard = ({ node, onClose, onView }: ActiveExpansionCa
 				iconOnly
 				type="button"
 				onClick={onClose}
-				aria-label={`Close ${TYPE_LABEL[node.kind].toLowerCase()} details`}
+				aria-label={t('exploration.statementCard.close', {
+					kind: midSentence(t(TYPE_LABEL[node.kind])),
+				})}
 			>
 				<Icon name={IconName.Close} className="h-4 w-4" />
 			</Button>
@@ -202,7 +205,7 @@ export const ActiveExpansionCard = ({ node, onClose, onView }: ActiveExpansionCa
 				<div className="min-w-0 flex-1 space-y-1">
 					<Text as="h2" text={node.name} variant={TextVariant.Heading} />
 					<Text as="p" variant={TextVariant.Caption}>
-						{TYPE_LABEL[node.kind]}
+						{t(TYPE_LABEL[node.kind])}
 					</Text>
 				</div>
 			</div>
@@ -214,27 +217,35 @@ export const ActiveExpansionCard = ({ node, onClose, onView }: ActiveExpansionCa
 						type="button"
 						onClick={onView}
 					>
-						{TYPE_VIEW_LABEL[node.kind]}
+						{t(TYPE_VIEW_LABEL[node.kind])}
 					</Button>
 				</div>
 			)}
 			<div className="flex flex-col gap-2">
-				<PropertyRow label="Name" value={node.name} />
+				<PropertyRow label={t('common.fields.name')} value={node.name} />
 				{node.kind === 'column' && node.dataType != null && (
-					<PropertyRow label="Data Type" value={node.dataType} monospace />
+					<PropertyRow
+						label={t('exploration.expansionCard.dataType')}
+						value={node.dataType}
+						monospace
+					/>
 				)}
 				{node.kind === 'columnAttribute' && node.relationshipType != null && (
-					<PropertyRow label="Relationship" value={node.relationshipType} monospace />
+					<PropertyRow
+						label={t('exploration.expansionCard.relationship')}
+						value={node.relationshipType}
+						monospace
+					/>
 				)}
 				{node.kind === 'connection' ? (
 					<ConnectionDetails hops={node.connectionHops} />
 				) : (
 					<PropertyRow
-						label="Description"
+						label={t('common.fields.description')}
 						value={
 							node.description ??
 							(node.kind === 'column'
-								? 'No description on record for this column.'
+								? t('exploration.expansionCard.noColumnDescription')
 								: '')
 						}
 					/>
@@ -242,18 +253,26 @@ export const ActiveExpansionCard = ({ node, onClose, onView }: ActiveExpansionCa
 				{node.kind === 'connection' ? (
 					<>
 						<PropertyRow
-							label={node.connectionSource?.name ?? 'Term 1'}
+							label={
+								node.connectionSource?.name ?? t('exploration.expansionCard.term1')
+							}
 							value={node.connectionSource?.id ?? node.id}
 							monospace
 						/>
 						<PropertyRow
-							label={node.connectionTarget?.name ?? 'Term 2'}
+							label={
+								node.connectionTarget?.name ?? t('exploration.expansionCard.term2')
+							}
 							value={node.connectionTarget?.id ?? node.id}
 							monospace
 						/>
 					</>
 				) : (
-					<PropertyRow label="ID" value={displayId(node)} monospace />
+					<PropertyRow
+						label={t('exploration.card.id')}
+						value={displayId(node)}
+						monospace
+					/>
 				)}
 			</div>
 		</div>

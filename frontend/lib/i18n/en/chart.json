@@ -1,0 +1,20 @@
+{
+	"chart.carousel.next": "Next Chart",
+	"chart.carousel.previous": "Previous Chart",
+	"chart.data.heading": "Query results",
+	"chart.data.label": "Chart data",
+	"chart.figure.label": "{type} chart: {title}",
+	"chart.kpi.acrossAll": "across all {count}",
+	"chart.kpi.label": "Result",
+	"chart.toolbar.csv": "CSV",
+	"chart.toolbar.downloadCsv": "Download the Chart Data as CSV",
+	"chart.toolbar.hideData": "Hide data",
+	"chart.toolbar.showData": "Show data",
+	"chart.truncation.showingTop": "Showing top {shown} of {total}",
+	"chart.type.area": "area",
+	"chart.type.bar": "bar",
+	"chart.type.delta": "delta",
+	"chart.type.groupedBar": "grouped-bar",
+	"chart.type.hbar": "hbar",
+	"chart.type.line": "line"
+}

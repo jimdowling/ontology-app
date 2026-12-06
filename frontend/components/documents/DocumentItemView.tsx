@@ -3,6 +3,7 @@
 
 import { ReviewState } from '@/enums/documents';
 import { fileName, itemKindLabel, itemTitle, synonymsText } from '@/lib/documents';
+import { t } from '@/lib/i18n';
 import type { DocumentItem } from '@/types/documents';
 import { PassageCitation } from './PassageCitation';
 import { ReviewActions } from './ReviewActions';
@@ -41,18 +42,26 @@ export const DocumentItemView = ({
 				)}
 				<ReviewStateChip state={item.state} />
 				{item.source_lost && (
-					<span className="text-[11px] text-muted-foreground">its document is gone</span>
+					<span className="text-[11px] text-muted-foreground">
+						{t('documents.item.sourceLost')}
+					</span>
 				)}
 			</div>
 			{text && !relation && <p className="text-sm text-foreground">{text}</p>}
 			{item.kind === 'RELATED_TO' && item.text && (
-				<p className="text-xs text-muted-foreground">Cardinality: {item.text}</p>
+				<p className="text-xs text-muted-foreground">
+					{t('documents.item.cardinality', { cardinality: item.text })}
+				</p>
 			)}
 			{item.synonyms.length > 0 && (
-				<p className="text-xs text-muted-foreground">Synonyms: {synonymsText(item)}</p>
+				<p className="text-xs text-muted-foreground">
+					{t('documents.item.synonyms', { synonyms: synonymsText(item) })}
+				</p>
 			)}
 			{item.codes != null && item.codes.length > 0 && (
-				<p className="text-xs text-muted-foreground">Codes: {item.codes.join(', ')}</p>
+				<p className="text-xs text-muted-foreground">
+					{t('documents.item.codes', { codes: item.codes.join(', ') })}
+				</p>
 			)}
 			{item.citations.map((citation) => (
 				<PassageCitation
@@ -70,8 +79,9 @@ export const DocumentItemView = ({
 			))}
 			{item.decided_by && (
 				<p className="text-[11px] text-muted-foreground">
-					{item.state === ReviewState.Certified ? 'Certified' : 'Rejected'} by{' '}
-					{item.decided_by}
+					{item.state === ReviewState.Certified
+						? t('documents.item.certifiedBy', { name: item.decided_by })
+						: t('documents.item.rejectedBy', { name: item.decided_by })}
 				</p>
 			)}
 			{canDecide && <ReviewActions item={item} onDecided={onDecided} />}

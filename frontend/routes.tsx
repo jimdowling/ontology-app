@@ -73,6 +73,11 @@ const AgentSettingsPage = lazy(() =>
 		default: m.AgentSettingsPage,
 	})),
 );
+const LanguageSettingsPage = lazy(() =>
+	import('@/pages/settings/language/LanguageSettingsPage').then((m) => ({
+		default: m.LanguageSettingsPage,
+	})),
+);
 const CypherSettingsPage = lazy(() =>
 	import('@/pages/settings/cypher/CypherSettingsPage').then((m) => ({
 		default: m.CypherSettingsPage,
@@ -202,6 +207,7 @@ export const router = createHashRouter([
 						element: admin(<SemanticCompilationPage />),
 					},
 					{ path: 'agent-settings', element: admin(<AgentSettingsPage />) },
+					{ path: 'language', element: admin(<LanguageSettingsPage />) },
 					{
 						path: 'cypher',
 						element: (

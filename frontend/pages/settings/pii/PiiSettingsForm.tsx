@@ -7,6 +7,7 @@ import { piiDetectionApi } from '@/api/settings';
 import { Toast } from '@/common/Toast';
 import { Toggle } from '@/common/Toggle';
 import { ToastVariant } from '@/enums/toast';
+import { t } from '@/lib/i18n';
 
 export const PiiSettingsForm = ({ initialEnabled }: { initialEnabled: boolean }) => {
 	// Updated optimistically and rolled back if the save fails.
@@ -26,13 +27,11 @@ export const PiiSettingsForm = ({ initialEnabled }: { initialEnabled: boolean })
 			const result = await piiDetectionApi.setEnabled(next);
 			setEnabled(result.enabled);
 			setMessage(
-				result.enabled
-					? 'PII detection enabled — applies from the next ingest.'
-					: 'PII detection disabled — ingest will skip PII classification.',
+				result.enabled ? t('settings.pii.enabledToast') : t('settings.pii.disabledToast'),
 			);
 		} catch {
 			setEnabled(!next); // roll back the optimistic update
-			setError('Failed to update PII detection. Please try again.');
+			setError(t('settings.pii.updateFailed'));
 		} finally {
 			setSaving(false);
 		}
@@ -41,24 +40,23 @@ export const PiiSettingsForm = ({ initialEnabled }: { initialEnabled: boolean })
 	return (
 		<div className="h-full overflow-auto p-6">
 			<div className="w-full max-w-5xl">
-				<h2 className="mb-1 text-base font-semibold text-foreground">PII Settings</h2>
-				<p className="mb-4 text-sm text-muted-foreground">
-					When enabled, ingest classifies catalog columns and attaches the shared PII tag.
-					Turn it off to skip that step; existing tags are left in place.
-				</p>
+				<h2 className="mb-1 text-base font-semibold text-foreground">
+					{t('settings.pii.title')}
+				</h2>
+				<p className="mb-4 text-sm text-muted-foreground">{t('settings.pii.intro')}</p>
 
 				<div className="flex items-center justify-between rounded-lg border border-border px-4 py-3">
 					<div className="flex flex-col pr-4">
-						<span className="text-sm font-medium text-foreground">PII Detection</span>
+						<span className="text-sm font-medium text-foreground">
+							{t('settings.pii.detection')}
+						</span>
 						<span className="text-xs text-muted-foreground">
-							{enabled
-								? 'On — ingest classifies columns and tags PII.'
-								: 'Off — ingest skips PII classification.'}
+							{enabled ? t('settings.pii.on') : t('settings.pii.off')}
 						</span>
 					</div>
 					<Toggle
 						checked={enabled}
-						aria-label="PII Detection"
+						aria-label={t('settings.pii.detection')}
 						disabled={saving}
 						onChange={handleToggle}
 					/>

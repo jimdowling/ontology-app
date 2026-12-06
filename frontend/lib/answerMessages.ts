@@ -15,12 +15,12 @@
 // equivalent to keep in sync anymore), so history always matches the live view
 // regardless of whether any browser tab stuck around to watch.
 
+import { t } from '@/lib/i18n';
 import { stringifySqlResponse } from '@/lib/sqlResponse';
 import type { ChatMessage } from '@/types/chat';
 import type { MetricDraft, SemanticQuery } from '@/types/semanticQuery';
 
-export const GENERIC_ANSWER_ERROR =
-	'Something went wrong. Please try again, and if the issue persists, contact our support';
+export const genericAnswerError = (): string => t('chat.answer.genericError');
 
 /** The agent's answer: prose in `response`, plus the SQL it ran and its result. */
 export type AgentAnswer = {
@@ -101,7 +101,7 @@ export const buildSqlAnswerMessage = (answer: AgentAnswer): AnswerMessage | null
 	// Nothing to say and no executed result for Message 2 to fall back on —
 	// surface something rather than leaving the user without a reply.
 	if (stringifySqlResponse(answer.sql_response_from_db) === undefined) {
-		return { content: GENERIC_ANSWER_ERROR };
+		return { content: genericAnswerError() };
 	}
 	return null;
 };

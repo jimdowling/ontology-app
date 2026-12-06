@@ -11,7 +11,7 @@ import { ConfirmModal } from '@/common/modal/ConfirmModal';
 import { notify } from '@/common/notifier';
 import { ButtonTheme, Size } from '@/enums/button';
 import { BulkAction, TermSource } from '@/enums/terms';
-import { plural } from '@/lib/plural';
+import { t } from '@/lib/i18n';
 import type { Term } from '@/types/terms';
 
 /** The Terms chosen, and why each one a bulk action left alone was not changed. */
@@ -48,7 +48,7 @@ const sendInBatches = async (action: BulkAction, ids: string[]): Promise<Outcome
 	for (let start = 0; start < ids.length; start += BULK_LIMIT) {
 		const res = await termsApi.bulk(action, ids.slice(start, start + BULK_LIMIT));
 		if (res.error || res.data == null) {
-			const reason = res.message ?? 'The Terms could not be changed.';
+			const reason = res.message ?? t('terms.bulk.notChanged');
 			for (const id of ids.slice(start)) outcome.failed.set(id, reason);
 			break;
 		}
@@ -103,12 +103,16 @@ export const CompactTermList = ({
 			failed: outcome.failed,
 		});
 		if (outcome.done.length > 0) onChanged();
-		const verb = action === BulkAction.Certify ? 'certified' : 'removed';
-		const title = `${plural(outcome.done.length, 'Term')} ${verb}`;
+		const certify = action === BulkAction.Certify;
+		const title = certify
+			? t('terms.bulk.certified', { count: outcome.done.length })
+			: t('terms.bulk.removed', { count: outcome.done.length });
 		if (outcome.failed.size > 0)
 			notify.error(
 				title,
-				`${plural(outcome.failed.size, 'Term')} not ${verb}, still selected: the reason is under each.`,
+				certify
+					? t('terms.bulk.notCertified', { count: outcome.failed.size })
+					: t('terms.bulk.notRemoved', { count: outcome.failed.size }),
 			);
 		else notify.success(title);
 	};
@@ -121,7 +125,7 @@ export const CompactTermList = ({
 						ref={headerRef}
 						type="checkbox"
 						className={CHECKBOX_CLASS}
-						aria-label="Select every Term loaded"
+						aria-label={t('terms.compact.selectAll')}
 						checked={allChosen}
 						onChange={(event) =>
 							onSelect({
@@ -134,8 +138,8 @@ export const CompactTermList = ({
 					/>
 					<span className="text-muted-foreground">
 						{chosen.length > 0
-							? `${chosen.length} selected`
-							: `${plural(terms.length, 'Term')} loaded`}
+							? t('terms.compact.selected', { count: chosen.length })
+							: t('terms.compact.loaded', { count: terms.length })}
 					</span>
 					{chosen.length > 0 && (
 						<div className="ml-auto flex items-center gap-2">
@@ -147,7 +151,7 @@ export const CompactTermList = ({
 								disabled={running != null}
 								onClick={() => void run(BulkAction.Certify)}
 							>
-								Certify
+								{t('terms.compact.certify')}
 							</Button>
 							<Button
 								theme={ButtonTheme.DangerSubtle}
@@ -156,13 +160,13 @@ export const CompactTermList = ({
 								disabled={running != null}
 								onClick={() => setConfirmingRemove(true)}
 							>
-								Remove
+								{t('common.actions.remove')}
 							</Button>
 						</div>
 					)}
 				</div>
 			)}
-			<ul aria-label="Terms">
+			<ul aria-label={t('terms.compact.listLabel')}>
 				{terms.map((term) => {
 					const reason = selection.failed.get(term.id);
 					return (
@@ -175,7 +179,9 @@ export const CompactTermList = ({
 									<input
 										type="checkbox"
 										className={CHECKBOX_CLASS}
-										aria-label={`Select ${term.name}`}
+										aria-label={t('terms.compact.selectNamed', {
+											name: term.name,
+										})}
 										checked={selected.has(term.id)}
 										onChange={(event) => choose(term.id, event.target.checked)}
 									/>
@@ -191,7 +197,9 @@ export const CompactTermList = ({
 									{term.synonyms?.join(', ')}
 								</span>
 								<span className="shrink-0 text-xs text-muted-foreground">
-									{fromDocument(term) ? 'From a document' : 'From data'}
+									{fromDocument(term)
+										? t('terms.compact.fromDocument')
+										: t('terms.compact.fromData')}
 								</span>
 								<CertificationBadge status={term.certification} />
 							</div>
@@ -204,16 +212,17 @@ export const CompactTermList = ({
 			</ul>
 			<ConfirmModal
 				open={confirmingRemove}
-				title={`Remove ${plural(chosen.length, 'Term')}?`}
+				title={t('terms.compact.removeTitle', { count: chosen.length })}
 				message={
 					<>
 						{documentCount > 0 &&
-							`${plural(documentCount, 'Term')} from documents will be rejected: no longer listed, and not proposed again by their documents. `}
+							t('terms.compact.removeDocuments', { count: documentCount })}
+						{documentCount > 0 && ' '}
 						{chosen.length - documentCount > 0 &&
-							`${plural(chosen.length - documentCount, 'Term')} from data will be kept, since compile makes them again.`}
+							t('terms.compact.removeData', { count: chosen.length - documentCount })}
 					</>
 				}
-				confirmLabel="Remove"
+				confirmLabel={t('common.actions.remove')}
 				confirming={running === BulkAction.Remove}
 				onConfirm={() => run(BulkAction.Remove)}
 				onCancel={() => setConfirmingRemove(false)}

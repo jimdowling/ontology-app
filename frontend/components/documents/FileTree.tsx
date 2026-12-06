@@ -8,19 +8,22 @@ import { StateBadge } from '@/components/documents/DocumentRows';
 import { RemovalCheckbox, type DocumentSelection } from '@/components/documents/RemoveDocuments';
 import { DocumentState, FileChange } from '@/enums/documents';
 import type { TreeFolder, TreeNode, TreeRow } from '@/lib/fileTree';
-import { plural } from '@/lib/plural';
+import { formatNumber, t } from '@/lib/i18n';
 
 /** What a screen reader says a row is. */
 export const rowLabel = (node: TreeNode): string => {
 	if (node.type === 'folder')
-		return [
-			`${node.name}, ${plural(node.indexed, 'indexed file')}`,
-			node.available > 0 ? `${node.available} available for indexing` : null,
-		]
-			.filter(Boolean)
-			.join(', ');
-	if (node.document == null) return `${node.name}, available for indexing`;
-	return node.change === FileChange.Changed ? `${node.name}, changed since indexed` : node.name;
+		return node.available > 0
+			? t('documents.tree.folderAvailable', {
+					name: node.name,
+					count: node.indexed,
+					available: node.available,
+				})
+			: t('documents.tree.folder', { name: node.name, count: node.indexed });
+	if (node.document == null) return t('documents.tree.fileAvailable', { name: node.name });
+	return node.change === FileChange.Changed
+		? t('documents.tree.fileChanged', { name: node.name })
+		: node.name;
 };
 
 type FileTreeProps = {
@@ -112,7 +115,7 @@ export const FileTree = ({
 	};
 
 	return (
-		<div role="tree" aria-label="Indexed files" className="space-y-px">
+		<div role="tree" aria-label={t('documents.tree.label')} className="space-y-px">
 			{rows.map((row, index) => {
 				const { node } = row;
 				const folder = node.type === 'folder';
@@ -173,9 +176,12 @@ export const FileTree = ({
 								aria-hidden
 								className="shrink-0 text-muted-foreground tabular-nums"
 							>
-								{node.indexed}
+								{formatNumber(node.indexed)}
 								{node.available > 0 && (
-									<span className="opacity-70"> +{node.available}</span>
+									<span className="opacity-70">
+										{' '}
+										+{formatNumber(node.available)}
+									</span>
 								)}
 							</span>
 						) : waiting ? (
@@ -183,7 +189,7 @@ export const FileTree = ({
 								aria-hidden
 								className="shrink-0 rounded-full border border-border px-1.5 text-[10px]"
 							>
-								Available for indexing
+								{t('documents.available.badge')}
 							</span>
 						) : (
 							<>
@@ -192,7 +198,7 @@ export const FileTree = ({
 										aria-hidden
 										className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground"
 									>
-										Changed
+										{t('documents.available.changed')}
 									</span>
 								)}
 								{state != null && state !== DocumentState.Indexed && (

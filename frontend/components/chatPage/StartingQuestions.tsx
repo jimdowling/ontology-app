@@ -9,6 +9,7 @@ import { CertificationBadge } from '@/common/CertificationBadge';
 import { Icon, IconName } from '@/common/icons';
 import { AnalysisState } from '@/enums/analysis';
 import { CertificationStatus } from '@/enums/certification';
+import { t } from '@/lib/i18n';
 import type { CustomAnalysis } from '@/types/analysis';
 
 type StartingQuestionsProps = {
@@ -44,9 +45,9 @@ export const StartingQuestions = ({ disabled, onPick }: StartingQuestionsProps) 
 	if (questions.length === 0) return null;
 
 	return (
-		<section aria-label="Starting questions" className="flex flex-col gap-2">
+		<section aria-label={t('chat.starting.label')} className="flex flex-col gap-2">
 			<h2 className="text-xs font-medium text-muted-foreground">
-				Questions the semantic layer answers
+				{t('chat.starting.heading')}
 			</h2>
 			<ul className="grid gap-1.5 sm:grid-cols-2">
 				{questions.map((question) => {
@@ -79,7 +80,9 @@ export const StartingQuestions = ({ disabled, onPick }: StartingQuestionsProps) 
 										{question.structured_query?.question ?? question.name}
 									</span>
 									<span className="text-xs text-muted-foreground">
-										{certified ? 'Certified' : 'Suggested, not yet certified'}
+										{certified
+											? t('chat.starting.certified')
+											: t('chat.starting.suggested')}
 									</span>
 								</span>
 							</button>

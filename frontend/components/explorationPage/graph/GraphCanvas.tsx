@@ -17,6 +17,7 @@ import type {
 } from 'sigma/rendering';
 
 import { ExplorationLayer } from '@/enums/exploration';
+import { t } from '@/lib/i18n';
 import { subscribeTheme } from '@/lib/theme';
 import type { ExplorationGraph } from '@/types/exploration';
 import { TermSource, termSource } from '../documentViews';
@@ -1510,5 +1511,11 @@ export const GraphCanvas = ({
 		onSelectNode,
 	]);
 
-	return <div ref={containerRef} className="h-full w-full" aria-label="Exploration graph" />;
+	return (
+		<div
+			ref={containerRef}
+			className="h-full w-full"
+			aria-label={t('exploration.graph.label')}
+		/>
+	);
 };

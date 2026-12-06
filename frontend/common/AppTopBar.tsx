@@ -10,6 +10,7 @@ import { Icon, IconName } from '@/common/icons';
 import { UserMenu } from '@/common/UserMenu';
 import { useBreadcrumbs } from '@/contexts/BreadcrumbContext';
 import { appLocation } from '@/lib/appLocation';
+import { t } from '@/lib/i18n';
 
 /**
  * The app's header, laid out as the Hopsworks one: the app and the system it
@@ -26,12 +27,17 @@ export const AppTopBar = () => {
 				className="flex shrink-0 items-center gap-2 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
 			>
 				<Icon name={IconName.Logo} className="size-6 text-primary" aria-hidden />
-				<span className="text-sm font-semibold text-foreground">Ontology</span>
+				<span className="text-sm font-semibold text-foreground">
+					{t('common.topBar.ontology')}
+				</span>
 			</Link>
 			{location != null && (
 				<span
 					className="hidden min-w-0 max-w-80 shrink items-center gap-1.5 rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground lg:inline-flex"
-					title={`App ${location.app} in project ${location.project}`}
+					title={t('common.topBar.appInProject', {
+						app: location.app,
+						project: location.project,
+					})}
 				>
 					<span className="truncate font-medium text-foreground">{location.app}</span>
 					<span aria-hidden>·</span>

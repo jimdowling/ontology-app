@@ -4,6 +4,7 @@
 
 import type { OwnerKind } from '@/types/owners';
 import { SELECT_CLASS } from '@/common/fieldClasses';
+import { t } from '@/lib/i18n';
 
 export type OwnerOption = {
 	id: string;
@@ -36,11 +37,11 @@ export const OwnersSelect = ({
 			value={value}
 			disabled={disabled}
 			onChange={(event) => onChange(event.target.value)}
-			aria-label="Owner"
+			aria-label={t('common.owners.owner')}
 		>
-			<option value="">Unassigned</option>
+			<option value="">{t('common.owners.unassigned')}</option>
 			{users.length > 0 && (
-				<optgroup label="Users">
+				<optgroup label={t('common.owners.users')}>
 					{users.map((owner) => (
 						<option key={owner.id} value={owner.id}>
 							{owner.name}
@@ -49,7 +50,7 @@ export const OwnersSelect = ({
 				</optgroup>
 			)}
 			{groups.length > 0 && (
-				<optgroup label="Groups">
+				<optgroup label={t('common.owners.groups')}>
 					{groups.map((owner) => (
 						<option key={owner.id} value={owner.id}>
 							{owner.name}

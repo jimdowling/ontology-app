@@ -5,6 +5,7 @@
 import { Icon, IconName } from '@/common/icons';
 import { catalogNodeInfo } from '@/components/dataPage/catalog-node-utils';
 import { ExplorationLayer } from '@/enums/exploration';
+import { t } from '@/lib/i18n';
 import type { ExplorationNode } from '@/types/exploration';
 import { TermSource, termSource } from './documentViews';
 import { STATED_KIND_INFO } from './statedKinds';
@@ -47,12 +48,14 @@ export const HoverNodeCard = ({ node, x, y }: HoverNodeCardProps) => {
 						</h2>
 						<span className="shrink-0 text-xs capitalize text-muted-foreground">
 							{node.layer === ExplorationLayer.Semantic
-								? (stated?.title ??
-									(term == null
-										? 'Term'
-										: termSource(term) === TermSource.Glossary
-											? 'Glossary term'
-											: 'Term from data'))
+								? t(
+										stated?.titleKey ??
+											(term == null
+												? 'exploration.kind.term'
+												: termSource(term) === TermSource.Glossary
+													? 'exploration.kind.glossaryTerm'
+													: 'exploration.kind.termFromData'),
+									)
 								: catalogNodeInfo[node.nodeType].title}
 						</span>
 					</div>
@@ -63,11 +66,13 @@ export const HoverNodeCard = ({ node, x, y }: HoverNodeCardProps) => {
 					)}
 					{term != null && term.synonyms.length > 0 && (
 						<p className="mt-0.5 truncate text-xs text-muted-foreground">
-							Synonyms: {term.synonyms.join(', ')}
+							{t('exploration.hoverCard.synonyms', {
+								synonyms: term.synonyms.join(', '),
+							})}
 						</p>
 					)}
 					<p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
-						{node.description || 'No Description'}
+						{node.description || t('exploration.hoverCard.noDescription')}
 					</p>
 				</div>
 			</div>
@@ -75,9 +80,12 @@ export const HoverNodeCard = ({ node, x, y }: HoverNodeCardProps) => {
 			{node.layer === ExplorationLayer.Data ? (
 				<dl className="mt-3 grid grid-cols-3 overflow-hidden rounded-md border border-border text-xs">
 					{[
-						{ label: 'Columns', value: node.columnsCount },
-						{ label: 'Terms', value: node.termsCount },
-						{ label: 'Related Tables', value: node.relationshipCount },
+						{ label: t('exploration.hoverCard.columns'), value: node.columnsCount },
+						{ label: t('exploration.hoverCard.terms'), value: node.termsCount },
+						{
+							label: t('exploration.hoverCard.relatedTables'),
+							value: node.relationshipCount,
+						},
 					].map((item, index) => (
 						<div
 							key={item.label}
@@ -91,8 +99,14 @@ export const HoverNodeCard = ({ node, x, y }: HoverNodeCardProps) => {
 			) : term == null ? null : (
 				<dl className="mt-3 grid grid-cols-2 overflow-hidden rounded-md border border-border text-xs">
 					{[
-						{ label: 'Related Terms', value: term.relationshipCount },
-						{ label: 'Attribute Columns', value: term.columnAttributesCount },
+						{
+							label: t('exploration.hoverCard.relatedTerms'),
+							value: term.relationshipCount,
+						},
+						{
+							label: t('exploration.hoverCard.attributeColumns'),
+							value: term.columnAttributesCount,
+						},
 					].map((item, index) => (
 						<div
 							key={item.label}

@@ -13,6 +13,7 @@ import {
 import { Button } from '@/common/Button';
 import { Size, ButtonTheme } from '@/enums/button';
 import { Icon, IconName } from '@/common/icons';
+import { t } from '@/lib/i18n';
 
 type ChatInputProps = {
 	/** Resolves false when the question was refused, so the text can be restored. */
@@ -97,11 +98,11 @@ export const ChatInput = ({ onSend, onStop, isLoading }: ChatInputProps) => {
 				<textarea
 					ref={textareaRef}
 					rows={2}
-					aria-label="Question"
+					aria-label={t('chat.input.label')}
 					placeholder={
 						isLoading
-							? 'The agent is answering. Stop it, or wait to ask the next question.'
-							: 'Ask about your data or your documents'
+							? t('chat.input.placeholderAnswering')
+							: t('chat.input.placeholder')
 					}
 					onInput={handleInput}
 					onKeyDown={handleKeyDown}
@@ -109,7 +110,7 @@ export const ChatInput = ({ onSend, onStop, isLoading }: ChatInputProps) => {
 				/>
 				<div className="flex items-center justify-between gap-2 pt-1">
 					<span className="hidden pl-2 text-xs text-muted-foreground sm:inline">
-						{isLoading ? 'Answering' : 'Enter to send, Shift+Enter for a new line'}
+						{isLoading ? t('chat.input.answering') : t('chat.input.hint')}
 					</span>
 					<span className="ml-auto flex items-center gap-1">
 						{isLoading ? (
@@ -121,7 +122,7 @@ export const ChatInput = ({ onSend, onStop, isLoading }: ChatInputProps) => {
 								rounded
 								type="button"
 								onClick={handleStop}
-								aria-label="Stop generation"
+								aria-label={t('chat.input.stop')}
 							>
 								<Icon name={IconName.Stop} className="size-3.5 fill-current" />
 							</Button>
@@ -134,7 +135,7 @@ export const ChatInput = ({ onSend, onStop, isLoading }: ChatInputProps) => {
 								rounded
 								type="submit"
 								disabled={!hasText}
-								aria-label="Send message"
+								aria-label={t('chat.input.send')}
 							>
 								<Icon name={IconName.Send} className="size-4" />
 							</Button>

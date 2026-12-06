@@ -12,7 +12,7 @@ import { notify } from '@/common/notifier';
 import { ButtonTheme, Size } from '@/enums/button';
 import { DocumentState } from '@/enums/documents';
 import { fileName, itemKindLabel } from '@/lib/documents';
-import { plural } from '@/lib/plural';
+import { t } from '@/lib/i18n';
 import type { DocumentSummary, DocumentsJob, RemovalCounts } from '@/types/documents';
 
 /** The files chosen for removal, and why each the last removal left was not removed. */
@@ -61,7 +61,9 @@ export const RemovalCheckbox = ({ document, selection }: RemovalCheckboxProps) =
 	<input
 		type="checkbox"
 		className={CHECKBOX_CLASS}
-		aria-label={`Select ${document.name ?? fileName(document.path)}`}
+		aria-label={t('documents.remove.selectFile', {
+			name: document.name ?? fileName(document.path),
+		})}
 		disabled={!removable(document)}
 		checked={selection.selected.has(document.id)}
 		// Inside a row whose click opens the file's details.
@@ -107,7 +109,7 @@ const sendInBatches = async (ids: string[], dryRun: boolean): Promise<Outcome> =
 			dryRun,
 		);
 		if (res.error || res.data == null) {
-			const reason = res.message ?? 'The files could not be removed.';
+			const reason = res.message ?? t('documents.remove.failed');
 			for (const id of ids.slice(start)) outcome.failed.set(id, reason);
 			break;
 		}
@@ -115,7 +117,11 @@ const sendInBatches = async (ids: string[], dryRun: boolean): Promise<Outcome> =
 		outcome.job ??= res.job ?? null;
 		for (const file of res.data.files) {
 			if (file.leaves && file.id != null) outcome.removed.push(file.id);
-			else outcome.failed.set(file.id ?? file.asked, file.reason ?? 'It was not removed.');
+			else
+				outcome.failed.set(
+					file.id ?? file.asked,
+					file.reason ?? t('documents.remove.fileNotRemoved'),
+				);
 		}
 	}
 	return outcome;
@@ -126,42 +132,32 @@ const byKind = (removed: Record<string, number>) =>
 	Object.entries(removed)
 		.filter(([, count]) => count > 0)
 		.sort(([a], [b]) => itemKindLabel(a).localeCompare(itemKindLabel(b)))
-		.map(([kind, count]) => `${itemKindLabel(kind)} ${count.toLocaleString('en')}`)
+		.map(([kind, count]) =>
+			t('documents.remove.kindCount', { kind: itemKindLabel(kind), count }),
+		)
 		.join(', ');
 
 /** What the dry run said removing the files takes out of the index and the graph, and keeps. */
 export const RemovalSummary = ({ counts }: { counts: RemovalCounts }) => (
-	<div className="space-y-2" aria-label="What leaves">
+	<div className="space-y-2" aria-label={t('documents.remove.whatLeaves')}>
+		<p>{t('documents.remove.filesLeave', { count: counts.files })}</p>
 		<p>
-			{plural(counts.files, 'file')} leave the index and the ontology. The files stay in the
-			project&apos;s file system.
-		</p>
-		<p>
-			Leaving: {plural(counts.passages, 'passage')} and{' '}
-			{plural(counts.statements, 'statement')}
-			{counts.statements > 0 ? ` (${byKind(counts.removed)})` : ''}.
+			{counts.statements > 0
+				? t('documents.remove.leavingByKind', {
+						passages: t('documents.count.passages', { count: counts.passages }),
+						statements: t('documents.count.statements', { count: counts.statements }),
+						kinds: byKind(counts.removed),
+					})
+				: t('documents.remove.leaving', {
+						passages: t('documents.count.passages', { count: counts.passages }),
+						statements: t('documents.count.statements', { count: counts.statements }),
+					})}
 		</p>
 		{counts.certified > 0 && (
-			<p>
-				Staying: {plural(counts.certified, 'certified statement')}, which{' '}
-				{counts.certified === 1
-					? 'loses its source and keeps its'
-					: 'lose their source and keep their'}{' '}
-				certification.
-			</p>
+			<p>{t('documents.remove.staying', { count: counts.certified })}</p>
 		)}
-		{counts.shared > 0 && (
-			<p>
-				{plural(counts.shared, 'statement')} other documents state too{' '}
-				{counts.shared === 1 ? 'stays' : 'stay'} with a source fewer.
-			</p>
-		)}
-		{counts.kept > 0 && (
-			<p>
-				{plural(counts.kept, 'statement')} a person rejected or edited{' '}
-				{counts.kept === 1 ? 'stays' : 'stay'}.
-			</p>
-		)}
+		{counts.shared > 0 && <p>{t('documents.remove.shared', { count: counts.shared })}</p>}
+		{counts.kept > 0 && <p>{t('documents.remove.kept', { count: counts.kept })}</p>}
 	</div>
 );
 
@@ -193,7 +189,7 @@ export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 		setBusy(false);
 		const refused = [...outcome.failed.values()];
 		if (outcome.counts == null || refused.length === ids.length)
-			setError(refused[0] ?? 'What leaves could not be counted.');
+			setError(refused[0] ?? t('documents.remove.notCounted'));
 		setCounts(outcome.counts);
 	};
 
@@ -215,17 +211,17 @@ export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 		selection.settle(outcome.removed, outcome.failed);
 		void queryClient.invalidateQueries({ queryKey: ['document-entries'] });
 		void queryClient.invalidateQueries({ queryKey: ['documents'] });
-		const title = `${plural(outcome.removed.length, 'file')} leaving`;
+		const title = t('documents.remove.leavingTitle', { count: outcome.removed.length });
 		const job =
 			outcome.job == null
 				? ''
 				: outcome.job.started
-					? 'The documents job started and takes them out.'
-					: 'A documents run is under way: the next one takes them out.';
+					? t('documents.remove.jobStarted')
+					: t('documents.remove.runUnderWay');
 		if (outcome.failed.size > 0)
 			notify.error(
 				title,
-				`${plural(outcome.failed.size, 'file')} not removed: the reason is under the list. ${job}`,
+				t('documents.remove.someFailed', { count: outcome.failed.size, job }),
 			);
 		else notify.success(title, job);
 	};
@@ -234,7 +230,9 @@ export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 	return (
 		<div className="space-y-1 rounded-md border border-border bg-muted/50 px-3 py-2 text-xs">
 			<div className="flex flex-wrap items-center gap-2">
-				<span className="text-foreground">{ids.length} selected</span>
+				<span className="text-foreground">
+					{t('documents.remove.selected', { count: ids.length })}
+				</span>
 				<div className="ml-auto flex items-center gap-2">
 					<Button
 						theme={ButtonTheme.Minimal}
@@ -242,7 +240,7 @@ export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 						type="button"
 						onClick={selection.clear}
 					>
-						Clear
+						{t('common.actions.clear')}
 					</Button>
 					<Button
 						theme={ButtonTheme.DangerSubtle}
@@ -251,30 +249,35 @@ export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 						disabled={ids.length === 0}
 						onClick={start}
 					>
-						Remove
+						{t('common.actions.remove')}
 					</Button>
 				</div>
 			</div>
 			{failures.length > 0 && (
-				<ul aria-label="Not removed" className="space-y-0.5 text-destructive-foreground">
+				<ul
+					aria-label={t('documents.remove.notRemoved')}
+					className="space-y-0.5 text-destructive-foreground"
+				>
 					{failures.map(([id, reason]) => (
 						<li key={id}>
-							{names.get(id) ?? id}: {reason}
+							{t('documents.remove.failure', { name: names.get(id) ?? id, reason })}
 						</li>
 					))}
 				</ul>
 			)}
 			<ConfirmModal
 				open={open}
-				title={`Remove ${plural(ids.length, 'file')}?`}
+				title={t('documents.remove.confirmTitle', { count: ids.length })}
 				message={
 					counts != null ? (
 						<RemovalSummary counts={counts} />
 					) : busy ? (
-						'Counting what leaves the index and the ontology...'
+						t('documents.remove.counting')
 					) : null
 				}
-				confirmLabel={counts == null ? 'Count again' : 'Remove'}
+				confirmLabel={
+					counts == null ? t('documents.remove.countAgain') : t('common.actions.remove')
+				}
 				confirming={busy}
 				error={error}
 				onConfirm={remove}

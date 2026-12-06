@@ -10,7 +10,7 @@ import { ConfirmModal } from '@/common/modal/ConfirmModal';
 import { notify } from '@/common/notifier';
 import { AnalysisBulkAction, type SuggestionPublication } from '@/enums/analysis';
 import { ButtonTheme, Size } from '@/enums/button';
-import { plural } from '@/lib/plural';
+import { t } from '@/lib/i18n';
 import type { CustomAnalysis } from '@/types/analysis';
 import { PUBLICATION_MESSAGE, SuggestionBadge, SuggestionQuery } from './SuggestionDetails';
 
@@ -41,7 +41,7 @@ const sendInBatches = async (action: AnalysisBulkAction, ids: string[]): Promise
 	for (let start = 0; start < ids.length; start += ANALYSIS_BULK_LIMIT) {
 		const res = await analyses.bulk(action, ids.slice(start, start + ANALYSIS_BULK_LIMIT));
 		if (res.error || res.data == null) {
-			const reason = res.message ?? 'The questions could not be changed.';
+			const reason = res.message ?? t('analysis.bulk.notChanged');
 			for (const id of ids.slice(start)) outcome.failed.set(id, reason);
 			break;
 		}
@@ -50,11 +50,6 @@ const sendInBatches = async (action: AnalysisBulkAction, ids: string[]): Promise
 		outcome.publication ??= res.data.publication;
 	}
 	return outcome;
-};
-
-const DONE: Record<AnalysisBulkAction, string> = {
-	[AnalysisBulkAction.Certify]: 'certified',
-	[AnalysisBulkAction.Reject]: 'rejected',
 };
 
 /** One row per suggested question, with a checkbox for certifying or rejecting many at once. */
@@ -98,10 +93,15 @@ export const CompactAnalysisList = ({
 		setFailed(outcome.failed);
 		setSelected(new Set(outcome.failed.keys()));
 		if (outcome.done.length > 0) onDecided(action, outcome.done);
-		const title = `${plural(outcome.done.length, 'question')} ${DONE[action]}`;
+		const certify = action === AnalysisBulkAction.Certify;
+		const title = certify
+			? t('analysis.bulk.certified', { count: outcome.done.length })
+			: t('analysis.bulk.rejected', { count: outcome.done.length });
 		const message = [
 			outcome.failed.size > 0
-				? `${plural(outcome.failed.size, 'question')} not ${DONE[action]}: the reason is under each.`
+				? certify
+					? t('analysis.bulk.notCertified', { count: outcome.failed.size })
+					: t('analysis.bulk.notRejected', { count: outcome.failed.size })
 				: '',
 			outcome.publication != null ? PUBLICATION_MESSAGE[outcome.publication] : '',
 		]
@@ -119,7 +119,7 @@ export const CompactAnalysisList = ({
 						ref={headerRef}
 						type="checkbox"
 						className={CHECKBOX_CLASS}
-						aria-label="Select every question loaded"
+						aria-label={t('analysis.compact.selectAll')}
 						checked={allChosen}
 						onChange={(event) =>
 							setSelected(
@@ -131,8 +131,8 @@ export const CompactAnalysisList = ({
 					/>
 					<span className="text-muted-foreground">
 						{chosen.length > 0
-							? `${chosen.length} selected`
-							: `${plural(rows.length, 'question')} loaded`}
+							? t('analysis.compact.selected', { count: chosen.length })
+							: t('analysis.compact.loaded', { count: rows.length })}
 					</span>
 					{chosen.length > 0 && (
 						<div className="ml-auto flex items-center gap-2">
@@ -144,7 +144,7 @@ export const CompactAnalysisList = ({
 								disabled={running != null}
 								onClick={() => void run(AnalysisBulkAction.Certify)}
 							>
-								Certify
+								{t('analysis.actions.certify')}
 							</Button>
 							<Button
 								theme={ButtonTheme.DangerSubtle}
@@ -153,13 +153,13 @@ export const CompactAnalysisList = ({
 								disabled={running != null}
 								onClick={() => setConfirmingReject(true)}
 							>
-								Reject
+								{t('analysis.actions.reject')}
 							</Button>
 						</div>
 					)}
 				</div>
 			)}
-			<ul aria-label="Questions">
+			<ul aria-label={t('analysis.compact.listLabel')}>
 				{rows.map((row) => {
 					const open = opened.has(row.id);
 					const focused = row.id === focusId;
@@ -178,7 +178,9 @@ export const CompactAnalysisList = ({
 									<input
 										type="checkbox"
 										className={CHECKBOX_CLASS}
-										aria-label={`Select ${row.name}`}
+										aria-label={t('analysis.compact.selectNamed', {
+											name: row.name,
+										})}
 										checked={selected.has(row.id)}
 										onChange={(event) =>
 											setSelected((held) =>
@@ -224,9 +226,9 @@ export const CompactAnalysisList = ({
 			</ul>
 			<ConfirmModal
 				open={confirmingReject}
-				title={`Reject ${plural(chosen.length, 'question')}?`}
-				message="A rejected question leaves this list and the chat's examples, is not suggested again, and its saved query leaves the semantic layer at the next publication."
-				confirmLabel="Reject"
+				title={t('analysis.compact.rejectTitle', { count: chosen.length })}
+				message={t('analysis.compact.rejectMessage')}
+				confirmLabel={t('analysis.actions.reject')}
 				confirming={running === AnalysisBulkAction.Reject}
 				onConfirm={() => run(AnalysisBulkAction.Reject)}
 				onCancel={() => setConfirmingReject(false)}

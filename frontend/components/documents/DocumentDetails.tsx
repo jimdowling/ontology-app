@@ -12,7 +12,7 @@ import { formatDate } from '@/common/date';
 import { Icon, IconName } from '@/common/icons';
 import { notify } from '@/common/notifier';
 import { SkeletonRows } from '@/common/Skeleton';
-import { DOCUMENT_TIME, StateBadge } from '@/components/documents/DocumentRows';
+import { StateBadge } from '@/components/documents/DocumentRows';
 import { ReviewStateChip } from '@/components/documents/ReviewStateChip';
 import { Permission } from '@/enums/auth';
 import { ButtonTheme, Size } from '@/enums/button';
@@ -32,14 +32,14 @@ import {
 	itemTitle,
 	kindsLabel,
 } from '@/lib/documents';
-import { plural } from '@/lib/plural';
+import { formatNumber, t, type TextKey } from '@/lib/i18n';
 import { documentQueries } from '@/lib/queries/documents';
 import type { DocumentItem, DocumentSummary, DocumentsEntryView } from '@/types/documents';
 
-const KIND_LABEL: Record<DocumentKind, string> = {
-	[DocumentKind.Glossary]: 'Glossary',
-	[DocumentKind.Guide]: 'Guide',
-	[DocumentKind.Other]: 'Other',
+const KIND_LABEL: Record<DocumentKind, TextKey> = {
+	[DocumentKind.Glossary]: 'documents.kind.glossary',
+	[DocumentKind.Guide]: 'documents.kind.guide',
+	[DocumentKind.Other]: 'documents.kind.other',
 };
 
 /** `other` stands alone: choosing it clears the others, and choosing another clears it. */
@@ -51,42 +51,48 @@ const withKind = (current: string[], kind: string, checked: boolean): string[] =
 
 const pagesText = (document: DocumentSummary): string | null => {
 	if (document.pages == null) return null;
-	if (document.pages === 0) return 'No pages';
-	return [
-		plural(document.pages, 'page'),
-		`${document.pages_with_text ?? 0} with text`,
-		`${document.pages_scanned ?? 0} scanned`,
-		`${document.pages_skipped ?? 0} skipped`,
-		`${document.pages_failed ?? 0} failed`,
-	].join(' · ');
+	if (document.pages === 0) return t('documents.details.noPages');
+	return t('documents.details.pages', {
+		count: document.pages,
+		withText: document.pages_with_text ?? 0,
+		scanned: document.pages_scanned ?? 0,
+		skipped: document.pages_skipped ?? 0,
+		failed: document.pages_failed ?? 0,
+	});
 };
 
 /** A file without pages, or one whose pages all have text or were scanned, has nothing to scan. */
 const hasPagesToScan = (document: DocumentSummary): boolean =>
 	document.pages !== 0 && !(document.pages_skipped === 0 && document.pages_failed === 0);
 
+const REVIEW_COUNT = {
+	[ReviewState.Extracted]: 'documents.reviewCount.extracted',
+	[ReviewState.Certified]: 'documents.reviewCount.certified',
+	[ReviewState.Rejected]: 'documents.reviewCount.rejected',
+} as const;
+
 const statementsText = (items: DocumentSummary['items']): string =>
 	[ReviewState.Extracted, ReviewState.Certified, ReviewState.Rejected]
 		.filter((state) => items[state] != null)
-		.map((state) => `${items[state]} ${state}`)
+		.map((state) => t(REVIEW_COUNT[state], { count: items[state] ?? 0 }))
 		.join(' · ');
 
 /** What a document states, by kind, in the order the panel lists them. */
-const STATEMENT_GROUPS: { label: string; kinds: string[] }[] = [
-	{ label: 'Terms', kinds: ['Term'] },
-	{ label: 'Acronyms', kinds: ['Acronym'] },
-	{ label: 'Is a', kinds: ['IS_A'] },
-	{ label: 'Part of', kinds: ['PART_OF'] },
-	{ label: 'Processes', kinds: ['Process'] },
-	{ label: 'Steps', kinds: ['Step'] },
-	{ label: 'Roles', kinds: ['Role'] },
-	{ label: 'Systems', kinds: ['System'] },
-	{ label: 'Business rules', kinds: ['BusinessRule'] },
+const STATEMENT_GROUPS: { labelKey: TextKey; kinds: string[] }[] = [
+	{ labelKey: 'documents.statements.terms', kinds: ['Term'] },
+	{ labelKey: 'documents.statements.acronyms', kinds: ['Acronym'] },
+	{ labelKey: 'documents.statements.isA', kinds: ['IS_A'] },
+	{ labelKey: 'documents.statements.partOf', kinds: ['PART_OF'] },
+	{ labelKey: 'documents.statements.processes', kinds: ['Process'] },
+	{ labelKey: 'documents.statements.steps', kinds: ['Step'] },
+	{ labelKey: 'documents.statements.roles', kinds: ['Role'] },
+	{ labelKey: 'documents.statements.systems', kinds: ['System'] },
+	{ labelKey: 'documents.statements.businessRules', kinds: ['BusinessRule'] },
 	{
-		label: 'Other relationships',
+		labelKey: 'documents.statements.otherRelationships',
 		kinds: ['RELATED_TO', 'PERFORMS', 'USES', 'ABOUT', 'SAME_AS'],
 	},
-	{ label: 'Added to Terms', kinds: ['addition'] },
+	{ labelKey: 'documents.statements.addedToTerms', kinds: ['addition'] },
 ];
 
 const semanticNode = (id: string | null | undefined): string | null =>
@@ -146,21 +152,27 @@ const KindsEditor = ({ document, onSaved }: KindsEditorProps) => {
 		const res = await documentsApi.setKinds(document.id, next);
 		setBusy(false);
 		if (res.error || res.data == null) {
-			setError(res.message ?? 'The kinds were not saved.');
+			setError(res.message ?? t('documents.details.kindsNotSaved'));
 			return;
 		}
 		setError(null);
 		setKinds(res.data.kinds);
 		onSaved(res.data);
 		notify.success(
-			'Kinds saved',
-			`The next documents job reads ${res.data.name ?? 'the document'} as set.`,
+			t('documents.details.kindsSaved'),
+			t('documents.details.kindsSavedDetail', {
+				name: res.data.name ?? t('documents.details.theDocument'),
+			}),
 		);
 	};
 
 	return (
 		<div className="space-y-1">
-			<div role="group" aria-label="Read as" className="flex flex-wrap items-center gap-3">
+			<div
+				role="group"
+				aria-label={t('documents.details.readAs')}
+				className="flex flex-wrap items-center gap-3"
+			>
 				{Object.values(DocumentKind).map((kind) => (
 					<label
 						key={kind}
@@ -175,7 +187,7 @@ const KindsEditor = ({ document, onSaved }: KindsEditorProps) => {
 							}
 							className={CHECKBOX_CLASS}
 						/>
-						{KIND_LABEL[kind]}
+						{t(KIND_LABEL[kind])}
 					</label>
 				))}
 				<Button
@@ -183,10 +195,12 @@ const KindsEditor = ({ document, onSaved }: KindsEditorProps) => {
 					size={Size.SMALL}
 					type="button"
 					disabled={busy || !changed}
-					aria-label={`Save the kinds of ${document.name ?? document.path}`}
+					aria-label={t('documents.details.saveKindsOf', {
+						name: document.name ?? document.path,
+					})}
 					onClick={() => save(kinds)}
 				>
-					Save kinds
+					{t('documents.details.saveKinds')}
 				</Button>
 				{document.kinds_set_by != null && (
 					<Button
@@ -196,7 +210,7 @@ const KindsEditor = ({ document, onSaved }: KindsEditorProps) => {
 						disabled={busy}
 						onClick={() => save(null)}
 					>
-						Use the entry&apos;s kinds
+						{t('documents.details.useEntryKinds')}
 					</Button>
 				)}
 			</div>
@@ -222,7 +236,7 @@ const Statements = ({ documentId }: { documentId: string }) => {
 		queryKey: ['document-items', query],
 		queryFn: async (): Promise<DocumentItem[]> => {
 			const res = await documentsApi.items(query);
-			if (res.error) throw new Error(res.message ?? 'Failed to load what it states.');
+			if (res.error) throw new Error(res.message ?? t('documents.details.statementsFailed'));
 			return res.data ?? [];
 		},
 	});
@@ -238,24 +252,26 @@ const Statements = ({ documentId }: { documentId: string }) => {
 		items: (data ?? []).filter((item) => group.kinds.includes(item.kind)),
 	})).filter((group) => group.items.length > 0);
 	if (groups.length === 0)
-		return <p className="text-xs text-muted-foreground">It states nothing in the ontology.</p>;
+		return (
+			<p className="text-xs text-muted-foreground">{t('documents.details.statesNothing')}</p>
+		);
 	return (
-		<ul aria-label="What it states" className="space-y-1">
+		<ul aria-label={t('documents.details.whatItStates')} className="space-y-1">
 			{groups.map((group) => (
-				<li key={group.label}>
+				<li key={group.labelKey}>
 					<details className="group rounded-md border border-border">
 						<summary className="flex cursor-pointer items-center gap-2 px-2 py-1 text-xs font-medium text-foreground">
 							<Icon
 								name={IconName.ChevronRight}
 								className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
 							/>
-							{group.label}
+							{t(group.labelKey)}
 							<span className="text-muted-foreground tabular-nums">
 								{group.items.length}
 							</span>
 						</summary>
 						<ul
-							aria-label={group.label}
+							aria-label={t(group.labelKey)}
 							className="space-y-1 border-t border-border px-2 py-1.5"
 						>
 							{group.items.map((item) => {
@@ -319,16 +335,22 @@ export const DocumentDetails = ({ document, entry, kind, onClose }: DocumentDeta
 		const res = await documentsApi.scan(document.id);
 		setBusy(false);
 		if (res.error || res.data == null) {
-			setRefusal(res.message ?? 'The scan was not asked for.');
+			setRefusal(res.message ?? t('documents.details.scanNotAsked'));
 			return;
 		}
 		setRefusal(null);
 		changed(res.data);
-		notify.success('Scan asked for', `The next documents job scans ${name}.`);
+		notify.success(
+			t('documents.details.scanAskedTitle'),
+			t('documents.details.scanAskedDetail', { name }),
+		);
 	};
 
 	return (
-		<section aria-label={`Details of ${name}`} className="min-w-0 space-y-3 text-xs">
+		<section
+			aria-label={t('documents.details.label', { name })}
+			className="min-w-0 space-y-3 text-xs"
+		>
 			<header className="flex items-start gap-2">
 				<div className="min-w-0 flex-1 space-y-1">
 					<h3 className="text-sm font-semibold wrap-anywhere text-foreground">{name}</h3>
@@ -342,7 +364,7 @@ export const DocumentDetails = ({ document, entry, kind, onClose }: DocumentDeta
 						size={Size.SMALL}
 						iconOnly
 						type="button"
-						aria-label={`Close the details of ${name}`}
+						aria-label={t('documents.details.close', { name })}
 						onClick={onClose}
 					>
 						<Icon name={IconName.Close} />
@@ -356,12 +378,12 @@ export const DocumentDetails = ({ document, entry, kind, onClose }: DocumentDeta
 					rel="noopener noreferrer"
 					className={`inline-flex items-center gap-1 ${LINK_CLASS}`}
 				>
-					Open in the file browser
+					{t('documents.file.openInFileBrowser')}
 					<Icon name={IconName.ExternalLink} className="size-3 shrink-0" />
 				</a>
 			)}
 			<dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1">
-				<Field label="Read as">
+				<Field label={t('documents.details.readAs')}>
 					{canDecide ? (
 						<KindsEditor
 							key={document.kinds.join(',')}
@@ -372,7 +394,7 @@ export const DocumentDetails = ({ document, entry, kind, onClose }: DocumentDeta
 						kindsLabel(document.kinds)
 					)}
 				</Field>
-				<Field label="Entry">
+				<Field label={t('documents.details.entry')}>
 					{entry != null ? (
 						<Link
 							to={documentsHref({
@@ -385,38 +407,56 @@ export const DocumentDetails = ({ document, entry, kind, onClose }: DocumentDeta
 							{entry.path}
 						</Link>
 					) : (
-						'In no entry; the next documents run takes it out'
+						t('documents.details.noEntry')
 					)}
 				</Field>
 				{document.state != null && (
-					<Field label="State">
+					<Field label={t('documents.details.state')}>
 						<StateBadge state={document.state} />
 					</Field>
 				)}
-				{pages != null && <Field label="Pages">{pages}</Field>}
-				{document.passages != null && <Field label="Passages">{document.passages}</Field>}
-				<Field label="Extracted">
+				{pages != null && <Field label={t('documents.details.pagesLabel')}>{pages}</Field>}
+				{document.passages != null && (
+					<Field label={t('documents.details.passages')}>
+						{formatNumber(document.passages)}
+					</Field>
+				)}
+				<Field label={t('documents.details.extracted')}>
 					{document.extracted_at
-						? `${formatDate(document.extracted_at, DOCUMENT_TIME)}, extraction version ${document.extraction_version ?? '?'}`
+						? t('documents.details.extractedAt', {
+								date: formatDate(document.extracted_at, 'dateTime'),
+								version: String(document.extraction_version ?? '?'),
+							})
 						: extractionNote(document)}
 				</Field>
 				{document.read_at != null && (
-					<Field label="Read">{formatDate(document.read_at, DOCUMENT_TIME)}</Field>
+					<Field label={t('documents.details.read')}>
+						{formatDate(document.read_at, 'dateTime')}
+					</Field>
 				)}
-				<Field label="Scan">
+				<Field label={t('documents.details.scan')}>
 					{document.scan_requested
-						? `Asked for by ${document.scan_requested_by ?? 'someone'}${
-								document.scan_requested_at
-									? ` on ${formatDate(document.scan_requested_at, DOCUMENT_TIME)}`
-									: ''
-							}; the next documents run reads the pages without text`
-						: 'Not asked for'}
+						? document.scan_requested_at
+							? t('documents.details.scanAskedOn', {
+									name:
+										document.scan_requested_by ??
+										t('documents.details.someone'),
+									date: formatDate(document.scan_requested_at, 'dateTime'),
+								})
+							: t('documents.details.scanAsked', {
+									name:
+										document.scan_requested_by ??
+										t('documents.details.someone'),
+								})
+						: t('documents.details.scanNotAskedFor')}
 				</Field>
-				{statements !== '' && <Field label="Statements">{statements}</Field>}
+				{statements !== '' && (
+					<Field label={t('documents.details.statements')}>{statements}</Field>
+				)}
 			</dl>
 			{document.kinds_set_by != null && (
 				<p className="text-muted-foreground">
-					Kinds set by {document.kinds_set_by}; the next documents run extracts it again.
+					{t('documents.details.kindsSetBy', { name: document.kinds_set_by })}
 				</p>
 			)}
 			{document.app_classification != null && (
@@ -444,14 +484,13 @@ export const DocumentDetails = ({ document, entry, kind, onClose }: DocumentDeta
 								size={Size.SMALL}
 								type="button"
 								disabled={busy || document.scan_requested}
-								aria-label={`Ask for a scan of ${name}`}
+								aria-label={t('documents.details.askScanOf', { name })}
 								onClick={askForAScan}
 							>
-								Ask for a scan
+								{t('documents.details.askScan')}
 							</Button>
 							<span className="text-muted-foreground">
-								Reads its pages without text with the vision model; a page is
-								scanned once.
+								{t('documents.details.scanHelp')}
 							</span>
 						</div>
 					)}
@@ -466,7 +505,9 @@ export const DocumentDetails = ({ document, entry, kind, onClose }: DocumentDeta
 				</div>
 			)}
 			<div className="space-y-1.5 border-t border-border pt-2">
-				<h4 className="text-xs font-semibold text-foreground">What it gave the ontology</h4>
+				<h4 className="text-xs font-semibold text-foreground">
+					{t('documents.details.whatItGave')}
+				</h4>
 				<Statements documentId={document.id} />
 			</div>
 		</section>

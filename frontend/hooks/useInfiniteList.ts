@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
+import { t } from '@/lib/i18n';
 
 /**
  * Rows requested per page, unless the caller says otherwise.
@@ -158,7 +159,10 @@ export function useInfiniteList<T>(
 				// would otherwise leave the in-flight flag set for good, and
 				// with it every later `loadMore`.
 				page = {
-					error: thrown instanceof Error ? thrown.message : 'Failed to load',
+					error:
+						thrown instanceof Error
+							? thrown.message
+							: t('common.infiniteList.loadFailed'),
 				};
 			}
 			// A newer read started meanwhile and owns the flag from here on.

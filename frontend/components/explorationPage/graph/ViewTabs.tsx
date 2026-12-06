@@ -5,12 +5,25 @@ import { Icon, IconName } from '@/common/icons';
 import { Tab, TabList } from '@/common/Tabs';
 import { ExplorationLayer } from '@/enums/exploration';
 import { TabsVariant } from '@/enums/tabs';
+import { t, type TextKey } from '@/lib/i18n';
 
-const VIEWS: { view: ExplorationLayer; label: string; icon: IconName }[] = [
-	{ view: ExplorationLayer.Semantic, label: 'Semantic objects', icon: IconName.Terms },
-	{ view: ExplorationLayer.Data, label: 'Data objects', icon: IconName.Database },
-	{ view: ExplorationLayer.Taxonomy, label: 'Taxonomy', icon: IconName.Schema },
-	{ view: ExplorationLayer.Processes, label: 'Processes', icon: IconName.Exploration },
+const VIEWS: { view: ExplorationLayer; labelKey: TextKey; icon: IconName }[] = [
+	{
+		view: ExplorationLayer.Semantic,
+		labelKey: 'exploration.views.semantic',
+		icon: IconName.Terms,
+	},
+	{ view: ExplorationLayer.Data, labelKey: 'exploration.views.data', icon: IconName.Database },
+	{
+		view: ExplorationLayer.Taxonomy,
+		labelKey: 'exploration.views.taxonomy',
+		icon: IconName.Schema,
+	},
+	{
+		view: ExplorationLayer.Processes,
+		labelKey: 'exploration.views.processes',
+		icon: IconName.Exploration,
+	},
 ];
 
 type ViewTabsProps = {
@@ -25,13 +38,13 @@ type ViewTabsProps = {
  * view is offered; `ViewToggle` otherwise.
  */
 export const ViewTabs = ({ layer, offered, onChange }: ViewTabsProps) => (
-	<TabList label="Exploration views" variant={TabsVariant.Segmented}>
+	<TabList label={t('exploration.views.label')} variant={TabsVariant.Segmented}>
 		{VIEWS.filter(
 			({ view }) =>
 				view === ExplorationLayer.Semantic ||
 				view === ExplorationLayer.Data ||
 				offered.includes(view),
-		).map(({ view, label, icon }) => (
+		).map(({ view, labelKey, icon }) => (
 			<Tab
 				key={view}
 				variant={TabsVariant.Segmented}
@@ -39,7 +52,7 @@ export const ViewTabs = ({ layer, offered, onChange }: ViewTabsProps) => (
 				onClick={() => onChange(view)}
 			>
 				<Icon name={icon} />
-				{label}
+				{t(labelKey)}
 			</Tab>
 		))}
 	</TabList>

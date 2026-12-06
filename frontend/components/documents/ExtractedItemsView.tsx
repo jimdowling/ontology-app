@@ -11,7 +11,9 @@ import { SkeletonRows } from '@/common/Skeleton';
 import { DocumentItemView } from '@/components/documents/DocumentItemView';
 import { ReviewState } from '@/enums/documents';
 import { EmptyStateVariant } from '@/enums/emptyState';
-import { ITEM_KIND_LABEL } from '@/lib/documents';
+import { reviewStateLabel } from '@/components/documents/ReviewStateChip';
+import { itemKindLabel } from '@/lib/documents';
+import { t } from '@/lib/i18n';
 import type { DocumentItem, DocumentSummary } from '@/types/documents';
 
 /** The kinds of statement the items view filters on, in the order it offers them. */
@@ -67,8 +69,7 @@ export const ExtractedItemsView = ({ shown, documents, canDecide }: ExtractedIte
 		queryKey: ['document-items', query],
 		queryFn: async (): Promise<DocumentItem[]> => {
 			const res = await documentsApi.items(query);
-			if (res.error)
-				throw new Error(res.message ?? 'Failed to load what the documents state.');
+			if (res.error) throw new Error(res.message ?? t('documents.items.loadFailed'));
 			return res.data ?? [];
 		},
 	});
@@ -99,12 +100,12 @@ export const ExtractedItemsView = ({ shown, documents, canDecide }: ExtractedIte
 					className={SELECT_CLASS}
 					value={kind}
 					onChange={(event) => setKind(event.target.value)}
-					aria-label="Kind"
+					aria-label={t('documents.items.kind')}
 				>
-					<option value="">Every kind</option>
+					<option value="">{t('documents.items.everyKind')}</option>
 					{ITEM_KINDS.map((value) => (
 						<option key={value} value={value}>
-							{ITEM_KIND_LABEL[value] ?? value}
+							{itemKindLabel(value)}
 						</option>
 					))}
 				</select>
@@ -112,12 +113,12 @@ export const ExtractedItemsView = ({ shown, documents, canDecide }: ExtractedIte
 					className={SELECT_CLASS}
 					value={state}
 					onChange={(event) => setState(event.target.value)}
-					aria-label="State"
+					aria-label={t('documents.items.state')}
 				>
-					<option value="">Every state</option>
+					<option value="">{t('documents.items.everyState')}</option>
 					{states.map((value) => (
 						<option key={value} value={value}>
-							{value[0].toUpperCase() + value.slice(1)}
+							{reviewStateLabel(value)}
 						</option>
 					))}
 				</select>
@@ -125,9 +126,9 @@ export const ExtractedItemsView = ({ shown, documents, canDecide }: ExtractedIte
 					className={SELECT_CLASS}
 					value={chosen}
 					onChange={(event) => setDocumentId(event.target.value)}
-					aria-label="Document"
+					aria-label={t('documents.items.document')}
 				>
-					<option value="">Every document</option>
+					<option value="">{t('documents.items.everyDocument')}</option>
 					{offered.map((document) => (
 						<option key={document.id} value={document.id}>
 							{document.name ?? document.path}
@@ -140,13 +141,15 @@ export const ExtractedItemsView = ({ shown, documents, canDecide }: ExtractedIte
 			) : error != null ? (
 				<EmptyState
 					variant={EmptyStateVariant.Inline}
-					title="Could not load what the documents state"
+					title={t('documents.items.loadFailedTitle')}
 					description={error.message}
 				/>
 			) : listed.length === 0 ? (
-				<p className="text-sm text-muted-foreground">Nothing matches.</p>
+				<p className="text-sm text-muted-foreground">
+					{t('documents.items.nothingMatches')}
+				</p>
 			) : (
-				<ul aria-label="Extracted items" className="space-y-2">
+				<ul aria-label={t('documents.items.label')} className="space-y-2">
 					{listed.map((item) => (
 						<li
 							key={`${item.kind}-${item.id}`}
@@ -159,8 +162,11 @@ export const ExtractedItemsView = ({ shown, documents, canDecide }: ExtractedIte
 							/>
 							{item.documents.length > 0 && item.citations.length === 0 && (
 								<p className="mt-1 text-xs text-muted-foreground">
-									From{' '}
-									{item.documents.map((id) => names.get(id) ?? id).join(', ')}
+									{t('documents.items.from', {
+										documents: item.documents
+											.map((id) => names.get(id) ?? id)
+											.join(', '),
+									})}
 								</p>
 							)}
 						</li>

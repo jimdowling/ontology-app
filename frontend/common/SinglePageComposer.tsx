@@ -44,6 +44,7 @@ import { notify } from '@/common/notifier';
 import { Size, ButtonTheme } from '@/enums/button';
 import { TextVariant } from '@/enums/text';
 import { ToastVariant } from '@/enums/toast';
+import { t } from '@/lib/i18n';
 
 export type ComposerEditValue = string | string[];
 
@@ -201,11 +202,14 @@ const EditableTextCard = ({
 					>
 						{saving ? (
 							<>
-								<Spinner aria-label="Saving" className="h-3.5 w-3.5" />
-								Saving…
+								<Spinner
+									aria-label={t('common.spinner.saving')}
+									className="h-3.5 w-3.5"
+								/>
+								{t('common.status.saving')}
 							</>
 						) : (
-							'Save'
+							t('common.actions.save')
 						)}
 					</Button>
 				</div>
@@ -238,13 +242,12 @@ const EditableTagListCard = ({
 					value={tags}
 					onChange={handleChange}
 					autoFocus={autoFocus}
-					placeholder="Type a Value And Press Enter"
+					placeholder={t('common.composer.valuePlaceholder')}
 					ariaLabel={section.title}
 				/>
 			</div>
 			<p className="mt-2 text-[11px] text-muted-foreground">
-				{section.hint ??
-					'Press Enter or comma to add. Backspace to remove the last tag. Paste comma-separated values to add many at once.'}
+				{section.hint ?? t('common.composer.valueHint')}
 			</p>
 		</div>
 	);
@@ -335,8 +338,8 @@ const EditableEntityTagsCard = ({
 						unassigned.length === 0 ? (
 							<p className="px-3 py-1.5 text-xs text-muted-foreground">
 								{section.options.length === 0
-									? 'No tags exist yet'
-									: 'Every tag is already applied'}
+									? t('common.tags.noneExist')
+									: t('common.tags.allApplied')}
 							</p>
 						) : undefined
 					}
@@ -348,7 +351,7 @@ const EditableEntityTagsCard = ({
 							onClick={toggle}
 						>
 							<Icon name={IconName.Plus} className="h-3.5 w-3.5" />
-							Add Tag
+							{t('common.sidePanel.addTag')}
 						</Button>
 					)}
 				/>
@@ -361,7 +364,7 @@ const EditableEntityTagsCard = ({
 						<li key={tag.id}>
 							<Label
 								label={tag.name}
-								onRemove={() => apply(tags.filter((t) => t.id !== tag.id))}
+								onRemove={() => apply(tags.filter((item) => item.id !== tag.id))}
 							/>
 						</li>
 					))}
@@ -642,7 +645,7 @@ function renderComposerSection(
 					className="flex min-h-[min(50dvh,420px)] flex-col items-center justify-center gap-4 rounded-lg border border-border bg-card px-8 py-12"
 					role="status"
 				>
-					<Spinner aria-label="Loading" className="h-8 w-8" />
+					<Spinner aria-label={t('common.spinner.loading')} className="h-8 w-8" />
 					<p className="text-sm font-medium text-muted-foreground">{section.message}</p>
 				</div>
 			);
@@ -856,12 +859,12 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 			setSaving(false);
 
 			if (res.error) {
-				setSaveError(res.message ?? 'Failed to save changes');
+				setSaveError(res.message ?? t('common.composer.saveFailed'));
 				return;
 			}
 
 			setLocalEditingMode(false);
-			notify.success('Changes saved');
+			notify.success(t('common.composer.saved'));
 			onSave?.(edits);
 		};
 
@@ -886,7 +889,7 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 				>
 					<div className="border-b border-border pb-4">
 						<p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-							PDF preview
+							{t('common.composer.pdfPreview')}
 							{pdfPageName ? (
 								<span className="ml-2 font-normal normal-case text-foreground">
 									{pdfPageName}
@@ -909,7 +912,9 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 						{sections.map((s, i) => (
 							<li key={i} className="text-foreground">
 								<span className="font-medium">
-									{isComposerSection(s) ? composerSectionHeading(s) : 'Section'}
+									{isComposerSection(s)
+										? composerSectionHeading(s)
+										: t('common.composer.section')}
 								</span>
 							</li>
 						))}
@@ -922,7 +927,7 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 								type="button"
 								onClick={() => handleIsPDF(false)}
 							>
-								Close PDF Preview
+								{t('common.composer.closePdfPreview')}
 							</Button>
 						</div>
 					) : null}
@@ -946,7 +951,7 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 							}}
 						>
 							<Icon name={IconName.Pencil} className="h-3.5 w-3.5" />
-							Edit
+							{t('common.actions.edit')}
 						</Button>
 					)}
 					{isEditingActive && (
@@ -963,7 +968,7 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 									onCancel?.();
 								}}
 							>
-								Cancel
+								{t('common.actions.cancel')}
 							</Button>
 							{inlineSaveSectionId == null && (
 								<Button
@@ -977,11 +982,14 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 								>
 									{saving ? (
 										<>
-											<Spinner aria-label="Saving" className="h-3.5 w-3.5" />
-											Saving…
+											<Spinner
+												aria-label={t('common.spinner.saving')}
+												className="h-3.5 w-3.5"
+											/>
+											{t('common.status.saving')}
 										</>
 									) : (
-										'Save'
+										t('common.actions.save')
 									)}
 								</Button>
 							)}
@@ -1015,7 +1023,7 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 							pendingEditsRef.current.name = e.target.value;
 						}}
 						className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-muted px-2.5 text-lg font-semibold text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-						aria-label="Name"
+						aria-label={t('common.fields.name')}
 					/>
 				) : (
 					<div className="min-w-0">
@@ -1082,8 +1090,8 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 											◇
 										</div>
 									}
-									title="Nothing Selected Yet"
-									description="Pick a database, schema, table, column, or field in the explorer to load metadata, descriptions, and related entities."
+									title={t('common.composer.nothingSelected')}
+									description={t('common.composer.nothingSelectedHelp')}
 								/>
 							) : (
 								sections.map((section, i) => {
@@ -1100,7 +1108,7 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 													typeof (section as { title: unknown }).title ===
 														'string'
 														? (section as { title: string }).title
-														: 'Section'}
+														: t('common.composer.section')}
 												</h2>
 												<pre className="mt-2 max-h-40 overflow-auto rounded bg-muted p-2 text-xs text-foreground">
 													{JSON.stringify(section, null, 2)}
@@ -1200,7 +1208,7 @@ export const SinglePageComposer = forwardRef<HTMLDivElement, SinglePageComposerP
 						Object.keys(entityUpdatingProperties).length > 0 ? (
 							<div className="mt-6 rounded-lg border border-dashed border-input p-3">
 								<p className="mb-2 text-xs font-semibold uppercase text-muted-foreground">
-									Entity updates (preview)
+									{t('common.composer.entityUpdates')}
 								</p>
 								<ul className="space-y-1 text-xs text-foreground">
 									{Object.entries(entityUpdatingProperties).map(([k, v]) => (

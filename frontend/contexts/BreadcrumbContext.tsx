@@ -13,27 +13,29 @@ import {
 } from 'react';
 import { useLocation } from 'react-router';
 import type { BreadcrumbItem } from '@/common/Breadcrumbs';
+import { t, type TextKey } from '@/lib/i18n';
 
-const SECTION_LABELS: Record<string, string> = {
-	'/chat': 'Chat',
-	'/discovery': 'Discovery',
-	'/terms': 'Terms',
-	'/analysis': 'Analysis',
-	'/exploration': 'Exploration',
-	'/data': 'Data',
-	'/analytics': 'Analytics',
-	'/settings': 'Settings',
+const SECTION_LABELS: Record<string, TextKey> = {
+	'/chat': 'common.nav.chat',
+	'/discovery': 'common.nav.discovery',
+	'/terms': 'common.nav.terms',
+	'/analysis': 'common.nav.analysis',
+	'/exploration': 'common.nav.exploration',
+	'/data': 'common.nav.data',
+	'/analytics': 'common.nav.analytics',
+	'/settings': 'common.nav.settings',
 };
 
-const SETTINGS_SECTION_LABELS: Record<string, string> = {
-	sources: 'Sources',
-	tags: 'Tags',
-	rules: 'Rules',
-	'semantic-input': 'Semantic input',
-	'semantic-compilation': 'Semantic compilation',
-	pii: 'PII',
-	'agent-settings': 'Agent',
-	cypher: 'Cypher',
+const SETTINGS_SECTION_LABELS: Record<string, TextKey> = {
+	sources: 'common.settingsNav.sources',
+	tags: 'common.settingsNav.tags',
+	rules: 'common.settingsNav.rules',
+	'semantic-input': 'common.settingsNav.semanticInput',
+	'semantic-compilation': 'common.settingsNav.semanticCompilation',
+	pii: 'common.settingsNav.pii',
+	'agent-settings': 'common.settingsNav.agent',
+	language: 'common.settingsNav.language',
+	cypher: 'common.settingsNav.cypher',
 };
 
 const EMPTY_TRAIL: BreadcrumbItem[] = [];
@@ -43,7 +45,7 @@ const sectionForPath = (path: string): BreadcrumbItem | null => {
 		(prefix) => path === prefix || path.startsWith(`${prefix}/`),
 	);
 	const label = href == null ? undefined : SECTION_LABELS[href];
-	return href != null && label != null ? { label, href } : null;
+	return href != null && label != null ? { label: t(label), href } : null;
 };
 
 const crumbsForPath = (path: string): BreadcrumbItem[] => {
@@ -53,7 +55,7 @@ const crumbsForPath = (path: string): BreadcrumbItem[] => {
 
 	const slug = path.split('/')[2];
 	const label = slug == null ? undefined : SETTINGS_SECTION_LABELS[slug];
-	return label == null ? [section] : [section, { label, href: `/settings/${slug}` }];
+	return label == null ? [section] : [section, { label: t(label), href: `/settings/${slug}` }];
 };
 
 const trailKey = (items: BreadcrumbItem[]): string =>

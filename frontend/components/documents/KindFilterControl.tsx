@@ -4,12 +4,13 @@
 import { tabClass } from '@/common/Tabs';
 import { KindFilter } from '@/enums/documents';
 import { TabsVariant } from '@/enums/tabs';
+import { t, type TextKey } from '@/lib/i18n';
 
-const LABEL: Record<KindFilter, string> = {
-	[KindFilter.All]: 'All',
-	[KindFilter.Glossary]: 'Glossary',
-	[KindFilter.Guide]: 'Guide',
-	[KindFilter.Other]: 'Other',
+const LABEL: Record<KindFilter, TextKey> = {
+	[KindFilter.All]: 'documents.kindFilter.all',
+	[KindFilter.Glossary]: 'documents.kind.glossary',
+	[KindFilter.Guide]: 'documents.kind.guide',
+	[KindFilter.Other]: 'documents.kind.other',
 };
 
 type KindFilterControlProps = {
@@ -21,7 +22,7 @@ type KindFilterControlProps = {
 export const KindFilterControl = ({ value, onChange }: KindFilterControlProps) => (
 	<div
 		role="group"
-		aria-label="Show the documents read as"
+		aria-label={t('documents.kindFilter.label')}
 		className="inline-flex h-8 w-fit max-w-full items-center overflow-x-auto rounded-lg border border-border bg-muted p-[3px]"
 	>
 		{Object.values(KindFilter).map((filter) => (
@@ -32,7 +33,7 @@ export const KindFilterControl = ({ value, onChange }: KindFilterControlProps) =
 				onClick={() => onChange(filter)}
 				className={tabClass(value === filter, TabsVariant.Segmented)}
 			>
-				{LABEL[filter]}
+				{t(LABEL[filter])}
 			</button>
 		))}
 	</div>

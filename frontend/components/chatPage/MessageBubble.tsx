@@ -8,6 +8,7 @@ import { CodeBlock } from '@/common/CodeBlock';
 import { formatDate } from '@/common/date';
 import { parseSqlResponse, type ParsedTable } from '@/lib/parseSqlResponse';
 import { IconName } from '@/common/icons';
+import { t } from '@/lib/i18n';
 import { SqlBlock } from '@/common/SqlBlock';
 import { AnswerCard } from './AnswerCard';
 import { AnswerCitations } from './AnswerCitations';
@@ -33,17 +34,20 @@ const QueryResultsSection = ({
 	const rows = parsedTable?.rows.length;
 	return (
 		<AnswerCard
-			label="Query results"
+			label={t('chat.results.label')}
 			icon={IconName.Table}
 			meta={
 				rows != null && !singleCell ? (
 					<span className="shrink-0 text-muted-foreground">
-						{rows === 1 ? '1 row' : `${rows.toLocaleString()} rows`}
+						{t('chat.results.rows', { count: rows })}
 					</span>
 				) : undefined
 			}
 		>
-			{!sqlResponse && <p className="text-muted-foreground italic">null</p>}
+			{!sqlResponse && (
+				// eslint-disable-next-line i18n/no-literal-ui-text -- the JSON value the query returned
+				<p className="text-muted-foreground italic">null</p>
+			)}
 			{sqlResponse && singleCell && (
 				<p className="flex flex-wrap items-baseline gap-x-2">
 					<span className="text-muted-foreground">{singleCell.column}</span>
@@ -53,7 +57,9 @@ const QueryResultsSection = ({
 				</p>
 			)}
 			{sqlResponse && parsedTable && !singleCell && <DynamicTable table={parsedTable} />}
-			{sqlResponse && !parsedTable && <CodeBlock code={sqlResponse} title="Raw" />}
+			{sqlResponse && !parsedTable && (
+				<CodeBlock code={sqlResponse} title={t('chat.results.raw')} />
+			)}
 		</AnswerCard>
 	);
 };
@@ -103,7 +109,7 @@ export const MessageBubble = ({ message, footer, highlighted = false }: MessageB
 
 	const time = (
 		<time className="block text-[11px] text-muted-foreground">
-			{formatDate(message.timestamp, 'HH:mm')}
+			{formatDate(message.timestamp, 'time')}
 		</time>
 	);
 
@@ -116,9 +122,7 @@ export const MessageBubble = ({ message, footer, highlighted = false }: MessageB
 					{message.content}
 				</div>
 				{message.stopped && (
-					<p className="text-xs text-muted-foreground">
-						Stopped before it was answered: nothing of it was kept.
-					</p>
+					<p className="text-xs text-muted-foreground">{t('chat.message.stopped')}</p>
 				)}
 				{time}
 			</div>

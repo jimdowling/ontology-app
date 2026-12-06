@@ -17,6 +17,7 @@ import { useDocumentEntries } from '@/hooks/useDocumentEntries';
 import { useKindFilter } from '@/hooks/useKindFilter';
 import { useMe } from '@/hooks/useMe';
 import { useRememberedFlag } from '@/hooks/useRememberedFlag';
+import { t, tx } from '@/lib/i18n';
 import {
 	DOCUMENTS_VIEW,
 	documentsByEntry,
@@ -60,15 +61,15 @@ const entryGroup = ({
 		</>
 	),
 	documents,
-	empty: 'No file of it is indexed yet.',
+	empty: t('exploration.files.entryEmpty'),
 });
 
-const ORPHANS_HEADER = (
+const orphansHeader = () => (
 	<div className={GROUP_HEADING_CLASS}>
-		<h3 className="text-xs font-semibold text-foreground">In no entry</h3>
-		<span className="text-xs text-muted-foreground">
-			The next documents run takes these out.
-		</span>
+		<h3 className="text-xs font-semibold text-foreground">
+			{t('exploration.files.orphansHeading')}
+		</h3>
+		<span className="text-xs text-muted-foreground">{t('exploration.files.orphansHint')}</span>
 	</div>
 );
 
@@ -101,7 +102,7 @@ export const IndexedFilesSection = () => {
 	const nothing = loaded && allEntries.length === 0 && orphans.length === 0;
 	const tableGroups = groups.map(entryGroup);
 	if (orphans.length > 0)
-		tableGroups.push({ key: '/orphans', header: ORPHANS_HEADER, documents: orphans });
+		tableGroups.push({ key: '/orphans', header: orphansHeader(), documents: orphans });
 	const opened = documents.data?.find((document) => document.id === openedId) ?? null;
 	const openDocument = (document: DocumentSummary) =>
 		setOpenedId((current) => (current === document.id ? null : document.id));
@@ -112,7 +113,7 @@ export const IndexedFilesSection = () => {
 
 	return (
 		<section
-			aria-label="Indexed files"
+			aria-label={t('exploration.files.heading')}
 			className={`flex shrink-0 flex-col border-t border-border bg-card ${
 				open && !nothing && failed == null ? 'h-[35%]' : ''
 			}`}
@@ -130,13 +131,15 @@ export const IndexedFilesSection = () => {
 							name={open ? IconName.ChevronDown : IconName.ChevronRight}
 							className="size-4 shrink-0 text-muted-foreground"
 						/>
-						{loaded ? `Indexed files (${count})` : 'Indexed files'}
+						{loaded
+							? t('exploration.files.headingCount', { count })
+							: t('exploration.files.heading')}
 					</button>
 				</h2>
 				<div className="ml-auto flex items-center gap-3">
 					{open && <KindFilterControl value={kind} onChange={chooseKind} />}
 					<Link to={documentsHref({ kind })} className={`text-xs ${LINK_CLASS}`}>
-						Manage documents
+						{t('exploration.files.manage')}
 					</Link>
 				</div>
 			</header>
@@ -145,7 +148,7 @@ export const IndexedFilesSection = () => {
 					<div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-3">
 						{failed != null ? (
 							<p role="alert" className="text-xs text-destructive-foreground">
-								Could not load the indexed files: {failed.message}
+								{t('exploration.files.loadFailed', { message: failed.message })}
 							</p>
 						) : !loaded ? (
 							<SkeletonRows rows={2} />
@@ -153,19 +156,26 @@ export const IndexedFilesSection = () => {
 							<>
 								{allEntries.length === 0 && (
 									<p className="text-xs text-muted-foreground">
-										No documents are configured yet;{' '}
-										{canManage
-											? 'add files for indexing in '
-											: 'a Data owner adds files for indexing in '}
-										<Link to={DOCUMENTS_VIEW} className={LINK_CLASS}>
-											Data &gt; Documents
-										</Link>
-										.
+										{tx(
+											canManage
+												? 'exploration.files.noneConfiguredManage'
+												: 'exploration.files.noneConfigured',
+											{
+												link: (
+													<Link
+														to={DOCUMENTS_VIEW}
+														className={LINK_CLASS}
+													>
+														{t('exploration.files.documentsLink')}
+													</Link>
+												),
+											},
+										)}
 									</p>
 								)}
 								{!nothing && groups.length + orphans.length === 0 && (
 									<p className="text-xs text-muted-foreground">
-										No file of this kind is indexed.
+										{t('exploration.files.noneOfKind')}
 									</p>
 								)}
 								{canManage && (
@@ -176,7 +186,7 @@ export const IndexedFilesSection = () => {
 								)}
 								{tableGroups.length > 0 && (
 									<DocumentTable
-										label="Indexed files by entry"
+										label={t('exploration.files.byEntry')}
 										groups={tableGroups}
 										onOpen={openDocument}
 										selectedId={openedId}

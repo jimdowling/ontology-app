@@ -57,6 +57,7 @@ import { CompactTermList, NO_SELECTION, type TermSelection } from './CompactTerm
 import { TermDocumentsSection } from './TermDocumentsSection';
 import { TermEntitiesSection } from './TermEntitiesSection';
 import { TermMetricsSection } from './TermMetricsSection';
+import { formatNumber, t } from '@/lib/i18n';
 
 const termFocusTrail = ({
 	focusId,
@@ -103,7 +104,7 @@ export const TermsLoadingSkeleton = () => (
 	<div
 		className="flex min-h-[calc(100dvh-11rem)] flex-col gap-4"
 		role="status"
-		aria-label="Loading terms"
+		aria-label={t('terms.list.loading')}
 	>
 		{LOADING_SKELETON_CLASSNAMES.map((className, index) => (
 			<SkeletonCard key={index} className={className} rows={4} />
@@ -114,7 +115,9 @@ export const TermsLoadingSkeleton = () => (
 const CardCount = ({ label, count }: { label: string; count: number }) => (
 	<div className="border-r border-border px-4 py-2.5 last:border-r-0">
 		<dt className="text-xs font-semibold text-muted-foreground">{label}</dt>
-		<dd className="mt-1 text-sm font-medium text-foreground tabular-nums">{count}</dd>
+		<dd className="mt-1 text-sm font-medium text-foreground tabular-nums">
+			{formatNumber(count)}
+		</dd>
 	</div>
 );
 
@@ -156,10 +159,12 @@ const TermCard = ({
 				<div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
 					<span className="inline-flex items-center gap-1 text-sm font-semibold text-foreground">
 						<Icon name={IconName.Tag} className="h-4 w-4" />
-						Tags
+						{t('terms.card.tags')}
 					</span>
 					{shownTags.length === 0 ? (
-						<span className="text-sm text-muted-foreground">None</span>
+						<span className="text-sm text-muted-foreground">
+							{t('terms.card.noTags')}
+						</span>
 					) : (
 						shownTags.map((tag) => <Label key={tag.id} label={tag.name} />)
 					)}
@@ -175,14 +180,16 @@ const TermCard = ({
 				{term.description != null && term.description.trim() !== '' ? (
 					<Text as="p" text={term.description} lines={3} variant={TextVariant.Body} />
 				) : (
-					<p className="text-sm italic text-muted-foreground">No Description Available</p>
+					<p className="text-sm italic text-muted-foreground">
+						{t('terms.card.noDescription')}
+					</p>
 				)}
 			</div>
 
 			<dl className="mt-4 grid grid-cols-3 overflow-hidden rounded-lg border border-border">
-				<CardCount label="Column Attributes" count={columnAttributeCount} />
-				<CardCount label="Metrics" count={metricCount} />
-				<CardCount label="Related Terms" count={relatedCount} />
+				<CardCount label={t('terms.card.columnAttributes')} count={columnAttributeCount} />
+				<CardCount label={t('terms.card.metrics')} count={metricCount} />
+				<CardCount label={t('terms.card.relatedTerms')} count={relatedCount} />
 			</dl>
 		</li>
 	);
@@ -305,7 +312,7 @@ export const TermsView = () => {
 				skip,
 				limit,
 			});
-			if (res.error) return { error: res.message ?? 'Failed to load terms' };
+			if (res.error) return { error: res.message ?? t('terms.list.loadFailed') };
 
 			// A newer search, view or filter may have started while this request
 			// was in flight. `useInfiniteList` already drops a late `items`/`total`
@@ -370,7 +377,7 @@ export const TermsView = () => {
 
 	const handleColumnAttrEditSave = async (payload: Record<string, ComposerEditValue>) => {
 		if (focusedColAttr == null || focusId == null) {
-			return { error: true, message: 'Column attribute not found' };
+			return { error: true, message: t('terms.attribute.notFound') };
 		}
 		setColumnAttrEditError(null);
 		const description =
@@ -380,7 +387,7 @@ export const TermsView = () => {
 		const name =
 			typeof payload.name === 'string' ? payload.name.trim() : focusedColAttr.name.trim();
 		if (!name) {
-			return { error: true, message: 'Column attribute name cannot be blank' };
+			return { error: true, message: t('terms.attribute.nameBlank') };
 		}
 		const sampleValues = Array.isArray(payload.sample_values)
 			? payload.sample_values.map((value) => String(value))
@@ -412,7 +419,10 @@ export const TermsView = () => {
 		if (Object.keys(patch).length > 0) {
 			const res = await termsApi.updateColumnAttribute(focusId, focusedColAttr.id, patch);
 			if (res.error) {
-				return { error: true, message: res.message ?? 'Failed to update column attribute' };
+				return {
+					error: true,
+					message: res.message ?? t('terms.attribute.updateFailed'),
+				};
 			}
 			setColumnAttrs((prev) =>
 				prev.map((attr) =>
@@ -456,13 +466,13 @@ export const TermsView = () => {
 
 	const handleTermEditSave = async (payload: Record<string, ComposerEditValue>) => {
 		if (focusedTerm == null || focusId == null) {
-			return { error: true, message: 'Term not found' };
+			return { error: true, message: t('terms.term.notFound') };
 		}
 
 		const name =
 			typeof payload.name === 'string' ? payload.name.trim() : focusedTerm.name.trim();
 		if (!name) {
-			return { error: true, message: 'Term name cannot be blank' };
+			return { error: true, message: t('terms.term.nameBlank') };
 		}
 
 		const description =
@@ -487,7 +497,7 @@ export const TermsView = () => {
 		if (Object.keys(patch).length > 0) {
 			const res = await termsApi.update(focusId, patch);
 			if (res.error) {
-				return { error: true, message: res.message ?? 'Failed to update term' };
+				return { error: true, message: res.message ?? t('terms.term.updateFailed') };
 			}
 			patchTerm(focusId, {
 				name: res.data.name,
@@ -534,7 +544,7 @@ export const TermsView = () => {
 			id === 'name' ? { name_certified: certified } : { description_certified: certified };
 		const res = await termsApi.update(focusId, payload);
 		if (res.error) {
-			setWriteError(res.message ?? 'Failed to update certification');
+			setWriteError(res.message ?? t('terms.certificationFailed'));
 			return;
 		}
 		setWriteError(null);
@@ -554,7 +564,7 @@ export const TermsView = () => {
 			certified,
 		});
 		if (res.error) {
-			setWriteError(res.message ?? 'Failed to update certification');
+			setWriteError(res.message ?? t('terms.certificationFailed'));
 			return;
 		}
 		setWriteError(null);
@@ -584,7 +594,7 @@ export const TermsView = () => {
 			if (focusId == null) return;
 			const res = await termsApi.updateColumnAttribute(focusId, rowId, { certified });
 			if (res.error) {
-				setWriteError(res.message ?? 'Failed to update certification');
+				setWriteError(res.message ?? t('terms.certificationFailed'));
 				return;
 			}
 			setWriteError(null);
@@ -615,7 +625,7 @@ export const TermsView = () => {
 			if (focusId == null) {
 				return {
 					sections: [],
-					header: { header: { title: 'Column Attribute Not Found' } },
+					header: { header: { title: t('terms.attribute.pageNotFound') } },
 				};
 			}
 			const [res, tagOptions, ownerDirectory, termRes] = await Promise.all([
@@ -629,7 +639,7 @@ export const TermsView = () => {
 			if (attr == null) {
 				return {
 					sections: [],
-					header: { header: { title: 'Column Attribute Not Found' } },
+					header: { header: { title: t('terms.attribute.pageNotFound') } },
 				};
 			}
 			setColumnAttrs(attrs);
@@ -653,14 +663,14 @@ export const TermsView = () => {
 					{
 						type: ComposerSectionKind.TEXT_CARD,
 						id: 'description',
-						title: 'Description',
+						title: t('common.fields.description'),
 						body: attr.description ?? '',
 						editable: true,
 					},
 					{
 						type: ComposerSectionKind.TAG_LIST,
 						id: 'sample_values',
-						title: 'Sample Values',
+						title: t('terms.attribute.sampleValues'),
 						values: Array.isArray(attr.sample_values) ? attr.sample_values : [],
 						editable: samplesEditable,
 						hint: samplesEditable ? undefined : sampleValuesReadOnlyHint(attr.datatype),
@@ -668,7 +678,7 @@ export const TermsView = () => {
 					{
 						type: ComposerSectionKind.ENTITY_CHIPS,
 						id: 'primary_column',
-						title: 'Primary Column',
+						title: t('terms.attribute.primaryColumn'),
 						entities: primaryColumn
 							? [
 									{
@@ -687,7 +697,7 @@ export const TermsView = () => {
 					{
 						type: ComposerSectionKind.ENTITY_CHIPS,
 						id: 'referenced_columns',
-						title: 'Referenced Columns',
+						title: t('terms.attribute.referencedColumns'),
 						entities: referencedColumns.map((col) => ({
 							id: col.id,
 							name: `${col.table_name}.${col.column_name}`,
@@ -701,7 +711,7 @@ export const TermsView = () => {
 						ownerDirectory,
 						OwnerPermission.catalog,
 						false,
-						'Term Owner',
+						t('terms.term.owner'),
 					),
 					tags: entityTagsSection(attr.tags, tagOptions),
 					activity: attr,
@@ -722,7 +732,7 @@ export const TermsView = () => {
 			if (res.error || !res.data) {
 				return {
 					sections: [],
-					header: { header: { title: 'Term Not Found' } },
+					header: { header: { title: t('terms.term.pageNotFound') } },
 				};
 			}
 			const term = res.data;
@@ -755,7 +765,7 @@ export const TermsView = () => {
 					{
 						type: ComposerSectionKind.TEXT_CARD,
 						id: 'description',
-						title: 'Description',
+						title: t('common.fields.description'),
 						body: term.description ?? '',
 						editable: true,
 						certification: { certified: term.description_certified },
@@ -763,13 +773,13 @@ export const TermsView = () => {
 					{
 						type: ComposerSectionKind.TAG_LIST,
 						id: 'synonyms',
-						title: 'Synonyms',
+						title: t('terms.term.synonyms'),
 						values: term.synonyms ?? [],
 					},
 					{
 						type: ComposerSectionKind.ENTITY_CHIPS,
 						id: 'entities',
-						title: 'Entities',
+						title: t('terms.entities.title'),
 						entities: (term.tables ?? []).map((table) => ({
 							id: table.id,
 							name: table.name,
@@ -779,7 +789,7 @@ export const TermsView = () => {
 					{
 						type: ComposerSectionKind.RELATED_TERMS_CHIPS,
 						id: 'related_terms',
-						title: 'Related Terms',
+						title: t('terms.card.relatedTerms'),
 						terms: relatedTerms.map((t) => ({
 							id: t.id,
 							name: t.name,
@@ -788,15 +798,19 @@ export const TermsView = () => {
 					{
 						type: ComposerSectionKind.DATA_TABLE,
 						id: 'column_attributes',
-						title: 'Column Attributes',
+						title: t('terms.card.columnAttributes'),
 						rowIdKey: 'id',
 						layout: 'fixed',
 						columns: [
-							{ key: 'name', label: 'Attribute Name', width: 'w-1/3' },
-							{ key: 'description', label: 'Description', truncate: true },
+							{ key: 'name', label: t('terms.term.attributeName'), width: 'w-1/3' },
+							{
+								key: 'description',
+								label: t('common.fields.description'),
+								truncate: true,
+							},
 							{
 								key: 'certification',
-								label: 'Certification',
+								label: t('terms.term.certification'),
 								type: ComposerColumnType.CERTIFICATION,
 								align: 'center',
 								width: 'w-44',
@@ -816,7 +830,7 @@ export const TermsView = () => {
 						ownerDirectory,
 						OwnerPermission.catalog,
 						true,
-						'Term Owner',
+						t('terms.term.owner'),
 					),
 					tags: entityTagsSection(term.tags, tagOptions),
 					activity: term,
@@ -868,11 +882,13 @@ export const TermsView = () => {
 											setColumnAttrEditError(null);
 											setColumnAttrEditing(true);
 										}}
-										aria-label={`Edit ${colAttrTitle}`}
-										title="Edit"
+										aria-label={t('terms.attribute.editNamed', {
+											name: colAttrTitle,
+										})}
+										title={t('common.actions.edit')}
 									>
 										<Icon name={IconName.Pencil} className="h-3.5 w-3.5" />
-										Edit
+										{t('common.actions.edit')}
 									</Button>
 								)}
 							</>
@@ -924,7 +940,7 @@ export const TermsView = () => {
 										}}
 									>
 										<Icon name={IconName.Pencil} className="h-3.5 w-3.5" />
-										Edit
+										{t('common.actions.edit')}
 									</Button>
 								)}
 							</>
@@ -970,9 +986,9 @@ export const TermsView = () => {
 	return (
 		<div className="flex h-full w-full flex-col bg-background">
 			<PageHeader
-				title="Terms"
+				title={t('terms.page.title')}
 				icon={IconName.Terms}
-				description="The business vocabulary: what each term means, which columns and metrics carry it, and what documents state about it."
+				description={t('terms.page.description')}
 			/>
 
 			<InfiniteScroll
@@ -986,10 +1002,10 @@ export const TermsView = () => {
 				error={terms.length > 0 ? error : null}
 			>
 				<div className="mb-4">
-					<TabList label="Terms views" variant={TabsVariant.Segmented}>
+					<TabList label={t('terms.tabs.label')} variant={TabsVariant.Segmented}>
 						{[
-							{ id: View.Glossary, label: 'Glossary' },
-							{ id: View.Data, label: 'Terms from data' },
+							{ id: View.Glossary, label: t('terms.tabs.glossary') },
+							{ id: View.Data, label: t('terms.tabs.fromData') },
 						].map((tab) => (
 							<Tab
 								key={tab.id}
@@ -1002,7 +1018,7 @@ export const TermsView = () => {
 								{tab.label}
 								{viewTotals[tab.id] != null && (
 									<span className="text-muted-foreground">
-										{viewTotals[tab.id]}
+										{formatNumber(viewTotals[tab.id] ?? 0)}
 									</span>
 								)}
 							</Tab>
@@ -1010,8 +1026,8 @@ export const TermsView = () => {
 					</TabList>
 					<p className="mt-2 text-xs text-muted-foreground">
 						{view === View.Glossary
-							? 'The organisation’s own vocabulary: the Terms its documents define beside the tables’ own, and any Term a person edited or certified.'
-							: 'Terms that stand for a table, made by compile. A definition a document gives one shows on its page; it joins the glossary when a person edits or certifies it. The semantic layer needs them.'}
+							? t('terms.tabs.glossaryHelp')
+							: t('terms.tabs.fromDataHelp')}
 					</p>
 				</div>
 
@@ -1020,25 +1036,25 @@ export const TermsView = () => {
 						<SearchInput
 							value={searchQuery}
 							onChange={setSearchQuery}
-							placeholder="Search Terms…"
-							aria-label="Search terms"
+							placeholder={t('terms.list.searchPlaceholder')}
+							aria-label={t('terms.list.searchLabel')}
 							className="min-w-64 flex-1"
 						/>
 						<div className="flex items-center gap-2 text-sm text-foreground">
 							<Toggle
 								checked={notCertified}
 								onChange={setNotCertified}
-								aria-label="Not certified"
+								aria-label={t('terms.list.notCertified')}
 							/>
-							Not certified
+							{t('terms.list.notCertified')}
 						</div>
 						<div className="flex items-center gap-2 text-sm text-foreground">
 							<Toggle
 								checked={detailed}
 								onChange={setDetailed}
-								aria-label="Detailed"
+								aria-label={t('terms.list.detailed')}
 							/>
-							Detailed
+							{t('terms.list.detailed')}
 						</div>
 					</div>
 				)}
@@ -1048,7 +1064,7 @@ export const TermsView = () => {
 				{!loading && error != null && terms.length === 0 && (
 					<div className="mx-auto max-w-lg rounded-lg border border-destructive/30 bg-card px-8 py-10 text-center shadow-xl dark:shadow-none">
 						<h2 className="text-lg font-semibold tracking-tight text-destructive-foreground">
-							Couldn&apos;t load terms
+							{t('terms.list.loadErrorTitle')}
 						</h2>
 						<pre className="mt-4 max-w-full overflow-x-auto rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-left text-xs text-destructive-foreground/80">
 							{error}
@@ -1063,7 +1079,7 @@ export const TermsView = () => {
 								type="button"
 								onClick={reloadTerms}
 							>
-								Retry
+								{t('common.actions.retry')}
 							</Button>
 						</div>
 					</div>
@@ -1074,22 +1090,22 @@ export const TermsView = () => {
 						illustration={<Placeholders.NoTerms />}
 						title={
 							debouncedSearchQuery
-								? 'No Terms Match Your Search'
+								? t('terms.list.emptySearch')
 								: notCertified
-									? 'Every Term Is Certified'
+									? t('terms.list.emptyNotCertified')
 									: view === View.Glossary
-										? 'No Glossary Yet'
-										: 'No Terms Created Yet'
+										? t('terms.list.emptyGlossary')
+										: t('terms.list.emptyData')
 						}
 						description={
 							!debouncedSearchQuery && !notCertified && view === View.Glossary
-								? 'No document defines a Term of its own and nobody has edited or certified one. The Terms that stand for tables are under Terms from data.'
+								? t('terms.list.emptyGlossaryHelp')
 								: undefined
 						}
 						action={
 							!debouncedSearchQuery && !notCertified && view === View.Glossary
 								? {
-										label: 'Terms from data',
+										label: t('terms.tabs.fromData'),
 										onClick: () => navigate('/terms?view=data'),
 									}
 								: undefined

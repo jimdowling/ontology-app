@@ -7,6 +7,7 @@ import { documentsApi } from '@/api/documents';
 import { Button } from '@/common/Button';
 import { DocumentItemView } from '@/components/documents/DocumentItemView';
 import { ButtonTheme, Size } from '@/enums/button';
+import { t } from '@/lib/i18n';
 import type { DocumentItem, DocumentItemEnd } from '@/types/documents';
 
 const HIERARCHY = new Set(['IS_A', 'PART_OF']);
@@ -81,7 +82,7 @@ export const TermDocumentsSection = ({
 					type="button"
 					onClick={() => onOpenTerm(other.id as string)}
 				>
-					Open {other.name}
+					{t('terms.documents.open', { name: other.name ?? '' })}
 				</Button>
 			)}
 		</li>
@@ -91,34 +92,39 @@ export const TermDocumentsSection = ({
 
 	return (
 		<section
-			aria-label="From documents"
+			aria-label={t('terms.documents.title')}
 			className="mx-6 mb-8 space-y-6 rounded-lg border border-border p-5"
 		>
 			<header>
-				<h2 className="text-base font-semibold text-foreground">From documents</h2>
-				<p className="text-sm text-muted-foreground">
-					What the system&apos;s documents state of this Term, each with the passage it
-					comes from. It is used at once; a person certifies or rejects it.
-				</p>
+				<h2 className="text-base font-semibold text-foreground">
+					{t('terms.documents.title')}
+				</h2>
+				<p className="text-sm text-muted-foreground">{t('terms.documents.help')}</p>
 			</header>
 			{definitions.length > 0 && (
-				<Group title="Definition">{definitions.map((item) => row(item, null))}</Group>
+				<Group title={t('terms.documents.definition')}>
+					{definitions.map((item) => row(item, null))}
+				</Group>
 			)}
 			{broader.length > 0 && (
-				<Group title="Broader Terms">{broader.map((item) => row(item, item.target))}</Group>
+				<Group title={t('terms.documents.broader')}>
+					{broader.map((item) => row(item, item.target))}
+				</Group>
 			)}
 			{narrower.length > 0 && (
-				<Group title="Narrower Terms">
+				<Group title={t('terms.documents.narrower')}>
 					{narrower.map((item) => row(item, item.source))}
 				</Group>
 			)}
 			{related.length > 0 && (
-				<Group title="Related Terms">
+				<Group title={t('terms.card.relatedTerms')}>
 					{related.map((item) => row(item, otherEnd(item)))}
 				</Group>
 			)}
 			{rules.length > 0 && (
-				<Group title="Business rules">{rules.map((item) => row(item, null))}</Group>
+				<Group title={t('terms.documents.businessRules')}>
+					{rules.map((item) => row(item, null))}
+				</Group>
 			)}
 		</section>
 	);

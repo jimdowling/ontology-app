@@ -4,6 +4,7 @@
 
 import { Icon, IconName } from '@/common/icons';
 import type { TablePagination, TableRangeMeta } from '@/types/table';
+import { t } from '@/lib/i18n';
 
 const ELLIPSIS = 'ellipsis';
 
@@ -32,7 +33,11 @@ export const pageWindow = (
 };
 
 const defaultRangeText = ({ firstItemIndex, lastItemIndex, totalItems }: TableRangeMeta) =>
-	`${firstItemIndex}-${lastItemIndex} out of ${totalItems}`;
+	t('common.pagination.range', {
+		first: firstItemIndex,
+		last: lastItemIndex,
+		total: totalItems,
+	});
 
 // The design system's icon button, with the current page as its outline button.
 const BUTTON_CLASS =
@@ -53,13 +58,13 @@ export const Pagination = ({
 
 	return (
 		<nav
-			aria-label="Pagination"
+			aria-label={t('common.pagination.label')}
 			className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-foreground ${className ?? ''}`}
 		>
 			<div className="flex items-center gap-1">
 				<button
 					type="button"
-					aria-label="Previous page"
+					aria-label={t('common.pagination.previous')}
 					disabled={current <= 1}
 					onClick={() => onPageChange(current - 1)}
 					className={`${BUTTON_CLASS} border-transparent hover:bg-muted`}
@@ -89,7 +94,7 @@ export const Pagination = ({
 				)}
 				<button
 					type="button"
-					aria-label="Next page"
+					aria-label={t('common.pagination.next')}
 					disabled={current >= pageCount}
 					onClick={() => onPageChange(current + 1)}
 					className={`${BUTTON_CLASS} border-transparent hover:bg-muted`}

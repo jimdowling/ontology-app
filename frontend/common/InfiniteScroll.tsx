@@ -8,6 +8,7 @@ import { Spinner } from '@/common/Spinner';
 
 import { Button } from '@/common/Button';
 import { ButtonTheme, Size } from '@/enums/button';
+import { t } from '@/lib/i18n';
 
 type InfiniteScrollProps = {
 	/**
@@ -94,7 +95,10 @@ export const InfiniteScroll = ({
 			{hasMore && error == null && <div ref={sentinelRef} aria-hidden className="h-px" />}
 			{isLoading && (
 				<div className="flex justify-center py-4">
-					<Spinner aria-label="Loading more" className="h-6 w-6" />
+					<Spinner
+						aria-label={t('common.infiniteScroll.loadingMore')}
+						className="h-6 w-6"
+					/>
 				</div>
 			)}
 			{error != null && (
@@ -106,7 +110,7 @@ export const InfiniteScroll = ({
 						type="button"
 						onClick={onLoadMore}
 					>
-						Retry
+						{t('common.actions.retry')}
 					</Button>
 				</div>
 			)}

@@ -3,6 +3,7 @@
 
 import { useMemo, type FC } from 'react';
 import { DynamicTable } from '@/components/chatPage/DynamicTable';
+import { t } from '@/lib/i18n';
 import type { ParsedTable } from '@/lib/parseSqlResponse';
 import type { ChartSpec } from './types';
 
@@ -41,8 +42,10 @@ export const ChartDataTable: FC<{ spec: ChartSpec; id?: string }> = ({ spec, id 
 	}, [spec]);
 
 	return (
-		<div className="mt-3" role="region" aria-label="Chart data" id={id}>
-			<div className="mb-1 text-xs font-medium text-muted-foreground">Query results</div>
+		<div className="mt-3" role="region" aria-label={t('chart.data.label')} id={id}>
+			<div className="mb-1 text-xs font-medium text-muted-foreground">
+				{t('chart.data.heading')}
+			</div>
 			<DynamicTable table={table} />
 		</div>
 	);

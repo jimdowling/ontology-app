@@ -26,6 +26,7 @@ import { Permission } from '@/enums/auth';
 import { useMe } from '@/hooks/useMe';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { DEFAULT_PAGE_SIZE, useInfiniteList } from '@/hooks/useInfiniteList';
+import { t } from '@/lib/i18n';
 import { CompactAnalysisList } from './CompactAnalysisList';
 import { PUBLICATION_MESSAGE, SuggestionBadge, SuggestionQuery } from './SuggestionDetails';
 
@@ -77,7 +78,7 @@ export const AnalysisView = () => {
 				limit,
 			};
 			const res = await analyses.list(params);
-			if (res.error) return { error: res.message ?? 'Failed to load custom analyses' };
+			if (res.error) return { error: res.message ?? t('analysis.list.loadFailed') };
 			setHasLoaded(true);
 			return {
 				items: res.data ?? [],
@@ -131,11 +132,14 @@ export const AnalysisView = () => {
 		const res = certify ? await analyses.certify(item.id) : await analyses.reject(item.id);
 		setDeciding(null);
 		if (res.error) {
-			notify.error(`The question was not ${certify ? 'certified' : 'rejected'}`, res.message);
+			notify.error(
+				certify ? t('analysis.decision.notCertified') : t('analysis.decision.notRejected'),
+				res.message,
+			);
 			return;
 		}
 		notify.success(
-			certify ? 'Certified' : 'Rejected',
+			certify ? t('analysis.decision.certified') : t('analysis.decision.rejected'),
 			PUBLICATION_MESSAGE[res.data.publication],
 		);
 		applyDecided(certify ? AnalysisBulkAction.Certify : AnalysisBulkAction.Reject, [
@@ -150,14 +154,14 @@ export const AnalysisView = () => {
 				? []
 				: [
 						{
-							label: 'Certify',
+							label: t('analysis.actions.certify'),
 							icon: <Icon name={IconName.Certification} className="h-3.5 w-3.5" />,
 							onClick: () => void handleDecision(a, true),
 							disabled: busy,
 						},
 					]),
 			{
-				label: 'Reject',
+				label: t('analysis.actions.reject'),
 				icon: <Icon name={IconName.Close} className="h-3.5 w-3.5" />,
 				onClick: () => void handleDecision(a, false),
 				disabled: busy,
@@ -168,9 +172,9 @@ export const AnalysisView = () => {
 	return (
 		<div className="flex h-full w-full flex-col bg-background">
 			<PageHeader
-				title="Analysis"
+				title={t('analysis.page.title')}
 				icon={IconName.ChartBar}
-				description="Questions the semantic layer answers with a saved query, suggested by the ontology and certified by a Data owner."
+				description={t('analysis.page.description')}
 			/>
 
 			<InfiniteScroll
@@ -185,17 +189,17 @@ export const AnalysisView = () => {
 						<SearchInput
 							value={searchQuery}
 							onChange={setSearchQuery}
-							placeholder="Search Custom Analyses…"
-							aria-label="Search custom analyses"
+							placeholder={t('analysis.list.searchPlaceholder')}
+							aria-label={t('analysis.list.searchLabel')}
 							className="min-w-64 flex-1"
 						/>
 						<div className="flex items-center gap-2 text-sm text-foreground">
 							<Toggle
 								checked={detailed}
 								onChange={setDetailed}
-								aria-label="Detailed"
+								aria-label={t('analysis.list.detailed')}
 							/>
-							Detailed
+							{t('analysis.list.detailed')}
 						</div>
 					</div>
 				)}
@@ -204,7 +208,7 @@ export const AnalysisView = () => {
 					<div
 						className="flex min-h-[calc(100dvh-7rem)] flex-col gap-4"
 						role="status"
-						aria-label="Loading custom analyses"
+						aria-label={t('analysis.list.loading')}
 					>
 						{Array.from({ length: loadingSkeletonCount }).map((_, index) => (
 							<SkeletonCard key={index} rows={4} />
@@ -215,7 +219,7 @@ export const AnalysisView = () => {
 				{!loading && error != null && items.length === 0 && (
 					<div className="mx-auto max-w-lg rounded-lg border border-destructive/30 bg-card px-8 py-10 text-center shadow-xl dark:shadow-none">
 						<h2 className="text-lg font-semibold tracking-tight text-destructive-foreground">
-							Couldn&apos;t load custom analyses
+							{t('analysis.list.loadErrorTitle')}
 						</h2>
 						<pre className="mt-4 max-w-full overflow-x-auto rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-left text-xs text-destructive-foreground/80">
 							{error}
@@ -230,7 +234,7 @@ export const AnalysisView = () => {
 								type="button"
 								onClick={reload}
 							>
-								Retry
+								{t('common.actions.retry')}
 							</Button>
 						</div>
 					</div>
@@ -241,8 +245,8 @@ export const AnalysisView = () => {
 						variant={EmptyStateVariant.Borderless}
 						title={
 							debouncedSearchQuery
-								? 'No Custom Analyses Match Your Search'
-								: 'No Custom Analyses Suggested Yet'
+								? t('analysis.list.emptySearch')
+								: t('analysis.list.empty')
 						}
 					/>
 				)}
@@ -294,7 +298,9 @@ export const AnalysisView = () => {
 													iconOnly
 													type="button"
 													onClick={toggle}
-													aria-label={`Actions for ${a.name}`}
+													aria-label={t('analysis.list.actionsFor', {
+														name: a.name,
+													})}
 												>
 													<Icon
 														name={IconName.DotsVertical}

@@ -10,6 +10,7 @@
  */
 
 import { type FC, type MouseEvent, type ReactNode, useId, useMemo, useRef, useState } from 'react';
+import { t, type TextKey } from '@/lib/i18n';
 import { CHART_WIDTH, chartHeight, plotBox } from './geometry';
 import { seriesColor } from './palette';
 import { toNumber } from './parse';
@@ -19,7 +20,16 @@ import { ChartToolbar } from './ChartToolbar';
 import { ChartDataTable } from './ChartDataTable';
 import { KpiTiles } from './ChartKpi';
 import type { Truncation } from './normalize';
-import type { ChartSpec } from './types';
+import type { ChartSpec, ChartType } from './types';
+
+const TYPE_LABEL: Record<ChartType, TextKey> = {
+	bar: 'chart.type.bar',
+	hbar: 'chart.type.hbar',
+	line: 'chart.type.line',
+	area: 'chart.type.area',
+	'grouped-bar': 'chart.type.groupedBar',
+	delta: 'chart.type.delta',
+};
 
 interface Tooltip {
 	text: string;
@@ -71,13 +81,10 @@ export const ResultChart: FC<{
 	});
 
 	const showLegend = spec.series.length > 1 && spec.type !== 'delta';
+	const label = t('chart.figure.label', { type: t(TYPE_LABEL[spec.type]), title: spec.title });
 
 	return (
-		<figure
-			ref={wrapRef}
-			className="result-chart"
-			aria-label={`${spec.type} chart: ${spec.title}`}
-		>
+		<figure ref={wrapRef} className="result-chart" aria-label={label}>
 			<ChartToolbar
 				spec={spec}
 				dataOpen={dataOpen}
@@ -103,7 +110,7 @@ export const ResultChart: FC<{
 				viewBox={`0 0 ${CHART_WIDTH} ${layout.height}`}
 				preserveAspectRatio="xMidYMid meet"
 				role="img"
-				aria-label={`${spec.type} chart: ${spec.title}`}
+				aria-label={label}
 				className="result-chart-svg"
 			>
 				<defs>
@@ -127,7 +134,10 @@ export const ResultChart: FC<{
 			</svg>
 			{truncation && (
 				<p className="result-chart-note">
-					Showing top {truncation.shown} of {truncation.total}
+					{t('chart.truncation.showingTop', {
+						shown: truncation.shown,
+						total: truncation.total,
+					})}
 				</p>
 			)}
 			{dataOpen && <ChartDataTable spec={spec} id={dataId} />}

@@ -1,0 +1,67 @@
+{
+	"analysis.actions.certify": "Certify",
+	"analysis.actions.reject": "Reject",
+	"analysis.badge.suggested": "Suggested",
+	"analysis.badge.suggestedHelp": "Suggested by the ontology and not yet certified",
+	"analysis.bulk.certified": {
+		"one": "{count} question certified",
+		"other": "{count} questions certified"
+	},
+	"analysis.bulk.notCertified": {
+		"one": "{count} question not certified: the reason is under each.",
+		"other": "{count} questions not certified: the reason is under each."
+	},
+	"analysis.bulk.notChanged": "The questions could not be changed.",
+	"analysis.bulk.notRejected": {
+		"one": "{count} question not rejected: the reason is under each.",
+		"other": "{count} questions not rejected: the reason is under each."
+	},
+	"analysis.bulk.rejected": {
+		"one": "{count} question rejected",
+		"other": "{count} questions rejected"
+	},
+	"analysis.compact.listLabel": "Questions",
+	"analysis.compact.loaded": {
+		"one": "{count} question loaded",
+		"other": "{count} questions loaded"
+	},
+	"analysis.compact.rejectMessage": "A rejected question leaves this list and the chat's examples, is not suggested again, and its saved query leaves the semantic layer at the next publication.",
+	"analysis.compact.rejectTitle": {
+		"one": "Reject {count} question?",
+		"other": "Reject {count} questions?"
+	},
+	"analysis.compact.selectAll": "Select every question loaded",
+	"analysis.compact.selectNamed": "Select {name}",
+	"analysis.compact.selected": {
+		"one": "{count} selected",
+		"other": "{count} selected"
+	},
+	"analysis.decision.certified": "Certified",
+	"analysis.decision.notCertified": "The question was not certified",
+	"analysis.decision.notRejected": "The question was not rejected",
+	"analysis.decision.rejected": "Rejected",
+	"analysis.list.actionsFor": "Actions for {name}",
+	"analysis.list.detailed": "Detailed",
+	"analysis.list.empty": "No Custom Analyses Suggested Yet",
+	"analysis.list.emptySearch": "No Custom Analyses Match Your Search",
+	"analysis.list.loadErrorTitle": "Couldn't load custom analyses",
+	"analysis.list.loadFailed": "Failed to load custom analyses",
+	"analysis.list.loading": "Loading custom analyses",
+	"analysis.list.searchLabel": "Search custom analyses",
+	"analysis.list.searchPlaceholder": "Search Custom Analyses…",
+	"analysis.page.description": "Questions the semantic layer answers with a saved query, suggested by the ontology and certified by a Data owner.",
+	"analysis.page.title": "Analysis",
+	"analysis.publication.jobActive": "A compile job is running; the semantic layer gets this change from it or from the next one.",
+	"analysis.publication.notStarted": "Could not start the compile job; the semantic layer gets this change with the next compile.",
+	"analysis.publication.started": "The semantic layer is being updated; this takes a few minutes.",
+	"analysis.query.descending": "{name} (descending)",
+	"analysis.query.fromHistory": "From the questions members asked the semantic layer most.",
+	"analysis.query.groupedBy": "Grouped by",
+	"analysis.query.limit": "Limit",
+	"analysis.query.metrics": "Metrics",
+	"analysis.query.orderedBy": "Ordered by",
+	"analysis.query.suggestedByModel": "Suggested by {model}.",
+	"analysis.query.suggestedByTheModel": "Suggested by the model.",
+	"analysis.query.title": "Semantic layer query {name} of {database}",
+	"analysis.query.where": "Where"
+}

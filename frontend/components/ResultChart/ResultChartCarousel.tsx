@@ -3,6 +3,7 @@
 
 import { type FC, useState } from 'react';
 import { ChevronLeft, ChevronRight } from '@/adapters/ui/icons';
+import { t } from '@/lib/i18n';
 import { ResultChart } from './ResultChart';
 import type { ChartCarouselSpec } from './types';
 
@@ -29,8 +30,8 @@ export const ResultChartCarousel: FC<{ spec: ChartCarouselSpec; dataToggle?: boo
 					<button
 						type="button"
 						className="result-chart-carousel-button"
-						aria-label="Previous Chart"
-						title="Previous Chart"
+						aria-label={t('chart.carousel.previous')}
+						title={t('chart.carousel.previous')}
 						onClick={previous}
 					>
 						<ChevronLeft className="h-4 w-4" />
@@ -41,8 +42,8 @@ export const ResultChartCarousel: FC<{ spec: ChartCarouselSpec; dataToggle?: boo
 					<button
 						type="button"
 						className="result-chart-carousel-button"
-						aria-label="Next Chart"
-						title="Next Chart"
+						aria-label={t('chart.carousel.next')}
+						title={t('chart.carousel.next')}
 						onClick={next}
 					>
 						<ChevronRight className="h-4 w-4" />

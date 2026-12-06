@@ -20,6 +20,7 @@ import { Text } from '@/common/Text';
 import { TextVariant } from '@/enums/text';
 import { usePagination } from '@/hooks/usePagination';
 import { Modal } from './Modal';
+import { t } from '@/lib/i18n';
 
 export type DataDetailsType = 'columns' | 'terms';
 
@@ -72,7 +73,7 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 			});
 			if (cancelled) return;
 			if (response.error) {
-				setError(response.message ?? 'Failed to load columns');
+				setError(response.message ?? t('common.dataDetails.columnsLoadFailed'));
 			} else {
 				setColumns(response.data ?? []);
 				setColumnsTotal(response.total ?? 0);
@@ -99,7 +100,7 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 			});
 			if (cancelled) return;
 			if (response.error) {
-				setError(response.message ?? 'Failed to load details');
+				setError(response.message ?? t('common.dataDetails.detailsLoadFailed'));
 			} else {
 				setDetails(response.data);
 			}
@@ -112,12 +113,12 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 		};
 	}, [type, target, termsPage.skip, termsPage.pageSize]);
 
-	const title = type === 'columns' ? 'Columns' : 'Terms';
+	const isColumns = type === 'columns';
 
 	const tableColumns: TableColumn<Column>[] = [
 		{
 			key: 'column',
-			header: 'Name',
+			header: t('common.fields.name'),
 			cell: (row) => row.column_name,
 			title: (row) => row.column_name,
 			truncate: true,
@@ -133,8 +134,12 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 							`${target.databaseId}|${target.schemaId}|${target.id}|${row.id}`,
 						)}
 						className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
-						aria-label={`Open ${row.column_name} in Data`}
-						title={`Open ${row.column_name} in Data`}
+						aria-label={t('common.dataDetails.openColumnInData', {
+							column: row.column_name,
+						})}
+						title={t('common.dataDetails.openColumnInData', {
+							column: row.column_name,
+						})}
 					>
 						<Icon name={IconName.ExternalLink} className="h-3.5 w-3.5" />
 					</Link>
@@ -143,11 +148,11 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 	];
 
 	const termTableColumns: TableColumn<TableExplorationDetails['terms'][number]>[] = [
-		{ key: 'name', header: 'Name', width: 'w-48', cell: (row) => row.name },
+		{ key: 'name', header: t('common.fields.name'), width: 'w-48', cell: (row) => row.name },
 		{
 			key: 'description',
-			header: 'Description',
-			cell: (row) => row.description || 'No Description',
+			header: t('common.fields.description'),
+			cell: (row) => row.description || t('common.dataDetails.noDescription'),
 			title: (row) => row.description ?? '',
 			truncate: true,
 		},
@@ -159,8 +164,8 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 				<Link
 					to={`/terms?focus=${encodeURIComponent(row.id)}`}
 					className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
-					aria-label={`Open ${row.name} term`}
-					title={`Open ${row.name} term`}
+					aria-label={t('common.dataDetails.openTerm', { term: row.name })}
+					title={t('common.dataDetails.openTerm', { term: row.name })}
 				>
 					<Icon name={IconName.ExternalLink} className="h-3.5 w-3.5" />
 				</Link>
@@ -177,7 +182,7 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 					rowKey={(row) => row.id}
 					pagination={columnsPage.pagination}
 					containerClassName="overflow-hidden rounded-lg border border-border"
-					emptyMessage="No Columns"
+					emptyMessage={t('common.dataDetails.noColumns')}
 				/>
 			);
 		}
@@ -189,7 +194,7 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 				rowKey={(row) => row.id}
 				pagination={termsPage.pagination}
 				containerClassName="overflow-hidden rounded-lg border border-border"
-				emptyMessage="No Terms"
+				emptyMessage={t('common.dataDetails.noTerms')}
 			/>
 		);
 	};
@@ -210,7 +215,9 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 						className="size-4 shrink-0 text-muted-foreground"
 					/>
 					<Text as="h2" variant={TextVariant.Heading}>
-						{target?.name} ({title})
+						{isColumns
+							? t('common.dataDetails.columnsHeading', { name: target?.name ?? '' })
+							: t('common.dataDetails.termsHeading', { name: target?.name ?? '' })}
 					</Text>
 				</div>
 				<Button
@@ -219,14 +226,25 @@ export const DataDetailsModal = ({ target, type, onClose }: DataDetailsModalProp
 					iconOnly
 					type="button"
 					onClick={onClose}
-					aria-label={`Close ${title}`}
+					aria-label={
+						isColumns
+							? t('common.dataDetails.closeColumns')
+							: t('common.dataDetails.closeTerms')
+					}
 				>
 					<Icon name={IconName.Close} className="h-4 w-4" />
 				</Button>
 			</header>
 			<div className="max-h-[70dvh] overflow-y-auto p-5">
 				{loading ? (
-					<div role="status" aria-label={`Loading ${title}`}>
+					<div
+						role="status"
+						aria-label={
+							isColumns
+								? t('common.dataDetails.loadingColumns')
+								: t('common.dataDetails.loadingTerms')
+						}
+					>
 						{renderSkeleton()}
 					</div>
 				) : error != null ? (

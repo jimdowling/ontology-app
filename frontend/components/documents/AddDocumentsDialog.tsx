@@ -15,15 +15,14 @@ import { ButtonTheme, Size } from '@/enums/button';
 import { DocumentClass } from '@/enums/documents';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
-	CLASS_LABEL,
-	INDEXED_HELP,
+	classLabel,
 	classOf,
 	fileName,
 	jobErrorTitle,
 	kindsOf,
 	selectionWarning,
 } from '@/lib/documents';
-import { plural } from '@/lib/plural';
+import { t, tx } from '@/lib/i18n';
 import type {
 	DocumentsJob,
 	FileCount,
@@ -90,7 +89,7 @@ const countQuery = (selection: FileSelection) => ({
 	queryFn: async (): Promise<FileCount> => {
 		const res = await documentsApi.countFiles(selection);
 		if (res.error || res.data == null)
-			throw new Error(res.message ?? 'The files were not counted.');
+			throw new Error(res.message ?? t('documents.add.notCounted'));
 		return res.data;
 	},
 	staleTime: 30_000,
@@ -104,21 +103,26 @@ const lines = (text: string): string[] =>
 
 /** What the count route says of a chosen item: what of it the documents job can read, and the passages its sizes suggest. */
 const countText = (count: FileCount, dir: boolean): string => {
-	const estimate = `about ${plural(count.passages_estimate, 'passage')}, estimated from ${dir ? 'their sizes' : 'its size'}`;
+	const passages = t('documents.count.passages', { count: count.passages_estimate });
+	const estimate = dir
+		? t('documents.add.estimateDirectory', { passages })
+		: t('documents.add.estimateFile', { passages });
 	if (!dir)
 		return count.readable > 0
-			? `The documents job can read it: ${estimate}`
-			: 'The documents job cannot read it';
-	return `The documents job can read ${count.readable} of its ${plural(count.files, 'file')}: ${estimate}`;
+			? t('documents.add.fileReadable', { estimate })
+			: t('documents.add.fileUnreadable');
+	return t('documents.add.directoryReadable', {
+		count: count.files,
+		readable: count.readable,
+		estimate,
+	});
 };
 
 const judgedText = ({ read, of }: { read: number; of: number }, dir: boolean): string => {
-	if (!dir)
-		return read > 0 ? 'Classified by the beginning of its text' : 'Classified by its name only';
-	if (read === of)
-		return `Classified by the beginning of the text of ${plural(of, 'file')} in it`;
-	if (read === 0) return `Classified by the names of ${plural(of, 'file')} in it`;
-	return `Classified by the text of ${read} and the names of ${of - read} of ${plural(of, 'file')} in it`;
+	if (!dir) return read > 0 ? t('documents.add.judgedByText') : t('documents.add.judgedByName');
+	if (read === of) return t('documents.add.judgedDirectoryByText', { count: of });
+	if (read === 0) return t('documents.add.judgedDirectoryByNames', { count: of });
+	return t('documents.add.judgedDirectoryMixed', { count: of, read, unread: of - read });
 };
 
 const Chips = ({ label, patterns }: { label: string; patterns: string[] }) =>
@@ -155,7 +159,7 @@ const DirectoryOptions = ({ item, onChange }: DirectoryOptionsProps) => {
 		const res = await documentsApi.patterns(item.path, item.recursive, request.trim());
 		setAsking(false);
 		if (res.error || res.data == null) {
-			setProblem(res.message ?? 'The patterns were not made.');
+			setProblem(res.message ?? t('documents.patterns.notMade'));
 			return;
 		}
 		setProblem(null);
@@ -171,14 +175,14 @@ const DirectoryOptions = ({ item, onChange }: DirectoryOptionsProps) => {
 					checked={item.recursive}
 					onChange={(event) => onChange({ ...item, recursive: event.target.checked })}
 				/>
-				Include subdirectories
+				{t('documents.add.includeSubdirectories')}
 			</label>
 			<div className="flex flex-wrap items-center gap-2">
 				<input
 					className={`${INPUT_CLASS} max-w-md`}
 					value={request}
-					placeholder="Which files, in your words, such as only the PDFs, not drafts"
-					aria-label={`Which files of ${name}`}
+					placeholder={t('documents.patterns.requestPlaceholder')}
+					aria-label={t('documents.patterns.requestLabel', { name })}
 					onChange={(event) => setRequest(event.target.value)}
 				/>
 				<Button
@@ -189,7 +193,7 @@ const DirectoryOptions = ({ item, onChange }: DirectoryOptionsProps) => {
 					loading={asking}
 					onClick={turnIntoPatterns}
 				>
-					Turn into patterns
+					{t('documents.patterns.turnInto')}
 				</Button>
 				<Button
 					theme={ButtonTheme.Minimal}
@@ -197,7 +201,7 @@ const DirectoryOptions = ({ item, onChange }: DirectoryOptionsProps) => {
 					type="button"
 					onClick={() => setEditing((current) => !current)}
 				>
-					{editing ? 'Hide patterns' : 'Edit patterns'}
+					{editing ? t('documents.patterns.hide') : t('documents.patterns.edit')}
 				</Button>
 			</div>
 			{problem && (
@@ -208,17 +212,24 @@ const DirectoryOptions = ({ item, onChange }: DirectoryOptionsProps) => {
 			{proposal != null && (
 				<div
 					className="space-y-1 rounded-lg border border-border bg-muted/50 p-2"
-					aria-label={`Patterns for ${name}`}
+					aria-label={t('documents.patterns.proposalLabel', { name })}
 				>
 					<p className="text-xs text-foreground">{proposal.explanation}</p>
-					<Chips label="Only:" patterns={proposal.include} />
-					<Chips label="Leave out:" patterns={proposal.exclude} />
+					<Chips label={t('documents.patterns.only')} patterns={proposal.include} />
+					<Chips label={t('documents.patterns.leaveOut')} patterns={proposal.exclude} />
 					<p className="text-xs text-muted-foreground">
-						{proposal.count.readable} of {plural(proposal.count.files, 'file')} match
+						{t('documents.patterns.matchCount', {
+							count: proposal.count.files,
+							readable: proposal.count.readable,
+						})}
 						{proposal.count.matched_sample.length > 0 &&
-							`, such as ${proposal.count.matched_sample.slice(0, 3).join(', ')}`}
+							t('documents.patterns.suchAs', {
+								files: proposal.count.matched_sample.slice(0, 3).join(', '),
+							})}
 						{proposal.count.left_out_sample.length > 0 &&
-							`; left out: ${proposal.count.left_out_sample.slice(0, 3).join(', ')}`}
+							t('documents.patterns.leftOut', {
+								files: proposal.count.left_out_sample.slice(0, 3).join(', '),
+							})}
 					</p>
 					<Button
 						theme={ButtonTheme.Soft}
@@ -233,14 +244,14 @@ const DirectoryOptions = ({ item, onChange }: DirectoryOptionsProps) => {
 							setProposal(null);
 						}}
 					>
-						Use these
+						{t('documents.patterns.useThese')}
 					</Button>
 				</div>
 			)}
 			{(item.include.length > 0 || item.exclude.length > 0) && !editing && (
 				<div className="flex flex-wrap gap-3">
-					<Chips label="Only:" patterns={item.include} />
-					<Chips label="Leave out:" patterns={item.exclude} />
+					<Chips label={t('documents.patterns.only')} patterns={item.include} />
+					<Chips label={t('documents.patterns.leaveOut')} patterns={item.exclude} />
 				</div>
 			)}
 			{editing && (
@@ -249,13 +260,17 @@ const DirectoryOptions = ({ item, onChange }: DirectoryOptionsProps) => {
 						<label key={key} className="space-y-1 text-xs text-muted-foreground">
 							<span>
 								{key === 'include'
-									? 'Only, one pattern a line'
-									: 'Leave out, one pattern a line'}
+									? t('documents.patterns.onlyEach')
+									: t('documents.patterns.leaveOutEach')}
 							</span>
 							<textarea
 								className={`${TEXTAREA_CLASS} font-mono text-xs`}
 								defaultValue={item[key].join('\n')}
-								aria-label={`${key === 'include' ? 'Only' : 'Leave out'} patterns of ${name}`}
+								aria-label={
+									key === 'include'
+										? t('documents.patterns.onlyOf', { name })
+										: t('documents.patterns.leaveOutOf', { name })
+								}
 								onChange={(event) =>
 									onChange({ ...item, [key]: lines(event.target.value) })
 								}
@@ -263,9 +278,11 @@ const DirectoryOptions = ({ item, onChange }: DirectoryOptionsProps) => {
 						</label>
 					))}
 					<p className="text-xs text-muted-foreground sm:col-span-2">
-						A pattern is matched against a file&apos;s path below the directory:{' '}
-						<code>*</code> also matches <code>/</code>, <code>?</code> one character,
-						and matching is case-sensitive.
+						{tx('documents.patterns.help', {
+							star: <code>*</code>,
+							slash: <code>/</code>,
+							question: <code>?</code>,
+						})}
 					</p>
 				</div>
 			)}
@@ -399,7 +416,7 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 			const res = await documentsApi.classify(paths, readTextRef.current);
 			if (!open()) return;
 			if (res.error || res.data == null) {
-				setProblem(res.message ?? 'The files were not classified.');
+				setProblem(res.message ?? t('documents.add.notClassified'));
 				return;
 			}
 			setProblem(null);
@@ -421,7 +438,11 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 					const [kind] = [...votes.entries()].sort((a, b) => b[1] - a[1])[0] ?? [null];
 					if (kind == null) return item;
 					const reason = item.dir
-						? `${votes.get(kind)} of ${answers.length} of its files read as ${CLASS_LABEL[kind]}`
+						? t('documents.add.directoryReason', {
+								votes: votes.get(kind) ?? 0,
+								answers: answers.length,
+								kind: classLabel(kind),
+							})
 						: answers[0].reason;
 					const read = answers.filter((found) => found.read).length;
 					return { ...item, kind, reason, judged: { read, of: answers.length } };
@@ -457,17 +478,17 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 		);
 		setAdding(false);
 		if (res.error || res.data == null) {
-			setProblem(res.message ?? 'The documents were not added.');
+			setProblem(res.message ?? t('documents.add.notAdded'));
 			return;
 		}
 		const job = res.job ?? null;
-		if (job?.error) notify.error('Documents added', `${jobErrorTitle(job)}: ${job.error}`);
-		else if (job?.started) notify.success('Documents added; the documents job started');
-		else
-			notify.success(
-				'Documents added',
-				'A documents run is under way; the next one reads them.',
+		if (job?.error)
+			notify.error(
+				t('documents.add.added'),
+				t('documents.job.errorDetail', { title: jobErrorTitle(job), error: job.error }),
 			);
+		else if (job?.started) notify.success(t('documents.add.addedJobStarted'));
+		else notify.success(t('documents.add.added'), t('documents.add.addedRunUnderWay'));
 		void queryClient.invalidateQueries({ queryKey: ['document-entries'] });
 		void queryClient.invalidateQueries({ queryKey: ['documents'] });
 		onAdded?.(job);
@@ -478,7 +499,7 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 
 	return (
 		<Modal open={open} onClose={close} className="w-full max-w-3xl">
-			<ModalTitle onClose={close}>Add files for indexing</ModalTitle>
+			<ModalTitle onClose={close}>{t('documents.add.title')}</ModalTitle>
 			<ModalBody>
 				<ProjectFilePicker selected={selected} onToggle={toggle} />
 				<div className="flex flex-wrap items-center gap-3">
@@ -491,7 +512,7 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 							disabled={classifying || items.every((item) => item.chosen)}
 							onClick={() => classify(items.filter((item) => !item.chosen))}
 						>
-							Classify
+							{t('documents.add.classify')}
 						</Button>
 					)}
 					<label className="flex items-center gap-2 text-xs text-foreground">
@@ -501,18 +522,15 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 							checked={readText}
 							onChange={(event) => setReadText(event.target.checked)}
 						/>
-						Read the beginning of each file
+						{t('documents.add.readBeginning')}
 					</label>
 				</div>
 				<p className="text-xs text-muted-foreground">
-					Each file or directory you choose is classified as you choose it: its name, and
-					the first 2,000 characters of its text, go to the system&apos;s fast model,
-					before personal data is removed. Clear Read the beginning of each file to send
-					names only. Classify asks again for every item whose kind you have not chosen.
+					{t('documents.add.classifyHelp', { characters: 2000 })}
 				</p>
 				{items.length > 0 && (
 					<>
-						<ul aria-label="Chosen files" className="space-y-2">
+						<ul aria-label={t('documents.add.chosenFiles')} className="space-y-2">
 							{items.map((item) => {
 								const found = counts.get(item.path);
 								return (
@@ -533,7 +551,9 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 											<select
 												className={SELECT_CLASS}
 												value={item.kind ?? ''}
-												aria-label={`What ${fileName(item.path)} is`}
+												aria-label={t('documents.add.whatItIs', {
+													name: fileName(item.path),
+												})}
 												onChange={(event) =>
 													change({
 														...item,
@@ -545,10 +565,12 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 													})
 												}
 											>
-												<option value="">Choose what it is</option>
+												<option value="">
+													{t('documents.add.chooseWhat')}
+												</option>
 												{Object.values(DocumentClass).map((kind) => (
 													<option key={kind} value={kind}>
-														{CLASS_LABEL[kind]}
+														{classLabel(kind)}
 													</option>
 												))}
 											</select>
@@ -557,7 +579,9 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 												size={Size.SMALL}
 												iconOnly
 												type="button"
-												aria-label={`Remove ${item.path}`}
+												aria-label={t('documents.add.removeItem', {
+													path: item.path,
+												})}
 												onClick={() =>
 													setItems((current) =>
 														current.filter(
@@ -586,17 +610,21 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 											{found?.error ??
 												(found?.count != null
 													? countText(found.count, item.dir)
-													: 'Counting…')}
+													: t('documents.add.counting'))}
 											{found?.count?.truncated &&
-												'; the listing stopped at 10,000 files'}
+												t('documents.files.listingStopped', {
+													limit: 10000,
+												})}
 										</p>
 									</li>
 								);
 							})}
 						</ul>
 						<p className="text-sm text-foreground">
-							{plural(readable, 'file')}, about {plural(passages, 'passage')}, will be
-							indexed for search.
+							{t('documents.add.willBeIndexed', {
+								files: t('documents.count.files', { count: readable }),
+								passages: t('documents.count.passages', { count: passages }),
+							})}
 						</p>
 						{warning != null && (
 							<p
@@ -612,7 +640,7 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 						)}
 					</>
 				)}
-				<p className="text-xs text-muted-foreground">{INDEXED_HELP}</p>
+				<p className="text-xs text-muted-foreground">{t('documents.indexedHelp')}</p>
 				{problem && (
 					<p
 						role="alert"
@@ -629,7 +657,7 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 					type="button"
 					onClick={close}
 				>
-					Cancel
+					{t('common.actions.cancel')}
 				</Button>
 				<Button
 					theme={ButtonTheme.Primary}
@@ -639,7 +667,7 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 					loading={adding}
 					onClick={add}
 				>
-					Add and read now
+					{t('documents.add.addAndRead')}
 				</Button>
 			</ModalFooter>
 		</Modal>

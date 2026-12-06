@@ -4,6 +4,7 @@
 
 import { IconName } from '@/common/icons';
 import { SearchObjectType } from '@/enums/search';
+import { t, type TextKey } from '@/lib/i18n';
 import type { GlobalSearchItem } from '@/types/search';
 
 const VIEW_TABLE_TYPES = new Set(['view', 'materialized view']);
@@ -48,29 +49,40 @@ export const searchObjectTypeFromHit = (
 	return item.type;
 };
 
-export const SEARCH_TYPE_LABEL: Record<SearchObjectType, string> = {
-	[SearchObjectType.Term]: 'Term',
-	[SearchObjectType.Attribute]: 'Column Attribute',
-	[SearchObjectType.Analysis]: 'Analysis',
-	[SearchObjectType.Db]: 'Database',
-	[SearchObjectType.Schema]: 'Schema',
-	[SearchObjectType.Table]: 'Table',
-	[SearchObjectType.View]: 'View',
-	[SearchObjectType.Column]: 'Column',
-	[SearchObjectType.Tag]: 'Tag',
+const SEARCH_TYPE_LABEL: Record<SearchObjectType, TextKey> = {
+	[SearchObjectType.Term]: 'common.searchType.term',
+	[SearchObjectType.Attribute]: 'common.searchType.attribute',
+	[SearchObjectType.Analysis]: 'common.searchType.analysis',
+	[SearchObjectType.Db]: 'common.searchType.database',
+	[SearchObjectType.Schema]: 'common.searchType.schema',
+	[SearchObjectType.Table]: 'common.searchType.table',
+	[SearchObjectType.View]: 'common.searchType.view',
+	[SearchObjectType.Column]: 'common.searchType.column',
+	[SearchObjectType.Tag]: 'common.searchType.tag',
 };
 
-export const SEARCH_TYPE_TAB_LABEL: Record<SearchObjectType, string> = {
-	[SearchObjectType.Term]: 'Terms',
-	[SearchObjectType.Attribute]: 'Column Attributes',
-	[SearchObjectType.Analysis]: 'Analyses',
-	[SearchObjectType.Db]: 'Databases',
-	[SearchObjectType.Schema]: 'Schemas',
-	[SearchObjectType.Table]: 'Tables',
-	[SearchObjectType.View]: 'Views',
-	[SearchObjectType.Column]: 'Columns',
-	[SearchObjectType.Tag]: 'Tags',
+const SEARCH_TYPE_TAB_LABEL: Record<SearchObjectType, TextKey> = {
+	[SearchObjectType.Term]: 'common.searchTypeTab.terms',
+	[SearchObjectType.Attribute]: 'common.searchTypeTab.attributes',
+	[SearchObjectType.Analysis]: 'common.searchTypeTab.analyses',
+	[SearchObjectType.Db]: 'common.searchTypeTab.databases',
+	[SearchObjectType.Schema]: 'common.searchTypeTab.schemas',
+	[SearchObjectType.Table]: 'common.searchTypeTab.tables',
+	[SearchObjectType.View]: 'common.searchTypeTab.views',
+	[SearchObjectType.Column]: 'common.searchTypeTab.columns',
+	[SearchObjectType.Tag]: 'common.searchTypeTab.tags',
 };
+
+const labelOf = (labels: Record<string, TextKey>, type: string): string => {
+	const key = labels[type];
+	return key == null ? type : t(key);
+};
+
+/** The name of one hit of `type`; a type this app does not know is shown as it came. */
+export const searchTypeLabel = (type: string): string => labelOf(SEARCH_TYPE_LABEL, type);
+
+/** The name of the tab of the hits of `type`; a type this app does not know is shown as it came. */
+export const searchTypeTabLabel = (type: string): string => labelOf(SEARCH_TYPE_TAB_LABEL, type);
 
 export const SEARCH_TYPE_ICON: Record<SearchObjectType, IconName> = {
 	[SearchObjectType.Term]: IconName.Terms,

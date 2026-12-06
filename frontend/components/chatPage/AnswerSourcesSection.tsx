@@ -5,6 +5,7 @@
 import type { ReactNode } from 'react';
 import { formatDate } from '@/common/date';
 import { IconName } from '@/common/icons';
+import { formatNumber, t, tx, type TextKey } from '@/lib/i18n';
 import { AnswerCard } from './AnswerCard';
 import type {
 	AnswerSources,
@@ -13,23 +14,35 @@ import type {
 	SourceModels,
 } from '@/types/answerSources';
 
-const TIME = 'MMM DD YYYY HH:mm:ss';
-
 const seconds = (from: string, to: string): string =>
-	`${((new Date(to).getTime() - new Date(from).getTime()) / 1000).toFixed(1)} s`;
+	t('chat.sources.seconds', {
+		seconds: formatNumber((new Date(to).getTime() - new Date(from).getTime()) / 1000, {
+			minimumFractionDigits: 1,
+			maximumFractionDigits: 1,
+		}),
+	});
 
 const modelsText = (models: SourceModels): string => {
 	const named = [
-		models.reasoning_llm ? `${models.reasoning_llm} (reasoning)` : null,
-		models.non_reasoning_llm ? `${models.non_reasoning_llm} (non-reasoning)` : null,
-		models.embedding ? `${models.embedding} (embeddings)` : null,
+		models.reasoning_llm
+			? t('chat.sources.model.reasoning', { model: models.reasoning_llm })
+			: null,
+		models.non_reasoning_llm
+			? t('chat.sources.model.nonReasoning', { model: models.non_reasoning_llm })
+			: null,
+		models.embedding ? t('chat.sources.model.embedding', { model: models.embedding }) : null,
 	].filter(Boolean);
-	return named.length > 0 ? named.join(', ') : 'none';
+	return named.length > 0 ? named.join(', ') : t('chat.sources.none');
 };
 
-const METHODS: Record<string, string> = {
-	normalised: 'matched a stored spelling',
-	embedding: 'nearest stored name',
+const methodText = (resolution: SourceEntityResolution): string => {
+	if (resolution.method === 'embedding') {
+		return t('chat.sources.method.embedding', {
+			score: formatNumber(resolution.score, { maximumFractionDigits: 20 }),
+		});
+	}
+	const known: Record<string, TextKey> = { normalised: 'chat.sources.method.normalised' };
+	return resolution.method in known ? t(known[resolution.method]) : resolution.method;
 };
 
 const spellingText = (spelling: SourceEntitySpelling): string => {
@@ -39,14 +52,19 @@ const spellingText = (spelling: SourceEntitySpelling): string => {
 	return `${where}: ${spelling.values.map((value) => `'${value}'`).join(', ')}`;
 };
 
-const resolutionText = (resolution: SourceEntityResolution): string => {
-	const entity = resolution.canonical_name
-		? `${resolution.term} "${resolution.canonical_name}"`
-		: `a ${resolution.term} entity`;
-	const method = METHODS[resolution.method] ?? resolution.method;
-	const score = resolution.method === 'embedding' ? `, similarity ${resolution.score}` : '';
-	return `"${resolution.mention}" is ${entity}, ${method}${score}.`;
-};
+const resolutionText = (resolution: SourceEntityResolution): string =>
+	resolution.canonical_name
+		? t('chat.sources.resolution.named', {
+				mention: resolution.mention,
+				term: resolution.term,
+				name: resolution.canonical_name,
+				method: methodText(resolution),
+			})
+		: t('chat.sources.resolution.unnamed', {
+				mention: resolution.mention,
+				term: resolution.term,
+				method: methodText(resolution),
+			});
 
 const Resolution = ({ resolution }: { resolution: SourceEntityResolution }) => (
 	<li>
@@ -58,11 +76,16 @@ const Resolution = ({ resolution }: { resolution: SourceEntityResolution }) => (
 						<span className="font-mono">{spellingText(spelling)}</span>
 					</li>
 				))}
-				{resolution.omitted > 0 && <li>{resolution.omitted} more spellings not given</li>}
+				{resolution.omitted > 0 && (
+					<li>{t('chat.sources.moreSpellings', { count: resolution.omitted })}</li>
+				)}
 			</ul>
 		)}
 	</li>
 );
+
+const resolutionsText = (count: number): string =>
+	count === 0 ? t('chat.sources.none') : t('chat.sources.resolutionsApplied', { count });
 
 const Row = ({ label, children }: { label: string; children: ReactNode }) => (
 	<div>
@@ -83,48 +106,60 @@ export const AnswerSourcesSection = ({ sources, className }: AnswerSourcesSectio
 	const cited = passages.filter((passage) => passage.number != null).length;
 
 	return (
-		<AnswerCard label="Sources" icon={IconName.Database} collapsible className={className}>
+		<AnswerCard
+			label={t('chat.sources.label')}
+			icon={IconName.Database}
+			collapsible
+			className={className}
+		>
 			<dl className="space-y-1 leading-relaxed text-foreground">
-				<Row label="Question">{sources.question}</Row>
-				<Row label="Asked">
-					{formatDate(sources.started_at, TIME)}, answered in{' '}
-					{seconds(sources.started_at, sources.finished_at)}
+				<Row label={t('chat.sources.question')}>{sources.question}</Row>
+				<Row label={t('chat.sources.asked')}>
+					{t('chat.sources.askedAt', {
+						date: formatDate(sources.started_at, 'dateTimeSeconds'),
+						duration: seconds(sources.started_at, sources.finished_at),
+					})}
 				</Row>
-				<Row label="Ontology generation">
-					{sources.ontology_generation ?? 'none published'}
+				<Row label={t('chat.sources.generation')}>
+					{sources.ontology_generation ?? t('chat.sources.nonePublished')}
 				</Row>
-				<Row label="Semantic layer">
-					{semantic ? (
-						<>
-							saved query <span className="font-mono">{semantic.saved_query}</span> of
-							project <span className="font-mono">{semantic.project}</span>,{' '}
-							{semantic.build == null ? 'build not known' : `build ${semantic.build}`}
-						</>
-					) : (
-						'no query ran for this answer'
-					)}
+				<Row label={t('chat.sources.semanticLayer')}>
+					{semantic
+						? tx('chat.sources.semanticQuery', {
+								query: <span className="font-mono">{semantic.saved_query}</span>,
+								project: <span className="font-mono">{semantic.project}</span>,
+								build:
+									semantic.build == null
+										? t('chat.sources.buildUnknown')
+										: t('chat.sources.build', {
+												build: String(semantic.build),
+											}),
+							})
+						: t('chat.sources.noQuery')}
 				</Row>
-				<Row label="Models">{modelsText(sources.models)}</Row>
+				<Row label={t('chat.sources.models')}>{modelsText(sources.models)}</Row>
 				{passages.length > 0 && (
-					<Row label="Documents">
-						{cited === 1 ? '1 passage cited' : `${cited} passages cited`}
+					<Row label={t('chat.sources.documents')}>
 						{passages.length > cited
-							? `, ${passages.length - cited} used to plan the query`
-							: ''}
+							? t('chat.sources.passagesCitedAndPlanned', {
+									count: cited,
+									planned: passages.length - cited,
+								})
+							: t('chat.sources.passagesCited', { count: cited })}
 					</Row>
 				)}
-				<Row label="Entity resolutions">
-					{sources.entity_resolutions.length === 0
-						? 'none'
-						: `${sources.entity_resolutions.length} applied`}
+				<Row label={t('chat.sources.resolutions')}>
 					{sources.entity_resolution_skipped
-						? `; skipped: ${sources.entity_resolution_skipped}`
-						: ''}
+						? t('chat.sources.resolutionsSkipped', {
+								resolutions: resolutionsText(sources.entity_resolutions.length),
+								reason: sources.entity_resolution_skipped,
+							})
+						: resolutionsText(sources.entity_resolutions.length)}
 				</Row>
 			</dl>
 			{sources.entity_resolutions.length > 0 && (
 				<ul
-					aria-label="Entity resolutions"
+					aria-label={t('chat.sources.resolutions')}
 					className="list-disc space-y-1 pl-5 leading-relaxed text-foreground"
 				>
 					{sources.entity_resolutions.map((resolution) => (

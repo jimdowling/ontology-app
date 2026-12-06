@@ -8,6 +8,7 @@ import { EmptyState } from '@/common/EmptyState';
 import { Table, TABLE_THEAD_CLASSNAME } from '@/common/Table';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import { usePagination } from '@/hooks/usePagination';
+import { t } from '@/lib/i18n';
 import type { TableColumn } from '@/types/table';
 
 type DynamicTableProps = {
@@ -36,7 +37,7 @@ export const DynamicTable = ({ table }: DynamicTableProps) => {
 	);
 
 	if (columns.length === 0 || rows.length === 0) {
-		return <EmptyState variant={EmptyStateVariant.Inline} title="No Data Available" />;
+		return <EmptyState variant={EmptyStateVariant.Inline} title={t('chat.table.noData')} />;
 	}
 
 	return (

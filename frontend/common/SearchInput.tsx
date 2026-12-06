@@ -4,6 +4,7 @@
 
 import { Button } from '@/common/Button';
 import { Size, ButtonTheme } from '@/enums/button';
+import { t } from '@/lib/i18n';
 
 export type SearchInputProps = {
 	value: string;
@@ -17,7 +18,7 @@ export type SearchInputProps = {
 export const SearchInput = ({
 	value,
 	onChange,
-	placeholder = 'Search',
+	placeholder = t('common.search.placeholder'),
 	className = '',
 	autoFocus = false,
 	'aria-label': ariaLabel,
@@ -54,7 +55,7 @@ export const SearchInput = ({
 				rounded
 				type="button"
 				onClick={() => onChange('')}
-				aria-label="Clear search"
+				aria-label={t('common.search.clear')}
 			>
 				<svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden>
 					<path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z" />

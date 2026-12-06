@@ -16,6 +16,7 @@ import { PopoverMenu } from '@/common/PopoverMenu';
 import { notify } from '@/common/notifier';
 import { acronymsApi, promptsApi, type Acronym, type Prompt } from '@/api/settings';
 import { SkeletonVariant } from '@/enums/skeleton';
+import { t } from '@/lib/i18n';
 
 type SettingsSectionProps = {
 	title: string;
@@ -47,7 +48,7 @@ const PromptEditor = ({
 		<div className="space-y-3 p-4">
 			<div className="rounded-lg border border-border bg-card p-4">
 				<span className="mb-2 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-					Prompt
+					{t('settings.semanticInput.prompt')}
 				</span>
 				<div className="space-y-2">
 					<textarea
@@ -55,7 +56,7 @@ const PromptEditor = ({
 						value={value}
 						onChange={(e) => setValue(e.target.value)}
 						rows={3}
-						placeholder="Enter Your Custom Prompt Prefix…"
+						placeholder={t('settings.semanticInput.promptPlaceholder')}
 						className={`resize-y leading-relaxed ${TEXTAREA_CLASS}`}
 					/>
 					<div className="flex justify-end gap-2">
@@ -65,7 +66,7 @@ const PromptEditor = ({
 							type="button"
 							onClick={onCancel}
 						>
-							Cancel
+							{t('common.actions.cancel')}
 						</Button>
 						<Button
 							theme={ButtonTheme.Primary}
@@ -73,7 +74,7 @@ const PromptEditor = ({
 							type="button"
 							onClick={() => onSave(value)}
 						>
-							Save
+							{t('common.actions.save')}
 						</Button>
 					</div>
 				</div>
@@ -98,12 +99,12 @@ const AcronymRow = ({
 			<PopoverMenu
 				items={[
 					{
-						label: 'Edit',
+						label: t('common.actions.edit'),
 						icon: <Icon name={IconName.Pencil} className="h-3.5 w-3.5" />,
 						onClick: () => onEdit(acronym),
 					},
 					{
-						label: 'Delete',
+						label: t('common.actions.delete'),
 						icon: <Icon name={IconName.Trash} className="h-3.5 w-3.5" />,
 						onClick: () => onDelete(acronym),
 						danger: true,
@@ -220,11 +221,13 @@ const AcronymsSection = () => {
 				await acronymsApi.create({ name: name.trim(), description: description.trim() });
 			}
 			notify.success(
-				isEditing ? 'Glossary entry saved' : 'Glossary entry added',
+				isEditing
+					? t('settings.semanticInput.glossarySaved')
+					: t('settings.semanticInput.glossaryAdded'),
 				name.trim(),
 			);
 		} catch {
-			notify.error('The glossary entry was not saved');
+			notify.error(t('settings.semanticInput.glossaryNotSaved'));
 		}
 		handleClose();
 		await fetchAcronyms();
@@ -233,8 +236,9 @@ const AcronymsSection = () => {
 	const handleDelete = async () => {
 		if (!confirmDelete) return;
 		const response = await acronymsApi.delete(confirmDelete.id);
-		if (response.ok) notify.success('Glossary entry deleted', confirmDelete.name);
-		else notify.error('The glossary entry was not deleted');
+		if (response.ok)
+			notify.success(t('settings.semanticInput.glossaryDeleted'), confirmDelete.name);
+		else notify.error(t('settings.semanticInput.glossaryNotDeleted'));
 		setConfirmDelete(null);
 		await fetchAcronyms();
 	};
@@ -245,9 +249,11 @@ const AcronymsSection = () => {
 		<div className="rounded-lg border border-border bg-card p-5 shadow-sm">
 			<div className="flex items-center justify-between">
 				<div className="flex items-baseline gap-2">
-					<h2 className="text-sm font-semibold text-foreground">Glossary</h2>
+					<h2 className="text-sm font-semibold text-foreground">
+						{t('settings.semanticInput.glossary')}
+					</h2>
 					<span className="text-sm text-muted-foreground">
-						Define definitions for your account, department, or database context
+						{t('settings.semanticInput.glossaryHelp')}
 					</span>
 				</div>
 				{hasAcronyms && (
@@ -258,13 +264,17 @@ const AcronymsSection = () => {
 						onClick={openAddModal}
 					>
 						<Icon name={IconName.Plus} />
-						Add
+						{t('common.actions.add')}
 					</Button>
 				)}
 			</div>
 
 			{loading ? (
-				<div className="mt-4" role="status" aria-label="Loading glossary definitions">
+				<div
+					className="mt-4"
+					role="status"
+					aria-label={t('settings.semanticInput.loadingGlossary')}
+				>
 					<SkeletonTable columns={3} rows={5} />
 				</div>
 			) : hasAcronyms ? (
@@ -272,8 +282,8 @@ const AcronymsSection = () => {
 					<table className="w-full min-w-[28rem] text-left text-sm">
 						<thead>
 							<tr className={TABLE_THEAD_CLASSNAME}>
-								<th className="px-3 py-2">Name</th>
-								<th className="px-3 py-2">Description</th>
+								<th className="px-3 py-2">{t('common.fields.name')}</th>
+								<th className="px-3 py-2">{t('common.fields.description')}</th>
 								<th className="w-10" />
 							</tr>
 						</thead>
@@ -292,9 +302,9 @@ const AcronymsSection = () => {
 			) : (
 				<EmptyState
 					variant={EmptyStateVariant.Inline}
-					title="No Glossary Definitions Created Yet"
+					title={t('settings.semanticInput.glossaryEmpty')}
 					action={{
-						label: 'Add Definition',
+						label: t('settings.semanticInput.addDefinition'),
 						icon: IconName.Plus,
 						onClick: openAddModal,
 					}}
@@ -305,38 +315,46 @@ const AcronymsSection = () => {
 			<ModalCreateNewItem
 				open={modalOpen}
 				onClose={handleClose}
-				title={isEditing ? 'Edit Glossary Definition' : 'Add Glossary Definition'}
-				submitLabel="Save"
+				title={
+					isEditing
+						? t('settings.semanticInput.editDefinition')
+						: t('settings.semanticInput.addGlossaryDefinition')
+				}
+				submitLabel={t('common.actions.save')}
 				onSubmit={handleSubmit}
 				canSubmit={Boolean(canSubmit)}
 			>
 				<div>
-					<label className="mb-1.5 block text-sm font-medium text-foreground">Name</label>
+					<label className="mb-1.5 block text-sm font-medium text-foreground">
+						{t('common.fields.name')}
+					</label>
 					<input
 						type="text"
 						value={name}
 						onChange={(e) => setName(e.target.value)}
-						placeholder="Name"
+						placeholder={t('common.fields.name')}
 						className={INPUT_CLASS}
 						aria-invalid={nameExists || undefined}
 					/>
 					{nameExists && (
 						<p className="mt-1 text-xs text-destructive-foreground">
-							An acronym with this name already exists
+							{t('settings.semanticInput.acronymExists')}
 						</p>
 					)}
 					{checkingName && name.trim() && (
-						<p className="mt-1 text-xs text-muted-foreground">Checking name…</p>
+						<p className="mt-1 text-xs text-muted-foreground">
+							{t('settings.semanticInput.checkingName')}
+						</p>
 					)}
 				</div>
 				<div>
 					<label className="mb-1.5 block text-sm font-medium text-foreground">
-						Description
+						{t('common.fields.description')}
 					</label>
 					<textarea
 						value={description}
 						onChange={(e) => setDescription(e.target.value)}
-						placeholder="Add Short Description"
+						placeholder={t('settings.semanticInput.descriptionPlaceholder')}
 						rows={4}
 						className={`resize-y ${TEXTAREA_CLASS}`}
 					/>
@@ -345,8 +363,8 @@ const AcronymsSection = () => {
 
 			<ConfirmModal
 				open={confirmDelete !== null}
-				title="Delete Acronym"
-				message="Are you sure you want to delete this acronym? This action cannot be undone."
+				title={t('settings.semanticInput.deleteAcronym')}
+				message={t('settings.semanticInput.deleteAcronymConfirm')}
 				onConfirm={handleDelete}
 				onCancel={() => setConfirmDelete(null)}
 			/>
@@ -402,7 +420,7 @@ const SettingsSection = ({
 					onClick={handleButtonClick}
 				>
 					<Icon name={hasPrompts ? IconName.Pencil : IconName.Plus} />
-					{hasPrompts ? 'Edit' : 'Add'}
+					{hasPrompts ? t('common.actions.edit') : t('common.actions.add')}
 				</Button>
 			</div>
 
@@ -416,7 +434,7 @@ const SettingsSection = ({
 				<div className="space-y-3 p-4">
 					<div className="rounded-lg border border-border bg-card p-4">
 						<span className="mb-2 block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-							Prompt
+							{t('settings.semanticInput.prompt')}
 						</span>
 						<p className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-foreground">
 							{prompts[0].content}
@@ -427,7 +445,7 @@ const SettingsSection = ({
 				<div
 					className="space-y-3 rounded-b-lg bg-muted/40 p-4"
 					role="status"
-					aria-label="Loading custom prompts"
+					aria-label={t('settings.semanticInput.loadingPrompts')}
 				>
 					<SkeletonBlock className="h-3 w-20" />
 					<SkeletonBlock variant={SkeletonVariant.RECTANGLE} className="h-24 w-full" />
@@ -436,7 +454,7 @@ const SettingsSection = ({
 				<EmptyState
 					variant={EmptyStateVariant.Inline}
 					icon={IconName.ChatBubble}
-					title="No Prompt"
+					title={t('settings.semanticInput.noPrompt')}
 					className="rounded-b-lg bg-muted/40"
 				/>
 			)}
@@ -455,7 +473,7 @@ export function SemanticInputPage() {
 			const data = await promptsApi.get();
 			setPrompts(data);
 		} catch {
-			setError('Failed to load custom prompts.');
+			setError(t('settings.semanticInput.loadFailed'));
 		} finally {
 			setLoading(false);
 		}
@@ -470,9 +488,9 @@ export function SemanticInputPage() {
 			setError(null);
 			const created = await promptsApi.create({ content });
 			setPrompts((prev) => [created, ...prev]);
-			notify.success('Custom prompt added');
+			notify.success(t('settings.semanticInput.promptAdded'));
 		} catch {
-			setError('Failed to create custom prompt.');
+			setError(t('settings.semanticInput.createFailed'));
 		}
 	};
 
@@ -481,9 +499,9 @@ export function SemanticInputPage() {
 			setError(null);
 			const updated = await promptsApi.update(id, { content });
 			setPrompts((prev) => prev.map((p) => (p.id === id ? updated : p)));
-			notify.success('Custom prompt saved');
+			notify.success(t('settings.semanticInput.promptSaved'));
 		} catch {
-			setError('Failed to save custom prompt.');
+			setError(t('settings.semanticInput.saveFailed'));
 		}
 	};
 
@@ -492,9 +510,9 @@ export function SemanticInputPage() {
 			setError(null);
 			await promptsApi.delete(id);
 			setPrompts((prev) => prev.filter((p) => p.id !== id));
-			notify.success('Custom prompt deleted');
+			notify.success(t('settings.semanticInput.promptDeleted'));
 		} catch {
-			setError('Failed to delete custom prompt.');
+			setError(t('settings.semanticInput.deleteFailed'));
 		}
 	};
 
@@ -509,8 +527,8 @@ export function SemanticInputPage() {
 			<main className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-background px-5 py-5">
 				<div className="w-full max-w-5xl space-y-5">
 					<SettingsSection
-						title="Custom Prompts"
-						subtitle="Default prompt prefixes automatically applied to all user prompts in this account"
+						title={t('settings.semanticInput.customPrompts')}
+						subtitle={t('settings.semanticInput.customPromptsHelp')}
 						prompts={prompts}
 						loading={loading}
 						onCreate={handleCreate}

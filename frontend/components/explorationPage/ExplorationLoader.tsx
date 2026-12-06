@@ -2,6 +2,8 @@
 // All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from '@/lib/i18n';
+
 type ExplorationLoaderProps = {
 	overlay?: boolean;
 };
@@ -12,7 +14,7 @@ export const ExplorationLoader = ({ overlay = false }: ExplorationLoaderProps) =
 			overlay ? ' absolute inset-0 z-10' : ''
 		}`}
 		role="status"
-		aria-label="Loading exploration"
+		aria-label={t('exploration.loader.label')}
 	>
 		<img
 			src={`${import.meta.env.BASE_URL}exploration-loader.svg`}

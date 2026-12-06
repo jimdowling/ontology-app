@@ -9,6 +9,7 @@ import { Icon, IconName } from '@/common/icons';
 import { BadgeVariant } from '@/enums/badge';
 import { PassageOrigin } from '@/enums/documents';
 import { documentHref, kindFilterOf, passagePlace } from '@/lib/documents';
+import { t } from '@/lib/i18n';
 
 type PassageCitationProps = {
 	/** The document's file name. */
@@ -60,7 +61,7 @@ export const PassageCitation = ({
 				)}
 				{place && <span className="text-muted-foreground">{place}</span>}
 				{origin === PassageOrigin.Scan && (
-					<Badge variant={BadgeVariant.Notice}>Read from a scan</Badge>
+					<Badge variant={BadgeVariant.Notice}>{t('documents.citation.fromScan')}</Badge>
 				)}
 				{link && (
 					<a
@@ -69,7 +70,7 @@ export const PassageCitation = ({
 						rel="noopener noreferrer"
 						className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-background px-2 font-medium text-foreground transition-colors outline-none hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:border-input dark:bg-input/30 dark:hover:bg-input/50"
 					>
-						Open file
+						{t('documents.citation.openFile')}
 						<Icon name={IconName.ExternalLink} className="size-3" />
 					</a>
 				)}

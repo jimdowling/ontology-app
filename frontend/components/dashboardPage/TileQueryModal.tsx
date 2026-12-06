@@ -8,6 +8,7 @@ import { Icon, IconName } from '@/common/icons';
 import { Modal, ModalBody, ModalTitle } from '@/common/modal';
 import { SemanticQuerySection } from '@/components/chatPage/SemanticQuerySection';
 import { useMe } from '@/hooks/useMe';
+import { t } from '@/lib/i18n';
 import type { DashboardTile } from '@/types/dashboard';
 import type { SemanticQuery } from '@/types/semanticQuery';
 
@@ -32,15 +33,15 @@ const TileSource = ({ tile }: { tile: DashboardTile }) => {
 				className="inline-flex w-fit items-center gap-1.5 text-sm text-primary-strong underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
 			>
 				<Icon name={IconName.ChatBubble} className="size-4" aria-hidden />
-				Open the conversation it came from
+				{t('dashboard.query.openConversation')}
 			</Link>
 		);
 	}
 	return (
 		<p className="text-xs text-muted-foreground">
 			{tile.created_by === me?.username
-				? 'The conversation it came from was deleted.'
-				: `It came from a conversation of ${tile.created_by}, which only they can open.`}
+				? t('dashboard.query.conversationDeleted')
+				: t('dashboard.query.othersConversation', { user: tile.created_by })}
 		</p>
 	);
 };
@@ -62,7 +63,10 @@ export const TileQueryModal = ({ tile, onClose }: TileQueryModalProps) => {
 		<Modal open onClose={onClose} className="w-full max-w-2xl">
 			<ModalTitle
 				onClose={onClose}
-				description={`Added by ${tile.created_by} on ${formatDate(tile.created_at, 'MMM D, YYYY')}`}
+				description={t('dashboard.query.addedBy', {
+					user: tile.created_by,
+					date: formatDate(tile.created_at),
+				})}
 			>
 				{tile.title}
 			</ModalTitle>

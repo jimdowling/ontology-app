@@ -10,6 +10,7 @@ import { Icon, IconName } from '@/common/icons';
 import { catalogNodeInfo } from '@/components/dataPage/catalog-node-utils';
 import { getTableType } from '@/components/dataPage/get-table-type';
 import { Text } from '@/common/Text';
+import { t } from '@/lib/i18n';
 
 const treeRowClassName =
 	'flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm text-foreground hover:bg-muted/90';
@@ -338,7 +339,7 @@ export const DataTreeSelect = ({
 					void onToggle();
 				}}
 				className="inline-flex w-4 shrink-0 cursor-pointer items-center justify-center rounded text-[10px] text-muted-foreground hover:bg-accent/80"
-				aria-label={isOpen ? 'Collapse' : 'Expand'}
+				aria-label={isOpen ? t('common.tree.collapse') : t('common.tree.expand')}
 			>
 				{loadingIds[id] ? (
 					'…'

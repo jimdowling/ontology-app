@@ -21,13 +21,15 @@ import { ThinkingMessage } from '@/components/chatPage/ThinkingMessage';
 import { ButtonTheme, Size } from '@/enums/button';
 import { CommandState, CommandTab } from '@/enums/commands';
 import { useRememberedFlag } from '@/hooks/useRememberedFlag';
-import { plural } from '@/lib/plural';
+import { t, type TextKey } from '@/lib/i18n';
 import type { CommandHistoryEntry } from '@/types/commands';
 
 /** Commands over the wwi order desk's handbook that show what each view takes. */
 export const COMMAND_EXAMPLES: Record<CommandTab, string[]> = {
 	[CommandTab.Taxonomy]: [
+		// eslint-disable-next-line i18n/no-literal-ui-text -- a command sent as written, over the example's English term names
 		'Backorder is a kind of Order line',
+		// eslint-disable-next-line i18n/no-literal-ui-text -- a command sent as written, over the example's English term names
 		'Pick wave is part of Order',
 		'certify all',
 	],
@@ -38,9 +40,9 @@ export const COMMAND_EXAMPLES: Record<CommandTab, string[]> = {
 	],
 };
 
-const TAB_NAME: Record<CommandTab, string> = {
-	[CommandTab.Taxonomy]: 'Taxonomy',
-	[CommandTab.Processes]: 'Processes',
+const TAB_NAME: Record<CommandTab, TextKey> = {
+	[CommandTab.Taxonomy]: 'exploration.views.taxonomy',
+	[CommandTab.Processes]: 'exploration.views.processes',
 };
 
 export const OPEN_KEY = 'ontology.commands.open';
@@ -63,20 +65,26 @@ const stateLine = (entry: CommandHistoryEntry): string => {
 	switch (entry.state) {
 		case CommandState.Applied:
 			return entry.generation == null
-				? 'Applied'
-				: `Applied in generation ${entry.generation}`;
+				? t('exploration.commands.applied')
+				: t('exploration.commands.appliedIn', { generation: String(entry.generation) });
 		case CommandState.Applying:
-			return 'Being applied: the outcome shows here once the write is accepted or has failed.';
+			return t('exploration.commands.applying');
 		case CommandState.Unknown:
-			return `Outcome unknown. ${entry.reason ?? 'Look at the view before asking again.'}`;
+			return t('exploration.commands.unknown', {
+				reason: entry.reason ?? t('exploration.commands.unknownReason'),
+			});
 		case CommandState.Cancelled:
-			return 'Cancelled';
+			return t('exploration.commands.cancelled');
 		case CommandState.Expired:
-			return 'Expired: ask again to see what the command would do now.';
+			return t('exploration.commands.expired');
 		case CommandState.Stale:
-			return `Not applied: ${entry.reason ?? 'something it read changed since.'}`;
+			return t('exploration.commands.stale', {
+				reason: entry.reason ?? t('exploration.commands.staleReason'),
+			});
 		default:
-			return `Refused: ${entry.reason ?? 'nothing was changed.'}`;
+			return t('exploration.commands.refused', {
+				reason: entry.reason ?? t('exploration.commands.refusedReason'),
+			});
 	}
 };
 
@@ -106,18 +114,20 @@ const CommandEntry = ({ entry, busy, note, onApply, onCancel }: EntryProps) => {
 						timestamp: at,
 					}}
 				/>
-				<p className="text-xs text-muted-foreground">{entry.reason ?? 'Stopped'}</p>
+				<p className="text-xs text-muted-foreground">
+					{entry.reason ?? t('exploration.commands.stopped')}
+				</p>
 			</li>
 		);
 	const proposed = entry.state === CommandState.Proposed && entry.preview != null;
 	const preview =
 		entry.operations.length > 0 ? (
 			<AnswerCard
-				label="Preview"
+				label={t('exploration.commands.preview')}
 				icon={IconName.Check}
 				meta={
 					<span className="shrink-0 text-muted-foreground">
-						{plural(entry.count, 'object')}
+						{t('exploration.commands.objects', { count: entry.count })}
 					</span>
 				}
 				tone={
@@ -142,7 +152,7 @@ const CommandEntry = ({ entry, busy, note, onApply, onCancel }: EntryProps) => {
 							loading={busy}
 							onClick={() => onApply(entry)}
 						>
-							Apply
+							{t('common.actions.apply')}
 						</Button>
 						<Button
 							theme={ButtonTheme.Secondary}
@@ -151,7 +161,7 @@ const CommandEntry = ({ entry, busy, note, onApply, onCancel }: EntryProps) => {
 							disabled={busy}
 							onClick={() => onCancel(entry)}
 						>
-							Cancel
+							{t('common.actions.cancel')}
 						</Button>
 					</div>
 				) : (
@@ -183,12 +193,17 @@ const CommandEntry = ({ entry, busy, note, onApply, onCancel }: EntryProps) => {
 							<div className="text-sm text-foreground">
 								<p>
 									{entry.done.length > 0
-										? `Done: ${entry.done.join('; ')}.`
-										: 'Nothing was changed.'}
+										? t('exploration.commands.done', {
+												done: entry.done.join('; '),
+											})
+										: t('exploration.commands.nothingChanged')}
 								</p>
 								{entry.skipped.map((skipped, index) => (
 									<p key={index} className="text-muted-foreground">
-										Skipped {skipped.summary}: {skipped.reason}
+										{t('exploration.commands.skipped', {
+											summary: skipped.summary,
+											reason: skipped.reason,
+										})}
 									</p>
 								))}
 							</div>
@@ -251,7 +266,7 @@ export const CommandPanel = ({
 		(res: Awaited<ReturnType<typeof commandsApi.history>>) => {
 			setLoading(false);
 			if (res.error) {
-				setLoadError(res.message ?? 'The commands could not be read.');
+				setLoadError(res.message ?? t('exploration.commands.loadFailed'));
 				return;
 			}
 			setLoadError(null);
@@ -308,7 +323,11 @@ export const CommandPanel = ({
 		if (reading.stopped) return;
 		setPending(null);
 		if (res.error) {
-			setFailed({ command: text, message: res.message ?? 'The command failed.', at });
+			setFailed({
+				command: text,
+				message: res.message ?? t('exploration.commands.failed'),
+				at,
+			});
 			return;
 		}
 		setEntries((held) => [res.entry, ...held]);
@@ -352,8 +371,8 @@ export const CommandPanel = ({
 			note(
 				entry,
 				res.status === LOCKED
-					? `${res.message} The preview is kept: apply it again then.`
-					: (res.message ?? 'Nothing was changed.'),
+					? t('exploration.commands.previewKept', { message: res.message ?? '' })
+					: (res.message ?? t('exploration.commands.nothingChanged')),
 			);
 		}
 		await load();
@@ -375,7 +394,7 @@ export const CommandPanel = ({
 		const res = await commandsApi.clear(tab);
 		setClearBusy(false);
 		if (res.error) {
-			setClearError(res.message ?? 'The commands could not be cleared.');
+			setClearError(res.message ?? t('exploration.commands.clearFailed'));
 			return;
 		}
 		setEntries([]);
@@ -390,12 +409,14 @@ export const CommandPanel = ({
 			<button
 				type="button"
 				aria-expanded={false}
-				aria-label="Show commands"
+				aria-label={t('exploration.commands.show')}
 				onClick={toggle}
 				className="flex h-full w-9 shrink-0 flex-col items-center gap-2 rounded-lg border border-border bg-card py-3 text-xs font-medium text-foreground transition-colors hover:border-primary hover:bg-primary/5"
 			>
 				<Icon name={IconName.ChatBubble} className="size-4 shrink-0 text-primary" />
-				<span className="[writing-mode:vertical-rl]">Commands</span>
+				<span className="[writing-mode:vertical-rl]">
+					{t('exploration.commands.title')}
+				</span>
 			</button>
 		);
 	}
@@ -403,13 +424,13 @@ export const CommandPanel = ({
 	const empty = entries.length === 0 && pending == null && failed == null;
 	return (
 		<aside
-			aria-label="Commands"
+			aria-label={t('exploration.commands.title')}
 			className="flex h-full w-[380px] shrink-0 flex-col rounded-lg border border-border bg-card"
 		>
 			<header className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
 				<Icon name={IconName.ChatBubble} className="size-4 shrink-0 text-primary" />
 				<h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
-					Commands
+					{t('exploration.commands.title')}
 				</h2>
 				<Button
 					theme={ButtonTheme.Minimal}
@@ -421,7 +442,7 @@ export const CommandPanel = ({
 						setClearing(true);
 					}}
 				>
-					Clear
+					{t('common.actions.clear')}
 				</Button>
 				<Button
 					theme={ButtonTheme.IconNeutral}
@@ -429,7 +450,7 @@ export const CommandPanel = ({
 					iconOnly
 					type="button"
 					aria-expanded
-					aria-label="Hide commands"
+					aria-label={t('exploration.commands.hide')}
 					onClick={toggle}
 				>
 					<Icon name={IconName.ChevronRight} />
@@ -437,7 +458,7 @@ export const CommandPanel = ({
 			</header>
 			<ol
 				ref={listRef}
-				aria-label="Command messages"
+				aria-label={t('exploration.commands.messages')}
 				className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 py-3"
 			>
 				{total > entries.length && (
@@ -448,12 +469,14 @@ export const CommandPanel = ({
 							type="button"
 							onClick={() => void loadEarlier()}
 						>
-							Earlier commands
+							{t('exploration.commands.earlier')}
 						</Button>
 					</li>
 				)}
 				{loading && (
-					<li className="text-xs text-muted-foreground">Reading the commands...</li>
+					<li className="text-xs text-muted-foreground">
+						{t('exploration.commands.reading')}
+					</li>
 				)}
 				{loadError != null && (
 					<li role="alert" className="text-sm text-destructive-foreground">
@@ -462,11 +485,11 @@ export const CommandPanel = ({
 				)}
 				{!loading && empty && (
 					<li className="flex flex-col gap-2 text-sm text-muted-foreground">
-						<p>
-							Write what to change in the {TAB_NAME[tab]} view. Each command is shown
-							first and changes nothing until you apply it.
-						</p>
-						<ul aria-label="Example commands" className="flex flex-wrap gap-1.5">
+						<p>{t('exploration.commands.intro', { view: t(TAB_NAME[tab]) })}</p>
+						<ul
+							aria-label={t('exploration.commands.examples')}
+							className="flex flex-wrap gap-1.5"
+						>
 							{COMMAND_EXAMPLES[tab].map((example) => (
 								<li key={example}>
 									<button
@@ -527,17 +550,21 @@ export const CommandPanel = ({
 				<p className="flex items-center gap-1.5 pb-1.5 text-xs text-muted-foreground">
 					<Icon name={IconName.Exploration} className="size-3.5 shrink-0" />
 					<span className="min-w-0 truncate">
-						Applies to {TAB_NAME[tab]}
-						{processName != null ? `, ${processName}` : ''}
+						{processName != null
+							? t('exploration.commands.appliesToProcess', {
+									view: t(TAB_NAME[tab]),
+									process: processName,
+								})
+							: t('exploration.commands.appliesTo', { view: t(TAB_NAME[tab]) })}
 					</span>
 				</p>
 				<div className="flex flex-col rounded-2xl border border-border bg-card p-2 transition-colors focus-within:border-primary">
 					<textarea
 						ref={inputRef}
 						rows={2}
-						aria-label="Command"
+						aria-label={t('exploration.commands.command')}
 						value={draft}
-						placeholder="Such as: certify all"
+						placeholder={t('exploration.commands.placeholder')}
 						onChange={(event) => setDraft(event.target.value)}
 						onKeyDown={onKeyDown}
 						className="min-h-12 w-full resize-none bg-transparent px-2 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground"
@@ -545,8 +572,8 @@ export const CommandPanel = ({
 					<div className="flex items-center justify-between gap-2 pt-1">
 						<span className="pl-2 text-xs text-muted-foreground">
 							{pending != null
-								? 'Reading the command'
-								: 'Enter to send, Shift+Enter for a new line'}
+								? t('exploration.commands.readingOne')
+								: t('exploration.commands.enterHint')}
 						</span>
 						{pending != null ? (
 							<Button
@@ -558,7 +585,7 @@ export const CommandPanel = ({
 								type="button"
 								disabled={stopping}
 								onClick={() => void stop()}
-								aria-label="Stop command"
+								aria-label={t('exploration.commands.stop')}
 							>
 								<Icon name={IconName.Stop} className="size-3.5 fill-current" />
 							</Button>
@@ -571,7 +598,7 @@ export const CommandPanel = ({
 								rounded
 								type="submit"
 								disabled={draft.trim() === ''}
-								aria-label="Send command"
+								aria-label={t('exploration.commands.send')}
 							>
 								<Icon name={IconName.Send} className="size-4" />
 							</Button>
@@ -581,9 +608,9 @@ export const CommandPanel = ({
 			</form>
 			<ConfirmModal
 				open={clearing}
-				title="Clear the commands"
-				message={`Your commands in the ${TAB_NAME[tab]} view and their answers are deleted, and a preview not yet applied can no longer be. What they changed stays.`}
-				confirmLabel="Clear"
+				title={t('exploration.commands.clearTitle')}
+				message={t('exploration.commands.clearMessage', { view: t(TAB_NAME[tab]) })}
+				confirmLabel={t('common.actions.clear')}
 				onConfirm={clear}
 				onCancel={() => setClearing(false)}
 				confirming={clearBusy}

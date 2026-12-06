@@ -12,6 +12,8 @@
  * whose declared SQL type can hold that text as-is is editable.
  */
 
+import { t } from '@/lib/i18n';
+
 const TEXT_TYPES: ReadonlySet<string> = new Set([
 	'char',
 	'character',
@@ -71,6 +73,6 @@ export const sampleValuesEditable = (dataType: string | null | undefined): boole
 export const sampleValuesReadOnlyHint = (dataType: string | null | undefined): string => {
 	// Phrased around the type name rather than in front of it: "A integer" is
 	// what an indefinite article yields for half the type names there are.
-	const described = dataType?.trim() ? `typed ${dataType.trim()}` : 'with no declared type';
-	return `Sample values of a column ${described} are read-only — only text-typed columns (text, varchar, json, …) can be edited.`;
+	const type = dataType?.trim();
+	return type ? t('data.samples.readOnlyTyped', { type }) : t('data.samples.readOnlyUntyped');
 };

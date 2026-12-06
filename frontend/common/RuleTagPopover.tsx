@@ -20,6 +20,7 @@ import { SkeletonVariant } from '@/enums/skeleton';
 import { addTagToVocabulary, tagQueries } from '@/lib/queries/tags';
 import type { RuleTagDraft } from '@/types/rules';
 import type { TagChip } from '@/types/tags';
+import { t } from '@/lib/i18n';
 
 export type RuleTagPopoverProps = {
 	/** How many items the rule would tag. */
@@ -74,12 +75,10 @@ type RuleTagFormProps = Pick<
  * is not only the cap — an untaggable kind is dropped wherever it ranked, and
  * "top" would read as a promise that the missing rows were the worst matches.
  */
-const itemsToTagLabel = (count: number, matched: number | undefined): string => {
-	const noun = count === 1 ? 'item' : 'items';
-	return matched != null && matched > count
-		? `${count} of ${matched} ${noun} to tag`
-		: `${count} ${noun} to tag`;
-};
+const itemsToTagLabel = (count: number, matched: number | undefined): string =>
+	matched != null && matched > count
+		? t('common.ruleTag.itemsOfMatchedToTag', { count, matched })
+		: t('common.ruleTag.itemsToTag', { count });
 
 /**
  * The rule being built.
@@ -143,7 +142,7 @@ const RuleTagForm = ({
 		setCreating(false);
 
 		if (response.error) {
-			setWriteError(response.message ?? 'Failed to create tag.');
+			setWriteError(response.message ?? t('common.ruleTag.createFailed'));
 			return;
 		}
 		const created = response.data;
@@ -187,7 +186,7 @@ const RuleTagForm = ({
 					className="h-4 w-4 shrink-0 self-center text-foreground"
 				/>
 				<h3 className="text-sm font-semibold text-foreground">
-					Create a New Rule Based Tag
+					{t('common.ruleTag.title')}
 				</h3>
 				<span className="text-xs text-muted-foreground">
 					({itemsToTagLabel(itemsCount, matchedCount)})
@@ -200,22 +199,21 @@ const RuleTagForm = ({
 						htmlFor="rule-name"
 						className="mb-1.5 block text-sm font-semibold text-foreground"
 					>
-						Rule Name
+						{t('common.ruleTag.ruleName')}
 					</label>
 					<input
 						id="rule-name"
 						type="text"
 						value={name}
 						onChange={(event) => setName(event.target.value)}
-						placeholder="Name This Rule and Save It!"
+						placeholder={t('common.ruleTag.ruleNamePlaceholder')}
 						autoFocus
 						// Same frame and height as the search field below it, so the two
 						// controls in this panel read as one set.
 						className={INPUT_CLASS}
 					/>
 					<p className="mt-1.5 text-xs text-muted-foreground">
-						Every item this search matches is labelled with these tags, and so is every
-						item that matches it later.
+						{t('common.ruleTag.help')}
 					</p>
 				</div>
 
@@ -225,7 +223,7 @@ const RuleTagForm = ({
 							name={IconName.Tag}
 							className="h-4 w-4 shrink-0 text-muted-foreground"
 						/>
-						Add Tag/s…
+						{t('common.ruleTag.addTags')}
 					</p>
 
 					{selected.length > 0 ? (
@@ -249,8 +247,8 @@ const RuleTagForm = ({
 						<SearchInput
 							value={search}
 							onChange={setSearch}
-							placeholder="Select or Search to Add a Tag…"
-							aria-label="Search tags"
+							placeholder={t('common.ruleTag.searchPlaceholder')}
+							aria-label={t('common.ruleTag.searchLabel')}
 							className="h-9 w-full"
 						/>
 						{/* Fixed rather than fitted: the panel hangs off its trigger, so a
@@ -268,7 +266,9 @@ const RuleTagForm = ({
 											className={`h-[26px] ${width}`}
 										/>
 									))}
-									<span className="sr-only">Loading tags</span>
+									<span className="sr-only">
+										{t('common.ruleTag.loadingTags')}
+									</span>
 								</div>
 							) : matches.length > 0 ? (
 								<ul className="flex flex-wrap gap-2">
@@ -295,15 +295,18 @@ const RuleTagForm = ({
 									className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-primary-strong transition-colors hover:bg-primary/10 disabled:cursor-default disabled:opacity-60"
 								>
 									<Icon name={IconName.Plus} className="h-4 w-4 shrink-0" />
-									{`${trimmedSearch} (Create Tag - Max. ${MAX_TAG_NAME_LENGTH})`}
+									{t('common.ruleTag.createTag', {
+										name: trimmedSearch,
+										max: MAX_TAG_NAME_LENGTH,
+									})}
 								</button>
 							) : (
 								<p className="px-2 text-xs text-muted-foreground">
 									{options.length === 0
-										? 'No tags exist yet'
+										? t('common.tags.noneExist')
 										: unselected.length === 0
-											? 'Every tag is already selected'
-											: 'No tag matches this search'}
+											? t('common.tags.allSelected')
+											: t('common.tags.noMatch')}
 								</p>
 							)}
 						</div>
@@ -324,7 +327,7 @@ const RuleTagForm = ({
 					className="inline-flex items-center gap-1.5 text-xs text-muted-foreground no-underline transition-colors hover:text-primary-strong"
 				>
 					<Icon name={IconName.Tag} className="h-3.5 w-3.5 shrink-0" />
-					Manage Rule Based Tags
+					{t('common.ruleTag.manage')}
 					<Icon name={IconName.Link} className="h-3.5 w-3.5 shrink-0" />
 				</Link>
 				<Button
@@ -337,7 +340,7 @@ const RuleTagForm = ({
 						void handleApply();
 					}}
 				>
-					{saving ? 'Applying…' : 'Apply'}
+					{saving ? t('common.ruleTag.applying') : t('common.actions.apply')}
 				</Button>
 			</div>
 		</>
@@ -369,7 +372,7 @@ export const RuleTagPopover = ({
 				onClick={toggle}
 			>
 				<Icon name={IconName.Lightning} className="h-4 w-4" />
-				Create a Ruled Tag
+				{t('common.ruleTag.open')}
 			</Button>
 		)}
 	>

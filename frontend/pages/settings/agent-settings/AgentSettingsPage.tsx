@@ -7,6 +7,7 @@ import { visualizationApi } from '@/api/settings';
 import { Toast } from '@/common/Toast';
 import { ToastVariant } from '@/enums/toast';
 import { Toggle } from '@/common/Toggle';
+import { t } from '@/lib/i18n';
 
 export function AgentSettingsPage() {
 	// Defaults to on (matches a missing `visualization_enabled` configuration)
@@ -38,23 +39,25 @@ export function AgentSettingsPage() {
 
 		if (res.error) {
 			setVisualization(!next); // roll back the optimistic update
-			setError(res.message ?? 'Failed to update setting. Please try again.');
+			setError(res.message ?? t('settings.agent.updateFailed'));
 		}
 	};
 
 	return (
 		<main className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-background px-5 py-5">
 			<div className="w-full max-w-5xl space-y-5">
-				<h2 className="text-base font-semibold text-foreground">Agent Settings</h2>
+				<h2 className="text-base font-semibold text-foreground">
+					{t('settings.agent.title')}
+				</h2>
 
 				<div className="rounded-lg border border-border bg-card p-4">
 					<div className="flex items-center justify-between gap-4">
 						<div className="min-w-0">
 							<h3 className="text-sm font-semibold text-foreground">
-								Visualize SQL Results
+								{t('settings.agent.visualize')}
 							</h3>
 							<p className="mt-1 text-sm text-muted-foreground">
-								Auto-generate visualizations for SQL results, for all users
+								{t('settings.agent.visualizeHelp')}
 							</p>
 						</div>
 						<Toggle
@@ -63,7 +66,7 @@ export function AgentSettingsPage() {
 							onChange={() => {
 								void handleToggle();
 							}}
-							aria-label="Visualize SQL Results"
+							aria-label={t('settings.agent.visualize')}
 						/>
 					</div>
 				</div>

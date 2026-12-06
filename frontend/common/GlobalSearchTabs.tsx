@@ -6,13 +6,14 @@ import { Icon } from '@/common/icons';
 import { tabClass } from '@/common/Tabs';
 import {
 	SEARCH_TYPE_ICON,
-	SEARCH_TYPE_TAB_LABEL,
 	SEARCH_TYPE_TAB_ORDER,
+	searchTypeTabLabel,
 } from '@/common/globalSearchMeta';
 import { SkeletonBlock } from '@/common/Skeleton';
 import { GLOBAL_SEARCH_ALL_TAB } from '@/constants/search';
 import { SearchObjectType } from '@/enums/search';
 import { SkeletonVariant } from '@/enums/skeleton';
+import { formatNumber, t } from '@/lib/i18n';
 
 type GlobalSearchTabsProps = {
 	counts: Record<string, number>;
@@ -46,7 +47,7 @@ export const GlobalSearchTabs = ({ counts, selected, onSelect }: GlobalSearchTab
 	return (
 		<div
 			role="tablist"
-			aria-label="Search result types"
+			aria-label={t('common.searchTypeTab.label')}
 			className="flex flex-wrap gap-x-3 gap-y-1 px-3 pt-1 pb-1.5"
 		>
 			<button
@@ -56,9 +57,9 @@ export const GlobalSearchTabs = ({ counts, selected, onSelect }: GlobalSearchTab
 				onClick={() => onSelect(GLOBAL_SEARCH_ALL_TAB)}
 				className={tabClass(selected === GLOBAL_SEARCH_ALL_TAB)}
 			>
-				All
+				{t('common.searchTypeTab.all')}
 				<span className="text-xs font-normal text-muted-foreground tabular-nums">
-					{allCount.toLocaleString()}
+					{formatNumber(allCount)}
 				</span>
 			</button>
 			{typeTabs.map((type) => {
@@ -73,9 +74,9 @@ export const GlobalSearchTabs = ({ counts, selected, onSelect }: GlobalSearchTab
 						className={tabClass(isSelected)}
 					>
 						<Icon name={SEARCH_TYPE_ICON[type]} />
-						{SEARCH_TYPE_TAB_LABEL[type]}
+						{searchTypeTabLabel(type)}
 						<span className="text-xs font-normal text-muted-foreground tabular-nums">
-							{(counts[type] ?? 0).toLocaleString()}
+							{formatNumber(counts[type] ?? 0)}
 						</span>
 					</button>
 				);

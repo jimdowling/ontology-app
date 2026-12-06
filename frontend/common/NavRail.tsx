@@ -11,35 +11,46 @@ import { ButtonTheme, Size } from '@/enums/button';
 import { Permission } from '@/enums/auth';
 import { useMe } from '@/hooks/useMe';
 import { useRememberedFlag } from '@/hooks/useRememberedFlag';
+import { t, type TextKey } from '@/lib/i18n';
 
 type NavItem = {
 	icon: IconName;
 	href: string;
-	label: string;
+	labelKey: TextKey;
 	adminOnly?: boolean;
 	permission?: Permission;
 };
 
 const navItems: NavItem[] = [
-	{ icon: IconName.ChatBubble, href: '/chat', label: 'Chat', permission: Permission.ChatUse },
+	{
+		icon: IconName.ChatBubble,
+		href: '/chat',
+		labelKey: 'common.nav.chat',
+		permission: Permission.ChatUse,
+	},
 	// Tiles show data, as chat answers do: for the members who may chat.
 	{
 		icon: IconName.Dashboard,
 		href: '/dashboard',
-		label: 'Dashboard',
+		labelKey: 'common.nav.dashboard',
 		permission: Permission.ChatUse,
 	},
-	{ icon: IconName.Discovery, href: '/discovery', label: 'Discovery' },
-	{ icon: IconName.Terms, href: '/terms', label: 'Terms' },
-	{ icon: IconName.ChartBar, href: '/analysis', label: 'Analysis' },
-	{ icon: IconName.Exploration, href: '/exploration', label: 'Exploration' },
-	{ icon: IconName.Database, href: '/data', label: 'Data' },
-	{ icon: IconName.ChartLine, href: '/analytics', label: 'Analytics', adminOnly: true },
+	{ icon: IconName.Discovery, href: '/discovery', labelKey: 'common.nav.discovery' },
+	{ icon: IconName.Terms, href: '/terms', labelKey: 'common.nav.terms' },
+	{ icon: IconName.ChartBar, href: '/analysis', labelKey: 'common.nav.analysis' },
+	{ icon: IconName.Exploration, href: '/exploration', labelKey: 'common.nav.exploration' },
+	{ icon: IconName.Database, href: '/data', labelKey: 'common.nav.data' },
+	{
+		icon: IconName.ChartLine,
+		href: '/analytics',
+		labelKey: 'common.nav.analytics',
+		adminOnly: true,
+	},
 	// A member who is not an admin has only the Cypher tab there, if that.
 	{
 		icon: IconName.Settings,
 		href: '/settings',
-		label: 'Settings',
+		labelKey: 'common.nav.settings',
 		permission: Permission.CypherQuery,
 	},
 ];
@@ -63,7 +74,7 @@ export const NavRail = () => {
 
 	return (
 		<nav
-			aria-label="Sections"
+			aria-label={t('common.nav.label')}
 			className={`flex h-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 ease-out ${
 				collapsed ? 'w-12' : 'w-52'
 			}`}
@@ -76,7 +87,7 @@ export const NavRail = () => {
 					size={Size.SMALL}
 					iconOnly
 					onClick={toggle}
-					aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+					aria-label={collapsed ? t('common.nav.expand') : t('common.nav.collapse')}
 				>
 					<Icon name={IconName.PanelLeft} />
 				</Button>
@@ -99,13 +110,15 @@ export const NavRail = () => {
 							}`}
 						>
 							<Icon name={item.icon} className="size-4 shrink-0" />
-							<span className={collapsed ? 'sr-only' : 'truncate'}>{item.label}</span>
+							<span className={collapsed ? 'sr-only' : 'truncate'}>
+								{t(item.labelKey)}
+							</span>
 						</Link>
 					);
 					return (
 						<li key={item.href} className={collapsed ? undefined : 'w-full'}>
 							{collapsed ? (
-								<Tooltip content={item.label} side="right">
+								<Tooltip content={t(item.labelKey)} side="right">
 									{link}
 								</Tooltip>
 							) : (

@@ -15,10 +15,9 @@ import { DynamicTable } from '@/components/chatPage/DynamicTable';
 import { ChartBlock, parseChartSpec, parseKpiSpec } from '@/components/ResultChart';
 import { ButtonTheme, Size } from '@/enums/button';
 import { TabsVariant } from '@/enums/tabs';
+import { t, tx } from '@/lib/i18n';
 import type { ParsedTable } from '@/lib/parseSqlResponse';
 import type { DashboardTile, DashboardTileResult } from '@/types/dashboard';
-
-const TIME_FORMAT = 'MMM D, YYYY HH:mm';
 
 type Shown = 'chart' | 'table';
 
@@ -44,15 +43,15 @@ const toTable = ({ columns, rows }: DashboardTileResult): ParsedTable => ({
 const rowsText = (result: DashboardTileResult): string => {
 	const total = result.semantic_query.rows ?? result.rows.length;
 	if (result.semantic_query.cut) {
-		return `first ${result.rows.length.toLocaleString()} of ${total.toLocaleString()} rows`;
+		return t('dashboard.tile.rowsCut', { shown: result.rows.length, total });
 	}
-	return total === 1 ? '1 row' : `${total.toLocaleString()} rows`;
+	return t('dashboard.tile.rows', { count: total });
 };
 
 const ResultTable = ({ result }: { result: DashboardTileResult }) => {
 	const table = useMemo(() => toTable(result), [result]);
 	if (table.rows.length === 0) {
-		return <p className="text-sm text-muted-foreground">The query returned no rows.</p>;
+		return <p className="text-sm text-muted-foreground">{t('dashboard.tile.noRows')}</p>;
 	}
 	if (table.rows.length === 1 && table.columns.length === 1) {
 		const [column] = table.columns;
@@ -148,7 +147,7 @@ export const TileCard = ({
 									if (e.key === 'Escape') setEditing(false);
 								}}
 								className={INPUT_CLASS}
-								aria-label="Tile title"
+								aria-label={t('dashboard.tile.titleLabel')}
 							/>
 						</form>
 					) : (
@@ -163,58 +162,69 @@ export const TileCard = ({
 						{refreshing ? (
 							<>
 								<Spinner className="size-3" />
-								Refreshing
+								{t('dashboard.tile.refreshing')}
 							</>
 						) : result ? (
 							<>
 								<span>
-									Refreshed{' '}
-									<time dateTime={result.refreshed_at}>
-										{formatDate(result.refreshed_at, TIME_FORMAT)}
-									</time>
+									{tx('dashboard.tile.refreshedAt', {
+										time: (
+											<time dateTime={result.refreshed_at}>
+												{formatDate(result.refreshed_at, 'dateTime')}
+											</time>
+										),
+									})}
 								</span>
-								{result.build != null && <span>· build {result.build}</span>}
+								{result.build != null && (
+									<span>
+										·{' '}
+										{t('dashboard.tile.build', { build: String(result.build) })}
+									</span>
+								)}
 								<span>· {rowsText(result)}</span>
 							</>
 						) : (
-							'No result kept'
+							t('dashboard.tile.noResultKept')
 						)}
 					</p>
 				</div>
 				<div className="flex shrink-0 items-center gap-1.5">
 					{hasChart && (
-						<TabList label={`Show ${tile.title} as`} variant={TabsVariant.Segmented}>
+						<TabList
+							label={t('dashboard.tile.showAs', { title: tile.title })}
+							variant={TabsVariant.Segmented}
+						>
 							<Tab
 								variant={TabsVariant.Segmented}
 								selected={shown === 'chart'}
 								onClick={() => setShown('chart')}
 							>
-								Chart
+								{t('dashboard.tile.chart')}
 							</Tab>
 							<Tab
 								variant={TabsVariant.Segmented}
 								selected={shown === 'table'}
 								onClick={() => setShown('table')}
 							>
-								Table
+								{t('dashboard.tile.table')}
 							</Tab>
 						</TabList>
 					)}
 					<PopoverMenu
 						items={[
 							{
-								label: 'Refresh',
+								label: t('common.actions.refresh'),
 								icon: <Icon name={IconName.Refresh} />,
 								onClick: onRefresh,
 								disabled: refreshing,
 							},
 							{
-								label: 'Open query',
+								label: t('dashboard.tile.openQuery'),
 								icon: <Icon name={IconName.Connection} />,
 								onClick: onOpenQuery,
 							},
 							{
-								label: 'Rename',
+								label: t('common.actions.rename'),
 								icon: <Icon name={IconName.Pencil} />,
 								onClick: () => {
 									setTitle(tile.title);
@@ -222,7 +232,7 @@ export const TileCard = ({
 								},
 							},
 							{
-								label: 'Remove',
+								label: t('common.actions.remove'),
 								icon: <Icon name={IconName.Trash} />,
 								onClick: () => setConfirmRemove(true),
 								danger: true,
@@ -234,7 +244,7 @@ export const TileCard = ({
 								size={Size.SMALL}
 								iconOnly
 								onClick={toggle}
-								aria-label={`Actions for ${tile.title}`}
+								aria-label={t('dashboard.tile.actions', { title: tile.title })}
 							>
 								<Icon name={IconName.DotsVertical} />
 							</Button>
@@ -245,16 +255,20 @@ export const TileCard = ({
 
 			{tile.refresh_error && (
 				<Notice>
-					<span className="font-medium">{kept ? 'Not current.' : 'No result.'}</span>{' '}
+					<span className="font-medium">
+						{kept ? t('dashboard.tile.notCurrent') : t('dashboard.tile.noResult')}
+					</span>{' '}
 					{sentence(tile.refresh_error.message)}
 					{kept && (
 						<>
 							{' '}
-							The refresh of{' '}
-							<time dateTime={tile.refresh_error.at}>
-								{formatDate(tile.refresh_error.at, TIME_FORMAT)}
-							</time>{' '}
-							left the result as it was.
+							{tx('dashboard.tile.refreshLeftResult', {
+								time: (
+									<time dateTime={tile.refresh_error.at}>
+										{formatDate(tile.refresh_error.at, 'dateTime')}
+									</time>
+								),
+							})}
 						</>
 					)}
 				</Notice>
@@ -265,8 +279,8 @@ export const TileCard = ({
 					<div className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
 						<p>
 							{tile.refresh_error != null
-								? 'This tile shows nothing until a refresh of its query succeeds.'
-								: 'No result is kept for this tile. Refresh it to run its query.'}
+								? t('dashboard.tile.emptyAfterError')
+								: t('dashboard.tile.emptyNoResult')}
 						</p>
 						<Button
 							theme={ButtonTheme.Secondary}
@@ -275,7 +289,7 @@ export const TileCard = ({
 							disabled={refreshing}
 						>
 							<Icon name={IconName.Refresh} />
-							Refresh
+							{t('common.actions.refresh')}
 						</Button>
 					</div>
 				) : hasChart && shown === 'chart' && chartRaw != null ? (
@@ -287,15 +301,11 @@ export const TileCard = ({
 
 			<ConfirmModal
 				open={confirmRemove}
-				title="Remove tile"
-				confirmLabel="Remove"
-				message={
-					<>
-						This removes{' '}
-						<span className="font-medium text-foreground">{tile.title}</span> from the
-						dashboard for every member. The conversation it came from is kept.
-					</>
-				}
+				title={t('dashboard.remove.title')}
+				confirmLabel={t('common.actions.remove')}
+				message={tx('dashboard.remove.message', {
+					title: <span className="font-medium text-foreground">{tile.title}</span>,
+				})}
 				onConfirm={() => {
 					setConfirmRemove(false);
 					onRemove();

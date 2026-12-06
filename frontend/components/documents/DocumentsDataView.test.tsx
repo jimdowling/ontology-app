@@ -572,7 +572,7 @@ describe('the entries of Data > Documents', () => {
 		expect(waiting.textContent).toContain('Changedwwi_handbook.md');
 		expect(screen.getByText(/In no entry/)).toBeTruthy();
 		expect(screen.getByText('wwi_old_notice.pdf')).toBeTruthy();
-		expect(screen.getByText(/at its next run, Dec 06 2026/)).toBeTruthy();
+		expect(screen.getByText(/at its next run, Dec 6, 2026/)).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Add files for indexing' })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Index now' })).toBeNull();
 		expect(screen.queryByRole('button', { name: `Remove ${DOCS}` })).toBeNull();

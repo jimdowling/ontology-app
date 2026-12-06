@@ -6,6 +6,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { Button } from '@/common/Button';
 import { Size, ButtonTheme } from '@/enums/button';
 import { Modal, ModalBody, ModalFooter, ModalTitle } from './Modal';
+import { t } from '@/lib/i18n';
 
 type Tone = 'danger' | 'default';
 
@@ -27,8 +28,8 @@ export const ConfirmModal = ({
 	open,
 	title,
 	message,
-	confirmLabel = 'Delete',
-	cancelLabel = 'Cancel',
+	confirmLabel = t('common.actions.delete'),
+	cancelLabel = t('common.actions.cancel'),
 	onConfirm,
 	onCancel,
 	confirming = false,

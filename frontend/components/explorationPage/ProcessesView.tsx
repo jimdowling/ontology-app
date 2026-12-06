@@ -7,6 +7,7 @@ import { IconName } from '@/common/icons';
 import { ReviewStateChip } from '@/components/documents/ReviewStateChip';
 import { CommandTab } from '@/enums/commands';
 import { ReviewState } from '@/enums/documents';
+import { t } from '@/lib/i18n';
 import type {
 	DocumentGraph,
 	DocumentItem,
@@ -29,12 +30,6 @@ export const LANE_H = 164;
 const JUMP_LIFT = 12;
 
 const NO_ROLE = '';
-
-// No command adds a process: before the first, the backend answers every
-// command with interpret.NO_PROCESS.
-const EMPTY = 'No process yet: the documents job adds the processes your documents describe.';
-const EMPTY_EDITABLE =
-	'No process yet: the documents job adds the processes your documents describe, and you change them in Commands.';
 
 export type ProcessLane = { id: string; name: string; actor: DocumentProcessActor | null };
 export type PlacedStep = { step: DocumentProcessStep; lane: number; x: number; y: number };
@@ -68,7 +63,7 @@ export const processLayout = (process: DocumentProcess): ProcessLayout => {
 		const id = role?.id ?? NO_ROLE;
 		if (laneOf.has(id)) return;
 		laneOf.set(id, lanes.length);
-		lanes.push({ id, name: role?.name ?? 'No role', actor: role });
+		lanes.push({ id, name: role?.name ?? t('exploration.processes.noRole'), actor: role });
 	});
 	const placed = steps.map((step, column) => {
 		const lane = laneOf.get(step.roles[0]?.id ?? NO_ROLE) ?? 0;
@@ -117,14 +112,14 @@ export const processLayout = (process: DocumentProcess): ProcessLayout => {
 type Selected =
 	| { kind: 'process'; process: DocumentProcess }
 	| { kind: 'step'; process: DocumentProcess; step: DocumentProcessStep }
-	| { kind: 'actor'; label: 'Role' | 'System'; actor: DocumentProcessActor }
+	| { kind: 'actor'; actorKind: 'role' | 'system'; actor: DocumentProcessActor }
 	| { kind: 'rule'; rule: DocumentItem };
 
 /** What is open, by id: its card follows each read of the processes, as after a command. */
 type Selection =
 	| { kind: 'process'; processId: string }
 	| { kind: 'step'; processId: string; stepId: string }
-	| { kind: 'actor'; label: 'Role' | 'System'; actorId: string }
+	| { kind: 'actor'; actorKind: 'role' | 'system'; actorId: string }
 	| { kind: 'rule'; ruleId: string };
 
 const CHIP =
@@ -142,7 +137,7 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 	const marker = `arrow-${useId().replace(/:/g, '')}`;
 	return (
 		<section
-			aria-label={`Process ${process.name}`}
+			aria-label={t('exploration.processes.processLabel', { name: String(process.name) })}
 			className="space-y-3 rounded-lg border border-border bg-card p-4"
 		>
 			<header className="flex flex-wrap items-center gap-2">
@@ -162,7 +157,7 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 				<div
 					className="relative"
 					style={{ width: layout.width, height: layout.height }}
-					aria-label="Steps by role"
+					aria-label={t('exploration.processes.stepsByRole')}
 				>
 					{layout.lanes.map((lane, index) => (
 						<div
@@ -180,7 +175,7 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 											lane.actor &&
 											onSelect({
 												kind: 'actor',
-												label: 'Role',
+												actorKind: 'role',
 												actorId: lane.actor.id,
 											})
 										}
@@ -283,7 +278,7 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 											onClick={() =>
 												onSelect({
 													kind: 'actor',
-													label: 'System',
+													actorKind: 'system',
 													actorId: system.id,
 												})
 											}
@@ -346,11 +341,13 @@ type RuleListProps = {
 
 const RuleList = ({ rules, documents, onSelect }: RuleListProps) => (
 	<section
-		aria-label={`Business rules of ${documents}`}
+		aria-label={t('exploration.processes.rulesOf', { documents })}
 		className="rounded-lg border border-border bg-card p-4"
 	>
-		<p className="mb-1 text-xs font-semibold text-foreground">Business rules of {documents}</p>
-		<ul aria-label="Business rules" className="space-y-1">
+		<p className="mb-1 text-xs font-semibold text-foreground">
+			{t('exploration.processes.rulesOf', { documents })}
+		</p>
+		<ul aria-label={t('exploration.processes.rules')} className="space-y-1">
 			{rules.map((rule) => (
 				<li key={rule.id} className="flex items-start gap-2 text-xs">
 					<button
@@ -379,9 +376,9 @@ const selectedIn = (groups: ProcessGroup[], selection: Selection): Selected | nu
 	if (selection.kind === 'actor') {
 		const actor = processes
 			.flatMap((process) => process.steps)
-			.flatMap((step) => (selection.label === 'Role' ? step.roles : step.systems))
+			.flatMap((step) => (selection.actorKind === 'role' ? step.roles : step.systems))
 			.find((found) => found.id === selection.actorId);
-		return actor == null ? null : { kind: 'actor', label: selection.label, actor };
+		return actor == null ? null : { kind: 'actor', actorKind: selection.actorKind, actor };
 	}
 	const process = processes.find((p) => p.id === selection.processId);
 	if (process == null) return null;
@@ -462,7 +459,7 @@ export const ProcessesView = ({
 			card = (
 				<StatementCard
 					{...common}
-					kindLabel="Process"
+					kindLabel={t('exploration.kind.process')}
 					icon={IconName.Exploration}
 					title={selected.process.name ?? ''}
 					state={selected.process.state}
@@ -475,9 +472,12 @@ export const ProcessesView = ({
 			card = (
 				<StatementCard
 					{...common}
-					kindLabel="Step"
+					kindLabel={t('exploration.kind.step')}
 					icon={IconName.ChevronRight}
-					title={`${selected.process.name}, step ${step.position}`}
+					title={t('exploration.processes.stepTitle', {
+						process: String(selected.process.name),
+						position: String(step.position),
+					})}
 					state={step.state}
 					text={step.text}
 					items={[
@@ -494,8 +494,12 @@ export const ProcessesView = ({
 			card = (
 				<StatementCard
 					{...common}
-					kindLabel={selected.label}
-					icon={selected.label === 'Role' ? IconName.User : IconName.Connection}
+					kindLabel={t(
+						selected.actorKind === 'role'
+							? 'exploration.kind.role'
+							: 'exploration.kind.system',
+					)}
+					icon={selected.actorKind === 'role' ? IconName.User : IconName.Connection}
 					title={actor.name ?? ''}
 					state={actor.state}
 					items={own?.items ?? []}
@@ -506,7 +510,7 @@ export const ProcessesView = ({
 			card = (
 				<StatementCard
 					{...common}
-					kindLabel="Business rule"
+					kindLabel={t('exploration.kind.businessRule')}
 					icon={IconName.Lightning}
 					title={selected.rule.name ?? ''}
 					state={selected.rule.state}
@@ -525,11 +529,17 @@ export const ProcessesView = ({
 			<div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
 				<div
 					className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto"
-					aria-label="Processes"
+					aria-label={t('exploration.views.processes')}
 				>
+					{/* No command adds a process: before the first, the backend answers
+					every command with interpret.NO_PROCESS. */}
 					{shown.length === 0 && (
 						<p className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
-							{canDecide ? EMPTY_EDITABLE : EMPTY}
+							{t(
+								canDecide
+									? 'exploration.processes.emptyEditable'
+									: 'exploration.processes.empty',
+							)}
 						</p>
 					)}
 					{shown.map((group) => (

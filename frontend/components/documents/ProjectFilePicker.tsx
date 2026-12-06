@@ -9,6 +9,7 @@ import { Button } from '@/common/Button';
 import { CHECKBOX_CLASS } from '@/common/fieldClasses';
 import { Icon, IconName } from '@/common/icons';
 import { ButtonTheme, Size } from '@/enums/button';
+import { t } from '@/lib/i18n';
 import type { ProjectFile } from '@/types/documents';
 
 /** Items a directory shows at first, and how many more each "Show more" adds. */
@@ -39,7 +40,7 @@ const Directory = ({
 		queryKey: ['project-files', path, limit],
 		queryFn: async () => {
 			const res = await documentsApi.projectFiles(path, 0, limit);
-			if (res.error) throw new Error(res.message ?? 'Could not list this directory.');
+			if (res.error) throw new Error(res.message ?? t('documents.picker.listFailed'));
 			return { items: res.data ?? [], count: res.count ?? null, more: !!res.has_more };
 		},
 	});
@@ -53,7 +54,7 @@ const Directory = ({
 		</li>
 	);
 
-	if (isPending) return <ul>{note('Loading…')}</ul>;
+	if (isPending) return <ul>{note(t('common.status.loading'))}</ul>;
 	if (error != null) return <ul>{note(error.message, true)}</ul>;
 	return (
 		<ul className="space-y-0.5" role={depth === 0 ? 'tree' : 'group'}>
@@ -68,7 +69,11 @@ const Directory = ({
 							<button
 								type="button"
 								className="inline-flex w-4 shrink-0 items-center justify-center text-muted-foreground"
-								aria-label={`${open[item.path] ? 'Close' : 'Open'} ${item.name}`}
+								aria-label={
+									open[item.path]
+										? t('documents.picker.close', { name: item.name })
+										: t('documents.picker.open', { name: item.name })
+								}
 								onClick={() =>
 									setOpen((current) => ({
 										...current,
@@ -89,7 +94,7 @@ const Directory = ({
 							className={CHECKBOX_CLASS}
 							checked={selected.has(item.path)}
 							onChange={() => onToggle(item)}
-							aria-label={`Choose ${item.path}`}
+							aria-label={t('documents.picker.choose', { path: item.path })}
 						/>
 						<Icon
 							name={item.dir ? IconName.Folder : IconName.Document}
@@ -107,7 +112,7 @@ const Directory = ({
 					)}
 				</li>
 			))}
-			{data.items.length === 0 && note('Empty')}
+			{data.items.length === 0 && note(t('documents.picker.empty'))}
 			{data.more &&
 				(limit < MOST ? (
 					<li style={indent(depth + 1)}>
@@ -118,13 +123,17 @@ const Directory = ({
 							onClick={() => setLimit((current) => Math.min(current + PAGE, MOST))}
 						>
 							{data.count == null
-								? 'Show more'
-								: `Show more (${data.count - data.items.length} left)`}
+								? t('documents.picker.showMore')
+								: t('documents.picker.showMoreLeft', {
+										count: data.count - data.items.length,
+									})}
 						</Button>
 					</li>
 				) : (
 					note(
-						`The first ${MOST}${data.count == null ? '' : ` of ${data.count}`}: choose the directory to read every file in it.`,
+						data.count == null
+							? t('documents.picker.first', { most: MOST })
+							: t('documents.picker.firstOf', { most: MOST, count: data.count }),
 					)
 				))}
 		</ul>
@@ -140,7 +149,7 @@ const Directory = ({
 export const ProjectFilePicker = ({ selected, onToggle }: PickerProps) => (
 	<div
 		className="max-h-72 overflow-y-auto rounded-lg border border-border bg-card p-2"
-		aria-label="Project files"
+		aria-label={t('documents.picker.label')}
 	>
 		<Directory path="" depth={0} selected={selected} onToggle={onToggle} />
 	</div>

@@ -9,15 +9,14 @@ import { Tooltip } from '@/common/Tooltip';
 import { RemovalCheckbox, type DocumentSelection } from '@/components/documents/RemoveDocuments';
 import { DocumentState } from '@/enums/documents';
 import { extractionNote, fileName, kindsLabel } from '@/lib/documents';
+import { formatNumber, t, type TextKey } from '@/lib/i18n';
 import type { DocumentSummary } from '@/types/documents';
 
-export const DOCUMENT_TIME = 'MMM DD YYYY HH:mm';
-
-const STATE_LABEL: Record<DocumentState, string> = {
-	[DocumentState.Indexed]: 'Indexed',
-	[DocumentState.Pending]: 'Indexed; extraction pending',
-	[DocumentState.Failed]: 'Failed',
-	[DocumentState.Removing]: 'Leaves at the next run',
+const STATE_LABEL: Record<DocumentState, TextKey> = {
+	[DocumentState.Indexed]: 'documents.state.indexed',
+	[DocumentState.Pending]: 'documents.state.pending',
+	[DocumentState.Failed]: 'documents.state.failed',
+	[DocumentState.Removing]: 'documents.state.removing',
 };
 
 const STATE_CLASS: Record<DocumentState, string> = {
@@ -32,7 +31,7 @@ export const StateBadge = ({ state }: { state: DocumentState | null | undefined 
 		<span
 			className={`rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${STATE_CLASS[state]}`}
 		>
-			{STATE_LABEL[state]}
+			{t(STATE_LABEL[state])}
 		</span>
 	);
 
@@ -64,8 +63,8 @@ const FileCell = ({ document, selected, onOpen }: FileCellProps) => {
 						href={document.link}
 						target="_blank"
 						rel="noopener noreferrer"
-						aria-label={`Open ${name} in the file browser`}
-						title="Open in the file browser"
+						aria-label={t('documents.file.openNamedInFileBrowser', { name })}
+						title={t('documents.file.openInFileBrowser')}
 						className="rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
 					>
 						<Icon name={IconName.ExternalLink} className="size-3 shrink-0" />
@@ -82,7 +81,10 @@ const FileCell = ({ document, selected, onOpen }: FileCellProps) => {
 /** When a file was extracted, or a dash whose tooltip says why there is no date. */
 const ExtractedCell = ({ document }: { document: DocumentSummary }) => {
 	if (document.extracted_at)
-		return `${formatDate(document.extracted_at, DOCUMENT_TIME)} (version ${document.extraction_version ?? '?'})`;
+		return t('documents.rows.extractedVersion', {
+			date: formatDate(document.extracted_at, 'dateTime'),
+			version: String(document.extraction_version ?? '?'),
+		});
 	const note = extractionNote(document);
 	return (
 		<Tooltip content={note}>
@@ -149,15 +151,15 @@ export const DocumentTable = ({
 				<tr>
 					{selection != null && (
 						<th className="w-6 py-1 pr-2 font-medium">
-							<span className="sr-only">Select</span>
+							<span className="sr-only">{t('documents.table.select')}</span>
 						</th>
 					)}
-					<th className="py-1 pr-3 font-medium">File</th>
-					<th className="py-1 pr-3 font-medium">Kind</th>
-					<th className="py-1 pr-3 font-medium">State</th>
-					<th className="py-1 pr-3 font-medium">Pages</th>
-					<th className="py-1 pr-3 font-medium">Passages</th>
-					<th className="py-1 font-medium">Extracted</th>
+					<th className="py-1 pr-3 font-medium">{t('documents.table.file')}</th>
+					<th className="py-1 pr-3 font-medium">{t('documents.table.kind')}</th>
+					<th className="py-1 pr-3 font-medium">{t('documents.table.state')}</th>
+					<th className="py-1 pr-3 font-medium">{t('documents.table.pages')}</th>
+					<th className="py-1 pr-3 font-medium">{t('documents.table.passages')}</th>
+					<th className="py-1 font-medium">{t('documents.table.extracted')}</th>
 				</tr>
 			</thead>
 			{groups.map((group) => (
@@ -208,7 +210,9 @@ export const DocumentTable = ({
 								{selection?.selected.has(document.id) &&
 									selection.failed.has(document.id) && (
 										<span className="block text-destructive-foreground">
-											Not removed: {selection.failed.get(document.id)}
+											{t('documents.rows.notRemoved', {
+												reason: selection.failed.get(document.id) ?? '',
+											})}
 										</span>
 									)}
 							</td>
@@ -216,8 +220,12 @@ export const DocumentTable = ({
 							<td className="py-1 pr-3">
 								<StateBadge state={document.state} />
 							</td>
-							<td className="py-1 pr-3 tabular-nums">{document.pages ?? ''}</td>
-							<td className="py-1 pr-3 tabular-nums">{document.passages ?? ''}</td>
+							<td className="py-1 pr-3 tabular-nums">
+								{document.pages != null ? formatNumber(document.pages) : ''}
+							</td>
+							<td className="py-1 pr-3 tabular-nums">
+								{document.passages != null ? formatNumber(document.passages) : ''}
+							</td>
 							<td className="py-1 tabular-nums">
 								<ExtractedCell document={document} />
 							</td>

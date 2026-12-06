@@ -22,7 +22,7 @@ import {
 	type TreeFolder,
 	type TreeNode,
 } from '@/lib/fileTree';
-import { plural } from '@/lib/plural';
+import { t, tx } from '@/lib/i18n';
 import type { AvailableFile, DocumentSummary, DocumentsEntryView } from '@/types/documents';
 
 const FOLDER_KEY = 'd:';
@@ -166,49 +166,51 @@ export const FilesView = ({
 		<div className="grid gap-4 lg:grid-cols-[minmax(16rem,24rem)_minmax(0,1fr)]">
 			<div className="min-w-0 space-y-2 rounded-lg border border-border bg-card p-3">
 				<nav
-					aria-label="Folder in view"
+					aria-label={t('documents.files.folderInView')}
 					className="flex flex-wrap items-center gap-1 text-xs"
 				>
-					{[{ name: 'Project', path: '' }, ...crumbs].map((crumb, index, all) => (
-						<Fragment key={crumb.path}>
-							{index > 0 && (
-								<Icon
-									name={IconName.ChevronRight}
-									className="size-3 shrink-0 text-muted-foreground"
-									aria-hidden
-								/>
-							)}
-							{index === all.length - 1 ? (
-								<span
-									aria-current="location"
-									className="font-medium text-foreground"
-								>
-									{crumb.name}
-								</span>
-							) : (
-								<button
-									type="button"
-									onClick={() => goTo(crumb.path)}
-									className="rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-								>
-									{crumb.name}
-								</button>
-							)}
-						</Fragment>
-					))}
+					{[{ name: t('documents.files.project'), path: '' }, ...crumbs].map(
+						(crumb, index, all) => (
+							<Fragment key={crumb.path}>
+								{index > 0 && (
+									<Icon
+										name={IconName.ChevronRight}
+										className="size-3 shrink-0 text-muted-foreground"
+										aria-hidden
+									/>
+								)}
+								{index === all.length - 1 ? (
+									<span
+										aria-current="location"
+										className="font-medium text-foreground"
+									>
+										{crumb.name}
+									</span>
+								) : (
+									<button
+										type="button"
+										onClick={() => goTo(crumb.path)}
+										className="rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+									>
+										{crumb.name}
+									</button>
+								)}
+							</Fragment>
+						),
+					)}
 				</nav>
 				<SearchInput
 					value={search}
 					onChange={setSearch}
-					placeholder="Search file names"
-					aria-label="Search the indexed files by name"
+					placeholder={t('documents.files.searchPlaceholder')}
+					aria-label={t('documents.files.searchLabel')}
 				/>
 				<div className="max-h-[65vh] overflow-y-auto">
 					{rows.length === 0 ? (
 						<p className="px-1 py-2 text-xs text-muted-foreground">
 							{search.trim() !== ''
-								? `No file name holds "${search.trim()}".`
-								: 'No file of this kind is indexed or available for indexing.'}
+								? t('documents.files.noMatch', { search: search.trim() })
+								: t('documents.files.noneOfKind')}
 						</p>
 					) : (
 						<FileTree
@@ -253,7 +255,7 @@ export const FilesView = ({
 					/>
 				) : (
 					<p className="text-xs text-muted-foreground">
-						Select a file to see its details.
+						{t('documents.files.selectFile')}
 					</p>
 				)}
 			</div>
@@ -262,16 +264,22 @@ export const FilesView = ({
 };
 
 const FolderSummary = ({ folder, path }: { folder: TreeFolder | null; path: string }) => (
-	<section aria-label={`Details of ${path}`} className="space-y-1 text-xs">
+	<section
+		aria-label={t('documents.details.label', { name: path })}
+		className="space-y-1 text-xs"
+	>
 		<h3 className="font-mono text-sm font-semibold wrap-anywhere text-foreground">{path}</h3>
 		{folder != null && (
 			<p className="text-foreground">
-				{plural(folder.indexed, 'indexed file')}
-				{folder.available > 0 &&
-					`, ${plural(folder.available, 'file')} available for indexing`}
+				{folder.available > 0
+					? t('documents.files.folderIndexedAvailable', {
+							count: folder.indexed,
+							available: t('documents.count.files', { count: folder.available }),
+						})
+					: t('documents.files.folderIndexed', { count: folder.indexed })}
 			</p>
 		)}
-		<p className="text-muted-foreground">Select a file to see its details.</p>
+		<p className="text-muted-foreground">{t('documents.files.selectFile')}</p>
 	</section>
 );
 
@@ -282,7 +290,10 @@ type AvailableSummaryProps = {
 };
 
 const AvailableSummary = ({ path, file, entry }: AvailableSummaryProps) => (
-	<section aria-label={`Details of ${fileName(path)}`} className="space-y-2 text-xs">
+	<section
+		aria-label={t('documents.details.label', { name: fileName(path) })}
+		className="space-y-2 text-xs"
+	>
 		<div className="space-y-1">
 			<h3 className="text-sm font-semibold wrap-anywhere text-foreground">
 				{fileName(path)}
@@ -291,14 +302,19 @@ const AvailableSummary = ({ path, file, entry }: AvailableSummaryProps) => (
 		</div>
 		<p className="text-foreground">
 			{file?.change === FileChange.Changed
-				? 'Changed since it was indexed: '
-				: 'Available for indexing: '}
-			the documents job reads it at its next run, or at once with Index now.
+				? t('documents.files.changedSummary')
+				: t('documents.files.availableSummary')}
 		</p>
 		{entry != null && (
 			<p className="text-muted-foreground">
-				In the entry <span className="font-mono">{entry.path}</span>
-				{file != null && `, ${plural(file.size, 'byte')}`}.
+				{file != null
+					? tx('documents.files.inEntrySize', {
+							path: <span className="font-mono">{entry.path}</span>,
+							size: t('documents.count.bytes', { count: file.size }),
+						})
+					: tx('documents.files.inEntry', {
+							path: <span className="font-mono">{entry.path}</span>,
+						})}
 			</p>
 		)}
 	</section>

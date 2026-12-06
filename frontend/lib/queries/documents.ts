@@ -5,24 +5,25 @@ import { queryOptions } from '@tanstack/react-query';
 
 import { documentsApi } from '@/api/documents';
 import type { DocumentSummary } from '@/types/documents';
+import { t } from '@/lib/i18n';
 
 const readEntries = async () => {
 	const res = await documentsApi.entries();
 	if (res.error || res.data == null)
-		throw new Error(res.message ?? 'Failed to load the documents entries.');
+		throw new Error(res.message ?? t('common.queries.entriesLoadFailed'));
 	return { entries: res.data, job: res.job };
 };
 
 const readDocuments = async (): Promise<DocumentSummary[]> => {
 	const res = await documentsApi.list();
-	if (res.error) throw new Error(res.message ?? 'Failed to load documents.');
+	if (res.error) throw new Error(res.message ?? t('common.queries.documentsLoadFailed'));
 	return res.data ?? [];
 };
 
 const readIndexedCount = async (): Promise<number | null> => {
 	const res = await documentsApi.indexedCount();
 	if (res.error || res.data == null)
-		throw new Error(res.message ?? 'Failed to count the documents.');
+		throw new Error(res.message ?? t('common.queries.documentsCountFailed'));
 	return res.data.indexed;
 };
 

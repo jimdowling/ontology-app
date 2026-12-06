@@ -12,6 +12,7 @@ import { PropertyRow } from '@/common/PropertyRow';
 import { Text } from '@/common/Text';
 import { TextVariant } from '@/enums/text';
 import { ExplorationLayer } from '@/enums/exploration';
+import { t, type TextKey } from '@/lib/i18n';
 import type { DocumentGraph, DocumentGraphLink } from '@/types/documents';
 import type {
 	ExplorationGraph,
@@ -41,11 +42,11 @@ export const buildSemanticGraph = (graph: SemanticExplorationGraph): Exploration
 	})),
 });
 
-const STATEMENT_LABEL: Record<string, string> = {
-	IS_A: 'is a',
-	PART_OF: 'part of',
-	ABOUT: 'about',
-	SAME_AS: 'same as',
+const STATEMENT_LABEL: Record<string, TextKey> = {
+	IS_A: 'exploration.edge.isA',
+	PART_OF: 'exploration.edge.partOf',
+	ABOUT: 'exploration.edge.about',
+	SAME_AS: 'exploration.edge.sameAs',
 };
 
 // A cardinality as the document words it, in the short form an edge's label
@@ -59,10 +60,16 @@ const CARDINALITY: Record<string, string> = {
 
 /** What a stated edge says on the canvas: `is a`, or a relationship's name and cardinality. */
 export const statementLabel = (link: DocumentGraphLink): string => {
-	if (link.kind !== 'RELATED_TO') return STATEMENT_LABEL[link.kind] ?? link.kind;
-	const name = link.name ?? 'related to';
+	if (link.kind !== 'RELATED_TO') {
+		const label = STATEMENT_LABEL[link.kind];
+		return label == null ? link.kind : t(label);
+	}
+	const name = link.name ?? t('exploration.edge.relatedTo');
 	if (!link.cardinality) return name;
-	return `${name} ${CARDINALITY[link.cardinality.toLowerCase()] ?? `(${link.cardinality})`}`;
+	return t('exploration.edge.withCardinality', {
+		name,
+		cardinality: CARDINALITY[link.cardinality.toLowerCase()] ?? `(${link.cardinality})`,
+	});
 };
 
 const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
@@ -187,7 +194,7 @@ export const ActiveTermCard = ({
 	<section className="absolute right-4 top-20 bottom-28 z-20 flex w-[380px] flex-col overflow-hidden rounded-lg border border-border bg-card shadow-xl">
 		<header className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2.5">
 			<p className="text-xs font-semibold text-foreground">
-				Showing info on this Semantic Object
+				{t('exploration.termCard.showing')}
 			</p>
 			<Button
 				theme={ButtonTheme.IconNeutral}
@@ -195,7 +202,7 @@ export const ActiveTermCard = ({
 				iconOnly
 				type="button"
 				onClick={onClose}
-				aria-label="Close term details"
+				aria-label={t('exploration.termCard.close')}
 			>
 				<Icon name={IconName.Close} className="h-4 w-4" />
 			</Button>
@@ -207,7 +214,9 @@ export const ActiveTermCard = ({
 					<Text as="h2" text={node.name} variant={TextVariant.Heading} />
 					{node.synonyms.length > 0 && (
 						<Text as="p" variant={TextVariant.Caption}>
-							Synonyms: {node.synonyms.join(', ')}
+							{t('exploration.hoverCard.synonyms', {
+								synonyms: node.synonyms.join(', '),
+							})}
 						</Text>
 					)}
 				</div>
@@ -219,29 +228,34 @@ export const ActiveTermCard = ({
 					type="button"
 					onClick={onView}
 				>
-					View Term
+					{t('exploration.termCard.view')}
 				</Button>
 			</div>
 			<div className="flex flex-col gap-2">
-				<PropertyRow label="Name" value={node.name} />
-				<PropertyRow label="Description" value={node.description ?? ''} />
-				<PropertyRow label="ID" value={node.id} monospace />
+				<PropertyRow label={t('common.fields.name')} value={node.name} />
+				<PropertyRow
+					label={t('common.fields.description')}
+					value={node.description ?? ''}
+				/>
+				<PropertyRow label={t('exploration.card.id')} value={node.id} monospace />
 			</div>
 			<div className="grid grid-cols-2 gap-2">
 				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground">
-					Related Terms: {node.relationshipCount}
+					{t('exploration.termCard.relatedTerms', { count: node.relationshipCount })}
 					<DetailLinkButton
 						count={node.relationshipCount}
 						onClick={onShowRelationships}
-						label="View related Terms"
+						label={t('exploration.termCard.viewRelatedTerms')}
 					/>
 				</span>
 				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground">
-					Attribute Columns: {node.columnAttributesCount}
+					{t('exploration.termCard.attributeColumns', {
+						count: node.columnAttributesCount,
+					})}
 					<DetailLinkButton
 						count={node.columnAttributesCount}
 						onClick={onShowColumnAttributes}
-						label="View Attribute Columns"
+						label={t('exploration.termCard.viewAttributeColumns')}
 					/>
 				</span>
 			</div>

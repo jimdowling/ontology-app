@@ -5,12 +5,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cancelChat, streamChat, watchChat } from '@/api/chat';
 import { conversationsApi, toConversation } from '@/api/conversations';
-import { GENERIC_ANSWER_ERROR, buildSqlAnswerMessage, isResultMessage } from '@/lib/answerMessages';
+import { buildSqlAnswerMessage, genericAnswerError, isResultMessage } from '@/lib/answerMessages';
+import { t } from '@/lib/i18n';
 import type { ChartsEvent, ChatMessage, GraphStep, ResultEvent, StepEvent } from '@/types/chat';
 
 let nextId = 0;
 const uid = () => `msg-${Date.now()}-${nextId++}`;
 
+// eslint-disable-next-line i18n/no-literal-ui-text -- the chat route's 409 detail, compared, never shown
 const CONVERSATION_IN_PROGRESS = 'Conversation in progress';
 
 const REFETCH_DELAY_MS = 1000;
@@ -327,7 +329,11 @@ export const useChat = () => {
 
 					setSteps((prev) => [
 						...prev.map((s) => ({ ...s, status: 'completed' as const })),
-						{ node: 'visualize', label: 'Building charts', status: 'active' as const },
+						{
+							node: 'visualize',
+							label: t('chat.steps.buildingCharts'),
+							status: 'active' as const,
+						},
 					]);
 				},
 
@@ -360,7 +366,7 @@ export const useChat = () => {
 					if (requestId !== requestIdRef.current) {
 						return;
 					}
-					const message = event.message.trim() || GENERIC_ANSWER_ERROR;
+					const message = event.message.trim() || genericAnswerError();
 					// Keep the query that failed attached to the error bubble —
 					// the backend persists it the same way, so a reload shows the
 					// same thing.
@@ -512,7 +518,7 @@ export const useChat = () => {
 							...prev.map((s) => ({ ...s, status: 'completed' as const })),
 							{
 								node: 'visualize',
-								label: 'Building charts',
+								label: t('chat.steps.buildingCharts'),
 								status: 'active' as const,
 							},
 						]);
@@ -541,7 +547,7 @@ export const useChat = () => {
 					},
 
 					onError(event) {
-						const message = event.message.trim() || GENERIC_ANSWER_ERROR;
+						const message = event.message.trim() || genericAnswerError();
 						finishRun();
 
 						// Another stream already owns this conversation (a second tab,

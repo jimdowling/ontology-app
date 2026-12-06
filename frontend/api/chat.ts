@@ -11,9 +11,10 @@ import type {
 	ChartsEvent,
 	ErrorEvent,
 } from '@/types/chat';
+import { t } from '@/lib/i18n/translate';
 
 const getResponseErrorMessage = async (res: Response): Promise<string> => {
-	const fallback = `Server responded with ${res.status}`;
+	const fallback = t('chat.errors.serverStatus', { status: String(res.status) });
 	const text = await res.text().catch(() => '');
 	if (!text) return fallback;
 
@@ -123,7 +124,7 @@ const consumeSseStream = async (res: Response, callbacks: ChatEventCallbacks): P
 	if (!streamCompleted) {
 		callbacks.onError({
 			type: 'error',
-			message: 'Connection closed before the agent finished.',
+			message: t('chat.errors.connectionClosed'),
 		});
 		return;
 	}
@@ -173,7 +174,7 @@ export const streamChat = (
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			callbacks.onError({
 				type: 'error',
-				message: err instanceof Error ? err.message : 'Unknown error',
+				message: err instanceof Error ? err.message : t('chat.errors.unknown'),
 			});
 		}
 	})();
@@ -214,7 +215,7 @@ export const watchChat = (
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			callbacks.onError({
 				type: 'error',
-				message: err instanceof Error ? err.message : 'Unknown error',
+				message: err instanceof Error ? err.message : t('chat.errors.unknown'),
 			});
 		}
 	})();

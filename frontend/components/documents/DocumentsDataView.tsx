@@ -14,11 +14,7 @@ import { notify } from '@/common/notifier';
 import { SkeletonRows } from '@/common/Skeleton';
 import { Tab, TabList } from '@/common/Tabs';
 import { AddDocumentsDialog } from '@/components/documents/AddDocumentsDialog';
-import {
-	DOCUMENT_TIME,
-	DocumentTable,
-	type DocumentGroup,
-} from '@/components/documents/DocumentRows';
+import { DocumentTable, type DocumentGroup } from '@/components/documents/DocumentRows';
 import { ExtractedItemsView } from '@/components/documents/ExtractedItemsView';
 import { FilesView } from '@/components/documents/FilesView';
 import { KindFilterControl } from '@/components/documents/KindFilterControl';
@@ -41,6 +37,7 @@ import {
 	jobErrorTitle,
 	matchesKind,
 } from '@/lib/documents';
+import { t, tx, type TextKey } from '@/lib/i18n';
 import { documentQueries } from '@/lib/queries/documents';
 import type {
 	DocumentSummary,
@@ -49,14 +46,15 @@ import type {
 	EntryFileCounts,
 } from '@/types/documents';
 
+const CONFIG_FILE = 'ontology.yaml';
+
 /** When the files waiting are read, as the job's schedule says. */
 export const jobText = (job: DocumentsJob | undefined): string => {
-	if (job == null || !job.exists)
-		return 'The system has no documents job yet; adding files or Index now makes one.';
-	if (job.error) return `The documents job cannot be read: ${job.error}`;
+	if (job == null || !job.exists) return t('documents.job.none');
+	if (job.error) return t('documents.job.unreadable', { error: job.error });
 	if (job.next_run)
-		return `The documents job reads new and changed files at its next run, ${formatDate(job.next_run, DOCUMENT_TIME)}, or now with Index now.`;
-	return 'The documents job is not scheduled: new and changed files are read when it is started.';
+		return t('documents.job.nextRun', { date: formatDate(job.next_run, 'dateTime') });
+	return t('documents.job.unscheduled');
 };
 
 type EntryHeaderProps = {
@@ -68,8 +66,8 @@ type EntryHeaderProps = {
 
 const EntryHeader = ({ entry, counts, canManage, onRemove }: EntryHeaderProps) => {
 	const chips = [
-		...entry.include.map((pattern) => `only ${pattern}`),
-		...entry.exclude.map((pattern) => `not ${pattern}`),
+		...entry.include.map((pattern) => t('documents.entry.only', { pattern })),
+		...entry.exclude.map((pattern) => t('documents.entry.not', { pattern })),
 	];
 	return (
 		<div className="space-y-2">
@@ -85,16 +83,16 @@ const EntryHeader = ({ entry, counts, canManage, onRemove }: EntryHeaderProps) =
 						theme={ButtonTheme.DangerSubtle}
 						size={Size.SMALL}
 						type="button"
-						aria-label={`Remove ${entry.path}`}
+						aria-label={t('documents.entry.removeLabel', { path: entry.path })}
 						onClick={() => onRemove(entry)}
 					>
-						Remove
+						{t('common.actions.remove')}
 					</Button>
 				)}
 			</div>
 			<p className="text-xs text-muted-foreground">
 				{entry.files != null && entryFilesText(entry, counts)}
-				{entry.truncated && '; the listing stopped at 10,000 files'}
+				{entry.truncated && t('documents.files.listingStopped', { limit: 10000 })}
 				{chips.length > 0 && ` · ${chips.join(' · ')}`}
 			</p>
 			{entry.app_classification != null && (
@@ -120,13 +118,18 @@ const EntryHeader = ({ entry, counts, canManage, onRemove }: EntryHeaderProps) =
 const AvailableFiles = ({ entry }: { entry: DocumentsEntryView }) => (
 	<div className="space-y-1">
 		<h4 className="text-xs font-semibold text-foreground">
-			Available for indexing ({entry.available.length})
+			{t('documents.available.title', { count: entry.available.length })}
 		</h4>
-		<ul aria-label={`Available for indexing in ${entry.path}`} className="space-y-0.5">
+		<ul
+			aria-label={t('documents.available.label', { path: entry.path })}
+			className="space-y-0.5"
+		>
 			{entry.available.map((file) => (
 				<li key={file.path} className="flex items-center gap-2 text-xs">
 					<span className="rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">
-						{file.change === FileChange.New ? 'New' : 'Changed'}
+						{file.change === FileChange.New
+							? t('documents.available.new')
+							: t('documents.available.changed')}
 					</span>
 					<span className="font-mono wrap-anywhere text-foreground">
 						{file.path.startsWith(`${entry.path}/`)
@@ -139,19 +142,17 @@ const AvailableFiles = ({ entry }: { entry: DocumentsEntryView }) => (
 	</div>
 );
 
-const ORPHANS_HEADER = (
+const OrphansHeader = () => (
 	<div className="space-y-1">
-		<h3 className="text-sm font-semibold text-foreground">In no entry</h3>
-		<p className="text-xs text-muted-foreground">
-			The next documents run takes these out of the search and the ontology.
-		</p>
+		<h3 className="text-sm font-semibold text-foreground">{t('documents.orphans.title')}</h3>
+		<p className="text-xs text-muted-foreground">{t('documents.orphans.help')}</p>
 	</div>
 );
 
-const TAB_LABEL: Record<DocumentsTab, string> = {
-	[DocumentsTab.Files]: 'Files',
-	[DocumentsTab.Entries]: 'Entries',
-	[DocumentsTab.Items]: 'Extracted items',
+const TAB_LABEL: Record<DocumentsTab, TextKey> = {
+	[DocumentsTab.Files]: 'documents.tab.files',
+	[DocumentsTab.Entries]: 'documents.tab.entries',
+	[DocumentsTab.Items]: 'documents.tab.items',
 };
 
 const tabOf = (value: string | null): DocumentsTab =>
@@ -210,12 +211,12 @@ export const DocumentsDataView = () => {
 		const res = await documentsApi.run();
 		setBusy(false);
 		if (res.error || res.job == null) {
-			notify.error('The documents job did not start', res.message);
+			notify.error(t('documents.job.notStarted'), res.message);
 			return;
 		}
 		if (res.job.error) notify.error(jobErrorTitle(res.job), res.job.error);
-		else if (res.job.started) notify.success('The documents job started');
-		else notify.success('A documents run is under way', 'The next one reads what is new.');
+		else if (res.job.started) notify.success(t('documents.job.started'));
+		else notify.success(t('documents.job.runUnderWay'), t('documents.job.nextReadsNew'));
 		refresh();
 	};
 
@@ -225,10 +226,13 @@ export const DocumentsDataView = () => {
 		const res = await documentsApi.removeEntry(removing.path);
 		setBusy(false);
 		if (res.error) {
-			setRemoveError(res.message ?? 'The entry was not removed.');
+			setRemoveError(res.message ?? t('documents.entry.notRemoved'));
 			return;
 		}
-		notify.success('Entry removed', `The next documents run takes ${removing.path} out.`);
+		notify.success(
+			t('documents.entry.removed'),
+			t('documents.entry.removedDetail', { path: removing.path }),
+		);
 		setRemoving(null);
 		setRemoveError(null);
 		refresh();
@@ -262,23 +266,22 @@ export const DocumentsDataView = () => {
 			/>
 		),
 		documents: owned,
-		empty: 'No file of it is indexed yet.',
+		empty: t('documents.entry.noFileIndexed'),
 		footer: entry.available.length > 0 ? <AvailableFiles entry={entry} /> : undefined,
 		marked: entry.path === markedEntry,
 	}));
 	if (orphans.length > 0)
-		entryGroups.push({ key: '/orphans', header: ORPHANS_HEADER, documents: orphans });
+		entryGroups.push({ key: '/orphans', header: <OrphansHeader />, documents: orphans });
 
 	return (
 		<div className="w-full max-w-6xl space-y-4 px-5 py-5">
 			<div className="flex flex-wrap items-start gap-3">
 				<div className="min-w-0 flex-1">
-					<h2 className="text-base font-semibold text-foreground">Documents</h2>
+					<h2 className="text-base font-semibold text-foreground">
+						{t('documents.view.title')}
+					</h2>
 					<p className="mt-1 text-sm text-muted-foreground">
-						The files of the system&apos;s documents entries, set in its{' '}
-						<code>ontology.yaml</code>. Every file is indexed for search; glossaries and
-						guides are also read for terms, processes, roles and rules, which are used
-						at once, with their citation, until a person certifies or rejects them.
+						{tx('documents.view.intro', { file: <code>{CONFIG_FILE}</code> })}
 					</p>
 				</div>
 				{canManage && (
@@ -291,7 +294,7 @@ export const DocumentsDataView = () => {
 							disabled={busy}
 							onClick={indexNow}
 						>
-							Index now
+							{t('documents.view.indexNow')}
 						</Button>
 						<Button
 							theme={ButtonTheme.Primary}
@@ -299,7 +302,7 @@ export const DocumentsDataView = () => {
 							type="button"
 							onClick={() => setAdding(true)}
 						>
-							Add files for indexing
+							{t('documents.view.addFiles')}
 						</Button>
 					</div>
 				)}
@@ -307,7 +310,7 @@ export const DocumentsDataView = () => {
 			{/* h-12 and no wrapping: the Entries table's column names stick at top-12, below it. */}
 			<div className="sticky top-0 z-20 -mx-5 flex h-12 items-center gap-3 overflow-x-auto bg-background px-5">
 				<KindFilterControl value={kind} onChange={chooseKind} />
-				<TabList label="Documents views" variant={TabsVariant.Segmented}>
+				<TabList label={t('documents.view.tabs')} variant={TabsVariant.Segmented}>
 					{Object.values(DocumentsTab).map((value) => (
 						<Tab
 							key={value}
@@ -315,7 +318,7 @@ export const DocumentsDataView = () => {
 							selected={tab === value}
 							onClick={() => show({ tab: value })}
 						>
-							{TAB_LABEL[value]}
+							{t(TAB_LABEL[value])}
 						</Tab>
 					))}
 				</TabList>
@@ -325,7 +328,7 @@ export const DocumentsDataView = () => {
 			) : entries.error != null || documents.error != null ? (
 				<EmptyState
 					variant={EmptyStateVariant.Inline}
-					title="Could not load the documents"
+					title={t('documents.view.loadFailed')}
 					description={(entries.error ?? documents.error)?.message}
 				/>
 			) : (
@@ -343,11 +346,11 @@ export const DocumentsDataView = () => {
 					) : nothing ? (
 						<EmptyState
 							variant={EmptyStateVariant.Inline}
-							title="No documents yet"
+							title={t('documents.view.empty')}
 							description={
 								canManage
-									? 'Add files for indexing to have them searched and read into the ontology.'
-									: 'A Data owner adds the files to index.'
+									? t('documents.view.emptyCanManage')
+									: t('documents.view.emptyReader')
 							}
 						/>
 					) : tab === DocumentsTab.Files ? (
@@ -367,13 +370,13 @@ export const DocumentsDataView = () => {
 						<>
 							{groups.length === 0 && (
 								<p className="text-sm text-muted-foreground">
-									No entry holds a file of this kind.
+									{t('documents.view.noEntryOfKind')}
 								</p>
 							)}
 							{entryGroups.length > 0 && (
 								<div className="rounded-lg border border-border bg-card px-4 pb-3">
 									<DocumentTable
-										label="Documents entries"
+										label={t('documents.view.entriesTable')}
 										groups={entryGroups}
 										onOpen={open}
 										headerOffset="top-12"
@@ -388,9 +391,9 @@ export const DocumentsDataView = () => {
 			<AddDocumentsDialog open={adding} onClose={() => setAdding(false)} />
 			<ConfirmModal
 				open={removing != null}
-				title="Remove the entry"
-				message={`The next documents run takes the passages and statements of the files of ${removing?.path ?? ''} out, unless another entry covers them.`}
-				confirmLabel="Remove"
+				title={t('documents.entry.removeTitle')}
+				message={t('documents.entry.removeMessage', { path: removing?.path ?? '' })}
+				confirmLabel={t('common.actions.remove')}
 				onConfirm={remove}
 				onCancel={() => {
 					setRemoving(null);

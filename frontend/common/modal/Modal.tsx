@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { Button } from '@/common/Button';
 import { Icon, IconName } from '@/common/icons';
 import { ButtonTheme, Size } from '@/enums/button';
+import { t } from '@/lib/i18n';
 
 type ModalProps = {
 	open: boolean;
@@ -107,7 +108,7 @@ export const ModalTitle = ({
 				size={Size.SMALL}
 				iconOnly
 				onClick={onClose}
-				aria-label="Close"
+				aria-label={t('common.actions.close')}
 			>
 				<Icon name={IconName.Close} className="size-4" />
 			</Button>

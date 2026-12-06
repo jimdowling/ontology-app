@@ -41,6 +41,7 @@ import {
 	patchNodeInTree,
 } from '@/lib/data/datasource-tree-merge';
 import { datasources } from '@/api/datasources';
+import { t } from '@/lib/i18n';
 
 export type DataWorkspaceViewProps = Record<string, never>;
 
@@ -57,16 +58,24 @@ const DataTabs = ({ documentsView, kind }: { documentsView: boolean; kind: KindF
 	const listed = documents.data != null ? indexedCount(documents.data) : undefined;
 	const indexed = documentsView ? listed : (counted.data ?? undefined);
 	const tabs = [
-		{ label: 'Catalog', href: '/data', selected: !documentsView, count: undefined },
 		{
-			label: 'Documents',
+			label: t('data.tabs.catalog'),
+			href: '/data',
+			selected: !documentsView,
+			count: undefined,
+		},
+		{
+			label: t('data.tabs.documents'),
 			href: documentsHref({ kind }),
 			selected: documentsView,
 			count: indexed,
 		},
 	];
 	return (
-		<nav aria-label="Data views" className="flex flex-wrap items-center gap-x-1 gap-y-1">
+		<nav
+			aria-label={t('data.tabs.ariaLabel')}
+			className="flex flex-wrap items-center gap-x-1 gap-y-1"
+		>
 			{tabs.map(({ label, href, selected, count }) => (
 				<Link
 					key={label}
@@ -173,7 +182,7 @@ export function DataWorkspaceView() {
 		try {
 			const res = await datasources.getDBs();
 			if (res.error) {
-				setLoadError(res.message ?? 'Failed to load databases');
+				setLoadError(res.message ?? t('data.workspace.loadFailed'));
 				return;
 			}
 			const next = res.data ?? [];
@@ -326,7 +335,7 @@ export function DataWorkspaceView() {
 	// it has open rather than drawing a second trail of its own.
 	useBreadcrumbTrail(
 		documentsView
-			? [{ label: 'Documents', href: DOCUMENTS_VIEW }]
+			? [{ label: t('data.tabs.documents'), href: DOCUMENTS_VIEW }]
 			: catalogTrail(treeFocusId, treeDatabases),
 	);
 
@@ -357,7 +366,7 @@ export function DataWorkspaceView() {
 	const handleSave = useCallback(
 		async (edits: Record<string, ComposerEditValue>) => {
 			if (focusedEntityId == null) {
-				return { error: true, message: 'No catalog node is selected' };
+				return { error: true, message: t('data.workspace.noNodeSelected') };
 			}
 			const { [TAGS_SECTION_ID]: tagEdit, ...nodeEdits } = edits;
 
@@ -366,7 +375,7 @@ export function DataWorkspaceView() {
 				if (nodePatch.owner_id === '') nodePatch.owner_id = null;
 				const res = await datasources.updateNode(focusedEntityId, nodePatch);
 				if (res.error) {
-					return { error: true, message: res.message ?? 'Failed to save changes' };
+					return { error: true, message: res.message ?? t('data.workspace.saveFailed') };
 				}
 				applyNodePatch(focusedEntityId, nodePatch as CatalogNodePatch);
 			}
@@ -410,7 +419,7 @@ export function DataWorkspaceView() {
 				description_certified: certified,
 			});
 			if (res.error) {
-				setCertError(res.message ?? 'Failed to update certification');
+				setCertError(res.message ?? t('data.workspace.certificationFailed'));
 				return;
 			}
 			setCertError(null);
@@ -425,7 +434,7 @@ export function DataWorkspaceView() {
 				description_certified: certified,
 			});
 			if (res.error) {
-				setCertError(res.message ?? 'Failed to update certification');
+				setCertError(res.message ?? t('data.workspace.certificationFailed'));
 				return;
 			}
 			setCertError(null);
@@ -439,7 +448,7 @@ export function DataWorkspaceView() {
 	const page = (body: ReactNode) => (
 		<div className="flex h-full w-full flex-col bg-background">
 			<PageHeader
-				title="Data"
+				title={t('data.page.title')}
 				icon={IconName.Database}
 				tabs={
 					<DataTabs
@@ -471,7 +480,7 @@ export function DataWorkspaceView() {
 						⚠
 					</div>
 					<h2 className="text-lg font-semibold tracking-tight text-destructive-foreground">
-						Couldn&apos;t load databases
+						{t('data.workspace.loadErrorTitle')}
 					</h2>
 					<pre className="mt-4 max-w-full overflow-x-auto rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-left text-xs text-destructive-foreground/80">
 						{loadError}
@@ -483,7 +492,11 @@ export function DataWorkspaceView() {
 
 	if (loading && databases.length === 0) {
 		return page(
-			<div className="flex h-full flex-1" role="status" aria-label="Loading databases">
+			<div
+				className="flex h-full flex-1"
+				role="status"
+				aria-label={t('data.workspace.loading')}
+			>
 				<aside className="w-72 border-r border-border p-4">
 					<SkeletonBlock className="mb-5 h-6 w-24" />
 					<SkeletonRows rows={8} />
@@ -502,7 +515,7 @@ export function DataWorkspaceView() {
 				<EmptyState
 					variant={EmptyStateVariant.Borderless}
 					icon={IconName.Database}
-					title="No Databases Found"
+					title={t('data.workspace.empty')}
 				/>
 			</div>,
 		);
@@ -510,9 +523,9 @@ export function DataWorkspaceView() {
 
 	return page(
 		<BackPanelLayout
-			panelAriaLabel="Datasource tree"
-			expandAriaLabel="Expand explorer"
-			collapseAriaLabel="Collapse explorer"
+			panelAriaLabel={t('data.tree.ariaLabel')}
+			expandAriaLabel={t('data.workspace.expandExplorer')}
+			collapseAriaLabel={t('data.workspace.collapseExplorer')}
 			panel={
 				<DataTree
 					key="data-catalog-tree"

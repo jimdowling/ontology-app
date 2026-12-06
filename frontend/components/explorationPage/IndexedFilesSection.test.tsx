@@ -142,7 +142,7 @@ describe('the indexed files under the Data view', () => {
 			'Indexed',
 			'4',
 			'12',
-			expect.stringMatching(/^Dec 01 2026 \d\d:\d\d \(version 17\)$/),
+			expect.stringMatching(/^Dec 1, 2026, \d\d:\d\d [AP]M \(version 17\)$/),
 		]);
 		expect(rows[2].textContent).toContain(`${DOCS}/orders/wwi_order_guide.docx`);
 		expect(rows[2].textContent).toContain('Indexed; extraction pending');

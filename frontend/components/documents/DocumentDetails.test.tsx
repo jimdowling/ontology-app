@@ -85,7 +85,9 @@ describe("an indexed file's details", () => {
 			'4 pages · 4 with text · 0 scanned · 0 skipped · 0 failed',
 		);
 		expect(field(panel, 'Passages')).toBe('12');
-		expect(field(panel, 'Extracted')).toMatch(/^Dec 01 2026 \d\d:\d\d, extraction version 17$/);
+		expect(field(panel, 'Extracted')).toMatch(
+			/^Dec 1, 2026, \d\d:\d\d [AP]M, extraction version 17$/,
+		);
 		expect(field(panel, 'Scan')).toBe('Not asked for');
 		expect(field(panel, 'Statements')).toBe('2 extracted · 0 certified');
 		await screen.findByRole('list', { name: 'What it states' });

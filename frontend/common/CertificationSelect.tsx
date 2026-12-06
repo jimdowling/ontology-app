@@ -8,6 +8,7 @@ import { CertificationBadge, CERTIFICATION_LABEL } from '@/common/CertificationB
 import { PopoverMenu } from '@/common/PopoverMenu';
 import { Icon, IconName } from '@/common/icons';
 import { fieldStatus } from '@/lib/certification';
+import { t } from '@/lib/i18n';
 
 export type CertificationSelectProps = {
 	/** Current value of the single boolean flag this control edits. */
@@ -49,14 +50,14 @@ export const CertificationSelect = ({
 
 	const items = [
 		{
-			label: 'Pending Approval',
+			label: t('common.certification.pending'),
 			icon: <Icon name={IconName.Certification} className="h-4 w-4 text-muted-foreground" />,
 			onClick: () => {
 				void select(false);
 			},
 		},
 		{
-			label: 'Certified',
+			label: t('common.certification.certified'),
 			icon: <Icon name={IconName.Certification} className="h-4 w-4 text-primary" />,
 			onClick: () => {
 				void select(true);
@@ -77,14 +78,19 @@ export const CertificationSelect = ({
 					// status it is about to change as well as the action.
 					title={
 						saving
-							? 'Saving Certification…'
-							: `Set Certification (${CERTIFICATION_LABEL[status]})`
+							? t('common.certification.saving')
+							: t('common.certification.set', {
+									status: t(CERTIFICATION_LABEL[status]),
+								})
 					}
 					className={`inline-flex items-center gap-1 rounded-4xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${saving ? 'cursor-default opacity-70' : 'cursor-pointer'}`}
 				>
 					<CertificationBadge status={status} iconOnly={!showLabel} decorative />
 					{saving ? (
-						<Spinner aria-label="Saving certification" className="h-3.5 w-3.5" />
+						<Spinner
+							aria-label={t('common.certification.savingLabel')}
+							className="h-3.5 w-3.5"
+						/>
 					) : (
 						<Icon
 							name={IconName.ChevronRight}

@@ -7,6 +7,7 @@ import { Icon, IconName } from '@/common/icons';
 import { ReviewStateChip } from '@/components/documents/ReviewStateChip';
 import { CommandTab } from '@/enums/commands';
 import { ReviewState } from '@/enums/documents';
+import { t } from '@/lib/i18n';
 import type {
 	DocumentGraph,
 	DocumentGraphLink,
@@ -18,10 +19,6 @@ import { statementLabel } from './ExplorationSemantic';
 import { PANEL_CARD_CLASS, StatementCard } from './StatementCard';
 
 const HIERARCHY = new Set(['IS_A', 'PART_OF']);
-
-const EMPTY = 'No IS_A or PART_OF yet.';
-const EMPTY_EDITABLE =
-	'No IS_A or PART_OF yet: ask in Commands, such as Backorder is a kind of Order line.';
 
 // Pixels. A column per level of the hierarchy, a row per Term.
 export const BOX_W = 184;
@@ -175,7 +172,12 @@ export const TaxonomyView = ({
 		const other = link.source === selected?.id ? link.target : link.source;
 		let how = statementLabel(link);
 		if (HIERARCHY.has(link.kind))
-			how = link.source === selected?.id ? `${how} (broader)` : `${how} (narrower)`;
+			how = t(
+				link.source === selected?.id
+					? 'exploration.taxonomy.broader'
+					: 'exploration.taxonomy.narrower',
+				{ how },
+			);
 		return { other, how };
 	};
 
@@ -184,11 +186,15 @@ export const TaxonomyView = ({
 			<div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
 				<div
 					className="min-h-0 min-w-0 flex-1 overflow-auto rounded-lg border border-border bg-card/80"
-					aria-label="Taxonomy"
+					aria-label={t('exploration.views.taxonomy')}
 				>
 					{layout.boxes.length === 0 && (
 						<p className="p-4 text-sm text-muted-foreground">
-							{canDecide ? EMPTY_EDITABLE : EMPTY}
+							{t(
+								canDecide
+									? 'exploration.taxonomy.emptyEditable'
+									: 'exploration.taxonomy.empty',
+							)}
 						</p>
 					)}
 					<div
@@ -254,7 +260,7 @@ export const TaxonomyView = ({
 									{fromDocuments && (
 										<Icon
 											name={IconName.Copy}
-											aria-label="From documents"
+											aria-label={t('exploration.taxonomy.fromDocuments')}
 											className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
 										/>
 									)}
@@ -266,7 +272,11 @@ export const TaxonomyView = ({
 			</div>
 			{selected != null && (
 				<StatementCard
-					kindLabel={selected.source === 'document' ? 'Term from documents' : 'Term'}
+					kindLabel={t(
+						selected.source === 'document'
+							? 'exploration.kind.termFromDocuments'
+							: 'exploration.kind.term',
+					)}
 					icon={IconName.Terms}
 					title={selected.name}
 					state={stateOf(selected)}
@@ -287,15 +297,18 @@ export const TaxonomyView = ({
 							onClick={() => onOpenTerm(selected.id)}
 							className="text-xs font-medium text-primary underline hover:text-primary-strong"
 						>
-							View Term
+							{t('exploration.termCard.view')}
 						</button>
 					</div>
 					{links.length > 0 && (
 						<div>
 							<p className="mb-1 text-xs font-semibold text-foreground">
-								Broader, narrower and related Terms
+								{t('exploration.taxonomy.relatedHeading')}
 							</p>
-							<ul aria-label="Related Terms" className="space-y-1">
+							<ul
+								aria-label={t('exploration.hoverCard.relatedTerms')}
+								className="space-y-1"
+							>
 								{links.map((link) => {
 									const { other, how } = related(link);
 									return (

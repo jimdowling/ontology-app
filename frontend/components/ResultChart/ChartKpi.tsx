@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { FC } from 'react';
+import { t } from '@/lib/i18n';
 import type { ChartKpi } from './types';
 
 /** Headline KPI tiles, shared by the full chart (above the plot) and the standalone card. */
@@ -28,7 +29,10 @@ export const ChartKpiCard: FC<{ kpis: ChartKpi[]; title?: string; subtitle?: str
 	title,
 	subtitle,
 }) => (
-	<figure className="result-chart result-chart--kpi-only" aria-label={title ?? 'Result'}>
+	<figure
+		className="result-chart result-chart--kpi-only"
+		aria-label={title ?? t('chart.kpi.label')}
+	>
 		<KpiTiles kpis={kpis} />
 		{title && (
 			<figcaption className="result-chart-head">

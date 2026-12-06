@@ -4,6 +4,7 @@
 
 import axios, { AxiosError, AxiosHeaders, AxiosResponse } from 'axios';
 import { ApiError, PageParams, ResponseWithError } from './types';
+import { t } from '@/lib/i18n/translate';
 
 // Query params accepted by `requests.get`. Numbers/booleans are serialised by
 // axios at request time, so callers can pass them without stringifying first.
@@ -51,8 +52,8 @@ export const retryAfterSeconds = (value: unknown, now: number = Date.now()): num
 /** What an edit refused with 423 tells the person. */
 export const lockedMessage = (retryAfter?: number): string =>
 	retryAfter == null
-		? 'The ontology is being updated by a job; try again shortly.'
-		: `The ontology is being updated by a job; try again in ${retryAfter} s.`;
+		? t('common.locked.retryShortly')
+		: t('common.locked.retryIn', { seconds: retryAfter });
 
 const header = (headers: unknown, name: string): unknown =>
 	headers instanceof AxiosHeaders

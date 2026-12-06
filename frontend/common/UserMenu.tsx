@@ -10,17 +10,18 @@ import { Role } from '@/enums/auth';
 import { ThemeChoice } from '@/enums/theme';
 import { useMe } from '@/hooks/useMe';
 import { useTheme } from '@/hooks/useTheme';
+import { t, type TextKey } from '@/lib/i18n';
 
-const ROLE_LABEL: Record<Role, string> = {
-	[Role.Admin]: 'Data owner',
-	[Role.Editor]: 'Data scientist',
-	[Role.Reader]: 'Read only',
+const ROLE_LABEL: Record<Role, TextKey> = {
+	[Role.Admin]: 'common.userMenu.roleAdmin',
+	[Role.Editor]: 'common.userMenu.roleEditor',
+	[Role.Reader]: 'common.userMenu.roleReader',
 };
 
-const THEMES: { choice: ThemeChoice; label: string; icon: IconName }[] = [
-	{ choice: ThemeChoice.Light, label: 'Light', icon: IconName.Sun },
-	{ choice: ThemeChoice.Dark, label: 'Dark', icon: IconName.Moon },
-	{ choice: ThemeChoice.System, label: 'Match browser', icon: IconName.Monitor },
+const THEMES: { choice: ThemeChoice; labelKey: TextKey; icon: IconName }[] = [
+	{ choice: ThemeChoice.Light, labelKey: 'common.userMenu.themeLight', icon: IconName.Sun },
+	{ choice: ThemeChoice.Dark, labelKey: 'common.userMenu.themeDark', icon: IconName.Moon },
+	{ choice: ThemeChoice.System, labelKey: 'common.userMenu.themeSystem', icon: IconName.Monitor },
 ];
 
 /**
@@ -40,7 +41,7 @@ export const UserMenu = () => {
 					onClick={toggle}
 					aria-haspopup="dialog"
 					aria-expanded={open}
-					aria-label="Signed-in user"
+					aria-label={t('common.userMenu.label')}
 					className="flex items-center gap-2.5 rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
 				>
 					<span className="flex size-8 items-center justify-center rounded-full bg-quartz-primary-shade2 text-xs font-semibold text-primary-strong ring-1 ring-border">
@@ -60,13 +61,15 @@ export const UserMenu = () => {
 							{me.username}
 						</p>
 						<p className="text-xs text-muted-foreground">
-							{ROLE_LABEL[me.role] ?? me.role}
+							{me.role in ROLE_LABEL ? t(ROLE_LABEL[me.role]) : me.role}
 						</p>
 					</div>
 					<div className="-mx-1 my-1 h-px bg-border" />
-					<p className="px-1.5 py-1 text-xs font-medium text-muted-foreground">Theme</p>
-					<div role="radiogroup" aria-label="Theme">
-						{THEMES.map(({ choice, label, icon }) => (
+					<p className="px-1.5 py-1 text-xs font-medium text-muted-foreground">
+						{t('common.userMenu.theme')}
+					</p>
+					<div role="radiogroup" aria-label={t('common.userMenu.theme')}>
+						{THEMES.map(({ choice, labelKey, icon }) => (
 							<SelectButton
 								key={choice}
 								theme={SelectButtonTheme.ListItem}
@@ -78,7 +81,7 @@ export const UserMenu = () => {
 								}}
 							>
 								<Icon name={icon} />
-								<span className="flex-1">{label}</span>
+								<span className="flex-1">{t(labelKey)}</span>
 								{theme.choice === choice && (
 									<Icon name={IconName.Check} className="text-primary" />
 								)}

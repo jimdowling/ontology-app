@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { graphApi } from '@/api/graph';
 import { GraphStore } from '@/enums/graph';
+import { t } from '@/lib/i18n';
 import { ADMIN, renderWithMe } from '@/test/renderWithMe';
 import type { CypherAnswer, CypherStores } from '@/types/graph';
 import { CypherSettingsPage, EXAMPLES } from './CypherSettingsPage';
@@ -123,7 +124,7 @@ describe('the Cypher tab', () => {
 		renderWithMe(<CypherSettingsPage />, ADMIN);
 
 		const editor = await screen.findByRole('textbox', { name: 'Cypher statement' });
-		fireEvent.click(screen.getByRole('button', { name: EXAMPLES[2].label }));
+		fireEvent.click(screen.getByRole('button', { name: t(EXAMPLES[2].labelKey) }));
 		expect((editor as HTMLTextAreaElement).value).toBe(EXAMPLES[2].statement);
 		fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true });
 

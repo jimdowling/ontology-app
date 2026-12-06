@@ -9,8 +9,8 @@ import { Button, SelectButton } from '@/common/Button';
 import { CHECKBOX_CLASS } from '@/common/fieldClasses';
 import {
 	SEARCH_TYPE_ICON,
-	SEARCH_TYPE_TAB_LABEL,
 	SEARCH_TYPE_TAB_ORDER,
+	searchTypeTabLabel,
 } from '@/common/globalSearchMeta';
 import { Icon, IconName } from '@/common/icons';
 import { Popover } from '@/common/Popover';
@@ -21,6 +21,7 @@ import { UNTAGGED_TAG_FILTER } from '@/constants/search';
 import { ButtonTheme, SelectButtonTheme, Size } from '@/enums/button';
 import { PopoverAlign } from '@/enums/popover';
 import type { SearchObjectType } from '@/enums/search';
+import { t } from '@/lib/i18n';
 import { tagQueries } from '@/lib/queries/tags';
 import type { DiscoveryFilters } from '@/types/discovery';
 import { DataFilter } from './DataFilter';
@@ -65,13 +66,13 @@ export const discoveryFiltersMatchNothing = (filters: DiscoveryFilters): boolean
  * ticked nothing left to clear.
  */
 const bulkActionLabel = (allSelected: boolean): string =>
-	allSelected ? 'Deselect All' : 'Select All';
+	allSelected ? t('discovery.filter.deselectAll') : t('discovery.filter.selectAll');
 
 /** What the closed select field says about a selection. */
 const selectionSummary = (selected: string[] | null): string => {
-	if (selected === null) return 'All';
-	if (selected.length === 0) return 'None';
-	return `Selected (${selected.length})`;
+	if (selected === null) return t('discovery.filter.all');
+	if (selected.length === 0) return t('discovery.filter.none');
+	return t('discovery.filter.selected', { count: selected.length });
 };
 
 /**
@@ -162,7 +163,7 @@ const ObjectsFilter = ({
 					theme={SelectButtonTheme.SelectField}
 					onClick={toggle}
 					aria-expanded={open}
-					aria-label="Filter by object type"
+					aria-label={t('discovery.objects.label')}
 				>
 					<span className="truncate">{selectionSummary(selected)}</span>
 					<Icon
@@ -175,7 +176,9 @@ const ObjectsFilter = ({
 			{() => (
 				<div className="flex flex-col">
 					<div className="flex items-center justify-between gap-2 px-2 py-1">
-						<span className="text-xs font-medium text-muted-foreground">Filter By</span>
+						<span className="text-xs font-medium text-muted-foreground">
+							{t('discovery.filter.filterBy')}
+						</span>
 						<Button
 							theme={ButtonTheme.Minimal}
 							size={Size.SMALL}
@@ -202,7 +205,7 @@ const ObjectsFilter = ({
 									name={SEARCH_TYPE_ICON[type]}
 									className="h-4 w-4 shrink-0 text-muted-foreground"
 								/>
-								<span className="truncate">{SEARCH_TYPE_TAB_LABEL[type]}</span>
+								<span className="truncate">{searchTypeTabLabel(type)}</span>
 							</label>
 						);
 					})}
@@ -263,18 +266,19 @@ const TagsFilter = ({
 	const matches = options.filter((tag) => tag.name.toLowerCase().includes(query));
 	// Searchable like the tags are, so the option can be reached by typing
 	// rather than only by scrolling past a long vocabulary to the top.
-	const untaggedMatches = ready && (query === '' || '(blanks)'.includes(query));
+	const untaggedMatches =
+		ready && (query === '' || t('discovery.tags.blanks').toLowerCase().includes(query));
 	// A failed read and a pending one each leave the list empty for a reason
 	// worth naming, and neither is "no tag matches this search".
 	const emptyMessage =
 		error !== null
-			? 'Could not load tags'
+			? t('discovery.tags.loadFailed')
 			: isPending
-				? 'Loading tags…'
+				? t('discovery.tags.loading')
 				: options.length === 0
-					? 'No tags exist yet'
+					? t('discovery.tags.noneExist')
 					: matches.length === 0 && !untaggedMatches
-						? 'No tag matches this search'
+						? t('discovery.tags.noMatch')
 						: null;
 
 	// Every option there is, in the order they are listed. Built from the
@@ -308,7 +312,7 @@ const TagsFilter = ({
 					theme={SelectButtonTheme.SelectField}
 					onClick={togglePanel}
 					aria-expanded={open}
-					aria-label="Filter by tag"
+					aria-label={t('discovery.tags.label')}
 				>
 					<span className="truncate">{summary}</span>
 					<Icon
@@ -321,7 +325,9 @@ const TagsFilter = ({
 			{() => (
 				<div className="flex flex-col">
 					<div className="flex items-center justify-between gap-2 px-2 py-1">
-						<span className="text-xs font-medium text-muted-foreground">Filter By</span>
+						<span className="text-xs font-medium text-muted-foreground">
+							{t('discovery.filter.filterBy')}
+						</span>
 						<Button
 							theme={ButtonTheme.Minimal}
 							size={Size.SMALL}
@@ -336,15 +342,15 @@ const TagsFilter = ({
 						<SearchInput
 							value={search}
 							onChange={setSearch}
-							placeholder="Search tags…"
-							aria-label="Search tags"
+							placeholder={t('discovery.tags.searchPlaceholder')}
+							aria-label={t('discovery.tags.searchLabel')}
 							className="h-8 w-full"
 						/>
 					</div>
 					<div className="max-h-56 overflow-y-auto [scrollbar-gutter:stable]">
 						{untaggedMatches && (
 							<TagOption
-								label="(Blanks)"
+								label={t('discovery.tags.blanks')}
 								checked={effective.includes(UNTAGGED_TAG_FILTER)}
 								onToggle={() => toggle(UNTAGGED_TAG_FILTER)}
 							/>
@@ -392,7 +398,9 @@ export const DiscoveryFiltersPanel = ({
 		<div className="flex h-full min-h-0 flex-col">
 			<div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3">
 				<span className="flex items-center gap-1.5">
-					<span className="text-base font-semibold text-foreground">Filters</span>
+					<span className="text-base font-semibold text-foreground">
+						{t('discovery.filters.title')}
+					</span>
 					<Icon name={IconName.Filter} className="h-4 w-4 text-foreground" />
 				</span>
 				{changedCount > 0 && (
@@ -402,14 +410,14 @@ export const DiscoveryFiltersPanel = ({
 						type="button"
 						onClick={onReset}
 					>
-						Reset All ({changedCount})
+						{t('discovery.filters.resetAll', { count: changedCount })}
 					</Button>
 				)}
 			</div>
 			<div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto py-3">
 				<FilterRow
 					icon={IconName.Exploration}
-					title="Objects"
+					title={t('discovery.filters.objects')}
 					changed={filters.objects !== null}
 				>
 					<ObjectsFilter
@@ -417,13 +425,21 @@ export const DiscoveryFiltersPanel = ({
 						onChange={(objects) => onChange({ ...filters, objects })}
 					/>
 				</FilterRow>
-				<FilterRow icon={IconName.Tag} title="Tags" changed={filters.tags !== null}>
+				<FilterRow
+					icon={IconName.Tag}
+					title={t('discovery.filters.tags')}
+					changed={filters.tags !== null}
+				>
 					<TagsFilter
 						selected={filters.tags}
 						onChange={(tags) => onChange({ ...filters, tags })}
 					/>
 				</FilterRow>
-				<FilterRow icon={IconName.Table} title="Data" changed={filters.data !== null}>
+				<FilterRow
+					icon={IconName.Table}
+					title={t('discovery.filters.data')}
+					changed={filters.data !== null}
+				>
 					<DataFilter
 						selected={filters.data}
 						onChange={(data) => onChange({ ...filters, data })}
@@ -431,14 +447,14 @@ export const DiscoveryFiltersPanel = ({
 				</FilterRow>
 				<FilterRow
 					icon={IconName.Pencil}
-					title="Search descriptions"
+					title={t('discovery.filters.searchDescriptions')}
 					changed={filters.description !== DEFAULT_DISCOVERY_FILTERS.description}
 					fitControl
 				>
 					<Toggle
 						checked={filters.description}
 						onChange={(description) => onChange({ ...filters, description })}
-						aria-label="Search in description"
+						aria-label={t('discovery.filters.searchInDescription')}
 					/>
 				</FilterRow>
 			</div>

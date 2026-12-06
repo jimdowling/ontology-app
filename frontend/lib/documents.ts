@@ -10,7 +10,7 @@ import {
 	FileChange,
 	KindFilter,
 } from '@/enums/documents';
-import { plural } from '@/lib/plural';
+import { t, type TextKey } from '@/lib/i18n';
 import type {
 	AppClassification,
 	DocumentItem,
@@ -21,30 +21,34 @@ import type {
 } from '@/types/documents';
 
 /** How each kind of statement is named on screen. */
-export const ITEM_KIND_LABEL: Record<string, string> = {
-	Term: 'Term',
-	Acronym: 'Acronym',
-	Role: 'Role',
-	System: 'System',
-	Process: 'Process',
-	Step: 'Step',
-	BusinessRule: 'Business rule',
-	IS_A: 'Is a',
-	PART_OF: 'Part of',
-	RELATED_TO: 'Related to',
-	PERFORMS: 'Performs',
-	USES: 'Uses',
-	ABOUT: 'About',
-	SAME_AS: 'Same as',
-	addition: 'Added to',
-	Document: 'Document',
-	Table: 'Table',
-	Column: 'Column',
-	Schema: 'Schema',
+const ITEM_KIND_LABEL: Record<string, TextKey> = {
+	Term: 'documents.itemKind.term',
+	Acronym: 'documents.itemKind.acronym',
+	Role: 'documents.itemKind.role',
+	System: 'documents.itemKind.system',
+	Process: 'documents.itemKind.process',
+	Step: 'documents.itemKind.step',
+	BusinessRule: 'documents.itemKind.businessRule',
+	IS_A: 'documents.itemKind.isA',
+	PART_OF: 'documents.itemKind.partOf',
+	RELATED_TO: 'documents.itemKind.relatedTo',
+	PERFORMS: 'documents.itemKind.performs',
+	USES: 'documents.itemKind.uses',
+	ABOUT: 'documents.itemKind.about',
+	SAME_AS: 'documents.itemKind.sameAs',
+	addition: 'documents.itemKind.addition',
+	Document: 'documents.itemKind.document',
+	Table: 'documents.itemKind.table',
+	Column: 'documents.itemKind.column',
+	Schema: 'documents.itemKind.schema',
 };
 
-export const itemKindLabel = (kind: string | null | undefined): string =>
-	kind == null ? '' : (ITEM_KIND_LABEL[kind] ?? kind);
+/** How a kind of statement is named on screen; a kind without a name as it is. */
+export const itemKindLabel = (kind: string | null | undefined): string => {
+	if (kind == null) return '';
+	const key = ITEM_KIND_LABEL[kind];
+	return key != null ? t(key) : kind;
+};
 
 /** The file name of a project-relative path. */
 export const fileName = (path: string | null | undefined): string =>
@@ -60,9 +64,13 @@ type Place = {
 /** Where in its file a passage is: its page, heading path, and sheet and cells. */
 export const passagePlace = ({ page, heading, sheet, cell_range }: Place): string =>
 	[
-		page != null ? `page ${page}` : null,
+		page != null ? t('documents.place.page', { page: String(page) }) : null,
 		heading || null,
-		sheet ? (cell_range ? `sheet ${sheet}, cells ${cell_range}` : `sheet ${sheet}`) : null,
+		sheet
+			? cell_range
+				? t('documents.place.sheetCells', { sheet, cells: cell_range })
+				: t('documents.place.sheet', { sheet })
+			: null,
 	]
 		.filter(Boolean)
 		.join(' · ');
@@ -73,21 +81,26 @@ export const itemTitle = (item: DocumentItem): string => {
 	const target = item.target?.name ?? '';
 	switch (item.kind) {
 		case 'IS_A':
-			return `${source} is a kind of ${target}`;
+			return t('documents.relation.isA', { source, target });
 		case 'PART_OF':
-			return `${source} is part of ${target}`;
+			return t('documents.relation.partOf', { source, target });
 		case 'RELATED_TO':
-			return `${source} ${item.name ?? 'is related to'} ${target}`;
+			return item.name != null
+				? t('documents.statement.named', { source, relation: item.name, target })
+				: t('documents.relation.relatedTo', { source, target });
 		case 'PERFORMS':
-			return `${source} performs: ${target}`;
+			return t('documents.statement.performs', { source, target });
 		case 'USES':
-			return `${source} uses ${target}`;
+			return t('documents.relation.uses', { source, target });
 		case 'ABOUT':
-			return `${source.replace(/\.$/, '')}, about ${target}`;
+			return t('documents.statement.about', { source: source.replace(/\.$/, ''), target });
 		case 'SAME_AS':
-			return `${source} is the same as ${target}`;
+			return t('documents.relation.sameAs', { source, target });
 		case 'addition':
-			return `${itemKindLabel(item.target?.kind)} ${target}`;
+			return t('documents.statement.addition', {
+				kind: itemKindLabel(item.target?.kind),
+				target,
+			});
 		default:
 			return item.name ?? '';
 	}
@@ -98,18 +111,18 @@ export const synonymsText = (item: Pick<DocumentItem, 'synonyms' | 'languages'>)
 	item.synonyms
 		.map((synonym) => {
 			const language = item.languages?.[synonym];
-			return language ? `${synonym} (${language})` : synonym;
+			return language ? t('documents.synonym.withLanguage', { synonym, language }) : synonym;
 		})
 		.join(', ');
 
-const RELATION_WORDS: Record<string, string> = {
-	IS_A: 'is a kind of',
-	PART_OF: 'is part of',
-	RELATED_TO: 'is related to',
-	PERFORMS: 'performs',
-	USES: 'uses',
-	ABOUT: 'is about',
-	SAME_AS: 'is the same as',
+const RELATION_STATEMENT: Record<string, TextKey> = {
+	IS_A: 'documents.relation.isA',
+	PART_OF: 'documents.relation.partOf',
+	RELATED_TO: 'documents.relation.relatedTo',
+	PERFORMS: 'documents.relation.performs',
+	USES: 'documents.relation.uses',
+	ABOUT: 'documents.relation.about',
+	SAME_AS: 'documents.relation.sameAs',
 };
 
 /**
@@ -118,10 +131,17 @@ const RELATION_WORDS: Record<string, string> = {
  * line`) reads as a sentence.
  */
 export const statementText = (kind: string, name: string | null): string => {
-	const words = RELATION_WORDS[kind];
-	if (words != null && name?.includes(` ${kind} `))
-		return name.replace(` ${kind} `, ` ${words} `);
-	return `${itemKindLabel(kind)} ${name ?? ''}`.trim();
+	const statement = RELATION_STATEMENT[kind];
+	const at = name?.indexOf(` ${kind} `) ?? -1;
+	if (statement != null && name != null && at >= 0)
+		return t(statement, {
+			source: name.slice(0, at),
+			target: name.slice(at + kind.length + 2),
+		});
+	return t('documents.statement.kindName', {
+		kind: itemKindLabel(kind),
+		name: name ?? '',
+	}).trim();
 };
 
 /** The Data section's view of the documents, beside the catalog. */
@@ -191,17 +211,17 @@ export const filterByKind = (
 
 /** What a request that set the documents job up and asked it to start says of its `error`. */
 export const jobErrorTitle = (job: DocumentsJob): string =>
-	job.started
-		? 'The documents job started; its setup is not complete'
-		: 'The documents job did not start';
+	job.started ? t('documents.job.startedIncomplete') : t('documents.job.notStarted');
+
+const CLASS_LABEL: Record<DocumentClass, TextKey> = {
+	[DocumentClass.Glossary]: 'documents.class.glossary',
+	[DocumentClass.Guide]: 'documents.class.guide',
+	[DocumentClass.Both]: 'documents.class.both',
+	[DocumentClass.Other]: 'documents.class.other',
+};
 
 /** How a member names what a file is when adding it. */
-export const CLASS_LABEL: Record<DocumentClass, string> = {
-	[DocumentClass.Glossary]: 'Glossary',
-	[DocumentClass.Guide]: 'Guide or processes',
-	[DocumentClass.Both]: 'Both',
-	[DocumentClass.Other]: 'Other',
-};
+export const classLabel = (choice: DocumentClass): string => t(CLASS_LABEL[choice]);
 
 /** A documents entry's `kinds` for what a member says a file is. */
 export const kindsOf = (choice: DocumentClass): string[] => {
@@ -224,7 +244,7 @@ export const classOf = (kinds: readonly string[]): DocumentClass | null => {
 /** What `kinds` say a file is, as a member names it when adding it; the kinds as they are when no choice gives them. */
 export const kindsLabel = (kinds: readonly string[]): string => {
 	const found = classOf(kinds);
-	return found != null ? CLASS_LABEL[found] : kinds.join(', ');
+	return found != null ? classLabel(found) : kinds.join(', ');
 };
 
 /** How many of `documents` are indexed: the count the Data page's Documents tab and the Indexed files section show. */
@@ -234,7 +254,7 @@ export const indexedCount = (documents: readonly DocumentSummary[]): number =>
 /** What an entry's files are read as, or that the app has yet to classify an entry whose kinds say `auto`. */
 export const entryKindsLabel = (entry: DocumentsEntryView): string =>
 	entry.app_classification?.state === AppClassificationState.Waiting
-		? 'To be classified'
+		? t('documents.entry.toBeClassified')
 		: kindsLabel(entry.kinds);
 
 /**
@@ -244,12 +264,19 @@ export const entryKindsLabel = (entry: DocumentsEntryView): string =>
  */
 export const appClassificationText = (classification: AppClassification): string => {
 	if (classification.state === AppClassificationState.Waiting)
-		return 'The app classifies it at the next documents run that finds a file in it.';
+		return t('documents.appClassification.waiting');
 	if (classification.state === AppClassificationState.Classified) {
-		const said = `Classified by the app as ${kindsLabel(classification.kinds)}`;
-		return classification.reason != null ? `${said}: ${classification.reason}` : `${said}.`;
+		const kinds = kindsLabel(classification.kinds);
+		return classification.reason != null
+			? t('documents.appClassification.classifiedBecause', {
+					kinds,
+					reason: classification.reason,
+				})
+			: t('documents.appClassification.classified', { kinds });
 	}
-	return `The app could not classify it (${classification.reason ?? 'no answer'}): it is read as Other until its kinds are chosen.`;
+	return t('documents.appClassification.failed', {
+		reason: classification.reason ?? t('documents.appClassification.noAnswer'),
+	});
 };
 
 /**
@@ -309,16 +336,16 @@ export const entryFilesText = (
 	entry: Pick<DocumentsEntryView, 'directory' | 'recursive'>,
 	{ own, elsewhere }: EntryFileCounts,
 ): string => {
-	const reading = !entry.directory
-		? ''
+	const listed = !entry.directory
+		? t('documents.entry.filesListed', { count: own })
 		: entry.recursive
-			? ', with subdirectories'
-			: ', this directory only';
-	const others =
-		elsewhere === 0
-			? ''
-			: `; ${elsewhere} more in it ${elsewhere === 1 ? 'shows under another entry' : 'show under other entries'}`;
-	return `${plural(own, 'file')} listed${reading}${others}`;
+			? t('documents.entry.filesListedRecursive', { count: own })
+			: t('documents.entry.filesListedDirectoryOnly', { count: own });
+	if (elsewhere === 0) return listed;
+	return t('documents.entry.listedAndElsewhere', {
+		listed,
+		elsewhere: t('documents.entry.filesElsewhere', { count: elsewhere }),
+	});
 };
 
 /**
@@ -329,16 +356,14 @@ export const extractionNote = (
 	document: Pick<DocumentSummary, 'kinds' | 'extraction_version'>,
 ): string => {
 	if (document.extraction_version != null)
-		return `The date was not recorded for files indexed before this version of the app (extraction version ${document.extraction_version}).`;
+		return t('documents.extraction.dateNotRecorded', {
+			version: String(document.extraction_version),
+		});
 	const extractable =
 		document.kinds.includes(DocumentKind.Glossary) ||
 		document.kinds.includes(DocumentKind.Guide);
-	return extractable ? 'Not extracted yet.' : 'Read as Other: indexed for search, not extracted.';
+	return extractable ? t('documents.extraction.notYet') : t('documents.extraction.other');
 };
-
-/** What being indexed for search means, said wherever documents are added. */
-export const INDEXED_HELP =
-	"Every file chosen here is indexed for search: its text is split into passages, which are embedded and stored in the system's passages feature group, where the app's chat searches them and cites them in its answers. Data owners and Data scientists of the project can search and read the passages. Glossaries and guides are also read for terms, processes, roles and rules; Other is only indexed.";
 
 /** Readable files or estimated passages above which a selection is warned of (HWORKS-3744). */
 export const WARN = { files: 200, passages: 5_000 };
@@ -358,16 +383,16 @@ export const selectionWarning = (
 	if (files <= WARN.files && passages <= WARN.passages) return null;
 	const minutes = Math.max(1, Math.round(passages / CPU_PASSAGES_A_SECOND / 60));
 	const runs = Math.max(1, Math.ceil(passages / PASSAGES_A_SECTION / EXTRACT_CALLS));
-	const text =
-		`${files === 1 ? 'This file makes' : `These ${plural(files, 'file')} make`} about ${plural(passages, 'passage')}: ` +
-		`on CPU, the first documents run embeds them in about ${plural(minutes, 'minute')}, and extraction reads ` +
-		`about ${EXTRACT_CALLS} sections a run, so their terms and processes reach the ontology over ` +
-		`about ${plural(runs, 'run')}. Their passages are searchable after the first run.`;
+	const text = t('documents.selection.warning', {
+		count: files,
+		passages: t('documents.count.passages', { count: passages }),
+		minutes: t('documents.count.minutes', { count: minutes }),
+		sections: EXTRACT_CALLS,
+		runs: t('documents.count.runs', { count: runs }),
+	});
 	const strong = files > WARN_STRONGLY.files || passages > WARN_STRONGLY.passages;
 	return {
 		strong,
-		text: strong
-			? `${text} Passages live in the cluster's OpenSearch, whose memory bounds them; ask an administrator first.`
-			: text,
+		text: strong ? t('documents.selection.warningStrong', { warning: text }) : text,
 	};
 };

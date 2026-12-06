@@ -9,59 +9,84 @@ import { EmptyState } from '@/common/EmptyState';
 import { SkeletonRows } from '@/common/Skeleton';
 import { Table } from '@/common/Table';
 import { EmptyStateVariant } from '@/enums/emptyState';
+import { t, tx } from '@/lib/i18n';
 import type { Source, SourceSelection } from '@/types/sources';
 import type { TableColumn } from '@/types/table';
 
-const except = (exclude: string[] | undefined): string =>
-	exclude?.length ? `, except ${exclude.join(', ')}` : '';
+/** The file a system's sources are set in, named as it is. */
+const CONFIG_FILE = 'ontology.yaml';
+
+const withExcept = (selection: string, exclude: string[] | undefined): string =>
+	exclude?.length
+		? t('settings.sources.except', { selection, names: exclude.join(', ') })
+		: selection;
 
 /** The `ontology.yaml` entry that selected a schema, in a line. */
 const describeSelection = (selection: SourceSelection): string => {
 	if ('data_source' in selection) {
-		const database = selection.database == null ? '' : `, database ${selection.database}`;
-		const tables =
-			selection.tables === 'all' ? 'all tables' : `tables ${selection.tables.join(', ')}`;
-		return `Data source ${selection.data_source}${database}: ${tables}${except(selection.exclude)}`;
+		const tables = withExcept(
+			selection.tables === 'all'
+				? t('settings.sources.allTables')
+				: t('settings.sources.tables', { names: selection.tables.join(', ') }),
+			selection.exclude,
+		);
+		return selection.database == null
+			? t('settings.sources.dataSource', { name: selection.data_source, tables })
+			: t('settings.sources.dataSourceInDatabase', {
+					name: selection.data_source,
+					database: selection.database,
+					tables,
+				});
 	}
-	const groups =
+	const groups = withExcept(
 		selection.feature_groups === 'all'
-			? 'All feature groups'
-			: `Feature groups ${selection.feature_groups
-					.map((group) => `${group.name} v${group.version}`)
-					.join(', ')}`;
-	const implied = selection.implied_by ? ` (implied by ${selection.implied_by})` : '';
-	return `${groups}${except(selection.exclude)}${implied}`;
+			? t('settings.sources.allFeatureGroups')
+			: t('settings.sources.featureGroups', {
+					names: selection.feature_groups
+						.map((group) =>
+							t('settings.sources.featureGroupVersion', {
+								name: group.name,
+								version: String(group.version),
+							}),
+						)
+						.join(', '),
+				}),
+		selection.exclude,
+	);
+	return selection.implied_by
+		? t('settings.sources.impliedBy', { selection: groups, name: selection.implied_by })
+		: groups;
 };
 
 const readSources = async (): Promise<Source[]> => {
 	const res = await sourcesApi.list();
-	if (res.error) throw new Error(res.message ?? 'Failed to load sources.');
+	if (res.error) throw new Error(res.message ?? t('settings.sources.loadFailed'));
 	return res;
 };
 
-const COLUMNS: TableColumn<Source>[] = [
+const columns = (): TableColumn<Source>[] => [
 	{
 		key: 'database',
-		header: 'Database',
+		header: t('settings.sources.database'),
 		truncate: true,
 		cell: (source) => source.database_name,
 	},
 	{
 		key: 'schema',
-		header: 'Schema',
+		header: t('settings.sources.schema'),
 		truncate: true,
 		className: 'font-mono text-xs',
 		cell: (source) => source.schema,
 	},
 	{
 		key: 'tables',
-		header: 'Tables',
+		header: t('settings.sources.tablesHeader'),
 		width: 'w-24',
 		cell: (source) => source.tables,
 	},
 	{
 		key: 'selection',
-		header: 'Selected by',
+		header: t('settings.sources.selectedBy'),
 		truncate: true,
 		cell: (source) => describeSelection(source.source),
 	},
@@ -81,10 +106,11 @@ export const SourcesSettingsPage = () => {
 		<main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-5">
 			<div className="w-full max-w-5xl space-y-4">
 				<div>
-					<h2 className="text-base font-semibold text-foreground">Sources</h2>
+					<h2 className="text-base font-semibold text-foreground">
+						{t('settings.sources.title')}
+					</h2>
 					<p className="mt-1 text-sm text-muted-foreground">
-						Sources are set in the system&apos;s <code>ontology.yaml</code> and taken in
-						by the next ingest.
+						{tx('settings.sources.intro', { file: <code>{CONFIG_FILE}</code> })}
 					</p>
 				</div>
 
@@ -93,15 +119,15 @@ export const SourcesSettingsPage = () => {
 				) : error != null ? (
 					<EmptyState
 						variant={EmptyStateVariant.Inline}
-						title="Could not load sources"
+						title={t('settings.sources.loadError')}
 						description={error.message}
 					/>
 				) : (
 					<Table
-						columns={COLUMNS}
+						columns={columns()}
 						rows={sources ?? []}
 						rowKey={(source) => `${source.database_name}|${source.schema}`}
-						emptyMessage="No sources ingested yet"
+						emptyMessage={t('settings.sources.empty')}
 					/>
 				)}
 			</div>

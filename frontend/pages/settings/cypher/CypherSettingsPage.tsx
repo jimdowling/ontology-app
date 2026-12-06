@@ -11,22 +11,22 @@ import { Table } from '@/common/Table';
 import { SettingsLoading } from '@/components/settings/SettingsLoading';
 import { ButtonTheme, Size } from '@/enums/button';
 import { GraphStore } from '@/enums/graph';
-import { plural } from '@/lib/plural';
+import { t, type TextKey } from '@/lib/i18n';
 import type { CypherAnswer, CypherStore } from '@/types/graph';
 
 /** Statements over the wwi order desk's ontology that show what the graph holds. */
-export const EXAMPLES = [
+export const EXAMPLES: { labelKey: TextKey; statement: string }[] = [
 	{
-		label: 'Terms',
+		labelKey: 'settings.cypher.exampleTerms',
 		statement: 'MATCH (t:Term) RETURN t.name, t.description ORDER BY t.name LIMIT 25',
 	},
 	{
-		label: 'Process steps',
+		labelKey: 'settings.cypher.exampleProcessSteps',
 		statement:
 			'MATCH (p:Process)-[:HAS_STEP]->(s:Step) RETURN p.name, s.position, s.text ORDER BY p.name, s.position LIMIT 50',
 	},
 	{
-		label: 'Terms and their tables',
+		labelKey: 'settings.cypher.exampleTermTables',
 		statement: 'MATCH (t:Term)<-[:REPRESENTS]-(x:Table) RETURN t.name, x.name LIMIT 50',
 	},
 ];
@@ -34,10 +34,12 @@ export const EXAMPLES = [
 const ROW_LIMIT = 200;
 
 const storeLabel = ({ store, generation }: CypherStore): string => {
-	if (store === GraphStore.Graph) return `Graph store, generation ${generation} (served)`;
+	if (store === GraphStore.Graph) {
+		return t('settings.cypher.graphStore', { generation: String(generation) });
+	}
 	return generation == null
-		? 'Project’s copy: not built yet, a job builds it when it ends'
-		: `Project’s copy, generation ${generation}`;
+		? t('settings.cypher.copyNotBuilt')
+		: t('settings.cypher.copy', { generation: String(generation) });
 };
 
 const cellText = (value: unknown): string => {
@@ -50,10 +52,11 @@ const cellText = (value: unknown): string => {
 const Results = ({ answer }: { answer: CypherAnswer }) => (
 	<div className="mt-4">
 		<p className="mb-2 text-xs text-muted-foreground">
-			{answer.truncated
-				? `First ${plural(answer.rows.length, 'row')}, some values cut`
-				: plural(answer.rows.length, 'row')}
-			{` in ${answer.ms} ms, from ${storeLabel(answer)}`}
+			{t(answer.truncated ? 'settings.cypher.resultTruncated' : 'settings.cypher.result', {
+				count: answer.rows.length,
+				ms: answer.ms,
+				store: storeLabel(answer),
+			})}
 		</p>
 		<Table
 			columns={answer.columns.map((column, index) => ({
@@ -71,7 +74,7 @@ const Results = ({ answer }: { answer: CypherAnswer }) => (
 			rowKey={(_, index) => `${index}`}
 			layout="auto"
 			scrollClassName="max-h-[60vh] overflow-auto"
-			emptyMessage="No rows"
+			emptyMessage={t('settings.cypher.noRows')}
 		/>
 	</div>
 );
@@ -82,7 +85,7 @@ export const CypherSettingsPage = () => {
 		queryKey: ['graph', 'stores'],
 		queryFn: async () => {
 			const res = await graphApi.stores();
-			if (res.error) throw new Error(res.message ?? 'Failed to read the graph stores.');
+			if (res.error) throw new Error(res.message ?? t('settings.cypher.storesFailed'));
 			return res;
 		},
 		staleTime: 0,
@@ -104,7 +107,7 @@ export const CypherSettingsPage = () => {
 		setRunning(false);
 		if (res.error) {
 			setAnswer(null);
-			setError(res.message ?? 'The statement failed.');
+			setError(res.message ?? t('settings.cypher.failed'));
 			return;
 		}
 		setAnswer(res);
@@ -120,19 +123,19 @@ export const CypherSettingsPage = () => {
 	return (
 		<div className="h-full overflow-auto p-6">
 			<div className="w-full max-w-5xl">
-				<h2 className="mb-1 text-base font-semibold text-foreground">Cypher</h2>
+				<h2 className="mb-1 text-base font-semibold text-foreground">
+					{t('settings.cypher.title')}
+				</h2>
 				<p className="mb-4 text-sm text-muted-foreground">
-					Read the ontology graph with one Cypher statement. Nothing is written: the
-					statement runs read-only, for at most 10 seconds, and shows its first{' '}
-					{ROW_LIMIT} rows.
+					{t('settings.cypher.intro', { limit: ROW_LIMIT })}
 				</p>
 
 				<div className="mb-3 flex items-center gap-2 text-sm text-foreground">
-					<span className="font-medium">Reads</span>
+					<span className="font-medium">{t('settings.cypher.reads')}</span>
 					{stores.owner ? (
 						<select
 							className={SELECT_CLASS}
-							aria-label="Store"
+							aria-label={t('settings.cypher.store')}
 							value={chosen}
 							onChange={(event) => setStore(event.target.value as GraphStore)}
 						>
@@ -148,15 +151,13 @@ export const CypherSettingsPage = () => {
 				</div>
 				{!stores.owner && (
 					<p className="mb-3 text-xs text-muted-foreground">
-						The project’s copy leaves out what an Observer may not see, such as the
-						tagging rules and the columns’ sample values; only the system’s owner reads
-						the graph store.
+						{t('settings.cypher.copyHelp')}
 					</p>
 				)}
 
 				<textarea
 					className={`min-h-32 resize-y font-mono ${TEXTAREA_CLASS}`}
-					aria-label="Cypher statement"
+					aria-label={t('settings.cypher.statement')}
 					spellCheck={false}
 					value={statement}
 					onChange={(event) => setStatement(event.target.value)}
@@ -171,20 +172,24 @@ export const CypherSettingsPage = () => {
 						disabled={statement.trim() === ''}
 						onClick={() => void run()}
 					>
-						Run
+						{t('settings.cypher.run')}
 					</Button>
-					<span className="text-xs text-muted-foreground">Ctrl+Enter</span>
-					<span className="ml-4 text-xs text-muted-foreground">Examples:</span>
+					<span className="text-xs text-muted-foreground">
+						{t('settings.cypher.shortcut')}
+					</span>
+					<span className="ml-4 text-xs text-muted-foreground">
+						{t('settings.cypher.examples')}
+					</span>
 					{EXAMPLES.map((example) => (
 						<Button
-							key={example.label}
+							key={example.labelKey}
 							theme={ButtonTheme.Secondary}
 							size={Size.SMALL}
 							type="button"
 							title={example.statement}
 							onClick={() => setStatement(example.statement)}
 						>
-							{example.label}
+							{t(example.labelKey)}
 						</Button>
 					))}
 				</div>

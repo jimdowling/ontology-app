@@ -1,0 +1,61 @@
+{
+	"dashboard.empty.description": "Ask a question in the chat. When its answer has a chart or a table, choose Add to dashboard under it, and it is kept here for every member who may chat.",
+	"dashboard.empty.openChat": "Open the chat",
+	"dashboard.empty.title": "No tiles yet",
+	"dashboard.errors.loadFailed": "Failed to load the dashboard",
+	"dashboard.errors.loadTitle": "Could not load the dashboard",
+	"dashboard.errors.refreshFailed": "The refresh failed",
+	"dashboard.notify.allCurrent": {
+		"one": "{count} of {count} tile is current",
+		"other": "{count} of {count} tiles are current"
+	},
+	"dashboard.notify.allRefreshed": "Dashboard refreshed",
+	"dashboard.notify.notCurrent": "The tile is not current",
+	"dashboard.notify.refreshFailed": "Could not refresh the tile",
+	"dashboard.notify.refreshed": "Tile refreshed",
+	"dashboard.notify.removeFailed": "Could not remove the tile",
+	"dashboard.notify.removed": "Tile removed",
+	"dashboard.notify.renameFailed": "Could not rename the tile",
+	"dashboard.notify.renamed": "Tile renamed",
+	"dashboard.notify.someNotCurrent": "Some tiles are not current",
+	"dashboard.notify.someRefreshed": {
+		"one": "{count} of {tiles} was refreshed",
+		"other": "{count} of {tiles} were refreshed"
+	},
+	"dashboard.page.description": "Answers from the chat, kept as tiles for every member who may chat and refreshed from the semantic layer.",
+	"dashboard.page.loading": "Loading the dashboard",
+	"dashboard.page.refreshAll": "Refresh all",
+	"dashboard.page.tileCount": "{count} of {limit} tiles",
+	"dashboard.page.title": "Dashboard",
+	"dashboard.query.addedBy": "Added by {user} on {date}",
+	"dashboard.query.conversationDeleted": "The conversation it came from was deleted.",
+	"dashboard.query.openConversation": "Open the conversation it came from",
+	"dashboard.query.othersConversation": "It came from a conversation of {user}, which only they can open.",
+	"dashboard.remove.message": "This removes {title} from the dashboard for every member. The conversation it came from is kept.",
+	"dashboard.remove.title": "Remove tile",
+	"dashboard.tile.actions": "Actions for {title}",
+	"dashboard.tile.build": "build {build}",
+	"dashboard.tile.chart": "Chart",
+	"dashboard.tile.emptyAfterError": "This tile shows nothing until a refresh of its query succeeds.",
+	"dashboard.tile.emptyNoResult": "No result is kept for this tile. Refresh it to run its query.",
+	"dashboard.tile.noResult": "No result.",
+	"dashboard.tile.noResultKept": "No result kept",
+	"dashboard.tile.noRows": "The query returned no rows.",
+	"dashboard.tile.notCurrent": "Not current.",
+	"dashboard.tile.openQuery": "Open query",
+	"dashboard.tile.refreshLeftResult": "The refresh of {time} left the result as it was.",
+	"dashboard.tile.refreshedAt": "Refreshed {time}",
+	"dashboard.tile.refreshing": "Refreshing",
+	"dashboard.tile.rows": {
+		"one": "{count} row",
+		"other": "{count} rows"
+	},
+	"dashboard.tile.rowsCut": "first {shown} of {total} rows",
+	"dashboard.tile.showAs": "Show {title} as",
+	"dashboard.tile.table": "Table",
+	"dashboard.tile.titleLabel": "Tile title",
+	"dashboard.tiles.count": {
+		"one": "{count} tile",
+		"other": "{count} tiles"
+	}
+}

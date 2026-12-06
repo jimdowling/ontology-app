@@ -112,7 +112,7 @@ describe('SemanticCompilationForm status', () => {
 		expect(screen.getByText('Semantic compilation is running')).toBeTruthy();
 		expect(
 			screen.getByText(
-				`Last semantic compilation: ${formatDate(LAST_SUCCESS, 'MMM DD YYYY, HH:mm Z')}`,
+				`Last semantic compilation: ${formatDate(LAST_SUCCESS, 'dateTimeZone')}`,
 			),
 		).toBeTruthy();
 		expect(screen.queryByText(/Running for/)).toBeNull();
@@ -131,7 +131,7 @@ describe('SemanticCompilationForm status', () => {
 
 		expect(screen.getByText('Semantic compilation failed')).toBeTruthy();
 		expect(
-			screen.getByText(`Last attempt: ${formatDate(FINISHED, 'MMM DD YYYY, HH:mm Z')}`),
+			screen.getByText(`Last attempt: ${formatDate(FINISHED, 'dateTimeZone')}`),
 		).toBeTruthy();
 		expect(progressBar()).toBeNull();
 	});
@@ -166,9 +166,7 @@ describe('SemanticCompilationForm status', () => {
 		expect(getStatus).toHaveBeenCalledTimes(3);
 		expect(screen.getByText('Semantic compilation is ready')).toBeTruthy();
 		expect(
-			screen.getByText(
-				`Last semantic compilation: ${formatDate(FINISHED, 'MMM DD YYYY, HH:mm Z')}`,
-			),
+			screen.getByText(`Last semantic compilation: ${formatDate(FINISHED, 'dateTimeZone')}`),
 		).toBeTruthy();
 		expect(progressBar()).toBeNull();
 

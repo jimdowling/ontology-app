@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import { termsApi } from '@/api/terms';
 import { SkeletonRows } from '@/common/Skeleton';
+import { t, tx } from '@/lib/i18n';
 import type { TermDimension, TermMetric, TermMetrics } from '@/types/terms';
 
 const Heading = ({ children }: { children: ReactNode }) => (
@@ -40,8 +41,10 @@ const DimensionRow = ({ dimension }: { dimension: TermDimension }) => (
 	<li className="flex flex-wrap items-baseline gap-2 py-2 text-sm">
 		<span className="font-mono text-foreground">{dimension.dimension}</span>
 		<span className="text-xs text-muted-foreground">
-			column <span className="font-mono">{dimension.column_name}</span> of table{' '}
-			<span className="font-mono">{dimension.table_name}</span>
+			{tx('terms.metrics.dimensionColumn', {
+				column: <span className="font-mono">{dimension.column_name}</span>,
+				table: <span className="font-mono">{dimension.table_name}</span>,
+			})}
 		</span>
 	</li>
 );
@@ -63,7 +66,7 @@ export const TermMetricsSection = ({ termId }: TermMetricsSectionProps) => {
 		let cancelled = false;
 		void termsApi.getMetrics(termId).then((res) => {
 			if (cancelled) return;
-			setError(res.error ? (res.message ?? 'Failed to load metrics.') : null);
+			setError(res.error ? (res.message ?? t('terms.metrics.loadFailed')) : null);
 			setLoaded({
 				termId,
 				data: res.error ? { metrics: [], dimensions: [] } : res.data,
@@ -78,15 +81,14 @@ export const TermMetricsSection = ({ termId }: TermMetricsSectionProps) => {
 
 	return (
 		<section
-			aria-label="Metrics and dimensions"
+			aria-label={t('terms.metrics.sectionLabel')}
 			className="mx-6 mb-8 space-y-6 rounded-lg border border-border p-5"
 		>
 			<header>
-				<h2 className="text-base font-semibold text-foreground">Metrics and Dimensions</h2>
-				<p className="text-sm text-muted-foreground">
-					What the semantic layer serves over this Term&apos;s tables. Metrics are defined
-					in the Hopsworks semantic layer.
-				</p>
+				<h2 className="text-base font-semibold text-foreground">
+					{t('terms.metrics.title')}
+				</h2>
+				<p className="text-sm text-muted-foreground">{t('terms.metrics.help')}</p>
 			</header>
 
 			{error && (
@@ -103,11 +105,16 @@ export const TermMetricsSection = ({ termId }: TermMetricsSectionProps) => {
 			) : (
 				<>
 					<div>
-						<Heading>Metrics ({data.metrics.length})</Heading>
+						<Heading>
+							{t('terms.metrics.metricsTitle', { count: data.metrics.length })}
+						</Heading>
 						{data.metrics.length === 0 ? (
-							<Empty>No metric reads this Term&apos;s tables.</Empty>
+							<Empty>{t('terms.metrics.metricsEmpty')}</Empty>
 						) : (
-							<ul aria-label="Metrics" className="divide-y divide-border">
+							<ul
+								aria-label={t('terms.card.metrics')}
+								className="divide-y divide-border"
+							>
 								{data.metrics.map((metric) => (
 									<MetricRow key={metric.id} metric={metric} />
 								))}
@@ -116,11 +123,16 @@ export const TermMetricsSection = ({ termId }: TermMetricsSectionProps) => {
 					</div>
 
 					<div>
-						<Heading>Dimensions ({data.dimensions.length})</Heading>
+						<Heading>
+							{t('terms.metrics.dimensionsTitle', { count: data.dimensions.length })}
+						</Heading>
 						{data.dimensions.length === 0 ? (
-							<Empty>No column of this Term&apos;s tables is a dimension.</Empty>
+							<Empty>{t('terms.metrics.dimensionsEmpty')}</Empty>
 						) : (
-							<ul aria-label="Dimensions" className="divide-y divide-border">
+							<ul
+								aria-label={t('terms.metrics.dimensions')}
+								className="divide-y divide-border"
+							>
 								{data.dimensions.map((dimension) => (
 									<DimensionRow
 										key={`${dimension.column_id}|${dimension.dimension}`}

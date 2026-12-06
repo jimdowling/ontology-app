@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { Button } from '@/common/Button';
 import { Size, ButtonTheme } from '@/enums/button';
 import { Modal, ModalBody, ModalFooter, ModalTitle } from './Modal';
+import { t } from '@/lib/i18n';
 
 export type ModalCreateNewItemProps = {
 	open: boolean;
@@ -33,7 +34,7 @@ export const ModalCreateNewItem = ({
 		<ModalBody>{children}</ModalBody>
 		<ModalFooter>
 			<Button onClick={onClose} theme={ButtonTheme.Secondary} size={Size.REGULAR}>
-				Cancel
+				{t('common.actions.cancel')}
 			</Button>
 			<Button
 				onClick={() => {
