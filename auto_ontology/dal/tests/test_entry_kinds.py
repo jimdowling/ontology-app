@@ -44,3 +44,27 @@ def test_an_entry_is_kept_as_first_classified_and_a_failure_too() -> None:
         "Resources/wwi": first,
         "Resources/wwi/notices": failed,
     }
+
+
+def test_what_an_entry_no_longer_auto_was_classified_as_is_forgotten() -> None:
+    import copy
+
+    from auto_ontology.hopsworks.config import parse
+    from auto_ontology.hopsworks.tests.test_config import DOCUMENT
+    from auto_ontology.jobs.documents import auto_entries_classified
+
+    kept = entry_kinds.record("Resources/wwi", EntryKinds(("guide",), "1 of 1"))
+    entry_kinds.record("Resources/wwi/old", EntryKinds(("other",), "A notice"))
+    entry_kinds.record("Resources/wwi/codes.xlsx", EntryKinds(("glossary",), "Codes"))
+    document = copy.deepcopy(DOCUMENT)
+    document["documents"] = [
+        {"path": "Resources/wwi", "kinds": ["auto"]},
+        {"path": "Resources/wwi/codes.xlsx", "kinds": ["glossary"]},
+        {"path": "Resources/wwi/new", "kinds": ["auto"]},
+    ]
+
+    assert auto_entries_classified(parse(document)) == {"Resources/wwi": kept}
+    assert entry_kinds.classified() == {"Resources/wwi": kept}
+
+    entry_kinds.forget(["Resources/wwi", "Resources/wwi/never"])
+    assert entry_kinds.classified() == {}

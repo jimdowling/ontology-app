@@ -447,6 +447,39 @@ def test_an_entry_meeting_another_edit_is_refused_and_one_is_removed(
     assert missing.status_code == 404
 
 
+def test_an_entry_added_or_removed_at_a_path_is_classified_anew(
+    client, system: Path, monkeypatch
+) -> None:
+    from auto_ontology.dal import entry_kinds
+    from auto_ontology.documents.model import EntryKinds
+
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    notices, glossary = f"{ROOT}/notices", f"{ROOT}/wwi_glossary.pdf"
+    for path in (notices, glossary):
+        entry_kinds.record(
+            path, EntryKinds(("other",), "1 of 1 of its files read as other")
+        )
+    try:
+        added = client.post(
+            "/api/documents/entries",
+            json={"entries": [{"path": notices, "kinds": ["guide"]}], "run": False},
+            headers=_signed(OWNER),
+        )
+        assert added.status_code == 200, added.text
+        assert set(entry_kinds.classified()) == {glossary}
+
+        entry_kinds.record(
+            notices, EntryKinds(("guide",), "1 of 1 of its files read as guide")
+        )
+        gone = client.delete(
+            f"/api/documents/entries?path={notices}", headers=_signed(OWNER)
+        )
+        assert gone.status_code == 200, gone.text
+        assert set(entry_kinds.classified()) == {glossary}
+    finally:
+        entry_kinds.forget([notices, glossary])
+
+
 def test_every_reader_sees_the_entries_with_what_waits_to_be_indexed(
     client, monkeypatch
 ) -> None:

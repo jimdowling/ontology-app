@@ -156,6 +156,8 @@
   },
   "entry_kinds": {
     "classified": "() -> 'dict[str, EntryKinds]'",
+    "forget": "(paths: 'Iterable[str]') -> 'None'",
+    "kept_for": "(paths: 'Collection[str]') -> 'dict[str, EntryKinds]'",
     "record": "(path: 'str', found: 'EntryKinds') -> 'EntryKinds'"
   },
   "exploration": {

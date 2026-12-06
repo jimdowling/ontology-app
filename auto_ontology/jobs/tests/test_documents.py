@@ -968,7 +968,9 @@ def test_an_auto_entry_is_classified_once_by_its_file_or_first_files(world) -> N
 
     listed = sorted(path for path in world.files.files if not path.endswith(".png"))
     assert len(listed) == 6
-    assert asked == [listed[:5], [codes]]
+    # The codes file belongs to its own entry, the longer path, so the
+    # directory is classified by the five files it owns.
+    assert asked == [[path for path in listed if path != codes], [codes]]
     assert report.classified == [
         {
             "path": ROOT,
@@ -984,6 +986,24 @@ def test_an_auto_entry_is_classified_once_by_its_file_or_first_files(world) -> N
 
     again = world.run(entries, classified=kept, record_kinds=kept, classify=classify)
     assert (len(asked), again.classified, again.read) == (2, [], 0)
+
+
+def test_an_auto_entry_owning_no_file_a_nested_entry_owns_waits(world) -> None:
+    asked: list[list[str]] = []
+
+    def classify(paths: list[str]) -> EntryKinds:
+        asked.append(paths)
+        return EntryKinds(("glossary",), "Return codes")
+
+    kept = Classified()
+    entries = [
+        {"path": f"{ROOT}/notices", "kinds": ["auto"]},
+        {"path": NOTICE, "kinds": ["guide"]},
+    ]
+    world.run(entries, classified=kept, record_kinds=kept, classify=classify)
+
+    assert (asked, kept) == ([], {})
+    assert world.store().documents()[document_id(NOTICE)].kinds == "guide"
 
 
 def test_an_auto_entry_the_model_cannot_classify_is_read_as_other_once(

@@ -45,8 +45,10 @@ files is read, from that file or the first
 :data:`~auto_ontology.documents.classify.ENTRY_SAMPLE` such files of its
 directory (:func:`~auto_ontology.documents.classify.classify_entry`); what
 it was classified as is kept (:mod:`auto_ontology.dal.entry_kinds`), so no
-later run asks again, and its files are read with those kinds, or as
-``other`` when the model gave none. The report's ``classified`` names the
+later run asks again while the entry stays one whose kinds say ``auto``,
+and its files are read with those kinds, or as ``other`` when the model
+gave none; the run forgets what a path that is no such entry any more was
+classified as, so an entry made again there is asked again. The report's ``classified`` names the
 entries this run classified.
 A scanned page's passages are placed by its hash and kept across versions of
 the file that leave the page alone.
@@ -151,7 +153,6 @@ from auto_ontology.documents.sources import (
     entry_of,
     guarded,
     owned,
-    selects,
     split_version,
 )
 from auto_ontology.documents.splitter import split, split_scan
@@ -557,16 +558,19 @@ class DocumentsRun:
 
     def _classify_entry(self, entry: DocumentsEntry, listed: list[FileInfo]) -> None:
         """Classify ``entry``, whose kinds say ``auto``, from the files of
-        ``listed``, its listing, that it selects and the reader reads, and
-        keep what it was classified as. An entry with no such file is left
-        for a later run; a classification that raises fails this run, which
-        reads the entry as ``other``, and leaves it to the next."""
+        ``listed``, its listing, that it owns, as indexing assigns a file to
+        the entry with the longest path that selects it
+        (:func:`~auto_ontology.documents.sources.entry_of`), and the reader
+        reads, and keep what it was classified as. An entry with no such
+        file is left for a later run; a classification that raises fails
+        this run, which reads the entry as ``other``, and leaves it to the
+        next."""
         paths = [
             info.path
             for info in listed
-            if selects(entry, info.path)
-            and format_of(info.path) is not None
+            if format_of(info.path) is not None
             and info.size <= self._max_bytes
+            and entry_of(info.path, self.config.documents) is entry
         ][:ENTRY_SAMPLE]
         if not paths:
             return
@@ -1225,6 +1229,17 @@ def write_report(report: Report, directory: Path, now: datetime) -> Path | None:
         return None
 
 
+def auto_entries_classified(config: OntologyConfig) -> dict[str, EntryKinds]:
+    """What the entries of ``config`` whose kinds say ``auto`` were
+    classified as, by path; what a path that is no such entry now was
+    classified as is forgotten. Under the documents lease."""
+    from auto_ontology.dal import entry_kinds
+
+    return entry_kinds.kept_for(
+        {entry.path for entry in config.documents if entry.kinds == AUTO_KINDS}
+    )
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="documents")
     parser.add_argument(
@@ -1301,7 +1316,7 @@ def main(argv: list[str]) -> int:
             scan_pages=args.scan_pages,
             max_bytes=args.max_bytes,
             guard=configured(),
-            classified=entry_kinds.classified(),
+            classified=auto_entries_classified(config),
             record_kinds=entry_kinds.record,
         )
         report = run.run()

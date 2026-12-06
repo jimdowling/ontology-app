@@ -71,6 +71,7 @@ from auto_ontology.hopsworks.config import (
     kinds_problem,
     pattern_problem,
 )
+from auto_ontology.dal import entry_kinds
 from auto_ontology.server.authz import current_caller, may_read_values
 from auto_ontology.server.models import AppClassification
 
@@ -583,7 +584,6 @@ def list_entries(request: Request) -> dict:
     the reason, the model's own for a file only to a caller who may read
     the passages, or ``unclassified``, read as ``other`` until an owner
     chooses its files' kinds."""
-    from auto_ontology.dal import entry_kinds
     from auto_ontology.hopsworks.jobs import documents_job
 
     config = _config()
@@ -628,10 +628,11 @@ def add_entries(body: EntriesBody) -> dict:
     first from the ingest job's configuration when the system has none;
     otherwise the job reads them on its next scheduled run. Every file
     they select is indexed for search, and a glossary's or guide's
-    statements are extracted into the ontology. Answers the entries
-    written and the job. 403 for a guarded path, 409 while ``ontology.yaml``
-    keeps changing or for a job under the documents job's name that is not
-    this system's, 422 for an entry its contract refuses."""
+    statements are extracted into the ontology. What the app classified
+    an entry at an added entry's path as goes. Answers the entries written
+    and the job. 403 for a guarded path, 409 while ``ontology.yaml`` keeps
+    changing or for a job under the documents job's name that is not this
+    system's, 422 for an entry its contract refuses."""
     from auto_ontology.hopsworks.ontology_yaml import entry_document
 
     guard = _guard()
@@ -671,6 +672,7 @@ def add_entries(body: EntriesBody) -> dict:
         document["documents"] = [*kept, *added]
 
     written = _update(change)
+    entry_kinds.forget(paths)
     return {"data": _written(written), "job": _job(create=True, start=body.run)}
 
 
@@ -680,7 +682,8 @@ def remove_entry(
 ) -> dict:
     """Remove the entry of ``path`` from ``ontology.yaml``'s ``documents``:
     the documents job's next run takes the passages and statements of its
-    files out, unless another entry covers them. Answers the entries left.
+    files out, unless another entry covers them, and what the app
+    classified it as goes. Answers the entries left.
     404 for no such entry, 409 while ``ontology.yaml`` keeps changing."""
     wanted = path.strip().strip("/")
     if not any(entry.path == wanted for entry in _config().documents):
@@ -699,7 +702,9 @@ def remove_entry(
             )
         document["documents"] = kept
 
-    return {"data": _written(_update(change))}
+    written = _update(change)
+    entry_kinds.forget([wanted])
+    return {"data": _written(written)}
 
 
 @router.post("/documents/run", response_model=DocumentsJobStarted)

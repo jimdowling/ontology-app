@@ -10952,7 +10952,7 @@
     },
     "/api/documents/entries": {
       "delete": {
-        "description": "Remove the entry of ``path`` from ``ontology.yaml``'s ``documents``:\nthe documents job's next run takes the passages and statements of its\nfiles out, unless another entry covers them. Answers the entries left.\n404 for no such entry, 409 while ``ontology.yaml`` keeps changing.",
+        "description": "Remove the entry of ``path`` from ``ontology.yaml``'s ``documents``:\nthe documents job's next run takes the passages and statements of its\nfiles out, unless another entry covers them, and what the app\nclassified it as goes. Answers the entries left.\n404 for no such entry, 409 while ``ontology.yaml`` keeps changing.",
         "operationId": "remove_entry_api_documents_entries_delete",
         "parameters": [
           {
@@ -11015,7 +11015,7 @@
         ]
       },
       "post": {
-        "description": "Add the entries to ``ontology.yaml``'s ``documents``, each in place of\none of its path, and, with ``run``, start the documents job, created\nfirst from the ingest job's configuration when the system has none;\notherwise the job reads them on its next scheduled run. Every file\nthey select is indexed for search, and a glossary's or guide's\nstatements are extracted into the ontology. Answers the entries\nwritten and the job. 403 for a guarded path, 409 while ``ontology.yaml``\nkeeps changing or for a job under the documents job's name that is not\nthis system's, 422 for an entry its contract refuses.",
+        "description": "Add the entries to ``ontology.yaml``'s ``documents``, each in place of\none of its path, and, with ``run``, start the documents job, created\nfirst from the ingest job's configuration when the system has none;\notherwise the job reads them on its next scheduled run. Every file\nthey select is indexed for search, and a glossary's or guide's\nstatements are extracted into the ontology. What the app classified\nan entry at an added entry's path as goes. Answers the entries written\nand the job. 403 for a guarded path, 409 while ``ontology.yaml`` keeps\nchanging or for a job under the documents job's name that is not this\nsystem's, 422 for an entry its contract refuses.",
         "operationId": "add_entries_api_documents_entries_post",
         "requestBody": {
           "content": {
