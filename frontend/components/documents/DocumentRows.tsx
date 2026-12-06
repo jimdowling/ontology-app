@@ -6,6 +6,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { formatDate } from '@/common/date';
 import { Icon, IconName } from '@/common/icons';
 import { Tooltip } from '@/common/Tooltip';
+import { RemovalCheckbox, type DocumentSelection } from '@/components/documents/RemoveDocuments';
 import { DocumentState } from '@/enums/documents';
 import { extractionNote, fileName, kindsLabel } from '@/lib/documents';
 import type { DocumentSummary } from '@/types/documents';
@@ -119,6 +120,8 @@ type DocumentTableProps = {
 	selectedId?: string | null;
 	/** Where the column names stick, a `top-*` class: below a bar that sticks above the table. */
 	headerOffset?: string;
+	/** The files chosen for removal: a checkbox per file, for a member who may remove them. */
+	selection?: DocumentSelection;
 };
 
 /**
@@ -132,7 +135,9 @@ export const DocumentTable = ({
 	onOpen,
 	selectedId = null,
 	headerOffset = 'top-0',
+	selection,
 }: DocumentTableProps) => {
+	const columns = COLUMNS + (selection != null ? 1 : 0);
 	const marked = groups.find((group) => group.marked)?.key ?? null;
 	const bodies = useRef(new Map<string, HTMLTableSectionElement>());
 	useEffect(() => {
@@ -142,6 +147,11 @@ export const DocumentTable = ({
 		<table aria-label={label} className="w-full text-left text-xs">
 			<thead className={`sticky ${headerOffset} z-10 bg-card text-muted-foreground`}>
 				<tr>
+					{selection != null && (
+						<th className="w-6 py-1 pr-2 font-medium">
+							<span className="sr-only">Select</span>
+						</th>
+					)}
 					<th className="py-1 pr-3 font-medium">File</th>
 					<th className="py-1 pr-3 font-medium">Kind</th>
 					<th className="py-1 pr-3 font-medium">State</th>
@@ -161,13 +171,13 @@ export const DocumentTable = ({
 					className={`border-t border-border ${group.marked ? 'bg-primary/10' : ''}`}
 				>
 					<tr>
-						<th scope="rowgroup" colSpan={COLUMNS} className="pt-3 pb-1.5 font-normal">
+						<th scope="rowgroup" colSpan={columns} className="pt-3 pb-1.5 font-normal">
 							{group.header}
 						</th>
 					</tr>
 					{group.documents.length === 0 && group.empty != null && (
 						<tr>
-							<td colSpan={COLUMNS} className="pb-3 text-muted-foreground">
+							<td colSpan={columns} className="pb-3 text-muted-foreground">
 								{group.empty}
 							</td>
 						</tr>
@@ -179,6 +189,11 @@ export const DocumentTable = ({
 								document.id === selectedId ? 'bg-muted' : ''
 							}`}
 						>
+							{selection != null && (
+								<td className="py-1 pr-2">
+									<RemovalCheckbox document={document} selection={selection} />
+								</td>
+							)}
 							<td className="py-1 pr-3 wrap-anywhere">
 								<FileCell
 									document={document}
@@ -190,6 +205,12 @@ export const DocumentTable = ({
 										{document.error}
 									</span>
 								)}
+								{selection?.selected.has(document.id) &&
+									selection.failed.has(document.id) && (
+										<span className="block text-destructive-foreground">
+											Not removed: {selection.failed.get(document.id)}
+										</span>
+									)}
 							</td>
 							<td className="py-1 pr-3">{kindsLabel(document.kinds)}</td>
 							<td className="py-1 pr-3">
@@ -204,7 +225,7 @@ export const DocumentTable = ({
 					))}
 					{group.footer != null && (
 						<tr>
-							<td colSpan={COLUMNS} className="pt-1 pb-3">
+							<td colSpan={columns} className="pt-1 pb-3">
 								{group.footer}
 							</td>
 						</tr>

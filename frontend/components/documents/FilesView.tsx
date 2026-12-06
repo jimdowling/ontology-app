@@ -7,6 +7,7 @@ import { Icon, IconName } from '@/common/icons';
 import { SearchInput } from '@/common/SearchInput';
 import { DocumentDetails } from '@/components/documents/DocumentDetails';
 import { FileTree } from '@/components/documents/FileTree';
+import type { DocumentSelection } from '@/components/documents/RemoveDocuments';
 import { FileChange, type KindFilter } from '@/enums/documents';
 import { fileName } from '@/lib/documents';
 import {
@@ -39,6 +40,8 @@ type FilesViewProps = {
 	onOpenFile: (documentId: string | null) => void;
 	/** The kind filter, which the details' links keep. */
 	kind: KindFilter;
+	/** The files chosen for removal, for a member who may remove them. */
+	selection?: DocumentSelection;
 };
 
 /**
@@ -54,6 +57,7 @@ export const FilesView = ({
 	fileId,
 	onOpenFile,
 	kind,
+	selection,
 }: FilesViewProps) => {
 	const [search, setSearch] = useState('');
 	const [localKey, setLocalKey] = useState<string | null>(null);
@@ -215,6 +219,7 @@ export const FilesView = ({
 							focusRequest={focus.request}
 							onToggle={toggle}
 							onOpen={openNode}
+							selection={selection}
 						/>
 					)}
 				</div>

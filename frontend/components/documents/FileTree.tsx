@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { Icon, IconName } from '@/common/icons';
 import { StateBadge } from '@/components/documents/DocumentRows';
+import { RemovalCheckbox, type DocumentSelection } from '@/components/documents/RemoveDocuments';
 import { DocumentState, FileChange } from '@/enums/documents';
 import type { TreeFolder, TreeNode, TreeRow } from '@/lib/fileTree';
 import { plural } from '@/lib/plural';
@@ -31,6 +32,8 @@ type FileTreeProps = {
 	focusRequest: number;
 	onToggle: (folder: TreeFolder, open: boolean) => void;
 	onOpen: (node: TreeNode) => void;
+	/** The files chosen for removal: a checkbox per indexed file, for a member who may remove them. */
+	selection?: DocumentSelection;
 };
 
 /**
@@ -47,6 +50,7 @@ export const FileTree = ({
 	focusRequest,
 	onToggle,
 	onOpen,
+	selection,
 }: FileTreeProps) => {
 	const elements = useRef(new Map<string, HTMLDivElement>());
 	const [focused, setFocused] = useState<string | null>(null);
@@ -151,6 +155,8 @@ export const FileTree = ({
 								className="size-3.5 shrink-0 text-muted-foreground"
 								aria-hidden
 							/>
+						) : selection != null && node.document != null ? (
+							<RemovalCheckbox document={node.document} selection={selection} />
 						) : (
 							<span className="w-3.5 shrink-0" aria-hidden />
 						)}

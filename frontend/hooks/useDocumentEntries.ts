@@ -9,7 +9,7 @@ import { documentQueries } from '@/lib/queries/documents';
 /**
  * The documents entries with the documents job, read as
  * `documentQueries.entries` says. When a read shows that the run under way
- * has ended, the documents and their count are read again.
+ * has ended, the documents, their count and what they state are read again.
  */
 export const useDocumentEntries = () => {
 	const queryClient = useQueryClient();
@@ -18,7 +18,13 @@ export const useDocumentEntries = () => {
 	const wasRunning = useRef(running);
 	useEffect(() => {
 		if (wasRunning.current && !running)
-			void queryClient.invalidateQueries({ queryKey: ['documents'] });
+			for (const key of [
+				'documents',
+				'document-items',
+				'document-graph',
+				'document-processes',
+			])
+				void queryClient.invalidateQueries({ queryKey: [key] });
 		wasRunning.current = running;
 	}, [running, queryClient]);
 	return entries;

@@ -8,6 +8,7 @@ import type {
 	DocumentItem,
 	DocumentItemQuery,
 	DocumentProcess,
+	DocumentRemoval,
 	DocumentSummary,
 	DocumentsEntry,
 	DocumentsEntryView,
@@ -18,6 +19,9 @@ import type {
 	FileSelection,
 	ProjectFileList,
 } from '@/types/documents';
+
+/** Documents one removal names at most. */
+export const DOCUMENT_REMOVE_LIMIT = 200;
 
 /** The system's documents, what they state, and an owner's review and requests (HWORKS-3942). */
 export const documentsApi = {
@@ -99,4 +103,11 @@ export const documentsApi = {
 
 	/** Starts the documents job, made first from the ingest job when the system has none. */
 	run: () => requests.post<{ job: DocumentsJob }>('documents/run'),
+
+	/**
+	 * Takes up to `DOCUMENT_REMOVE_LIMIT` documents out of every entry, which the documents job's
+	 * next run, started now, takes out of the index and the graph; `dryRun` only counts what leaves.
+	 */
+	remove: (ids: string[], dryRun: boolean) =>
+		requests.post<{ data: DocumentRemoval }>('documents/remove', { ids, dry_run: dryRun }),
 };

@@ -22,6 +22,7 @@ import {
 import { ExtractedItemsView } from '@/components/documents/ExtractedItemsView';
 import { FilesView } from '@/components/documents/FilesView';
 import { KindFilterControl } from '@/components/documents/KindFilterControl';
+import { RemoveBar, useDocumentSelection } from '@/components/documents/RemoveDocuments';
 import { Permission } from '@/enums/auth';
 import { ButtonTheme, Size } from '@/enums/button';
 import { AppClassificationState, DocumentsTab, FileChange, KindFilter } from '@/enums/documents';
@@ -181,6 +182,7 @@ export const DocumentsDataView = () => {
 	const [busy, setBusy] = useState(false);
 	const entries = useDocumentEntries();
 	const documents = useQuery(documentQueries.list());
+	const selection = useDocumentSelection();
 
 	const markedEntry = tab === DocumentsTab.Entries ? searchParams.get('entry') : null;
 
@@ -329,6 +331,9 @@ export const DocumentsDataView = () => {
 			) : (
 				<>
 					<p className="text-xs text-muted-foreground">{jobText(entries.data?.job)}</p>
+					{canManage && tab !== DocumentsTab.Items && (
+						<RemoveBar documents={allDocuments} selection={selection} />
+					)}
 					{tab === DocumentsTab.Items ? (
 						<ExtractedItemsView
 							shown={kind === KindFilter.All ? null : shown.documents}
@@ -356,6 +361,7 @@ export const DocumentsDataView = () => {
 								if (id !== fileId) show({ file: id });
 							}}
 							kind={kind}
+							selection={canManage ? selection : undefined}
 						/>
 					) : (
 						<>
@@ -371,6 +377,7 @@ export const DocumentsDataView = () => {
 										groups={entryGroups}
 										onOpen={open}
 										headerOffset="top-12"
+										selection={canManage ? selection : undefined}
 									/>
 								</div>
 							)}

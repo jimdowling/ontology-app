@@ -214,6 +214,43 @@ export type DocumentsJob = {
 	error: string | null;
 };
 
+/**
+ * One document asked for by `POST documents/remove`, by its id or path (`asked`): whether it
+ * `leaves`, no entry selecting it from then on, and why not; with a dry run, its passages.
+ */
+export type FileRemoval = {
+	asked: string;
+	id: string | null;
+	path: string | null;
+	leaves: boolean;
+	reason: string | null;
+	passages: number | null;
+};
+
+/**
+ * What removing documents takes out, from a dry run: their passages, and the statements that
+ * leave the graph by kind; `certified` ones stay without their only source, `shared` ones stay
+ * with a source fewer, `kept` ones stay, a person having rejected or edited them.
+ */
+export type RemovalCounts = {
+	files: number;
+	passages: number;
+	removed: Record<string, number>;
+	statements: number;
+	certified: number;
+	shared: number;
+	kept: number;
+};
+
+export type DocumentRemoval = {
+	dry_run: boolean;
+	files: FileRemoval[];
+	/** With a dry run only. */
+	counts: RemovalCounts | null;
+	/** The documents job the removal started; never with a dry run. */
+	job: DocumentsJob | null;
+};
+
 export type DocumentGraphNode = {
 	id: string;
 	/** Its label: `Document`, `Term`, `Role`, `System`, `BusinessRule`, `Table`, `Column` or `Schema`. */

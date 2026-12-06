@@ -10,6 +10,7 @@ import { SkeletonRows } from '@/common/Skeleton';
 import { DocumentDetails } from '@/components/documents/DocumentDetails';
 import { DocumentTable, type DocumentGroup } from '@/components/documents/DocumentRows';
 import { KindFilterControl } from '@/components/documents/KindFilterControl';
+import { RemoveBar, useDocumentSelection } from '@/components/documents/RemoveDocuments';
 import { Permission } from '@/enums/auth';
 import type { KindFilter } from '@/enums/documents';
 import { useDocumentEntries } from '@/hooks/useDocumentEntries';
@@ -88,6 +89,8 @@ export const IndexedFilesSection = () => {
 	const [openedId, setOpenedId] = useState<string | null>(null);
 	const entries = useDocumentEntries();
 	const documents = useQuery(documentQueries.list());
+	const canManage = can(Permission.DocumentManage);
+	const selection = useDocumentSelection();
 
 	const loaded = entries.data != null && documents.data != null;
 	const failed = entries.error ?? documents.error;
@@ -151,7 +154,7 @@ export const IndexedFilesSection = () => {
 								{allEntries.length === 0 && (
 									<p className="text-xs text-muted-foreground">
 										No documents are configured yet;{' '}
-										{can(Permission.DocumentManage)
+										{canManage
 											? 'add files for indexing in '
 											: 'a Data owner adds files for indexing in '}
 										<Link to={DOCUMENTS_VIEW} className={LINK_CLASS}>
@@ -165,12 +168,19 @@ export const IndexedFilesSection = () => {
 										No file of this kind is indexed.
 									</p>
 								)}
+								{canManage && (
+									<RemoveBar
+										documents={documents.data ?? []}
+										selection={selection}
+									/>
+								)}
 								{tableGroups.length > 0 && (
 									<DocumentTable
 										label="Indexed files by entry"
 										groups={tableGroups}
 										onOpen={openDocument}
 										selectedId={openedId}
+										selection={canManage ? selection : undefined}
 									/>
 								)}
 							</>
