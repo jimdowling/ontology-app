@@ -132,7 +132,11 @@ describe('the compact Terms', () => {
 	};
 
 	it('lists the Terms compact by default and as cards behind the Detailed switch', async () => {
-		vi.spyOn(termsApi, 'list').mockResolvedValue(page(desk, 1, 1));
+		vi.spyOn(termsApi, 'list').mockResolvedValue({
+			...page(desk, 1, 1),
+			column_attribute_counts: [{ term_id: 't-back', count: 2 }],
+			metric_counts: [{ term_id: 't-back', count: 1 }],
+		});
 		renderTerms();
 
 		await openCompact();
@@ -147,6 +151,21 @@ describe('the compact Terms', () => {
 		expect(screen.getByRole('switch', { name: 'Detailed' }).getAttribute('aria-checked')).toBe(
 			'true',
 		);
+		// Each count is named once, with its number.
+		const card = screen.getByRole('heading', { name: 'Backorder' }).closest('li');
+		expect(card).not.toBeNull();
+		const counted = within(card as HTMLElement);
+		expect(counted.getAllByRole('term').map((name) => name.textContent)).toEqual([
+			'Column Attributes',
+			'Metrics',
+			'Related Terms',
+		]);
+		expect(counted.getAllByRole('definition').map((count) => count.textContent)).toEqual([
+			'2',
+			'1',
+			'0',
+		]);
+		expect(counted.getAllByText('Column Attributes')).toHaveLength(1);
 	});
 
 	it('certifies every Term selected in one request and reads the list again', async () => {

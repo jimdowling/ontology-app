@@ -111,6 +111,13 @@ export const TermsLoadingSkeleton = () => (
 	</div>
 );
 
+const CardCount = ({ label, count }: { label: string; count: number }) => (
+	<div className="border-r border-border px-4 py-2.5 last:border-r-0">
+		<dt className="text-xs font-semibold text-muted-foreground">{label}</dt>
+		<dd className="mt-1 text-sm font-medium text-foreground tabular-nums">{count}</dd>
+	</div>
+);
+
 const TermCard = ({
 	term,
 	owners,
@@ -172,53 +179,11 @@ const TermCard = ({
 				)}
 			</div>
 
-			{/* Four-column section */}
-			<div className="mt-4 grid grid-cols-4 gap-0 overflow-hidden rounded-lg border border-border">
-				{/* Column Attributes */}
-				<div className="border-r border-border">
-					<div className="border-b border-border px-4 py-2.5">
-						<span className="text-xs font-semibold text-muted-foreground">
-							Column Attributes
-						</span>
-					</div>
-					<div className="flex items-center">
-						<span className="flex w-full items-center justify-between px-4 py-3 text-sm text-foreground">
-							<span>Column Attributes</span>
-							<span className="ml-1.5 font-medium text-foreground">
-								{columnAttributeCount}
-							</span>
-						</span>
-					</div>
-				</div>
-
-				{/* Metrics */}
-				<div className="border-r border-border">
-					<div className="border-b border-border px-4 py-2.5">
-						<span className="text-xs font-semibold text-muted-foreground">Metrics</span>
-					</div>
-					<div className="flex items-center">
-						<span className="flex w-full items-center justify-between px-4 py-3 text-sm text-foreground">
-							<span>Metrics</span>
-							<span className="ml-1.5 font-medium text-foreground">
-								{metricCount}
-							</span>
-						</span>
-					</div>
-				</div>
-
-				{/* Related Terms */}
-				<div className="border-r border-border">
-					<div className="border-b border-border px-4 py-2.5">
-						<span className="text-xs font-semibold text-muted-foreground">
-							Related Terms
-						</span>
-					</div>
-					<div className="flex items-center justify-between px-4 py-3 text-sm text-foreground">
-						<span>Related Terms</span>
-						<span className="font-medium text-foreground">{relatedCount}</span>
-					</div>
-				</div>
-			</div>
+			<dl className="mt-4 grid grid-cols-3 overflow-hidden rounded-lg border border-border">
+				<CardCount label="Column Attributes" count={columnAttributeCount} />
+				<CardCount label="Metrics" count={metricCount} />
+				<CardCount label="Related Terms" count={relatedCount} />
+			</dl>
 		</li>
 	);
 };
