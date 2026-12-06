@@ -1857,3 +1857,65 @@ def test_a_generic_word_an_older_run_made_a_term_of_goes_when_judged_generic_aga
     assert report["extracted"] == 1
     assert not generic & {i["name"] for i in graph.list_items(kinds=["Term"])}
     assert report["refused"].get("generic word", 0) >= len(generic)
+
+
+def test_a_removed_file_leaves_and_is_read_again_only_once_added_again(
+    world, sales
+) -> None:
+    """The wwi handbook is removed from its directory's entry: the next run
+    takes its passages and its statements out, as the dry run of the same
+    removal said, keeps the rule a person certified, and no later run reads
+    it until it is added again."""
+    import copy
+
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.hopsworks.ontology_yaml import readded, without_files
+    from auto_ontology.jobs.documents import extract_and_write
+    from auto_ontology.store.context import graph_transaction
+
+    world.run(ENTRIES)
+    extract_and_write(world.last, oracle_model())
+    handbook = f"{ROOT}/wwi_handbook.md"
+    gone = document_id(handbook)
+    assert world.store().passages(gone)
+    stated = graph.stated_by([gone])
+    rule = next(i for i in stated if i["kind"] == "BusinessRule")
+    graph.certify("BusinessRule", rule["id"], by="anna")
+    stated = graph.stated_by([gone])
+
+    class Discarded(Exception):
+        pass
+
+    dry: list[graph.Removal] = []
+    with pytest.raises(Discarded):
+        with graph_transaction():
+            dry.append(graph.take_out([gone]))
+            raise Discarded
+    assert graph.stated_by([gone]) == stated
+    document = {"documents": copy.deepcopy(ENTRIES)}
+    dropped, refused = without_files(document, [handbook])
+    assert (dropped, refused) == (set(), {})
+    removed = document["documents"]
+    assert removed[0] == {**ENTRIES[0], "exclude": ["wwi_handbook.md"]}
+
+    report = world.run(removed)
+    extraction = extract_and_write(world.last, oracle_model())
+
+    assert handbook not in world.files.reads
+    assert (report.removed, extraction["documents_removed"]) == (1, 1)
+    assert world.store().passages(gone) == []
+    assert gone not in world.store().documents()
+    assert graph.removal(stated, [gone]) == dry[0]
+    assert dry[0].certified >= 1 and sum(dry[0].removed.values()) > 0
+    (kept,) = [i for i in graph.list_items() if i["id"] == rule["id"]]
+    assert (kept["state"], kept["source_lost"]) == ("certified", True)
+
+    world.run(removed)
+    assert handbook not in world.files.reads
+
+    added_again = [readded(entry, [handbook]) for entry in removed]
+    assert added_again == ENTRIES
+    world.run(added_again)
+    assert handbook in world.files.reads
+    assert world.store().passages(gone)

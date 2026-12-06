@@ -43,7 +43,7 @@ from auto_ontology.documents.guard import Guard, PathRefused
 from auto_ontology.documents.model import key, rejected_at, too_large
 from auto_ontology.documents.reader import MAX_BYTES, format_of
 from auto_ontology.documents.store import DocumentRow, same_modified
-from auto_ontology.hopsworks.config import DocumentsEntry
+from auto_ontology.hopsworks.config import DocumentsEntry, pattern_problem
 
 logger = logging.getLogger(__name__)
 
@@ -227,6 +227,69 @@ def refused_now(paths: Mapping[str, str | None]) -> set[str]:
 def owned(path: str, entries: Iterable[DocumentsEntry]) -> bool:
     """Whether one of ``entries`` reaches ``path``."""
     return any(_inside(entry, path) is not None for entry in entries)
+
+
+#: A character an ``include`` or ``exclude`` pattern reads as more than itself.
+_WILD = re.compile(r"[*?\[]")
+#: A pattern that matches one path: any such character in brackets of its own.
+_ONE_PATH = re.compile(r"(?:[^*?\[]|\[[*?\[]\])+")
+
+
+def one_file(inside: str) -> str:
+    """The pattern that matches ``inside``, a path below an entry, alone."""
+    return _WILD.sub(lambda found: f"[{found.group()}]", inside)
+
+
+def named_file(pattern: str) -> str | None:
+    """The path below an entry that ``pattern`` matches alone, as
+    :func:`one_file` writes it; ``None`` for a pattern that may match
+    others."""
+    if not _ONE_PATH.fullmatch(pattern):
+        return None
+    return re.sub(r"\[([*?\[])\]", r"\1", pattern)
+
+
+@dataclass(frozen=True)
+class Leaving:
+    """How the entries stop selecting a file: the entries of the file
+    itself, by path, which go, and the pattern each other entry that
+    selects it excludes it with, by the entry's path."""
+
+    dropped: tuple[str, ...]
+    excluded: dict[str, str]
+
+
+def leaving(path: str, entries: Iterable[DocumentsEntry]) -> Leaving:
+    """How ``entries`` stop selecting the file at ``path``, so that no run
+    reads it again until it is added again (:func:`readds`). Raises
+    ``ValueError`` with the reason when an entry that selects it cannot take
+    the pattern that excludes it (:func:`pattern_problem`)."""
+    dropped: list[str] = []
+    excluded: dict[str, str] = {}
+    for entry in entries:
+        if entry.path == path:
+            dropped.append(entry.path)
+            continue
+        inside = _inside(entry, path)
+        if inside is None or not _matches(entry, inside):
+            continue
+        pattern = one_file(inside)
+        problem = pattern_problem(pattern)
+        if problem is not None:
+            raise ValueError(f"the entry {entry.path} cannot leave it out: {problem}")
+        excluded[entry.path] = pattern
+    return Leaving(tuple(dropped), excluded)
+
+
+def readds(entry_path: str, pattern: str, added: Iterable[str]) -> bool:
+    """Whether adding the files and directories at ``added`` undoes
+    ``pattern``, an ``exclude`` of the entry at ``entry_path``: it matches
+    one file alone, which is one of them or below one."""
+    named = named_file(pattern.strip())
+    if named is None:
+        return False
+    full = f"{entry_path}/{named}"
+    return any(full == path or full.startswith(f"{path}/") for path in added)
 
 
 def split_version(entry: DocumentsEntry) -> int:

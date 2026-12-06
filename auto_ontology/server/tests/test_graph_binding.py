@@ -112,6 +112,10 @@ EXCEPTIONS: dict[str, str] = {
     "POST /api/documents/entries": "ontology.yaml and the jobs",
     "DELETE /api/documents/entries": "ontology.yaml",
     "POST /api/documents/run": "the jobs",
+    "POST /api/documents/remove": (
+        "ontology.yaml and the jobs; a dry run reads the graph and takes a "
+        "write of its own that it discards"
+    ),
     "POST /api/documents/files/count": "the project's files",
     "POST /api/documents/classify": "the project's files and the fast model",
     "POST /api/documents/patterns": "the project's files and the fast model",

@@ -35,6 +35,11 @@ arguments, or the ingest job's it is made of, do not name one
 ``ontology.yaml`` with ``--config`` is neither made, set up nor started,
 and the answer's ``job.error`` says why.
 
+Removing documents (``POST /api/documents/remove``) is a Data owner's too:
+it changes the entries so that none selects the files any more, as removing
+an entry does, and the documents job's next run, started at once, takes
+their passages and what they stated out.
+
 Each route is plain ``def``: FastAPI runs it on a worker thread, away from
 the event loop, as the dataset and jobs API calls block.
 """
@@ -47,7 +52,7 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from auto_ontology.documents.classify import (
     MAX_PATHS,
@@ -61,7 +66,15 @@ from auto_ontology.documents.classify import (
 from auto_ontology.documents.estimate import MAX_FILES, count
 from auto_ontology.documents.guard import USERS, Guard, PathRefused, configured
 from auto_ontology.documents.reader import format_of
-from auto_ontology.documents.sources import DatasetFiles, FileInfo, entry_of, selects
+from auto_ontology.documents.model import document_id
+from auto_ontology.documents.sources import (
+    DatasetFiles,
+    FileInfo,
+    entry_of,
+    guarded,
+    leaving,
+    selects,
+)
 from auto_ontology.documents.store import same_modified
 from auto_ontology.documents.model import EntryKinds
 from auto_ontology.hopsworks.config import (
@@ -72,6 +85,7 @@ from auto_ontology.hopsworks.config import (
     pattern_problem,
 )
 from auto_ontology.dal import entry_kinds
+from auto_ontology.server import graph_binding
 from auto_ontology.server.authz import current_caller, may_read_values
 from auto_ontology.server.models import AppClassification
 
@@ -92,6 +106,14 @@ def _files() -> Any:
 
 def _guard() -> Guard:
     return configured()
+
+
+def _store() -> Any:
+    """The system's document store as the app's login; ``None`` when it
+    cannot be made."""
+    from auto_ontology.server.documents import router as documents
+
+    return documents._store()
 
 
 def _rows() -> dict[str, Any] | None:
@@ -281,6 +303,72 @@ class EntriesWritten(BaseModel):
 
 class DocumentsJobStarted(BaseModel):
     job: DocumentsJobView
+
+
+#: Files one removal names at most, as one bulk decision of questions.
+MAX_REMOVE = 200
+
+
+class RemoveBody(BaseModel):
+    """Documents to take out of the index and the ontology, by ``ids`` or
+    ``paths``, 1 to 200 in all; ``dry_run`` says what removing them would
+    take out, and changes nothing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[str] = Field(default_factory=list, max_length=MAX_REMOVE)
+    paths: list[str] = Field(default_factory=list, max_length=MAX_REMOVE)
+    dry_run: bool = False
+
+    @model_validator(mode="after")
+    def _named(self) -> RemoveBody:
+        if not 1 <= len(self.ids) + len(self.paths) <= MAX_REMOVE:
+            raise ValueError(f"name 1 to {MAX_REMOVE} documents by id or path")
+        return self
+
+
+class FileRemoval(BaseModel):
+    """One document asked for, by the id or path it was asked by
+    (``asked``): whether it ``leaves``, which no entry selects it from now
+    on, and why not when it does not; with ``dry_run``, its passages that
+    leave the passages feature group and the vector index."""
+
+    asked: str
+    id: str | None = None
+    path: str | None = None
+    leaves: bool
+    reason: str | None = None
+    passages: int | None = None
+
+
+class RemovalCounts(BaseModel):
+    """What removing the documents that leave takes out: their passages,
+    and the statements that leave the graph by kind, with ``statements``
+    their sum; ``certified`` statements stay though only they stated them,
+    losing their source and keeping their certification; ``shared`` ones
+    stay with a source fewer, other documents stating them too; ``kept``
+    ones stay, a person having rejected or edited them."""
+
+    files: int
+    passages: int
+    removed: dict[str, int]
+    statements: int
+    certified: int
+    shared: int
+    kept: int
+
+
+class Removal(BaseModel):
+    dry_run: bool
+    files: list[FileRemoval]
+    #: With ``dry_run`` only.
+    counts: RemovalCounts | None = None
+    #: The documents job the removal started; never with ``dry_run``.
+    job: DocumentsJobView | None = None
+
+
+class RemovalResponse(BaseModel):
+    data: Removal
 
 
 # endregion
@@ -635,12 +723,14 @@ def add_entries(body: EntriesBody) -> dict:
     first from the ingest job's configuration when the system has none;
     otherwise the job reads them on its next scheduled run. Every file
     they select is indexed for search, and a glossary's or guide's
-    statements are extracted into the ontology. What the app classified
-    an entry at an added entry's path as goes. Answers the entries written
+    statements are extracted into the ontology. A file removed before
+    (``POST /api/documents/remove``) at or below an added path is read
+    again: the other entries' patterns that left it out alone go. What the
+    app classified an entry at an added entry's path as goes. Answers the entries written
     and the job. 403 for a guarded path, 409 while ``ontology.yaml`` keeps
     changing or for a job under the documents job's name that is not this
     system's, 422 for an entry its contract refuses."""
-    from auto_ontology.hopsworks.ontology_yaml import entry_document
+    from auto_ontology.hopsworks.ontology_yaml import entry_document, readded
 
     guard = _guard()
     added: list[dict[str, Any]] = []
@@ -672,7 +762,7 @@ def add_entries(body: EntriesBody) -> dict:
 
     def change(document: dict[str, Any]) -> None:
         kept = [
-            entry
+            readded(entry, paths)
             for entry in document.get("documents") or ()
             if str((entry or {}).get("path", "")).strip().strip("/") not in paths
         ]
@@ -722,3 +812,139 @@ def run_documents() -> dict:
     is started while a run of it is queued or running. 409 for a job under
     its name that is not this system's."""
     return {"job": _job(create=True, start=True)}
+
+
+class _DryRun(Exception):
+    """Leaves the write of a dry run, which discards it, with what it did."""
+
+    def __init__(self, found: Any) -> None:
+        super().__init__("dry run")
+        self.found = found
+
+
+@router.post("/documents/remove", response_model=RemovalResponse)
+def remove_documents(request: Request, body: RemoveBody) -> dict:
+    """Take documents out of the index and the ontology: each file asked
+    for, by its document id or path, leaves every ``documents`` entry. An
+    entry of the file itself goes, and every other entry that selects it
+    leaves it out with an ``exclude`` pattern that matches it alone, so no
+    later run reads it; adding it again through ``POST
+    /api/documents/entries`` takes those patterns out. The file stays in the
+    project. The documents job is then started, unless a run is queued or
+    under way, and its run takes the files' passages out of the passages
+    feature group and the vector index and what they stated out of the
+    graph, as for a removed entry: a statement only they stated goes, one
+    other documents state too loses them as a source, and a certified one
+    stays, without its source and certified. ``GET /api/documents`` shows
+    the files ``removing`` until then.
+
+    ``files`` answers each id or path in the order asked: whether it
+    ``leaves``, and why not (no such document, the path guard, or an entry
+    that cannot take the pattern). A file no entry selects already leaves
+    and changes nothing.
+
+    With ``dry_run`` nothing changes, and ``counts`` says what the run would
+    take out of the documents that leave, from that same removal run on the
+    graph and then discarded: their passages, each file's in ``files``, and
+    the statements that leave the graph by kind, with those that stay. A dry
+    run holds the ontology's write while it runs: 423 while a job holds it.
+    403 for a member who may not manage documents, 409 while
+    ``ontology.yaml`` keeps changing, 422 for no or more than 200 files."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.hopsworks.ontology_yaml import without_files
+
+    entries = _config().documents
+    guard = _guard()
+    rows = _rows() or {}
+    with graph_binding.reading(request):
+        held = graph.document_paths()
+    asked = [(asked, True) for asked in body.ids] + [
+        (asked, False) for asked in body.paths
+    ]
+    files: list[dict[str, Any]] = []
+    for name, by_id in asked:
+        identifier = name if by_id else document_id(name.strip().strip("/"))
+        row = rows.get(identifier)
+        path = row.path if row is not None else held.get(identifier)
+        refused = (
+            "No document has this id or path"
+            if path is None
+            else guarded(path, entries, guard)
+        )
+        if path is not None and refused is None:
+            try:
+                leaving(path, entries)
+            except ValueError as error:
+                refused = str(error)
+        files.append(
+            {
+                "asked": name,
+                "id": identifier,
+                "path": path,
+                "leaves": refused is None,
+                "reason": refused,
+            }
+        )
+    leaves = {f["id"]: f["path"] for f in files if f["leaves"]}
+    if body.dry_run:
+        return {"data": _dry_run(request, files, leaves, rows)}
+    job = None
+    if leaves:
+        _job()
+        dropped: set[str] = set()
+
+        def change(document: dict[str, Any]) -> None:
+            dropped.clear()
+            dropped.update(without_files(document, leaves.values())[0])
+
+        _update(change)
+        entry_kinds.forget(dropped)
+        job = _job(create=True, start=True)
+        logger.info(
+            "Documents %s removed by %s",
+            sorted(leaves.values()),
+            current_caller(request).username,
+        )
+    return {"data": {"dry_run": False, "files": files, "job": job}}
+
+
+def _dry_run(
+    request: Request,
+    files: list[dict[str, Any]],
+    leaves: dict[str, str],
+    rows: dict[str, Any],
+) -> dict[str, Any]:
+    """``files`` with the passages each that leaves would take out, and the
+    counts of what removing them would do: the passages from the document
+    store's own removal, the statements from the graph's, in a write that
+    is then discarded."""
+    from auto_ontology.dal import documents as graph
+
+    store = _store() if any(i in rows for i in leaves) else None
+    passages: dict[str, int] = {}
+    for identifier in leaves:
+        if store is not None and identifier in rows:
+            passages[identifier] = store.delete_document(identifier, dry_run=True)
+    found = graph.Removal()
+    if leaves:
+        try:
+            with graph_binding.writing(request), graph_binding.transaction():
+                raise _DryRun(graph.take_out(leaves))
+        except _DryRun as dry:
+            found = dry.found
+    for answer in files:
+        if answer["leaves"]:
+            answer["passages"] = passages.get(answer["id"], 0)
+    return {
+        "dry_run": True,
+        "files": files,
+        "counts": {
+            "files": len(leaves),
+            "passages": sum(passages.values()),
+            "removed": dict(found.removed),
+            "statements": sum(found.removed.values()),
+            "certified": found.certified,
+            "shared": found.shared,
+            "kept": found.kept,
+        },
+    }

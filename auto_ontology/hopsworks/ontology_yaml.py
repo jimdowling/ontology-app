@@ -19,7 +19,7 @@ first write.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +30,14 @@ from auto_ontology.hopsworks.system_record import KeptChanging, update_file
 
 LOCK = ".ontology.yaml.lock"
 
-__all__ = ["LOCK", "KeptChanging", "entry_document", "update"]
+__all__ = [
+    "LOCK",
+    "KeptChanging",
+    "entry_document",
+    "readded",
+    "update",
+    "without_files",
+]
 
 
 def update(
@@ -71,3 +78,70 @@ def entry_document(entry: configuration.DocumentsEntry) -> dict[str, Any]:
     if entry.role_addresses:
         document["role_addresses"] = list(entry.role_addresses)
     return document
+
+
+def _path(entry: Any) -> str:
+    return str((entry or {}).get("path", "")).strip().strip("/")
+
+
+def without_files(
+    document: dict[str, Any], paths: Iterable[str]
+) -> tuple[set[str], dict[str, str]]:
+    """Change ``document``, ``ontology.yaml``, so that none of its
+    ``documents`` entries selects the files at ``paths``, as
+    :func:`~auto_ontology.documents.sources.leaving` says: an entry of one
+    of them goes, and every other entry that selects one leaves it out with
+    a pattern that matches it alone. Returns the paths of the entries that
+    went, and, by path, why a file could not be left out, which leaves it
+    as it was. Raises :class:`~auto_ontology.hopsworks.config.ConfigError`
+    for entries the file's contract refuses."""
+    from auto_ontology.documents.sources import leaving
+
+    entries = configuration.documents_entries(document.get("documents"))
+    dropped: set[str] = set()
+    excluded: dict[str, list[str]] = {}
+    refused: dict[str, str] = {}
+    for path in paths:
+        try:
+            plan = leaving(path, entries)
+        except ValueError as error:
+            refused[path] = str(error)
+            continue
+        dropped.update(plan.dropped)
+        for entry, pattern in plan.excluded.items():
+            excluded.setdefault(entry, []).append(pattern)
+    kept = []
+    for entry in document.get("documents") or []:
+        path = _path(entry)
+        if path in dropped:
+            continue
+        if path in excluded:
+            entry = {
+                **entry,
+                "exclude": [*(entry.get("exclude") or []), *excluded[path]],
+            }
+        kept.append(entry)
+    if document.get("documents") is not None or kept:
+        document["documents"] = kept
+    return dropped, refused
+
+
+def readded(entry: Any, paths: Iterable[str]) -> Any:
+    """``entry``, a ``documents`` entry as ``ontology.yaml`` holds it,
+    without the ``exclude`` patterns that leave out one file alone at or
+    below one of ``paths``, which adding them again undoes
+    (:func:`~auto_ontology.documents.sources.readds`)."""
+    from auto_ontology.documents.sources import readds
+
+    if not isinstance(entry, dict) or not isinstance(entry.get("exclude"), list):
+        return entry
+    added = list(paths)
+    exclude = [
+        pattern
+        for pattern in entry["exclude"]
+        if not (isinstance(pattern, str) and readds(_path(entry), pattern, added))
+    ]
+    if len(exclude) == len(entry["exclude"]):
+        return entry
+    kept = {key: value for key, value in entry.items() if key != "exclude"}
+    return {**kept, "exclude": exclude} if exclude else kept

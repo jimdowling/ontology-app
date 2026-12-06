@@ -487,12 +487,14 @@ class DocumentStore:
     def write_documents(self, rows: Sequence[DocumentRow]) -> None:
         self._insert("documents", [_record(row) for row in rows], DOCUMENT_COLUMNS)
 
-    def delete_document(self, document_id: str) -> int:
+    def delete_document(self, document_id: str, *, dry_run: bool = False) -> int:
         """Remove a document: its passages, its ledger rows and its row.
-        Returns how many passages were removed."""
-        removed = self.delete_passages(
-            [row.passage_id for row in self.passages(document_id)]
-        )
+        Returns how many passages were removed; with ``dry_run``, how many
+        would be, removing nothing."""
+        passage_ids = {row.passage_id for row in self.passages(document_id)}
+        if dry_run:
+            return len(passage_ids)
+        removed = self.delete_passages(passage_ids)
         self.delete_pages(document_id, [r.page for r in self.pages(document_id)])
         self._remove("documents", ("document_id",), [document_id])
         return removed

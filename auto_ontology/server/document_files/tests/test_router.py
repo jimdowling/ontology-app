@@ -8,6 +8,7 @@ job, over the wwi order desk's documents."""
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -959,3 +960,233 @@ def _row(path: str, size: int, modified: datetime = WHEN) -> Any:
         modified_at=modified,
         status="read",
     )
+
+
+class PassageStore:
+    """The document store as a dry run reads it: each document's passages,
+    removed by nobody."""
+
+    def __init__(self, passages: dict[str, int]) -> None:
+        self.passages = passages
+        self.asked: list[tuple[str, bool]] = []
+
+    def delete_document(self, identifier: str, *, dry_run: bool = False) -> int:
+        self.asked.append((identifier, dry_run))
+        return self.passages.get(identifier, 0)
+
+
+def _stated(path: str, *terms: str) -> None:
+    """``path``'s document in the graph, stating ``terms`` and, of its own,
+    a rule about the first."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.items import Citation, Extraction, RuleItem, TermItem
+    from auto_ontology.documents.writes import DocumentInfo, build
+
+    if not os.environ.get("MYSQL_USER"):
+        pytest.skip("MYSQL_* not set")
+    cited = Citation(f"p-{document_id(path)}", f"{terms[0]} is what the desk ships.")
+    extraction = Extraction(
+        terms=[TermItem(term, f"{term} at the wwi desk.", (), cited) for term in terms],
+        rules=[RuleItem(f"{terms[0]} ships before noon.", cited, (terms[0],))],
+    )
+    info = DocumentInfo(
+        document_id(path), path, path.rsplit("/", 1)[-1], ("glossary",), "h"
+    )
+    graph.write_document(build(info, extraction, graph.snapshot()), 1)
+
+
+def _remove(client, body: dict, who: str = OWNER) -> Any:
+    return client.post("/api/documents/remove", json=body, headers=_signed(who))
+
+
+def test_documents_are_removed_after_a_dry_run_says_what_leaves(
+    client, system: Path, monkeypatch
+) -> None:
+    """A Data owner removes the wwi glossary, under the directory's entry,
+    and the handbook, which has an entry of its own: the dry run counts
+    what leaves and changes nothing; the removal leaves both out of every
+    entry and starts the documents job; adding the glossary again takes
+    its pattern out."""
+    from auto_ontology.dal import documents as graph
+
+    api = job_api(monkeypatch, ingest_job(), _documents_job())
+    glossary, handbook = f"{ROOT}/wwi_glossary.pdf", f"{ROOT}/wwi_handbook.md"
+    added = client.post(
+        "/api/documents/entries",
+        json={"entries": [{"path": handbook, "kinds": ["guide"]}], "run": False},
+        headers=_signed(OWNER),
+    )
+    assert added.status_code == 200, added.text
+    rows = {document_id(p): _row(p, 1) for p in (glossary, handbook)}
+    monkeypatch.setattr(files_router, "_rows", lambda: rows)
+    store = PassageStore({document_id(glossary): 7, document_id(handbook): 3})
+    monkeypatch.setattr(files_router, "_store", lambda: store)
+    _stated(glossary, "Backorder", "Pick wave")
+    _stated(handbook, "Backorder")
+    rule = next(
+        i
+        for i in graph.list_items(kinds=["BusinessRule"])
+        if i["documents"] == [document_id(handbook)]
+    )
+    graph.certify("BusinessRule", rule["id"], by=OWNER)
+    path = system / "ontology.yaml"
+    before, stated = path.read_text(), graph.list_items()
+
+    dry = _remove(client, {"paths": [glossary, handbook], "dry_run": True})
+
+    assert dry.status_code == 200, dry.text
+    assert (path.read_text(), graph.list_items()) == (before, stated)
+    assert len(api.jobs["sales-ontology-documents"].executions) == 0
+    counts = dry.json()["data"]["counts"]
+    assert counts == {
+        "files": 2,
+        "passages": 10,
+        # The certified rule stays; what it is ABOUT was not decided, and goes.
+        "removed": {"Term": 2, "BusinessRule": 1, "ABOUT": 2},
+        "statements": 5,
+        "certified": 1,
+        "shared": 0,
+        "kept": 0,
+    }
+    assert [
+        (f["path"], f["leaves"], f["passages"]) for f in dry.json()["data"]["files"]
+    ] == [
+        (glossary, True, 7),
+        (handbook, True, 3),
+    ]
+    assert all(dry_run for _, dry_run in store.asked)
+
+    removed = _remove(client, {"paths": [glossary, handbook]})
+
+    assert removed.status_code == 200, removed.text
+    body = removed.json()["data"]
+    assert [f["leaves"] for f in body["files"]] == [True, True]
+    assert (body["job"]["started"], body["counts"]) == (True, None)
+    assert len(api.jobs["sales-ontology-documents"].executions) == 1
+    stored = yaml.safe_load(path.read_text())["documents"]
+    assert stored == [
+        {
+            "path": ROOT,
+            "kinds": ["glossary", "guide"],
+            "exclude": ["wwi_glossary.pdf", "wwi_handbook.md"],
+        }
+    ]
+    assert graph.list_items() == stated
+
+    again = client.post(
+        "/api/documents/entries",
+        json={"entries": [{"path": glossary, "kinds": ["glossary"]}], "run": False},
+        headers=_signed(OWNER),
+    )
+    assert again.status_code == 200, again.text
+    assert yaml.safe_load(path.read_text())["documents"] == [
+        {"path": ROOT, "kinds": ["glossary", "guide"], "exclude": ["wwi_handbook.md"]},
+        {"path": glossary, "kinds": ["glossary"]},
+    ]
+
+
+def test_a_mixed_batch_answers_each_file(client, system: Path, monkeypatch) -> None:
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    glossary = f"{ROOT}/wwi_glossary.pdf"
+    hidden = "Users/colleague/private/notes.md"
+    rows = {document_id(p): _row(p, 1) for p in (glossary, hidden)}
+    monkeypatch.setattr(files_router, "_rows", lambda: rows)
+    monkeypatch.setattr(files_router, "_store", lambda: PassageStore({}))
+
+    answered = _remove(
+        client,
+        {
+            "ids": [document_id(glossary), "no-such-document"],
+            "paths": [hidden],
+        },
+    )
+
+    assert answered.status_code == 200, answered.text
+    files = answered.json()["data"]["files"]
+    assert [(f["asked"], f["leaves"]) for f in files] == [
+        (document_id(glossary), True),
+        ("no-such-document", False),
+        (hidden, False),
+    ]
+    assert files[1]["reason"] == "No document has this id or path"
+    assert files[2]["reason"] == GUARD.refusal(hidden)
+    stored = yaml.safe_load((system / "ontology.yaml").read_text())["documents"]
+    assert stored[0]["exclude"] == ["wwi_glossary.pdf"]
+
+
+def test_only_a_data_owner_removes_documents_one_to_two_hundred_at_a_time(
+    client, system: Path, monkeypatch
+) -> None:
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    glossary = f"{ROOT}/wwi_glossary.pdf"
+    monkeypatch.setattr(
+        files_router, "_rows", lambda: {document_id(glossary): _row(glossary, 1)}
+    )
+    before = (system / "ontology.yaml").read_text()
+
+    for who in (SCIENTIST, OBSERVER):
+        for dry_run in (True, False):
+            refused = _remove(client, {"paths": [glossary], "dry_run": dry_run}, who)
+            assert refused.status_code == 403, refused.text
+    assert _remove(client, {}).status_code == 422
+    assert (
+        _remove(client, {"ids": ["x"] * 101, "paths": ["y"] * 100}).status_code == 422
+    )
+    assert (system / "ontology.yaml").read_text() == before
+
+
+def test_a_dry_run_on_the_apps_graph_discards_its_write(
+    app_graph, system: Path, monkeypatch
+) -> None:
+    """The app's graph service: the dry run counts on a write it discards,
+    so the generation served stays, and a job's lease refuses it."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.server import graph_binding
+    from auto_ontology.store import context, history
+    from auto_ontology.store import lease as leases
+
+    monkeypatch.setenv(identity.KEY_ENV, KEY)
+    monkeypatch.delenv("ONTOLOGY_DEV_USER", raising=False)
+    monkeypatch.setattr(identity.member_roles, "role", lambda _user: "admin")
+    monkeypatch.setattr(files_router, "_guard", lambda: GUARD)
+    glossary = f"{ROOT}/wwi_glossary.pdf"
+    monkeypatch.setattr(
+        files_router, "_rows", lambda: {document_id(glossary): _row(glossary, 1)}
+    )
+    monkeypatch.setattr(files_router, "_store", lambda: PassageStore({}))
+    app = FastAPI(
+        dependencies=[
+            Depends(authz.authorize),
+            Depends(graph_binding.bind_graph, scope="function"),
+        ]
+    )
+    app.add_middleware(authz.IdentityMiddleware)
+    graph_binding.register_handlers(app)
+    graph_binding.install(
+        app, app_graph.service, lease_name=app_graph.lease_name, holder="app"
+    )
+    app.include_router(files_router.router, prefix="/api")
+    client = TestClient(app)
+    with app_graph.seed():
+        _stated(glossary, "Backorder")
+    generation = history.head(app_graph.lineage.store).generation
+
+    dry = _remove(client, {"ids": [document_id(glossary)], "dry_run": True})
+
+    assert dry.status_code == 200, dry.text
+    assert dry.json()["data"]["counts"]["removed"] == {
+        "Term": 1,
+        "BusinessRule": 1,
+        "ABOUT": 1,
+    }
+    assert history.head(app_graph.lineage.store).generation == generation
+    with context.reading(app_graph.service):
+        assert {i["kind"] for i in graph.list_items()} == {
+            "Term",
+            "BusinessRule",
+            "ABOUT",
+        }
+
+    with leases.held(app_graph.lease_name, "documents#4@job", poll_seconds=0.05):
+        busy = _remove(client, {"ids": [document_id(glossary)], "dry_run": True})
+    assert busy.status_code == 423, busy.text

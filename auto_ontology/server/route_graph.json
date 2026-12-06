@@ -96,6 +96,7 @@
   "POST /api/documents/items/{}/{}/certify": "write",
   "POST /api/documents/items/{}/{}/reject": "write",
   "POST /api/documents/patterns": "none",
+  "POST /api/documents/remove": "manual",
   "POST /api/documents/run": "none",
   "POST /api/documents/{}/scan": "read",
   "POST /api/graph/query": "manual",

@@ -87,6 +87,7 @@ EXTRA: dict[str, list[str]] = {
     "POST /api/documents/entries": ["document:manage"],
     "DELETE /api/documents/entries": ["document:manage"],
     "POST /api/documents/run": ["document:manage"],
+    "POST /api/documents/remove": ["document:manage"],
     "POST /api/documents/files/count": ["document:manage"],
     "POST /api/documents/classify": ["document:manage"],
     "POST /api/documents/patterns": ["document:manage"],

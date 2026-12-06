@@ -411,7 +411,9 @@ def _patterns(item: dict[str, Any], key: str, what: str) -> tuple[str, ...]:
     return stripped
 
 
-def _documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
+def documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
+    """``ontology.yaml``'s ``documents`` list as entries. Raises
+    :class:`ConfigError` for one its contract refuses."""
     if raw is None:
         return ()
     if not isinstance(raw, list):
@@ -774,7 +776,7 @@ def parse(document: dict[str, Any]) -> OntologyConfig:
             feature_group_stem=str(groups.get("data_objects") or "").removesuffix(
                 "_data_objects"
             ),
-            documents=_documents_entries(document.get("documents")),
+            documents=documents_entries(document.get("documents")),
             vision_model=_vision_model(document["llm"]),
             language=_language(document.get("language")),
         )

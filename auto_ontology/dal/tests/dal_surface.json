@@ -120,6 +120,7 @@
   },
   "documents": {
     "ClosesCycle": "class(Exception)",
+    "Removal": "class(object)",
     "WriteCounts": "class(object)",
     "broader_and_narrower": "(term_ids: 'Iterable[str]') -> 'list[dict[str, Any]]'",
     "certify": "(kind: 'str', item_id: 'str', *, by: 'str | None', hidden: 'Iterable[str]' = ()) -> 'dict[str, Any] | None'",
@@ -138,8 +139,11 @@
     "process_view": "(*, rejected: 'bool' = False, hidden: 'Iterable[str]' = ()) -> 'dict[str, list[dict[str, Any]]]'",
     "reject": "(kind: 'str', item_id: 'str', *, by: 'str | None', hidden: 'Iterable[str]' = ()) -> 'dict[str, Any] | None'",
     "rejected_passages": "(passage_ids: 'Iterable[str]') -> 'set[str]'",
+    "removal": "(stated: 'Iterable[Mapping[str, Any]]', document_ids: 'Iterable[str]') -> 'Removal'",
     "remove_documents": "(document_ids: 'Iterable[str]') -> 'WriteCounts'",
     "snapshot": "(extracting: 'Iterable[str]' = ()) -> 'Snapshot'",
+    "stated_by": "(document_ids: 'Iterable[str]') -> 'list[dict[str, Any]]'",
+    "take_out": "(document_ids: 'Iterable[str]') -> 'Removal'",
     "term_items": "(term_ids: 'Iterable[str]') -> 'list[dict[str, Any]]'",
     "write_document": "(write: 'w.DocumentWrite', extraction_version: 'int', *, held: 'bool' = False) -> 'WriteCounts'"
   },

@@ -283,6 +283,9 @@
   "POST /api/documents/patterns": [
     "document:manage"
   ],
+  "POST /api/documents/remove": [
+    "document:manage"
+  ],
   "POST /api/documents/run": [
     "document:manage"
   ],

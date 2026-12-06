@@ -40,8 +40,10 @@ since its last one:
   compile writes back to the feature group (HWORKS-3744 D44).
 
 :func:`remove_documents` takes a document out: its extracted statements go,
-the ones a person decided stay, marked ``source_lost``. The review is
-:func:`list_items`, :func:`certify` and :func:`reject`.
+the ones a person decided stay, marked ``source_lost``, and what a certified
+addition gave its node stays as the node's own. :func:`take_out` does what a
+documents run does for a document whose file left every entry and says what
+it did. The review is :func:`list_items`, :func:`certify` and :func:`reject`.
 
 Provenance: what the job writes is the document's (``src`` ``document``,
 ``src_ref`` its path); a decision is the person's.
@@ -861,16 +863,24 @@ def _settle(nodes: Iterable[tuple[str, str]]) -> None:
     for label, node_id in sorted(set(nodes)):
         if _settle_one(label, node_id):
             changed.setdefault(label, []).append(node_id)
-    if changed:
-        from auto_ontology.vectors import bound as bound_vectors
-        from auto_ontology.vectors import render
+    _redescribed(changed)
 
-        kinds = {
-            render.TERM: changed.get(w.TERM, []),
-            render.TABLE: changed.get(w.TABLE, []),
-            render.COLUMN: changed.get(w.COLUMN, []),
-        }
-        after_commit(lambda: bound_vectors.refresh(kinds, dependents=True))
+
+def _redescribed(changed: Mapping[str, Sequence[str]]) -> None:
+    """Refresh the vectors of the Terms, tables and columns whose
+    description or synonyms ``changed``, by label, once the write is
+    accepted."""
+    if not changed:
+        return
+    from auto_ontology.vectors import bound as bound_vectors
+    from auto_ontology.vectors import render
+
+    kinds = {
+        render.TERM: list(changed.get(w.TERM, [])),
+        render.TABLE: list(changed.get(w.TABLE, [])),
+        render.COLUMN: list(changed.get(w.COLUMN, [])),
+    }
+    after_commit(lambda: bound_vectors.refresh(kinds, dependents=True))
 
 
 def _settle_one(label: str, node_id: str) -> bool:
@@ -981,10 +991,67 @@ def _synonyms(
 # region Removing a document
 
 
+@dataclass
+class Removal:
+    """What :func:`take_out` did to what the documents stated: the
+    statements that left the graph, by kind (:data:`KINDS`); the certified
+    ones that stay, though only those documents stated them; those that
+    stay because other documents state them too; and the others that stay,
+    a person having rejected or edited them."""
+
+    removed: Counter[str] = field(default_factory=Counter)
+    certified: int = 0
+    shared: int = 0
+    kept: int = 0
+
+
+def take_out(document_ids: Iterable[str]) -> Removal:
+    """Take the documents out of the graph as a documents run takes out one
+    whose file left every entry, :func:`remove_documents` and then
+    :func:`drop_undefined`, and say what that did to what they stated."""
+    ids = set(document_ids)
+    before = stated_by(ids)
+    remove_documents(ids)
+    drop_undefined()
+    return removal(before, ids)
+
+
+def stated_by(document_ids: Iterable[str]) -> list[dict[str, Any]]:
+    """The statements any of the documents makes, as :func:`list_items`
+    gives them: what :func:`removal` compares the graph with."""
+    ids = set(document_ids)
+    return [item for item in list_items() if ids & set(item["documents"])]
+
+
+def removal(
+    stated: Iterable[Mapping[str, Any]], document_ids: Iterable[str]
+) -> Removal:
+    """What taking the documents out did to ``stated``, their statements as
+    :func:`stated_by` read them before, from the graph as it is now. A
+    certified addition counts as staying: its node keeps what it gave."""
+    ids = set(document_ids)
+    after = {(item["kind"], item["id"]) for item in list_items()}
+    found = Removal()
+    for item in stated:
+        stays = (item["kind"], item["id"]) in after
+        sole = set(item["documents"]) <= ids
+        if stays and not sole:
+            found.shared += 1
+        elif item["state"] == CERTIFIED and (stays or item["kind"] == ADDITION):
+            found.certified += 1
+        elif stays:
+            found.kept += 1
+        else:
+            found.removed[item["kind"]] += 1
+    return found
+
+
 def remove_documents(document_ids: Iterable[str]) -> WriteCounts:
     """Take the documents out of the graph: their extracted statements go,
     the ones a person decided stay, marked ``source_lost``, and so do the
-    shared nodes a person decided that no document cites any more."""
+    shared nodes a person decided that no document cites any more. A node
+    keeps the description and synonyms a certified addition of the
+    documents gave it as its own."""
     counts = WriteCounts()
     for document_id in sorted(set(document_ids)):
         with graph_transaction():
@@ -1029,11 +1096,15 @@ def _remove_one(document_id: str, counts: WriteCounts) -> None:
         )
     added = cypher.read(
         "MATCH (d:Document {id: $id})\nMATCH (n)-[c:CITES]->(d)\n"
-        "WHERE c.state IS NOT NULL\nRETURN labels(n)[0] AS label, n.id AS id",
+        "WHERE c.state IS NOT NULL\nRETURN labels(n)[0] AS label, n.id AS id,\n"
+        "  c.state AS state, c.text AS text, c.synonyms AS synonyms",
         id=document_id,
     )
     cypher.delete_nodes(graph_schema.DOCUMENT, [document_id])
     _settle({(row["label"], row["id"]) for row in added})
+    for row in added:
+        if row["state"] == CERTIFIED:
+            _keep_certified(row)
     counts.removed += _orphans()
     for label in w.SHARED:
         rows = cypher.read(
@@ -1043,6 +1114,39 @@ def _remove_one(document_id: str, counts: WriteCounts) -> None:
             decided=[CERTIFIED, REJECTED],
         )
         _lose(label, [row["id"] for row in rows])
+
+
+def _keep_certified(addition: Mapping[str, Any]) -> None:
+    """Give the node of a certified addition whose document went its
+    description, certified, and its synonyms, as the node's own, which no
+    later addition replaces."""
+    label = addition["label"]
+    values: dict[str, Any] = {}
+    if addition["text"]:
+        values.update(
+            description=addition["text"],
+            description_certified=True,
+            description_origin=None,
+            replaced_description=None,
+        )
+    rows = cypher.read(
+        f"MATCH (n:{label} {{id: $id}}) RETURN n.synonyms AS synonyms",
+        id=addition["id"],
+    )
+    if label == w.TERM and rows:
+        own = list(rows[0]["synonyms"] or [])
+        seen = {name_key(synonym) for synonym in own}
+        own += [s for s in addition["synonyms"] or [] if name_key(s) not in seen]
+        values["synonyms"] = own
+    values = graph_schema.node(label).stored(values)
+    if values:
+        cypher.write(
+            f"MATCH (n:{label} {{id: $id}})\n"
+            + cypher.changing("n", "SET n += $values"),
+            id=addition["id"],
+            values=values,
+        )
+        _redescribed({label: [addition["id"]]})
 
 
 def _lose(label: str, ids: Sequence[str]) -> None:
