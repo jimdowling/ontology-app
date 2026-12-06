@@ -209,7 +209,7 @@ describe('the indexed files under the Data view', () => {
 		expect(name.getAttribute('aria-pressed')).toBe('true');
 		const details = screen.getByRole('region', { name: 'Details of wwi_order_guide.docx' });
 		expect(within(details).getByRole('link', { name: DOCS }).getAttribute('href')).toBe(
-			'/data?view=documents&tab=entries&kind=all',
+			`/data?view=documents&tab=entries&kind=all&entry=${encodeURIComponent(DOCS)}`,
 		);
 		fireEvent.click(
 			within(details).getByRole('button', {
@@ -303,7 +303,7 @@ describe('the indexed files under the Data view', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'wwi_order_guide.docx' }));
 		const details = screen.getByRole('region', { name: 'Details of wwi_order_guide.docx' });
 		expect(within(details).getByRole('link', { name: DOCS }).getAttribute('href')).toBe(
-			'/data?view=documents&tab=entries&kind=guide',
+			`/data?view=documents&tab=entries&kind=guide&entry=${encodeURIComponent(DOCS)}`,
 		);
 	});
 
