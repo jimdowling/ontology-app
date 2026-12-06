@@ -72,8 +72,8 @@ MIN_PAGE_TEXT = 40
 #: thousand slides stores about four members a slide; a sheet of a million
 #: short rows is about 256 MiB of XML; the total is twice that, eight times
 #: MAX_BYTES; and a member past 1 MiB that expands more than 100 times is
-#: refused, the bound Apache POI's ZipSecureFile uses, where Office XML
-#: expands 10 to 30 times.
+#: refused, the bound Apache POI's ZipSecureFile uses, well above the few
+#: tens of times Office XML expands.
 MAX_MEMBERS = 10_000
 MAX_MEMBER_BYTES = 256 * 1024 * 1024
 MAX_EXPANDED_BYTES = 512 * 1024 * 1024
