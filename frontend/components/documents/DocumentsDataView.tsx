@@ -301,7 +301,8 @@ export const DocumentsDataView = () => {
 					</div>
 				)}
 			</div>
-			<div className="flex flex-wrap items-center gap-3">
+			{/* h-12 and no wrapping: the Entries table's column names stick at top-12, below it. */}
+			<div className="sticky top-0 z-20 -mx-5 flex h-12 items-center gap-3 overflow-x-auto bg-background px-5">
 				<KindFilterControl value={kind} onChange={chooseKind} />
 				<TabList label="Documents views" variant={TabsVariant.Segmented}>
 					{Object.values(DocumentsTab).map((value) => (
@@ -368,6 +369,7 @@ export const DocumentsDataView = () => {
 										label="Documents entries"
 										groups={entryGroups}
 										onOpen={open}
+										headerOffset="top-12"
 									/>
 								</div>
 							)}

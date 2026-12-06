@@ -117,6 +117,8 @@ type DocumentTableProps = {
 	onOpen?: (document: DocumentSummary) => void;
 	/** The file whose details are open. */
 	selectedId?: string | null;
+	/** Where the column names stick, a `top-*` class: below a bar that sticks above the table. */
+	headerOffset?: string;
 };
 
 /**
@@ -124,7 +126,13 @@ type DocumentTableProps = {
  * one group to the next: name and path, kind, state, pages, passages and
  * extraction, the column names staying in view as the list scrolls.
  */
-export const DocumentTable = ({ label, groups, onOpen, selectedId = null }: DocumentTableProps) => {
+export const DocumentTable = ({
+	label,
+	groups,
+	onOpen,
+	selectedId = null,
+	headerOffset = 'top-0',
+}: DocumentTableProps) => {
 	const marked = groups.find((group) => group.marked)?.key ?? null;
 	const bodies = useRef(new Map<string, HTMLTableSectionElement>());
 	useEffect(() => {
@@ -132,7 +140,7 @@ export const DocumentTable = ({ label, groups, onOpen, selectedId = null }: Docu
 	}, [marked]);
 	return (
 		<table aria-label={label} className="w-full text-left text-xs">
-			<thead className="sticky top-0 z-10 bg-card text-muted-foreground">
+			<thead className={`sticky ${headerOffset} z-10 bg-card text-muted-foreground`}>
 				<tr>
 					<th className="py-1 pr-3 font-medium">File</th>
 					<th className="py-1 pr-3 font-medium">Kind</th>

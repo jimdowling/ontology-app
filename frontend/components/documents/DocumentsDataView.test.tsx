@@ -334,6 +334,18 @@ describe('the details beside the files', () => {
 		expect(marked).toHaveLength(1);
 		expect(within(marked[0]).getByRole('heading', { name: DOCS })).toBeTruthy();
 		await waitFor(() => expect(scrolled.mock.contexts).toEqual([marked[0]]));
+		// The list scrolls under the views and the kind filter, which stay in sight,
+		// and the column names stick below them.
+		const bar = screen.getByRole('tablist', { name: 'Documents views' }).parentElement;
+		expect(bar?.className).toMatch(/\bsticky top-0\b/);
+		expect(bar?.className).toContain('h-12');
+		expect(
+			within(bar as HTMLElement).getByRole('group', { name: 'Show the documents read as' }),
+		).toBeTruthy();
+		const [columnNames] = within(
+			screen.getByRole('table', { name: 'Documents entries' }),
+		).getAllByRole('rowgroup');
+		expect(columnNames.className).toMatch(/\bsticky top-12\b/);
 
 		fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
 		expect(params().get('entry')).toBeNull();
