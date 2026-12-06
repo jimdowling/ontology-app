@@ -29,9 +29,14 @@ export const READER: Me = {
 	permissions: ['catalog:read', 'tag:read'],
 };
 
-/** Renders `ui` under a router at `path`, with `api/me` already answered as `me`. */
-export const renderWithMe = (ui: ReactElement, me: Me, path = '/') => {
-	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+/**
+ * Renders `ui` under a router at `path`, with `api/me` already answered as `me`;
+ * `staleTime` as the app's `QueryProvider` sets it, for a test of what reads again.
+ */
+export const renderWithMe = (ui: ReactElement, me: Me, path = '/', staleTime = 0) => {
+	const queryClient = new QueryClient({
+		defaultOptions: { queries: { retry: false, staleTime } },
+	});
 	queryClient.setQueryData(meQuery().queryKey, me);
 	return render(
 		<QueryClientProvider client={queryClient}>

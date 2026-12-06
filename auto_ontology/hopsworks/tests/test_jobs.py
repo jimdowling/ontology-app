@@ -104,6 +104,7 @@ def test_a_missing_documents_job_is_made_from_ingest_recorded_and_started_once(
         exists=True,
         created=True,
         started=True,
+        running=True,
         schedule="0 30 2 * * ?",
         next_run=NEXT_RUN,
     )
@@ -130,10 +131,13 @@ def test_a_missing_documents_job_is_made_from_ingest_recorded_and_started_once(
     ]
 
     again = jobs.documents_job(create=True, start=True)
-    assert (again.created, again.started) == (False, False)
+    assert (again.created, again.started, again.running) == (False, False, True)
     assert api.created == ["sales-ontology-documents"]
     assert len(job.executions) == 1
     assert jobs._job("documents") is job
+
+    job.executions[0].state = "FINISHED"
+    assert jobs.documents_job().running is False
 
 
 def test_without_an_ingest_job_or_a_request_to_create_nothing_is_made(

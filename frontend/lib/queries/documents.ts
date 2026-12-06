@@ -26,14 +26,32 @@ const readIndexedCount = async (): Promise<number | null> => {
 	return res.data.indexed;
 };
 
+/** How often the entries are read while a documents run is under way. */
+export const DOCUMENTS_RUN_POLL_MS = 5_000;
+
 /**
  * The system's `documents` entries with the documents job, its documents, and
  * how many of them are indexed. The count's key is under the list's, so what
- * refreshes the list refreshes it.
+ * refreshes the list refreshes it. The entries and the list are read again
+ * whenever the page is shown again, since `ontology.yaml` and the files are
+ * changed outside the app too, and the entries every few seconds while a run
+ * is under way, which tells the view when it ends.
  */
 export const documentQueries = {
-	entries: () => queryOptions({ queryKey: ['document-entries'], queryFn: readEntries }),
-	list: () => queryOptions({ queryKey: ['documents'], queryFn: readDocuments }),
+	entries: () =>
+		queryOptions({
+			queryKey: ['document-entries'],
+			queryFn: readEntries,
+			refetchOnWindowFocus: 'always',
+			refetchInterval: (query) =>
+				query.state.data?.job?.running ? DOCUMENTS_RUN_POLL_MS : false,
+		}),
+	list: () =>
+		queryOptions({
+			queryKey: ['documents'],
+			queryFn: readDocuments,
+			refetchOnWindowFocus: 'always',
+		}),
 	indexedCount: () =>
 		queryOptions({ queryKey: ['documents', 'indexed-count'], queryFn: readIndexedCount }),
 };

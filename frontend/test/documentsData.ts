@@ -21,6 +21,7 @@ export const JOB: DocumentsJob = {
 	exists: true,
 	created: false,
 	started: false,
+	running: false,
 	schedule: '0 30 2 * * ?',
 	next_run: '2026-12-06T02:30:00Z',
 	error: null,

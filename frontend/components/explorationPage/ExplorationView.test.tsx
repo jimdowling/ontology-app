@@ -99,6 +99,7 @@ describe('the Data view', () => {
 				exists: false,
 				created: false,
 				started: false,
+				running: false,
 				schedule: null,
 				next_run: null,
 				error: null,

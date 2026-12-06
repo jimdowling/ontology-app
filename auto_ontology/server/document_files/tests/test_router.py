@@ -511,16 +511,19 @@ def test_every_reader_sees_the_entries_with_what_waits_to_be_indexed(
         (f"{ROOT}/notices/wwi_notice.txt", "new"),
     }
     job = listed.json()["job"]
-    assert (job["name"], job["exists"], job["schedule"]) == (
+    assert (job["name"], job["exists"], job["schedule"], job["running"]) == (
         "sales-ontology-documents",
         True,
         "0 30 2 * * ?",
+        False,
     )
     assert job["next_run"].startswith(NEXT_RUN.date().isoformat())
 
     run = client.post("/api/documents/run", headers=_signed(OWNER))
     assert run.status_code == 200, run.text
     assert (run.json()["job"]["created"], run.json()["job"]["started"]) == (False, True)
+    running = client.get("/api/documents/entries", headers=_signed(OBSERVER))
+    assert running.json()["job"]["running"] is True
     assert (
         client.post("/api/documents/run", headers=_signed(OBSERVER)).status_code == 403
     )

@@ -102,6 +102,7 @@ describe('the Add files for indexing dialog', () => {
 				exists: true,
 				created: true,
 				started: true,
+				running: true,
 				schedule: '0 30 2 * * ?',
 				next_run: null,
 				error: null,

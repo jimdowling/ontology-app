@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { notifyManager } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,8 +10,9 @@ import { documentsApi } from '@/api/documents';
 import { AppClassificationState, FileChange } from '@/enums/documents';
 import { KIND_FILTER_KEY } from '@/hooks/useKindFilter';
 import { jobErrorTitle } from '@/lib/documents';
+import { DOCUMENTS_RUN_POLL_MS } from '@/lib/queries/documents';
 import { item } from '@/test/documents';
-import { DOCS, DOCUMENTS, entry, JOB, mockDocuments, NOTICES } from '@/test/documentsData';
+import { DOCS, DOCUMENTS, ENTRIES, entry, JOB, mockDocuments, NOTICES } from '@/test/documentsData';
 import { ADMIN, EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
 import type { Me } from '@/types/auth';
 import { DocumentsDataView, jobText } from './DocumentsDataView';
@@ -766,5 +768,72 @@ describe('the entries of Data > Documents', () => {
 		const error = 'ingest runs on 0 45 23 ? * MON-FRI; schedule it by hand';
 		expect(jobErrorTitle({ ...JOB, started: true, error })).toContain('started');
 		expect(jobErrorTitle({ ...JOB, started: false, error })).toContain('did not start');
+	});
+});
+
+describe('Data > Documents read again', () => {
+	const RETURNS = 'Resources/wwi_returns';
+	const added = [...ENTRIES, entry({ path: RETURNS, kinds: ['auto'], files: 1 })];
+	const flush = () => act(() => vi.advanceTimersByTimeAsync(0));
+	const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		// React Query tells the component about a fetch on a zero-delay timeout,
+		// which fake timers postpone past the time a test advanced to.
+		notifyManager.setScheduler(queueMicrotask);
+	});
+
+	afterEach(() => {
+		notifyManager.setScheduler((callback) => setTimeout(callback, 0));
+		vi.useRealTimers();
+	});
+
+	it('every few seconds while a run is under way, and the files once it ends', async () => {
+		const running = { ...JOB, running: true };
+		const entries = vi
+			.spyOn(documentsApi, 'entries')
+			.mockResolvedValueOnce({ data: ENTRIES, job: running })
+			.mockResolvedValueOnce({ data: ENTRIES, job: running })
+			.mockResolvedValue({ data: added, job: JOB });
+		const list = vi
+			.spyOn(documentsApi, 'list')
+			.mockResolvedValue({ data: DOCUMENTS, count: DOCUMENTS.length });
+		at('/data?view=documents&tab=entries', READER);
+		await flush();
+		expect([entries.mock.calls.length, list.mock.calls.length]).toEqual([1, 1]);
+
+		await wait(DOCUMENTS_RUN_POLL_MS);
+		expect([entries.mock.calls.length, list.mock.calls.length]).toEqual([2, 1]);
+
+		await wait(DOCUMENTS_RUN_POLL_MS);
+		expect([entries.mock.calls.length, list.mock.calls.length]).toEqual([3, 2]);
+		expect(screen.getByRole('heading', { name: RETURNS })).toBeTruthy();
+
+		await wait(DOCUMENTS_RUN_POLL_MS * 3);
+		expect([entries.mock.calls.length, list.mock.calls.length]).toEqual([3, 2]);
+	});
+
+	it('when the page is shown again, however recently they were read', async () => {
+		const entries = vi
+			.spyOn(documentsApi, 'entries')
+			.mockResolvedValueOnce({ data: ENTRIES, job: JOB })
+			.mockResolvedValue({ data: added, job: JOB });
+		const list = vi
+			.spyOn(documentsApi, 'list')
+			.mockResolvedValue({ data: DOCUMENTS, count: DOCUMENTS.length });
+		renderWithMe(<DocumentsDataView />, READER, '/data?view=documents&tab=entries', 60_000);
+		await flush();
+		expect(screen.queryByRole('heading', { name: RETURNS })).toBeNull();
+
+		await wait(DOCUMENTS_RUN_POLL_MS * 3);
+		expect([entries.mock.calls.length, list.mock.calls.length]).toEqual([1, 1]);
+
+		act(() => {
+			window.dispatchEvent(new Event('visibilitychange'));
+		});
+		await flush();
+		expect([entries.mock.calls.length, list.mock.calls.length]).toEqual([2, 2]);
+		expect(screen.getByRole('heading', { name: RETURNS })).toBeTruthy();
 	});
 });

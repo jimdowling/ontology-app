@@ -251,13 +251,15 @@ class EntryView(EntryBody):
 
 class DocumentsJobView(BaseModel):
     """The system's documents job: whether it exists, whether the request
-    created and started it, its quartz schedule and next run (null when it
-    is not scheduled), and why it could not be made or started."""
+    created and started it, whether a run of it is queued or under way, its
+    quartz schedule and next run (null when it is not scheduled), and why
+    it could not be made or started."""
 
     name: str
     exists: bool
     created: bool = False
     started: bool = False
+    running: bool = False
     schedule: str | None = None
     next_run: datetime | None = None
     error: str | None = None
@@ -575,9 +577,9 @@ def list_entries(request: Request) -> dict:
     read (``GET /api/documents`` describes them), none for an entry it
     refuses, whose ``error`` says why, and, listed now, the files it
     selects that the documents job reads on its next run: ``new`` ones and
-    ``changed`` ones. ``job`` is the documents job, with its schedule and
-    next run, or with ``error``, a job under its name that is not this
-    system's. No file is available when the documents feature group cannot
+    ``changed`` ones. ``job`` is the documents job, with whether a run of
+    it is under way, its schedule and next run, or with ``error``, a job
+    under its name that is not this system's. No file is available when the documents feature group cannot
     be read. An entry whose kinds say ``auto`` has ``app_classification``,
     unless the guard refuses it: ``waiting`` for the documents run that
     classifies it, ``classified`` with the kinds its files are read as and

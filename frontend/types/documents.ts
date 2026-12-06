@@ -204,6 +204,8 @@ export type DocumentsJob = {
 	exists: boolean;
 	created: boolean;
 	started: boolean;
+	/** Whether a run of it is queued or under way. */
+	running: boolean;
 	/** Quartz cron; null when it is not scheduled. */
 	schedule: string | null;
 	next_run: string | null;

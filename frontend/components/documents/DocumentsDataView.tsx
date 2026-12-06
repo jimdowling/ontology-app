@@ -27,6 +27,7 @@ import { ButtonTheme, Size } from '@/enums/button';
 import { AppClassificationState, DocumentsTab, FileChange, KindFilter } from '@/enums/documents';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import { TabsVariant } from '@/enums/tabs';
+import { useDocumentEntries } from '@/hooks/useDocumentEntries';
 import { useKindFilter } from '@/hooks/useKindFilter';
 import { useMe } from '@/hooks/useMe';
 import {
@@ -178,7 +179,7 @@ export const DocumentsDataView = () => {
 	const [removing, setRemoving] = useState<DocumentsEntryView | null>(null);
 	const [removeError, setRemoveError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
-	const entries = useQuery(documentQueries.entries());
+	const entries = useDocumentEntries();
 	const documents = useQuery(documentQueries.list());
 
 	const markedEntry = tab === DocumentsTab.Entries ? searchParams.get('entry') : null;

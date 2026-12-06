@@ -12,6 +12,7 @@ import { DocumentTable, type DocumentGroup } from '@/components/documents/Docume
 import { KindFilterControl } from '@/components/documents/KindFilterControl';
 import { Permission } from '@/enums/auth';
 import type { KindFilter } from '@/enums/documents';
+import { useDocumentEntries } from '@/hooks/useDocumentEntries';
 import { useKindFilter } from '@/hooks/useKindFilter';
 import { useMe } from '@/hooks/useMe';
 import { useRememberedFlag } from '@/hooks/useRememberedFlag';
@@ -85,7 +86,7 @@ export const IndexedFilesSection = () => {
 	// The Exploration page writes its own URL as the graph is explored, so the filter is not in it.
 	const [kind, setKind] = useKindFilter({ inUrl: false });
 	const [openedId, setOpenedId] = useState<string | null>(null);
-	const entries = useQuery(documentQueries.entries());
+	const entries = useDocumentEntries();
 	const documents = useQuery(documentQueries.list());
 
 	const loaded = entries.data != null && documents.data != null;

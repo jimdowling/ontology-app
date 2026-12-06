@@ -3118,7 +3118,7 @@
         "type": "object"
       },
       "DocumentsJobView": {
-        "description": "The system's documents job: whether it exists, whether the request\ncreated and started it, its quartz schedule and next run (null when it\nis not scheduled), and why it could not be made or started.",
+        "description": "The system's documents job: whether it exists, whether the request\ncreated and started it, whether a run of it is queued or under way, its\nquartz schedule and next run (null when it is not scheduled), and why\nit could not be made or started.",
         "properties": {
           "created": {
             "default": false,
@@ -3155,6 +3155,11 @@
               }
             ],
             "title": "Next Run"
+          },
+          "running": {
+            "default": false,
+            "title": "Running",
+            "type": "boolean"
           },
           "schedule": {
             "anyOf": [
@@ -11049,7 +11054,7 @@
         ]
       },
       "get": {
-        "description": "``ontology.yaml``'s ``documents`` entries, each with whether its path\nis a directory, the documents it owns that the path guard lets the app\nread (``GET /api/documents`` describes them), none for an entry it\nrefuses, whose ``error`` says why, and, listed now, the files it\nselects that the documents job reads on its next run: ``new`` ones and\n``changed`` ones. ``job`` is the documents job, with its schedule and\nnext run, or with ``error``, a job under its name that is not this\nsystem's. No file is available when the documents feature group cannot\nbe read. An entry whose kinds say ``auto`` has ``app_classification``,\nunless the guard refuses it: ``waiting`` for the documents run that\nclassifies it, ``classified`` with the kinds its files are read as and\nthe reason, the model's own for a file only to a caller who may read\nthe passages, or ``unclassified``, read as ``other`` until an owner\nchooses its files' kinds.",
+        "description": "``ontology.yaml``'s ``documents`` entries, each with whether its path\nis a directory, the documents it owns that the path guard lets the app\nread (``GET /api/documents`` describes them), none for an entry it\nrefuses, whose ``error`` says why, and, listed now, the files it\nselects that the documents job reads on its next run: ``new`` ones and\n``changed`` ones. ``job`` is the documents job, with whether a run of\nit is under way, its schedule and next run, or with ``error``, a job\nunder its name that is not this system's. No file is available when the documents feature group cannot\nbe read. An entry whose kinds say ``auto`` has ``app_classification``,\nunless the guard refuses it: ``waiting`` for the documents run that\nclassifies it, ``classified`` with the kinds its files are read as and\nthe reason, the model's own for a file only to a caller who may read\nthe passages, or ``unclassified``, read as ``other`` until an owner\nchooses its files' kinds.",
         "operationId": "list_entries_api_documents_entries_get",
         "responses": {
           "200": {

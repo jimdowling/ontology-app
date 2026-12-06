@@ -20,6 +20,7 @@ const JOB: DocumentsJob = {
 	exists: true,
 	created: false,
 	started: false,
+	running: false,
 	schedule: null,
 	next_run: null,
 	error: null,

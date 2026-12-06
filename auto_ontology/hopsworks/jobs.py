@@ -165,16 +165,18 @@ _DAYS = ("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
 @dataclass(frozen=True)
 class DocumentsJob:
     """The system's documents job as :func:`documents_job` left it: whether
-    it ``exists``, whether the call ``created`` and ``started`` it, its
-    quartz ``schedule`` and ``next_run`` (``None`` when it is not
-    scheduled), and ``error``, what of making, setting up or starting it
-    failed. ``conflict`` marks a job under its name that is not this
-    system's, which is neither recorded nor started."""
+    it ``exists``, whether the call ``created`` and ``started`` it, whether
+    it is ``running``, a run of it queued or under way, its quartz
+    ``schedule`` and ``next_run`` (``None`` when it is not scheduled), and
+    ``error``, what of making, setting up or starting it failed.
+    ``conflict`` marks a job under its name that is not this system's,
+    which is neither recorded nor started."""
 
     name: str
     exists: bool = False
     created: bool = False
     started: bool = False
+    running: bool = False
     schedule: str | None = None
     next_run: datetime | None = None
     error: str | None = None
@@ -410,7 +412,7 @@ def documents_job(*, create: bool = False, start: bool = False) -> DocumentsJob:
     named = config.jobs.get(DOCUMENTS)
     name = named or f"{config.name}-{DOCUMENTS}"
     job = None
-    created = started = False
+    created = started = running = False
     problems: list[str] = []
     try:
         api = _api()
@@ -437,6 +439,7 @@ def documents_job(*, create: bool = False, start: bool = False) -> DocumentsJob:
             problems = _set_up(api, config, name, job, ingest)
         if start:
             started = _start(job, DOCUMENTS)
+        running = started or _latest_state(job) in ACTIVE_STATES
     except Exception as error:
         logger.exception("Could not make or start the documents job %s", name)
         problems.append(_reason(error))
@@ -445,12 +448,13 @@ def documents_job(*, create: bool = False, start: bool = False) -> DocumentsJob:
     schedule, next_run = _scheduled(job)
     return DocumentsJob(
         name,
-        True,
-        created,
-        started,
-        schedule,
-        next_run,
-        "; ".join(problems) or None,
+        exists=True,
+        created=created,
+        started=started,
+        running=running,
+        schedule=schedule,
+        next_run=next_run,
+        error="; ".join(problems) or None,
     )
 
 
