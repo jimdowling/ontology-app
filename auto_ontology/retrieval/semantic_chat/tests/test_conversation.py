@@ -173,6 +173,7 @@ def test_a_change_of_a_query_is_offered_its_metrics_and_names_the_turn() -> None
                 group_by=["order__status"],
                 time_start="2025-01-01",
                 time_end="2025-12-31",
+                period="2025",
                 refers_to=1,
             )
         ]
@@ -187,6 +188,59 @@ def test_a_change_of_a_query_is_offered_its_metrics_and_names_the_turn() -> None
         "question": "How many orders are there by status?",
     }
     assert [call[0] for call in _executed(fake)] == ["sql", "execute"]
+
+
+YEAR_2025 = {"start": "2025-01-01", "end": "2025-12-31"}
+STATUS_2025_TURN = _turn(
+    "How many orders were placed in 2025 by status?",
+    {**BY_STATUS, "time_range": YEAR_2025},
+    STATUS_ROWS,
+)
+
+
+def test_a_change_of_a_query_keeps_its_time_range() -> None:
+    fake, _ = wwi_system()
+    ask = FakeAsk(
+        [
+            reply(
+                metrics=["order_count"],
+                group_by=["order__status"],
+                filters=[("order__status", "=", '"Delivered"')],
+                time_start="2025-01-01",
+                time_end="2025-12-31",
+                refers_to=1,
+            )
+        ]
+    )
+
+    events(chat(fake, ask), "only the delivered ones", history=[STATUS_2025_TURN])
+
+    [ran] = [call[1] for call in _executed(fake) if call[0] == "execute"]
+    assert ran["time_range"] == YEAR_2025
+
+
+def test_a_new_question_does_not_keep_an_earlier_turns_time_range() -> None:
+    fake, _ = wwi_system()
+    ask = FakeAsk(
+        [
+            reply(
+                metrics=["order_count"],
+                group_by=["order__salesperson"],
+                time_start="2025-01-01",
+                time_end="2025-12-31",
+                period="in 2025",
+            )
+        ]
+    )
+
+    events(
+        chat(fake, ask),
+        "How many orders has each salesperson taken?",
+        history=[STATUS_2025_TURN],
+    )
+
+    [ran] = [call[1] for call in _executed(fake) if call[0] == "execute"]
+    assert "time_range" not in ran
 
 
 # -- nothing earlier ---------------------------------------------------------

@@ -447,6 +447,15 @@ class SemanticChat:
             reply = self.ask(asked, schema)
             if reply is None:
                 raise _Stop("The model gave no answer to the question.")
+            if not plan.period_asked(reply, turn.offer):
+                logger.info(
+                    "Dropped the time range %s to %s: the question names no period",
+                    reply.time_start,
+                    reply.time_end,
+                )
+                reply = reply.model_copy(
+                    update={"time_start": None, "time_end": None, "period": None}
+                )
             with_documents |= bool(getattr(reply, "with_documents", False))
             with_documents |= bool((reply.counts or "").strip())
             counting |= bool((reply.counts or "").strip())

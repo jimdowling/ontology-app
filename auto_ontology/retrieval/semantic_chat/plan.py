@@ -171,8 +171,14 @@ null for IS NULL.
 - having filters on a metric's value: metric, op, value.
 - order_by names a metric or a group-by of the query; a leading - sorts \
 descending. Set limit for a top or bottom few, otherwise null.
-- time_start and time_end bound metric_time, inclusive ISO dates, for a \
-period the question names; only with metrics whose set lists metric_time.
+- time_start and time_end bound metric_time, inclusive ISO dates, only for \
+a period the question names, relative (today, this month, last year) or \
+absolute (March 2025, in 2025); only with metrics whose set lists \
+metric_time. period quotes the words that name it, exactly as the question \
+or the earlier turn whose time range the query keeps writes them. A \
+question that names no period has no time range and period null, whatever \
+the date: today's date is given to resolve a relative period, never to add \
+one.
 - A value under "Values named in the question" is filtered on with its \
 group-by and that exact value.
 
@@ -295,6 +301,10 @@ class SemanticPlan(StrictLLMOutputModel):
     limit: int | None
     time_start: str | None
     time_end: str | None
+    #: The words of the question, or of the earlier turn whose range the
+    #: query keeps, that name the period ``time_start`` and ``time_end``
+    #: bound.
+    period: str | None
     every_row: bool
     draft: DraftMetric | None
     missing: str | None
@@ -699,6 +709,30 @@ def request_of(plan: SemanticPlan) -> QueryRequest:
         time_range=time_range,
         apply_group_by=not (listing and plan.every_row),
     )
+
+
+def _words(text: str) -> str:
+    return " ".join(re.findall(r"\w+", text.casefold()))
+
+
+def period_asked(reply: SemanticPlan, offer: Offer) -> bool:
+    """Whether the time range of ``reply`` is one its question asks for:
+    the words its ``period`` quotes are in the question as asked or in its
+    standalone rewrite, or the reply keeps the range of the earlier turn it
+    refers to, by its words or as it was. ``True`` for a reply without a
+    time range."""
+    if not (reply.time_start or reply.time_end):
+        return True
+    texts = [offer.question, offer.asked]
+    turns = offer.conversation or ()
+    if reply.refers_to is not None and 1 <= reply.refers_to <= len(turns):
+        before = turns[reply.refers_to - 1]
+        kept = (reply.time_start or None, reply.time_end or None)
+        if before.request is not None and before.request.time_range == kept:
+            return True
+        texts += [before.question, before.subject]
+    quoted = _words(reply.period or "")
+    return bool(quoted) and any(f" {quoted} " in f" {_words(t)} " for t in texts)
 
 
 def template_names(where: Sequence[str]) -> list[str]:

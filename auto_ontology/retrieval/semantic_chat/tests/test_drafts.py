@@ -246,6 +246,34 @@ def test_a_ratio_of_a_metric_over_itself_is_refused_and_repaired_into_a_share() 
     assert len([c for c in fake.calls if c[0] == "validate"]) == 1
 
 
+def test_a_drafted_share_keeps_no_time_range_the_question_does_not_name() -> None:
+    """Shown today's date, the model may bound the drafted metric's query to
+    it; the question names no period, so the confirmed draft answers over
+    every order."""
+    fake, _ = wwi_system()
+    share = reply(
+        "no_metric_fits",
+        metrics=["delivered_order_share"],
+        draft=draft(
+            name="delivered_order_share",
+            label="Delivered order share",
+            semantic_model="sales_orders",
+            agg="average",
+            expr="CASE WHEN status = 'Delivered' THEN 1 ELSE 0 END",
+        ),
+        time_start="2026-12-01",
+        time_end="2026-12-01",
+        explanation="The share of orders delivered today.",
+    )
+
+    answer = _offered(fake, share, question="What share of orders were delivered?")
+
+    assert answer["semantic_query"]["request"]["time_range"] is None
+    stored = get_draft(answer["draft"]["id"])
+    assert stored is not None
+    assert stored["query"]["time_range"] is None
+
+
 def test_a_draft_the_layer_refuses_is_repaired_with_its_issue() -> None:
     def check(files: Any) -> list[FakeIssue]:
         text = files.get(PATH, "")
