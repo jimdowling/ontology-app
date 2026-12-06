@@ -88,6 +88,12 @@ describe('the Cypher tab', () => {
 
 		await waitFor(() => expect(query.mock.calls[0][0].store).toBe(GraphStore.Copy));
 		expect(await screen.findByText(/First 2 rows/)).toBeTruthy();
+
+		query.mockResolvedValue(
+			answer({ store: GraphStore.Copy, truncated: true, rows: [['Backorder', null]] }),
+		);
+		run();
+		expect(await screen.findByText(/First 1 row, some values cut/)).toBeTruthy();
 	});
 
 	it('shows relate’s message as it is', async () => {

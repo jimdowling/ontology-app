@@ -8,6 +8,7 @@ import { ProgressBar } from '@/common/ProgressBar';
 import { Spinner } from '@/common/Spinner';
 import { Size } from '@/enums/button';
 import { useNow } from '@/hooks/useNow';
+import { plural } from '@/lib/plural';
 import type { SemanticCompilationStatus } from '@/types/semanticCompilation';
 
 const DATE_FORMAT = 'MMM DD YYYY, HH:mm Z';
@@ -80,7 +81,7 @@ export const SemanticCompilationStatusCard = ({
 			{tablesTotal > 0 && (
 				<ProgressBar
 					value={(tablesDone / tablesTotal) * 100}
-					label={`${tablesDone} of ${tablesTotal} tables`}
+					label={`${tablesDone} of ${plural(tablesTotal, 'table')}`}
 					showValue
 					size={Size.SMALL}
 					className="mt-3"

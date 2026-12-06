@@ -354,6 +354,18 @@ def test_a_redraw_as_a_table_gives_the_rows_shown() -> None:
     assert _executed(fake) == []
 
 
+def test_a_redraw_of_one_row_says_row() -> None:
+    delivered = _turn(
+        "How many orders were delivered, by status?", BY_STATUS, STATUS_ROWS[:1]
+    )
+    fake, _ = wwi_system()
+    ask = FakeAsk([reply("redraw", refers_to=1, chart=_chart("table"))])
+
+    answer = result(events(chat(fake, ask), "as a table", history=[delivered]))
+
+    assert "drawn from the 1 row it showed; no query was run." in answer["response"]
+
+
 def test_a_redraw_of_a_redraw_names_the_question_its_rows_answer() -> None:
     redrawn = _turn(
         "graph this", BY_STATUS, STATUS_ROWS, kind="redraw", message_id="m-2"

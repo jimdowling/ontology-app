@@ -13,6 +13,7 @@ import { PageHeader } from '@/common/PageHeader';
 import { SkeletonCard } from '@/common/Skeleton';
 import { ButtonTheme, Size } from '@/enums/button';
 import { EmptyStateVariant } from '@/enums/emptyState';
+import { plural } from '@/lib/plural';
 import type { Dashboard, DashboardTile } from '@/types/dashboard';
 import { TileCard } from './TileCard';
 import { TileQueryModal } from './TileQueryModal';
@@ -107,11 +108,14 @@ export const DashboardView = () => {
 		await Promise.all(Array.from({ length: workers }, worker));
 		setRefreshingAll(false);
 		if (stale === 0) {
-			notify.success('Dashboard refreshed', `${current} of ${current} tiles are current`);
+			notify.success(
+				'Dashboard refreshed',
+				`${current} of ${plural(current, 'tile')} ${current === 1 ? 'is' : 'are'} current`,
+			);
 		} else {
 			notify.error(
 				'Some tiles are not current',
-				`${current} of ${current + stale} tiles were refreshed`,
+				`${current} of ${plural(current + stale, 'tile')} ${current === 1 ? 'was' : 'were'} refreshed`,
 			);
 		}
 	};

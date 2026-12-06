@@ -355,5 +355,5 @@ def test_a_batch_the_index_never_counts_fails_the_write() -> None:
     store = _paced(index, count_timeout=10)
     store.write_passages([_passage(DOC, "p1/b0/0", "First.")], existing=())
     index.polls_left = 1000
-    with pytest.raises(IngestionError, match="counts 1 rows 10 s after a write"):
+    with pytest.raises(IngestionError, match="counts 1 row 10 s after a write"):
         store.write_passages([_passage(DOC, "p1/b1/0", "Second.")], existing=())

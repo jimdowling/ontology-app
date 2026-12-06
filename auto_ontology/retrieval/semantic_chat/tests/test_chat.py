@@ -184,6 +184,26 @@ def test_an_answer_carries_the_rows_and_what_the_gateway_said_of_the_run() -> No
     ]
 
 
+def test_one_row_is_said_in_the_singular() -> None:
+    fake, _ = wwi_system()
+    fake.rows = lambda request: [{"order__status": "Delivered", "order_count": 930}]
+    ask = FakeAsk(
+        [
+            reply(
+                metrics=["order_count"],
+                group_by=["order__status"],
+                filters=[("order__status", "=", '"Delivered"')],
+            )
+        ]
+    )
+
+    found = events(chat(fake, ask), "How many delivered orders are there by status?")
+
+    assert result(found)["response"] == "Here is the result, 1 row."
+    thoughts = [e["thought"] for e in found if e["type"] == "step" and e["thought"]]
+    assert "1 row from build 100" in thoughts
+
+
 def test_an_answer_keeps_at_most_a_thousand_rows_and_says_it_was_cut() -> None:
     fake, _ = wwi_system()
     fake.rows = lambda request: [{"product__product_name": str(i)} for i in range(1500)]

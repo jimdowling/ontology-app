@@ -181,6 +181,16 @@ describe('DashboardView', () => {
 		expect(screen.getByText('The tile is not current')).toBeTruthy();
 	});
 
+	it('says one tile in the singular when it refreshes all', async () => {
+		show({ ...DASHBOARD, tiles: [ORDERS_BY_STATUS] });
+		vi.spyOn(dashboardApi, 'refreshTile').mockResolvedValue(answered(ORDERS_BY_STATUS));
+		await tile(ORDERS_BY_STATUS);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Refresh all' }));
+
+		expect(await screen.findByText('1 of 1 tile is current')).toBeTruthy();
+	});
+
 	it('refreshes every tile, as many at a time as the app runs', async () => {
 		const many = Array.from({ length: 5 }, (_, index) => ({
 			...ORDERS_BY_STATUS,

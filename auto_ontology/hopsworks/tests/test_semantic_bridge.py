@@ -184,9 +184,12 @@ def test_the_query_history_is_read_as_questions_by_how_many_members_ask_them() -
     assert first.suggestion.where == ()
     assert "secret" not in str(first)
     assert (second.times, second.users) == (3, 1)
+    assert second.suggestion.why == "Asked 3 times by 1 member."
     assert second.suggestion.question == "Order count"
     assert second.suggestion.name.startswith("asked_order_count_")
     assert isinstance(second, Asked)
+    [once] = asked([_run("dan", {"metrics": ["customer_count"]})])
+    assert once.suggestion.why == "Asked 1 time by 1 member."
     # The same history gives the same names, so a question is published once.
     assert [q.suggestion.name for q in asked(history)] == [
         first.suggestion.name,

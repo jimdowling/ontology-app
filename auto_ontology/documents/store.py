@@ -41,6 +41,7 @@ from typing import Any
 from auto_ontology.documents.scan import PageRecord
 from auto_ontology.entities.aliases import BATCH, group_stem
 from auto_ontology.hopsworks.mount import DESCRIPTION_LIMIT
+from auto_ontology.utils.plural import plural
 
 logger = logging.getLogger(__name__)
 
@@ -547,7 +548,8 @@ class DocumentStore:
             while have < target:
                 if self._clock() - started > self._count_timeout:
                     raise IngestionError(
-                        f"{group.name}: the vector database counts {have} rows "
+                        f"{group.name}: the vector database counts "
+                        f"{plural(have, 'row')} "
                         f"{self._count_timeout:.0f} s after a write that "
                         f"should make {target}"
                     )

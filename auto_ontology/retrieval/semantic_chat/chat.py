@@ -76,6 +76,7 @@ from auto_ontology.retrieval.semantic_chat.documents import (
 from auto_ontology.retrieval.semantic_chat.gateway import ServedNames
 from auto_ontology.retrieval.semantic_chat.retrieve import Retrieved, Retriever
 from auto_ontology.store.context import GraphContextError
+from auto_ontology.utils.plural import plural
 
 logger = logging.getLogger(__name__)
 
@@ -289,14 +290,14 @@ class SemanticChat:
             yield _step(RETRIEVE, "start")
             turn = self._gather(question)
             found = (
-                f"{len(turn.offer.metrics)} candidate metrics and "
-                f"{len(turn.offer.listing)} group-bys for listings from build "
-                f"{turn.build} of {turn.project.name}"
+                f"{plural(len(turn.offer.metrics), 'candidate metric')} and "
+                f"{plural(len(turn.offer.listing), 'group-by')} for listings from "
+                f"build {turn.build} of {turn.project.name}"
             )
             if turn.offered is not None:
                 found += (
-                    f"; {len(turn.offered.passages)} passages and "
-                    f"{len(turn.offered.items)} statements of documents"
+                    f"; {plural(len(turn.offered.passages), 'passage')} and "
+                    f"{plural(len(turn.offered.items), 'statement')} of documents"
                 )
                 if turn.offered.skipped:
                     found += f" ({'; '.join(turn.offered.skipped)})"
@@ -821,7 +822,9 @@ class SemanticChat:
                 continue
             missing = earlier.unstated(text, before.rows, defined)
             if not missing:
-                yield _step(EXPLAIN, "end", f"from the {len(before.rows)} rows shown")
+                yield _step(
+                    EXPLAIN, "end", f"from the {plural(len(before.rows), 'row')} shown"
+                )
                 yield self._about_earlier(turn, reply, before, plan.ABOUT_RESULT, text)
                 return
             reason = (
@@ -1066,7 +1069,9 @@ class SemanticChat:
             if used and offered:
                 answer["passages"] = citations.compose([], offered, used).passages
         yield _step(
-            QUERY, "end", f"{len(execution.rows)} rows from build {execution.build_id}"
+            QUERY,
+            "end",
+            f"{plural(len(execution.rows), 'row')} from build {execution.build_id}",
         )
         yield {"type": "result", "answer": answer}
 
@@ -1561,7 +1566,7 @@ def _plain(rows: Sequence[Mapping[str, Any]], record: Mapping[str, Any]) -> str:
     if len(rows) == 1 and len(rows[0]) == 1:
         [(column, value)] = rows[0].items()
         return f"{column}: {value}."
-    shown = f"{len(rows)} rows"
+    shown = plural(len(rows), "row")
     if record.get("cut"):
         shown = f"the first {len(rows)} of {record['rows']} rows"
     return f"Here is the result, {shown}."

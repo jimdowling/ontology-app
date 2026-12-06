@@ -11,6 +11,7 @@ import { Table } from '@/common/Table';
 import { SettingsLoading } from '@/components/settings/SettingsLoading';
 import { ButtonTheme, Size } from '@/enums/button';
 import { GraphStore } from '@/enums/graph';
+import { plural } from '@/lib/plural';
 import type { CypherAnswer, CypherStore } from '@/types/graph';
 
 /** Statements over the wwi order desk's ontology that show what the graph holds. */
@@ -50,8 +51,8 @@ const Results = ({ answer }: { answer: CypherAnswer }) => (
 	<div className="mt-4">
 		<p className="mb-2 text-xs text-muted-foreground">
 			{answer.truncated
-				? `First ${answer.rows.length} rows, some values cut`
-				: `${answer.rows.length} ${answer.rows.length === 1 ? 'row' : 'rows'}`}
+				? `First ${plural(answer.rows.length, 'row')}, some values cut`
+				: plural(answer.rows.length, 'row')}
 			{` in ${answer.ms} ms, from ${storeLabel(answer)}`}
 		</p>
 		<Table

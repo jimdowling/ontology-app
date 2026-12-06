@@ -89,6 +89,7 @@ from auto_ontology.hopsworks.semantic_project import (
     status_of,
 )
 from auto_ontology.hopsworks.semantic_suggest import Suggester
+from auto_ontology.utils.plural import plural
 
 logger = logging.getLogger(__name__)
 
@@ -452,9 +453,12 @@ def refused_metrics(
         try:
             why = project.refuses(name)
         except ProbeFailed as failed:
+            left = len(names) - index
             return found, (
-                f"the probe of metric {name} failed, so {len(names) - index} of "
-                f"{len(names)} metrics were not checked and stay as they are: {failed}"
+                f"the probe of metric {name} failed, so {left} of "
+                f"{plural(len(names), 'metric')} "
+                f"{'was' if left == 1 else 'were'} not checked and "
+                f"{'stays as it is' if left == 1 else 'stay as they are'}: {failed}"
             )
         if why is not None:
             found[name] = why

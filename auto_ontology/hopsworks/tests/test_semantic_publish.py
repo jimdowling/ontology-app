@@ -1040,3 +1040,23 @@ def test_the_rest_endpoints_stand_in_for_an_older_client() -> None:
 
     with pytest.raises(FileChanged, match="changed since it was read"):
         Project(Older(), send=refused).save_file(GENERATED, "z", None)
+
+
+def test_a_probe_failed_on_the_last_metric_leaves_one_metric_in_the_singular() -> None:
+    class Probed:
+        def refuses(self, metric: str) -> str | None:
+            if metric == "order_count":
+                raise ProbeFailed("the query ran longer than 300 s")
+            return None
+
+    class Generated:
+        def metric_names(self) -> list[str]:
+            return ["total_line_amount", "order_count"]
+
+    found, line = semantic_publish.refused_metrics(Probed(), Generated())  # type: ignore[arg-type]
+
+    assert found == {}
+    assert line == (
+        "the probe of metric order_count failed, so 1 of 2 metrics was not "
+        "checked and stays as it is: the query ran longer than 300 s"
+    )

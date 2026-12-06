@@ -29,6 +29,7 @@ from auto_ontology.retrieval.visualization.helpers import (
     parse_sql_response_to_dataframe,
 )
 from auto_ontology.retrieval.visualization.prompts import PlotRecommendation
+from auto_ontology.utils.plural import plural
 
 #: The answer to a question that refers to an earlier turn of a
 #: conversation that has none.
@@ -102,7 +103,7 @@ def drawn(turn: plan.Earlier, shown: str) -> str:
     """The text of a redraw of ``turn`` as ``shown``."""
     return (
         f'Here is the result of "{turn.subject}" again, as {plan.shown_as(shown)}, '
-        f"drawn from the {len(turn.rows)} rows it showed; no query was run."
+        f"drawn from the {plural(len(turn.rows), 'row')} it showed; no query was run."
     )
 
 
