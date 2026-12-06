@@ -425,13 +425,9 @@ def classify_files(body: ClassifyBody) -> dict:
     """What the system's fast model says each file is: ``glossary``,
     ``guide``, both or ``other``, with a short reason. It is sent each
     file's path and, unless ``read_text`` is false, the first 2,000
-    characters of its text, before personal identifiers are removed: a
-    PDF's as poppler's ``pdftotext`` reads its first five pages, every
-    other file's, and a PDF's where the app has no ``pdftotext``, as the
-    documents job reads it. A file whose text cannot be read, or a PDF
-    without a text layer, is sent by its path alone. A file it did not
-    answer for is left out. 403 for a guarded path; 409 when the model does
-    not answer."""
+    characters of its text as the documents job reads it, before personal
+    identifiers are removed. A file it did not answer for is left out. 403
+    for a guarded path; 409 when the model does not answer."""
     guard = _guard()
     try:
         paths = list(dict.fromkeys(guard.readable(path) for path in body.paths))
