@@ -6,6 +6,7 @@ import { useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { documentsApi } from '@/api/documents';
+import { FileChange } from '@/enums/documents';
 import { KIND_FILTER_KEY } from '@/hooks/useKindFilter';
 import { jobErrorTitle } from '@/lib/documents';
 import { item } from '@/test/documents';
@@ -381,7 +382,7 @@ describe('the entries of Data > Documents', () => {
 		const [card] = entryGroups();
 		expect(card.textContent).toContain(DOCS);
 		expect(card.textContent).toContain('Both');
-		expect(card.textContent).toContain('6 files listed, with subdirectories · not *draft*');
+		expect(card.textContent).toContain('4 files listed, with subdirectories · not *draft*');
 		const rows = within(card).getAllByRole('row');
 		expect(rows[1].textContent).toContain('wwi_glossary.pdf');
 		expect(rows[1].textContent).toContain('(version 17)');
@@ -419,7 +420,14 @@ describe('the entries of Data > Documents', () => {
 
 	it('agrees the count of files an entry lists with its number', async () => {
 		mockDocuments(
-			[entry({ path: `${DOCS}/wwi_glossary.pdf`, files: 1, directory: false })],
+			[
+				entry({
+					path: `${DOCS}/wwi_glossary.pdf`,
+					files: 1,
+					directory: false,
+					document_ids: ['doc-glossary'],
+				}),
+			],
 			DOCUMENTS,
 		);
 		at('/data?view=documents&tab=entries');
@@ -429,25 +437,104 @@ describe('the entries of Data > Documents', () => {
 		expect(table.textContent).not.toContain('1 files');
 	});
 
+	/** The line under each entry's path, in the order of the entries. */
+	const entryLines = (entries: number) =>
+		entryGroups()
+			.slice(0, entries)
+			.map((group) => within(group).getByText(/listed/, { selector: 'p' }).textContent);
+
 	it('says how a directory entry is read, and nothing of it for a file entry', async () => {
 		mockDocuments(
 			[
-				entry({ path: `${DOCS}/wwi_glossary.pdf`, files: 1, directory: false }),
-				entry({ path: NOTICES, files: 2, recursive: false }),
-				entry({ path: `${DOCS}/orders`, files: 1 }),
+				entry({
+					path: `${DOCS}/wwi_glossary.pdf`,
+					files: 1,
+					directory: false,
+					document_ids: ['doc-glossary'],
+				}),
+				entry({
+					path: NOTICES,
+					files: 2,
+					recursive: false,
+					document_ids: ['doc-notice'],
+					available: [
+						{
+							path: `${NOTICES}/wwi_recall_notice.pdf`,
+							size: 51_200,
+							modified: null,
+							change: FileChange.New,
+						},
+					],
+				}),
+				entry({ path: `${DOCS}/orders`, files: 1, document_ids: ['doc-guide'] }),
 			],
 			DOCUMENTS,
 		);
 		at('/data?view=documents&tab=entries');
 
 		await screen.findByRole('table', { name: 'Documents entries' });
-		const lines = entryGroups()
-			.slice(0, 3)
-			.map((group) => within(group).getByText(/listed/, { selector: 'p' }).textContent);
-		expect(lines).toEqual([
+		expect(entryLines(3)).toEqual([
 			'1 file listed',
 			'2 files listed, this directory only',
 			'1 file listed, with subdirectories',
+		]);
+	});
+
+	it('counts the files a folder entry shows, and says how many in it show under other entries', async () => {
+		mockDocuments(
+			[
+				entry({
+					path: DOCS,
+					kinds: ['guide'],
+					document_ids: ['doc-guide'],
+					available: [
+						{
+							path: `${DOCS}/wwi_codes.xlsx`,
+							size: 8_621,
+							modified: null,
+							change: FileChange.New,
+						},
+					],
+				}),
+				entry({
+					path: `${DOCS}/wwi_glossary.pdf`,
+					kinds: ['glossary'],
+					files: 1,
+					directory: false,
+					document_ids: ['doc-glossary'],
+				}),
+				entry({
+					path: `${DOCS}/wwi_handbook.md`,
+					files: 1,
+					directory: false,
+					document_ids: ['doc-handbook'],
+					available: [
+						{
+							path: `${DOCS}/wwi_handbook.md`,
+							size: 4_305,
+							modified: null,
+							change: FileChange.Changed,
+						},
+					],
+				}),
+			],
+			DOCUMENTS,
+		);
+		at('/data?view=documents&tab=entries');
+
+		await screen.findByRole('table', { name: 'Documents entries' });
+		const [folder] = entryGroups();
+		expect(within(folder).getAllByRole('row')).toHaveLength(3);
+		expect(entryLines(3)).toEqual([
+			'2 files listed, with subdirectories; 2 more in it show under other entries',
+			'1 file listed',
+			'1 file listed',
+		]);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Guide' }));
+		expect(entryLines(2)).toEqual([
+			'2 files listed, with subdirectories; 2 more in it show under other entries',
+			'1 file listed',
 		]);
 	});
 

@@ -4,11 +4,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { item } from '@/test/documents';
-import { DOCUMENTS, ENTRIES } from '@/test/documentsData';
-import { DocumentClass, DocumentsTab, KindFilter } from '@/enums/documents';
+import { DOCUMENTS, ENTRIES, NOTICES, entry } from '@/test/documentsData';
+import { DocumentClass, DocumentsTab, FileChange, KindFilter } from '@/enums/documents';
 import {
 	classOf,
 	documentsHref,
+	entryFileCounts,
+	entryFilesText,
 	extractionNote,
 	filterByKind,
 	matchesKind,
@@ -132,6 +134,43 @@ describe('why a file has no extraction time', () => {
 		);
 		expect(extractionNote({ kinds: ['guide'], extraction_version: null })).toBe(
 			'Not extracted yet.',
+		);
+	});
+});
+
+describe("the line under a documents entry's path", () => {
+	const waiting = (path: string) => ({
+		path,
+		size: 51_200,
+		modified: null,
+		change: FileChange.New,
+	});
+
+	it('counts in a directory read without its subdirectories only the files directly in it', () => {
+		const notices = entry({
+			path: NOTICES,
+			recursive: false,
+			document_ids: ['doc-notice'],
+		});
+		const entries = [
+			notices,
+			entry({
+				path: `${NOTICES}/wwi_recall_notice.pdf`,
+				directory: false,
+				available: [waiting(`${NOTICES}/wwi_recall_notice.pdf`)],
+			}),
+			entry({
+				path: `${NOTICES}/archive`,
+				available: [waiting(`${NOTICES}/archive/wwi_old_notice.pdf`)],
+			}),
+		];
+		const counts = entryFileCounts(notices, entries, DOCUMENTS);
+		expect(counts).toEqual({ own: 1, elsewhere: 1 });
+		expect(entryFilesText(notices, counts)).toBe(
+			'1 file listed, this directory only; 1 more in it shows under another entry',
+		);
+		expect(entryFileCounts({ ...notices, recursive: true }, entries, DOCUMENTS).elsewhere).toBe(
+			2,
 		);
 	});
 });

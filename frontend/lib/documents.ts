@@ -6,6 +6,7 @@ import {
 	DocumentKind,
 	DocumentState,
 	DocumentsTab,
+	FileChange,
 	KindFilter,
 } from '@/enums/documents';
 import { plural } from '@/lib/plural';
@@ -14,6 +15,7 @@ import type {
 	DocumentSummary,
 	DocumentsEntryView,
 	DocumentsJob,
+	EntryFileCounts,
 } from '@/types/documents';
 
 /** How each kind of statement is named on screen. */
@@ -231,6 +233,54 @@ export const documentsByEntry = (
 			(document) => !owned.has(document.id) && document.state === DocumentState.Removing,
 		),
 	};
+};
+
+/** Whether the file at `path` is in what `entry` lists: below its directory, directly unless it reads subdirectories. */
+const listedBy = (entry: DocumentsEntryView, path: string): boolean =>
+	path.startsWith(`${entry.path}/`) &&
+	(entry.recursive || !path.slice(entry.path.length + 1).includes('/'));
+
+/** The paths an entry shows as its files: its documents, then the new files available under it. */
+const shownFiles = (entry: DocumentsEntryView, paths: ReadonlyMap<string, string>): string[] => [
+	...entry.document_ids.flatMap((id) => paths.get(id) ?? []),
+	...entry.available.filter((file) => file.change === FileChange.New).map((file) => file.path),
+];
+
+/**
+ * The files `entry` shows as its own, and how many files of what its
+ * directory lists show under other entries, each file belonging to the
+ * entry that reads it. `entries` and `documents` unfiltered.
+ */
+export const entryFileCounts = (
+	entry: DocumentsEntryView,
+	entries: readonly DocumentsEntryView[],
+	documents: readonly DocumentSummary[],
+): EntryFileCounts => {
+	const paths = new Map(documents.map((document) => [document.id, document.path]));
+	return {
+		own: shownFiles(entry, paths).length,
+		elsewhere: entries
+			.filter((other) => other.path !== entry.path)
+			.flatMap((other) => shownFiles(other, paths))
+			.filter((path) => listedBy(entry, path)).length,
+	};
+};
+
+/** An entry's line: its own files, how its directory is read, and the files in it other entries show. */
+export const entryFilesText = (
+	entry: Pick<DocumentsEntryView, 'directory' | 'recursive'>,
+	{ own, elsewhere }: EntryFileCounts,
+): string => {
+	const reading = !entry.directory
+		? ''
+		: entry.recursive
+			? ', with subdirectories'
+			: ', this directory only';
+	const others =
+		elsewhere === 0
+			? ''
+			: `; ${elsewhere} more in it ${elsewhere === 1 ? 'shows under another entry' : 'show under other entries'}`;
+	return `${plural(own, 'file')} listed${reading}${others}`;
 };
 
 /**

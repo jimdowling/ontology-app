@@ -29,10 +29,21 @@ import { EmptyStateVariant } from '@/enums/emptyState';
 import { TabsVariant } from '@/enums/tabs';
 import { useKindFilter } from '@/hooks/useKindFilter';
 import { useMe } from '@/hooks/useMe';
-import { documentsByEntry, filterByKind, jobErrorTitle, kindsLabel } from '@/lib/documents';
-import { plural } from '@/lib/plural';
+import {
+	documentsByEntry,
+	entryFileCounts,
+	entryFilesText,
+	filterByKind,
+	jobErrorTitle,
+	kindsLabel,
+} from '@/lib/documents';
 import { documentQueries } from '@/lib/queries/documents';
-import type { DocumentSummary, DocumentsEntryView, DocumentsJob } from '@/types/documents';
+import type {
+	DocumentSummary,
+	DocumentsEntryView,
+	DocumentsJob,
+	EntryFileCounts,
+} from '@/types/documents';
 
 /** When the files waiting are read, as the job's schedule says. */
 export const jobText = (job: DocumentsJob | undefined): string => {
@@ -46,11 +57,12 @@ export const jobText = (job: DocumentsJob | undefined): string => {
 
 type EntryHeaderProps = {
 	entry: DocumentsEntryView;
+	counts: EntryFileCounts;
 	canManage: boolean;
 	onRemove: (entry: DocumentsEntryView) => void;
 };
 
-const EntryHeader = ({ entry, canManage, onRemove }: EntryHeaderProps) => {
+const EntryHeader = ({ entry, counts, canManage, onRemove }: EntryHeaderProps) => {
 	const chips = [
 		...entry.include.map((pattern) => `only ${pattern}`),
 		...entry.exclude.map((pattern) => `not ${pattern}`),
@@ -77,15 +89,7 @@ const EntryHeader = ({ entry, canManage, onRemove }: EntryHeaderProps) => {
 				)}
 			</div>
 			<p className="text-xs text-muted-foreground">
-				{entry.files == null
-					? null
-					: `${plural(entry.files, 'file')} listed${
-							!entry.directory
-								? ''
-								: entry.recursive
-									? ', with subdirectories'
-									: ', this directory only'
-						}`}
+				{entry.files != null && entryFilesText(entry, counts)}
 				{entry.truncated && '; the listing stopped at 10,000 files'}
 				{chips.length > 0 && ` · ${chips.join(' · ')}`}
 			</p>
@@ -218,7 +222,18 @@ export const DocumentsDataView = () => {
 	const nothing = allEntries.length === 0 && allDocuments.length === 0;
 	const entryGroups: DocumentGroup[] = groups.map(({ entry, documents: owned }) => ({
 		key: entry.path,
-		header: <EntryHeader entry={entry} canManage={canManage} onRemove={setRemoving} />,
+		header: (
+			<EntryHeader
+				entry={entry}
+				counts={entryFileCounts(
+					allEntries.find((other) => other.path === entry.path) ?? entry,
+					allEntries,
+					allDocuments,
+				)}
+				canManage={canManage}
+				onRemove={setRemoving}
+			/>
+		),
 		documents: owned,
 		empty: 'No file of it is indexed yet.',
 		footer: entry.available.length > 0 ? <AvailableFiles entry={entry} /> : undefined,

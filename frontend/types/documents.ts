@@ -175,6 +175,12 @@ export type DocumentsEntryView = DocumentsEntry & {
 	directory: boolean;
 };
 
+/** The files an entry shows as its own, and those of what its directory lists that other entries show. */
+export type EntryFileCounts = {
+	own: number;
+	elsewhere: number;
+};
+
 /** The system's documents job. */
 export type DocumentsJob = {
 	name: string;
