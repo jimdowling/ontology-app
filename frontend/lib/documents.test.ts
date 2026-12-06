@@ -5,8 +5,15 @@ import { describe, expect, it } from 'vitest';
 
 import { item } from '@/test/documents';
 import { DOCUMENTS, ENTRIES, NOTICES, entry } from '@/test/documentsData';
-import { DocumentClass, DocumentsTab, FileChange, KindFilter } from '@/enums/documents';
 import {
+	AppClassificationState,
+	DocumentClass,
+	DocumentsTab,
+	FileChange,
+	KindFilter,
+} from '@/enums/documents';
+import {
+	appClassificationText,
 	classOf,
 	documentsHref,
 	entryFileCounts,
@@ -121,6 +128,21 @@ describe('the kind filter of the documents views', () => {
 		expect(
 			documentsHref({ tab: DocumentsTab.Files, kind: KindFilter.Guide, file: 'doc a&b' }),
 		).toBe('/data?view=documents&tab=files&kind=guide&file=doc+a%26b');
+	});
+});
+
+describe('what the app made of an entry whose kinds say auto', () => {
+	it('gives the reason when there is one, and the kinds alone when there is none', () => {
+		const classified = { state: AppClassificationState.Classified, kinds: ['glossary'] };
+		expect(
+			appClassificationText({
+				...classified,
+				reason: '2 of 3 of its files read as glossary',
+			}),
+		).toBe('Classified by the app as Glossary: 2 of 3 of its files read as glossary');
+		expect(appClassificationText({ ...classified, reason: null })).toBe(
+			'Classified by the app as Glossary.',
+		);
 	});
 });
 

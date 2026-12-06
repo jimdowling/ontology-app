@@ -46,7 +46,7 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from auto_ontology.documents.classify import (
@@ -71,6 +71,7 @@ from auto_ontology.hopsworks.config import (
     kinds_problem,
     pattern_problem,
 )
+from auto_ontology.server.authz import current_caller, may_read_values
 from auto_ontology.server.models import AppClassification
 
 logger = logging.getLogger(__name__)
@@ -529,20 +530,23 @@ def _view(
     rows: dict[str, Any] | None,
     guard: Guard,
     classified: dict[str, EntryKinds],
+    reads_passages: bool,
 ) -> dict[str, Any]:
     from auto_ontology.hopsworks.ontology_yaml import entry_document
 
     view: dict[str, Any] = EntryBody.model_validate(entry_document(entry)).model_dump()
     view["directory"] = format_of(entry.path) is None
-    if entry.kinds == AUTO_KINDS:
-        found = classified.get(entry.path)
-        view["app_classification"] = AppClassification.of(found)
-        if found is not None:
-            view["kinds"] = list(found.read_as)
     try:
         guard.entry(entry.path, entry.recursive)
     except PathRefused as error:
         return {**view, "error": str(error)}
+    if entry.kinds == AUTO_KINDS:
+        found = classified.get(entry.path)
+        view["app_classification"] = AppClassification.of(
+            found, reads_passages=reads_passages
+        )
+        if found is not None:
+            view["kinds"] = list(found.read_as)
     view["document_ids"] = sorted(
         row.document_id
         for row in (rows or {}).values()
@@ -564,7 +568,7 @@ def _view(
 
 
 @router.get("/documents/entries", response_model=EntryList)
-def list_entries() -> dict:
+def list_entries(request: Request) -> dict:
     """``ontology.yaml``'s ``documents`` entries, each with whether its path
     is a directory, the documents it owns that the path guard lets the app
     read (``GET /api/documents`` describes them), none for an entry it
@@ -573,11 +577,12 @@ def list_entries() -> dict:
     ``changed`` ones. ``job`` is the documents job, with its schedule and
     next run, or with ``error``, a job under its name that is not this
     system's. No file is available when the documents feature group cannot
-    be read. An entry whose kinds say ``auto`` has ``app_classification``:
-    ``waiting`` for the documents run that classifies it, ``classified``
-    with the kinds its files are read as and the model's reason, or
-    ``unclassified``, read as ``other`` until an owner chooses its files'
-    kinds."""
+    be read. An entry whose kinds say ``auto`` has ``app_classification``,
+    unless the guard refuses it: ``waiting`` for the documents run that
+    classifies it, ``classified`` with the kinds its files are read as and
+    the reason, the model's own for a file only to a caller who may read
+    the passages, or ``unclassified``, read as ``other`` until an owner
+    chooses its files' kinds."""
     from auto_ontology.dal import entry_kinds
     from auto_ontology.hopsworks.jobs import documents_job
 
@@ -586,8 +591,12 @@ def list_entries() -> dict:
     guard = _guard()
     entries = config.documents
     classified = entry_kinds.classified()
+    reads_passages = may_read_values(current_caller(request))
     return {
-        "data": [_view(entry, entries, rows, guard, classified) for entry in entries],
+        "data": [
+            _view(entry, entries, rows, guard, classified, reads_passages)
+            for entry in entries
+        ],
         "job": asdict(documents_job()),
     }
 

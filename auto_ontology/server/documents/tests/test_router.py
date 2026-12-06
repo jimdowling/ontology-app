@@ -365,6 +365,20 @@ def test_a_document_of_an_auto_entry_shows_what_the_app_classified_it_as(
     assert back["kinds"] == ["other"]
     assert back["app_classification"]["state"] == "unclassified"
 
+    # One answer is the model's own reason, which may quote the file: shown
+    # only to a member who may read the passages.
+    found[ROOT] = EntryKinds(("guide",), "Steps of Wide World Importers' order desk")
+
+    def reason(member: str) -> str | None:
+        listed = client.get("/api/documents", headers=_signed(member)).json()["data"]
+        (guide,) = [d for d in listed if d["name"] == "wwi_order_guide.docx"]
+        return guide["app_classification"]["reason"]
+
+    assert reason(READER) is None
+    assert (
+        reason(EDITOR) == reason(OWNER) == "Steps of Wide World Importers' order desk"
+    )
+
 
 def test_an_editor_changes_a_documents_kinds_and_a_reader_may_not(
     client, world

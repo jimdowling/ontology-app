@@ -502,40 +502,62 @@ def test_an_auto_entry_says_what_the_app_made_of_it(client, monkeypatch) -> None
     from auto_ontology.hopsworks.tests.test_config import DOCUMENT
 
     job_api(monkeypatch, ingest_job(), _documents_job())
-    glossary, notices, drafts = (
+    glossary, notices, drafts, colleague = (
         f"{ROOT}/wwi_glossary.pdf",
         f"{ROOT}/notices",
         f"{ROOT}/drafts",
+        "Users/colleague/private",
     )
     configured = copy.deepcopy(DOCUMENT)
     configured["documents"] = [
-        {"path": path, "kinds": ["auto"]} for path in (glossary, notices, drafts)
+        {"path": path, "kinds": ["auto"]}
+        for path in (glossary, notices, drafts, colleague)
     ]
     monkeypatch.setattr(files_router, "_config", lambda: parse(configured))
     monkeypatch.setattr(
         entry_kinds,
         "classified",
         lambda: {
-            glossary: EntryKinds(("glossary",), "Terms and their definitions"),
+            glossary: EntryKinds(("glossary",), "Defines Backorder and Buying group"),
             notices: EntryKinds(None, "the fast model did not answer"),
+            drafts: EntryKinds(("guide",), "2 of 2 of its files read as guide"),
+            colleague: EntryKinds(("guide",), "Notes on the colleague's orders"),
         },
     )
 
-    listed = client.get("/api/documents/entries", headers=_signed(OBSERVER))
-    assert listed.status_code == 200, listed.text
-    found = {entry["path"]: entry for entry in listed.json()["data"]}
+    def entries(member: str) -> dict[str, dict]:
+        listed = client.get("/api/documents/entries", headers=_signed(member))
+        assert listed.status_code == 200, listed.text
+        return {entry["path"]: entry for entry in listed.json()["data"]}
+
+    found = entries(OBSERVER)
     assert [
         (found[path]["kinds"], found[path]["app_classification"]["state"])
         for path in (glossary, notices, drafts)
     ] == [
         (["glossary"], "classified"),
         (["other"], "unclassified"),
-        (["auto"], "waiting"),
+        (["guide"], "classified"),
     ]
-    assert (
-        found[glossary]["app_classification"]["reason"] == "Terms and their definitions"
+    # The model's own reason for a file may quote it; an Observer may not
+    # read the passages.
+    assert [
+        found[path]["app_classification"]["reason"]
+        for path in (glossary, notices, drafts)
+    ] == [None, "the fast model did not answer", "2 of 2 of its files read as guide"]
+    assert (found[colleague]["kinds"], found[colleague]["app_classification"]) == (
+        ["auto"],
+        None,
     )
-    assert found[drafts]["app_classification"]["reason"] is None
+    assert found[colleague]["error"]
+
+    for member in (OWNER, SCIENTIST):
+        shown = entries(member)
+        assert (
+            shown[glossary]["app_classification"]["reason"]
+            == "Defines Backorder and Buying group"
+        )
+        assert shown[colleague]["app_classification"] is None
 
 
 def test_an_entry_says_whether_its_path_is_a_directory(

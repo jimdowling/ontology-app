@@ -34,6 +34,7 @@ from __future__ import annotations
 import logging
 import multiprocessing
 import os
+import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from multiprocessing.connection import Connection
@@ -335,6 +336,10 @@ def classify(
 #: Files a directory entry whose kinds say ``auto`` is classified by, as
 #: Add documents classifies a directory.
 ENTRY_SAMPLE = 5
+#: Why an entry whose kinds say ``auto`` has no kinds.
+UNREADABLE = "none of its files could be read"
+NO_ANSWER = "the fast model did not answer"
+_COUNTED = re.compile(r"\d+ of \d+ of its files read as [a-z ]+")
 
 
 def by_majority(answers: Sequence[Mapping[str, Any]]) -> EntryKinds | None:
@@ -370,11 +375,21 @@ def classify_entry(
         path: text for path, text in samples(paths, read, parser=parser).items() if text
     }
     if not found:
-        return EntryKinds(None, "none of its files could be read")
+        return EntryKinds(None, UNREADABLE)
     answered = by_majority(classify(found, ask) or [])
     if answered is None:
-        return EntryKinds(None, "the fast model did not answer")
+        return EntryKinds(None, NO_ANSWER)
     return answered
+
+
+def content_free_reason(found: EntryKinds) -> str | None:
+    """``found``'s reason as a member who may not read the entry's
+    passages sees it: how many of its files read as which kinds, or why it
+    has none, neither of which holds a file's text; ``None`` for the
+    model's own reason, which may quote it."""
+    if found.reason in (UNREADABLE, NO_ANSWER) or _COUNTED.fullmatch(found.reason):
+        return found.reason
+    return None
 
 
 # endregion

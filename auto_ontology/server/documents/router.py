@@ -221,6 +221,7 @@ def _app_classification(
     path: str,
     entries: tuple[Any, ...],
     classified: dict[str, Any],
+    reads_passages: bool,
 ) -> dict[str, Any] | None:
     """What the app made of the document's entry when its kinds say
     ``auto`` and no owner chose the document's kinds."""
@@ -230,7 +231,9 @@ def _app_classification(
     entry = entry_of(path, entries)
     if request.get("kinds") or entry is None or entry.kinds != AUTO_KINDS:
         return None
-    return AppClassification.of(classified.get(entry.path))
+    return AppClassification.of(
+        classified.get(entry.path), reads_passages=reads_passages
+    )
 
 
 def _state(
@@ -267,10 +270,11 @@ def _guard() -> Any:
     return configured()
 
 
-def _summaries(store: Any) -> list[dict[str, Any]]:
+def _summaries(store: Any, *, reads_passages: bool) -> list[dict[str, Any]]:
     """Every document the job read or the graph holds, by path, that the
     path guard lets the app read now with the entry it belongs to
-    (:func:`~auto_ontology.documents.sources.guarded`)."""
+    (:func:`~auto_ontology.documents.sources.guarded`), as a caller who
+    may, or may not, read the passages sees it."""
     from auto_ontology.documents.sources import guarded
     from auto_ontology.retrieval.semantic_chat.citations import link
 
@@ -305,7 +309,7 @@ def _summaries(store: Any) -> list[dict[str, Any]]:
             "kinds": _kinds(request, path, row, node, entries, classified),
             "kinds_set_by": request.get("kinds_set_by"),
             "app_classification": _app_classification(
-                request, path, entries, classified
+                request, path, entries, classified, reads_passages
             ),
             "status": row.status if row else node.get("status"),
             "error": (row.error or None) if row else None,
@@ -349,8 +353,15 @@ def _refused() -> set[str]:
     return refused(graph.document_paths(), _entries(), _guard())
 
 
-def _one(document_id: str, store: Any) -> dict[str, Any]:
-    found = next((d for d in _summaries(store) if d["id"] == document_id), None)
+def _one(document_id: str, store: Any, request: Request) -> dict[str, Any]:
+    found = next(
+        (
+            d
+            for d in _summaries(store, reads_passages=_reads_passages(request))
+            if d["id"] == document_id
+        ),
+        None,
+    )
     if found is None:
         raise HTTPException(status_code=404, detail="Document not found")
     return found
@@ -364,8 +375,9 @@ def list_documents(request: Request) -> dict:
     refuses, which the other routes answer 404 for. A document has its
     kinds (an owner's, ``kinds_set_by``, or its ``documents`` entry's, or,
     for an entry whose kinds say ``auto``, what the app classified it as,
-    which ``app_classification`` describes), its
-    status and error, its pages with text, scanned, skipped and failed, its
+    which ``app_classification`` describes: the model's own reason for a
+    file only to a caller who may read the passages), its status and
+    error, its pages with text, scanned, skipped and failed, its
     passages, whether a scan of it is asked for, and how many of its
     statements are extracted, certified and, for a caller with
     ``catalog:edit``, rejected; its ``state`` (``indexed``, ``pending``
@@ -373,7 +385,7 @@ def list_documents(request: Request) -> dict:
     run), and when its statements were extracted, at which extraction
     version. The page counts and the state are null when the feature group
     cannot be read. ``link`` opens the file in the Hopsworks file browser."""
-    rows = _summaries(_store())
+    rows = _summaries(_store(), reads_passages=_reads_passages(request))
     if not _decides(request):
         for row in rows:
             row["items"].pop(REJECTED, None)
@@ -388,7 +400,7 @@ def ask_for_a_scan(request: Request, document_id: str) -> dict:
     for an unknown document; 409 with the reason when no model that reads
     images can be used, or when the document has no page left to scan."""
     store = _store()
-    document = _one(document_id, store)
+    document = _one(document_id, store, request)
     refused = _vision_refusal()
     if refused is not None:
         raise HTTPException(status_code=409, detail=refused)
@@ -403,7 +415,7 @@ def ask_for_a_scan(request: Request, document_id: str) -> dict:
     document_requests.ask_scan(
         document_id, document["path"], by=current_caller(request).username
     )
-    return {"data": _one(document_id, store)}
+    return {"data": _one(document_id, store, request)}
 
 
 @router.put("/documents/{document_id}/kinds", response_model=DocumentResponse)
@@ -423,7 +435,7 @@ def change_kinds(request: Request, document_id: str, body: KindsBody) -> dict:
     if refused is not None:
         raise HTTPException(status_code=422, detail=refused)
     store = _store()
-    document = _one(document_id, store)
+    document = _one(document_id, store, request)
     ordered = [kind for kind in DOCUMENT_KINDS if kind in (kinds or ())]
     document_requests.set_kinds(
         document_id,
@@ -431,7 +443,7 @@ def change_kinds(request: Request, document_id: str, body: KindsBody) -> dict:
         ordered if kinds is not None else None,
         by=current_caller(request).username,
     )
-    return {"data": _one(document_id, store)}
+    return {"data": _one(document_id, store, request)}
 
 
 @router.get("/documents/items", response_model=DocumentItemListResponse)

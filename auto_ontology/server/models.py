@@ -1063,7 +1063,10 @@ class AppClassification(ApiModel):
     ``reason``; ``unclassified`` when the model gave none, or no file could
     be read, with why in ``reason``: its files are read as ``other`` until
     an owner chooses their kinds. ``classified_at`` is when the run
-    classified it."""
+    classified it. The model's own reason for one file may quote its text,
+    so a caller who may not read the passages gets ``reason`` only when it
+    counts the files read as each kind, or says why there are no kinds,
+    and null otherwise."""
 
     state: str
     kinds: list[str] = Field(default_factory=list)
@@ -1071,15 +1074,18 @@ class AppClassification(ApiModel):
     classified_at: datetime | None = None
 
     @staticmethod
-    def of(found: EntryKinds | None) -> dict[str, Any]:
+    def of(found: EntryKinds | None, *, reads_passages: bool) -> dict[str, Any]:
         """``found``, what an entry was classified as, ``None`` while it
-        waits, as the app shows it."""
+        waits, as the app shows it to a caller who may, or may not, read
+        the passages."""
+        from auto_ontology.documents.classify import content_free_reason
+
         if found is None:
             return {"state": "waiting", "kinds": []}
         return {
             "state": "classified" if found.kinds else "unclassified",
             "kinds": list(found.read_as),
-            "reason": found.reason,
+            "reason": found.reason if reads_passages else content_free_reason(found),
             "classified_at": found.classified_at,
         }
 

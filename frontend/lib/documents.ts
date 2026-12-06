@@ -233,12 +233,18 @@ export const entryKindsLabel = (entry: DocumentsEntryView): string =>
 		? 'To be classified'
 		: kindsLabel(entry.kinds);
 
-/** What the app made of an entry whose kinds say `auto`, as a sentence. */
+/**
+ * What the app made of an entry whose kinds say `auto`, as a sentence. A
+ * member who may not read the passages gets no reason for one file, whose
+ * model's reason may quote it.
+ */
 export const appClassificationText = (classification: AppClassification): string => {
 	if (classification.state === AppClassificationState.Waiting)
 		return 'The app classifies it at the next documents run that finds a file in it.';
-	if (classification.state === AppClassificationState.Classified)
-		return `Classified by the app as ${kindsLabel(classification.kinds)}: ${classification.reason ?? ''}`;
+	if (classification.state === AppClassificationState.Classified) {
+		const said = `Classified by the app as ${kindsLabel(classification.kinds)}`;
+		return classification.reason != null ? `${said}: ${classification.reason}` : `${said}.`;
+	}
 	return `The app could not classify it (${classification.reason ?? 'no answer'}): it is read as Other until its kinds are chosen.`;
 };
 
