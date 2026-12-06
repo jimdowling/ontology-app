@@ -30,8 +30,13 @@ A question about the ontology's structure (``graph``) is answered by one of
 the app's fixed graph queries (:mod:`.graph_queries`) on the generation the
 chat reads, which the reply names with its parameters: the answer's text is
 the app's sentence above the rows, which the router keeps as its table with
-no model call (``as_table``), and ``semantic_query.graph`` keeps the query,
-its parameters and what each name it gives was taken for.
+no model call (``as_table``), or as the chart the question asks for
+(``charts``) when the rows hold a quantity; ``semantic_query.graph`` keeps
+the query, its parameters and what each name it gives was taken for. A
+question for the steps of a process the graph holds is answered by its
+process query even when the plan answered it from the documents, which
+pass over steps their passages do not show; the passages it cited stay the
+answer's sources.
 
 In a conversation the plan is shown its earlier turns (:mod:`.earlier`),
 and a reply about what one of them showed runs no query: a ``redraw``
@@ -58,6 +63,7 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
@@ -108,6 +114,18 @@ NODE_LABELS = {
 }
 #: Repairs of a refused reply, at most (plan D42 step 6, D43 step 1).
 REPAIRS = 3
+#: A question for the steps of a process, and the words that name it. A
+#: ``document`` reply to one about a process the graph holds is answered by
+#: the graph's process query, which has every step in order.
+_STEPS_OF = re.compile(
+    r"\bsteps?\s+(?:of|in|for)\s+(?P<name>.+?)[\s?.!]*$", re.IGNORECASE
+)
+#: The explanation such an answer records.
+STEPS_FROM_THE_GRAPH = (
+    "The question asks for the steps of a process the graph holds: they are read "
+    "from the graph, complete and in order, and the passages that describe them "
+    "are kept as the answer's sources."
+)
 #: Rows an answer keeps, at most (plan D50).
 MAX_ROWS = 1000
 #: Rows the answer's text is written from, at most.
@@ -534,6 +552,25 @@ class SemanticChat:
                     "what is asked."
                 )
                 reason = drawn
+            elif (
+                offered
+                and reply.kind == plan.DOCUMENT
+                and (steps := self._steps_asked(question)) is not None
+            ):
+                assert isinstance(reply, plan.DocumentPlan)
+                yield _step(
+                    PLAN,
+                    "end",
+                    f'the steps of the process "{steps.name}", which the graph '
+                    "holds: a process query of the ontology graph",
+                )
+                yield from self._graph(
+                    turn,
+                    reply.model_copy(update={"explanation": STEPS_FROM_THE_GRAPH}),
+                    steps,
+                    self._cited(reply, offered),
+                )
+                return
             elif offered and reply.kind == plan.DOCUMENT:
                 assert isinstance(reply, plan.DocumentPlan)
                 reason = citations.check(reply.statements, offered, data=False)
@@ -729,13 +766,53 @@ class SemanticChat:
 
     # -- a graph query --------------------------------------------------------
 
+    def _steps_asked(self, question: Question) -> graph_queries.Asked | None:
+        """The graph's process query for a question that asks for the steps
+        of a process the graph holds, found by the graph's name lookup;
+        ``None`` for another question, a process it does not hold, or a
+        lookup past its time limit."""
+        for text in dict.fromkeys([question.question.strip(), question.text]):
+            found = _STEPS_OF.search(text)
+            if found is None:
+                continue
+            try:
+                process = self.graph.process_named(found.group("name"))
+            except graph_queries.TimedOut:
+                logger.info("The lookup of a process named in the question timed out")
+                return None
+            if process is not None:
+                values: dict[str, Any] = dict.fromkeys(plan.GraphAsked.model_fields)
+                values.update(query=graph_queries.PROCESS, name=process.name)
+                checked = graph_queries.check(plan.GraphAsked(**values))
+                return checked if isinstance(checked, graph_queries.Asked) else None
+        return None
+
+    def _cited(
+        self, reply: plan.DocumentPlan, offered: Offered
+    ) -> list[dict[str, Any]]:
+        """The passages ``reply`` cites, when its citations check out and
+        it states something; otherwise none."""
+        if citations.check(reply.statements, offered, data=False) is not None:
+            return []
+        if citations.states_nothing(reply.statements):
+            return []
+        return citations.compose(reply.statements, offered).passages
+
     def _graph(
-        self, turn: _Turn, reply: plan.SemanticPlan, asked: graph_queries.Asked
+        self,
+        turn: _Turn,
+        reply: plan.SemanticPlan,
+        asked: graph_queries.Asked,
+        passages: Sequence[Mapping[str, Any]] = (),
     ) -> Iterator[dict[str, Any]]:
         """The answer of a graph query: the sentence the app composes, and
         its rows, which the router keeps as the answer's table with no
-        model call (``as_table``). A name that fits nothing ends the answer
-        with no query and no rows."""
+        model call (``as_table``), or as the chart ``reply`` asks for
+        (``charts``) when they hold a number to draw; otherwise the sentence
+        says there is nothing to chart. A name that fits nothing ends the
+        answer with no query and no rows. ``passages`` are the documents'
+        passages that describe what the graph answered, kept as its
+        sources."""
         yield _step(GRAPH, "start")
         try:
             found = self.graph.answer(asked)
@@ -751,7 +828,35 @@ class SemanticChat:
             if found.ran
             else "a name fits nothing in the graph, so no query ran",
         )
-        result = self._result(turn, reply, kind=plan.GRAPH, response=found.text)
+        text, charts = found.text, None
+        asked_chart = reply.chart
+        if found.rows and asked_chart and asked_chart.type.strip().lower() != "table":
+            shown = plan.Earlier(
+                number=0,
+                question=turn.offer.asked or turn.offer.question,
+                answer=found.text,
+                kind=plan.GRAPH,
+                columns=tuple(found.columns),
+                rows=tuple(found.rows),
+                graph=found.record(),
+            )
+            spec = (
+                earlier.chart(
+                    shown,
+                    asked_chart.model_copy(
+                        update={"type": asked_chart.type.strip().lower()}
+                    ),
+                )
+                if earlier.charted(shown)
+                else None
+            )
+            if isinstance(spec, dict):
+                charts = [spec]
+            elif spec is None:
+                text = f"{text} {earlier.NOTHING_TO_CHART}"
+            else:
+                text = f"{text} It is shown as a table: {spec}."
+        result = self._result(turn, reply, kind=plan.GRAPH, response=text)
         answer = result["answer"]
         record = answer["semantic_query"]
         record["graph"] = found.record()
@@ -763,6 +868,10 @@ class SemanticChat:
             answer["sql_columns"] = found.columns
             answer["sql_response_from_db"] = [json.dumps(found.rows, default=str)]
             answer["as_table"] = True
+            if charts:
+                answer["charts"] = charts
+        if passages:
+            answer["passages"] = [dict(p, number=None) for p in passages]
         yield result
 
     # -- a reply about an earlier turn ---------------------------------------
@@ -827,6 +936,9 @@ class SemanticChat:
         if shown not in plan.REDRAW_TYPES:
             return f"{asked.type} is none of {', '.join(plan.REDRAW_TYPES)}"
         charts = None
+        text = None
+        if shown != "table" and not earlier.charted(before):
+            shown, text = "table", earlier.nothing_to_chart(before)
         if shown != "table":
             spec = earlier.chart(before, asked.model_copy(update={"type": shown}))
             if isinstance(spec, str):
@@ -834,7 +946,7 @@ class SemanticChat:
             charts = [spec]
             shown = str(spec.get("type") or "kpi")
         result = self._about_earlier(
-            turn, reply, before, plan.REDRAW, earlier.drawn(before, shown)
+            turn, reply, before, plan.REDRAW, text or earlier.drawn(before, shown)
         )
         answer = result["answer"]
         answer["semantic_query"]["rows"] = len(before.rows)

@@ -5,17 +5,27 @@
 of the ontology graph, which the plan picks with its parameters, never
 Cypher of the model's own.
 
-* ``count``: the items of a type, in a review state or from a document;
-* ``list``: the same, and whose name holds some words, by name, a page of
-  at most :data:`ROW_CAP` from an offset;
+* ``count``: the items of a type, or of each of several types, in a review
+  state or from a document;
+* ``list``: the items of a type, and whose name holds some words, by name,
+  a page of at most :data:`ROW_CAP` from an offset;
 * ``neighbours``: what an item is related to, one or two steps away, by one
   relationship type or all;
 * ``process``: a process's steps in order, with the roles that perform each
-  and the systems it uses, and the business rules its documents state;
-* ``path``: the shortest path between two items, of at most
+  and the systems it uses, and the business rules stated in the same
+  documents, which the extraction ties to no process;
+* ``path``: how two items are related: through the table two Terms share
+  as the Terms page relates them, else the shortest path of at most
   :data:`MAX_PATH` steps;
 * ``gaps``: the items of a type with no definition, no source, or whose
   source was lost.
+
+A Term reaches a table as the Terms page's "Related" reads it
+(:func:`auto_ontology.dal.terms.fetch_term_table_pairs`): the table
+represents it, or a column of the table has an attribute of the Term or
+refers to one. ``neighbours`` and ``path`` read those links as one step
+between the table and the Term, and two Terms that share a table as related
+through it.
 
 Each is Cypher of this module: its labels, relationship types and
 properties are written here, and every value of the reply is a parameter.
@@ -70,6 +80,10 @@ ROW_CAP = cypher_tab.DEFAULT_LIMIT
 PAGE_SIZE = 50
 MAX_DEPTH = 2
 MAX_PATH = 4
+#: The columns of a graph answer's rows that hold a quantity, which a chart
+#: draws. A step's position and a neighbour's depth are places, not
+#: quantities.
+NUMBERS = ("count",)
 
 EXTRACTED = "extracted"
 CERTIFIED = "certified"
@@ -398,11 +412,20 @@ class Asked:
     page_size: int = PAGE_SIZE
     #: Whether the page size asked for was above :data:`ROW_CAP`.
     capped: bool = False
+    #: The labels a count of several types counts, ``type`` first; empty
+    #: for one type.
+    types: tuple[str, ...] = ()
+
+    @property
+    def counted(self) -> tuple[str, ...]:
+        """The labels a count counts, one row each."""
+        return self.types or ((str(self.type),) if self.type else ())
 
     def parameters(self) -> dict[str, Any]:
         """What the query was asked, without what it does not take."""
         found: dict[str, Any] = {
             "type": self.type,
+            "types": list(self.types) or None,
             "name": self.name,
             "to": self.to,
             "to_type": self.to_type,
@@ -454,6 +477,18 @@ def check(asked: Any) -> Asked | str:
     label = gs.PROCESS if query == PROCESS else type_of(asked.type)
     if asked.type and label is None:
         return f"type {asked.type!r} is none of {', '.join(TYPES)}"
+    several = [str(text) for text in asked.types or () if text]
+    if several and query != COUNT:
+        return "only a count query takes types"
+    counted: list[str] = [label] if label is not None and query == COUNT else []
+    for text in several:
+        found = type_of(text)
+        if found is None:
+            return f"type {text!r} is none of {', '.join(TYPES)}"
+        counted.append(found)
+    counted = list(dict.fromkeys(counted))
+    if query == COUNT and counted:
+        label = counted[0]
     to_type = type_of(asked.to_type) if query == PATH else None
     if query == PATH and asked.to_type and to_type is None:
         return f"to_type {asked.to_type!r} is none of {', '.join(TYPES)}"
@@ -471,8 +506,9 @@ def check(asked: Any) -> Asked | str:
             return f"state {asked.state!r} is none of {', '.join(STATES)}"
         if query not in (COUNT, LIST, GAPS):
             return f"a {query} query takes no state"
-        if TYPES[str(label)].filter(state) is None:
-            return f"{TYPES[str(label)].many} are never {state}"
+        for each in counted or [str(label)]:
+            if TYPES[each].filter(state) is None:
+                return f"{TYPES[each].many} are never {state}"
     missing = str(asked.missing or "").strip().lower() or None
     if query == GAPS:
         if missing not in MISSING:
@@ -494,7 +530,7 @@ def check(asked: Any) -> Asked | str:
     document = _named(asked.document)
     if document is not None and query not in (COUNT, LIST, GAPS):
         return f"a {query} query takes no document"
-    if document is not None and label == gs.DOCUMENT:
+    if document is not None and gs.DOCUMENT in (*counted, label):
         return "documents come from no document"
     asked_size = asked.page_size if asked.page_size and asked.page_size > 0 else None
     cap = ROW_CAP
@@ -516,6 +552,7 @@ def check(asked: Any) -> Asked | str:
         offset=max(asked.offset or 0, 0) if paged else 0,
         page_size=min(asked_size or PAGE_SIZE, cap),
         capped=paged and (asked_size or 0) > cap,
+        types=tuple(counted) if len(counted) > 1 else (),
     )
 
 
@@ -670,6 +707,16 @@ class GraphQueries:
         answer.resolved = resolved
         answer.text = "".join(_choice(r) for r in resolved.values()) + answer.text
         return answer
+
+    def process_named(self, text: str) -> Item | None:
+        """The process ``text`` names, by its exact name or the words of it
+        as a reply's name is resolved; ``None`` when none does. Raises
+        :class:`TimedOut` past :data:`TIMEOUT_SECONDS`."""
+        name = _named(text)
+        if name is None:
+            return None
+        run = _Run(time.monotonic() + TIMEOUT_SECONDS, sorted(self.hidden()))
+        return self.resolve(name, [gs.PROCESS], run).item
 
     def resolve(self, text: str, labels: Sequence[str], run: _Run) -> Resolution:
         """The item of one of ``labels`` that ``text`` names: by its exact
@@ -845,6 +892,28 @@ def _conditions(
     return conditions, parameters
 
 
+def _noun(t: ItemType, asked: Asked, count: int) -> str:
+    """``count`` items of ``t`` in the state asked for: ``3 certified
+    processes``, ``no roles``."""
+    noun = plural(count, t.one, t.many)
+    if asked.state:
+        number, _, word = noun.partition(" ")
+        noun = f"{number} {asked.state} {word}"
+    return f"no {noun[2:]}" if count == 0 else noun
+
+
+def _filtered(asked: Asked, resolved: Mapping[str, Resolution]) -> str:
+    """The name and document filters of a count, a list or the gaps, in
+    words: `` from "wwi_order_guide.docx"``."""
+    said = ""
+    if asked.contains:
+        said += f' whose name holds "{asked.contains}"'
+    document = resolved.get("document")
+    if document is not None and document.item is not None:
+        said += f' from "{document.item.name}"'
+    return said
+
+
 def _which(
     t: ItemType, asked: Asked, resolved: Mapping[str, Resolution], count: int
 ) -> str:
@@ -854,27 +923,24 @@ def _which(
     if asked.state:
         number, _, word = noun.partition(" ")
         noun = f"{number} {asked.state} {word}"
-    if asked.contains:
-        noun += f' whose name holds "{asked.contains}"'
-    document = resolved.get("document")
-    if document is not None and document.item is not None:
-        noun += f' from "{document.item.name}"'
-    return noun
+    return noun + _filtered(asked, resolved)
 
 
 def _count(asked: Asked, resolved: Mapping[str, Resolution], run: _Run) -> Answer:
-    t = TYPES[str(asked.type)]
-    conditions, parameters = _conditions(t, asked, resolved)
-    [row] = run.read(
-        f"MATCH (n:{t.label})\nWHERE {' AND '.join(conditions)}\nRETURN count(n) AS count",
-        **parameters,
-    )
-    count = int(row["count"])
-    are = "is" if count == 1 else "are"
-    text = f"There {are} {_which(t, asked, resolved, count)}.".replace(
-        f"There {are} 0 ", "There are no ", 1
-    )
-    return Answer(asked, text, ["type", "count"], [{"type": t.label, "count": count}])
+    rows = []
+    for label in asked.counted:
+        t = TYPES[label]
+        conditions, parameters = _conditions(t, asked, resolved)
+        [row] = run.read(
+            f"MATCH (n:{t.label})\nWHERE {' AND '.join(conditions)}\nRETURN count(n) AS count",
+            **parameters,
+        )
+        rows.append({"type": t.label, "count": int(row["count"])})
+    nouns = [_noun(TYPES[row["type"]], asked, row["count"]) for row in rows]
+    listed = nouns[0] if len(nouns) == 1 else f"{', '.join(nouns[:-1])} and {nouns[-1]}"
+    are = "is" if rows[0]["count"] == 1 else "are"
+    text = f"There {are} {listed}{_filtered(asked, resolved)}."
+    return Answer(asked, text, ["type", "count"], rows)
 
 
 def _page(asked: Asked, resolved: Mapping[str, Resolution], run: _Run) -> Answer:
@@ -999,6 +1065,177 @@ def _reading(start: str, kind: str, called: Any, end: str) -> str:
     return f"{start} {words_} {end}"
 
 
+#: How a table reaches a Term as the Terms page reads it, the preferred
+#: first: it represents the Term, or a column of it has an attribute of the
+#: Term, or refers to one.
+_LINKS = (gs.REPRESENTS, gs.HAS_ATTRIBUTE, gs.SEMANTIC_FK)
+
+
+@dataclass(frozen=True)
+class _Link:
+    """A table's link to a Term, ``how`` one of :data:`_LINKS`, through
+    ``column`` for the last two."""
+
+    term: Item
+    table: Item
+    how: str
+    column: str | None
+
+    def statement(self) -> str:
+        if self.how == gs.REPRESENTS:
+            return f"{self.table.name} represents {self.term.name}"
+        if self.how == gs.SEMANTIC_FK:
+            return (
+                f"{self.table.name} has the column {self.column}, which refers to "
+                f"{self.term.name}"
+            )
+        return (
+            f"{self.table.name} has the column {self.column}, an attribute of "
+            f"{self.term.name}"
+        )
+
+
+def _links(
+    run: _Run, *, terms: Sequence[str] = (), tables: Sequence[str] = ()
+) -> list[_Link]:
+    """The links between tables and the Terms a member sees, as the Terms
+    page's "Related" reads them (:data:`_LINKS`), of the Terms ``terms`` or
+    of the tables ``tables`` (ids), each Term's and table's preferred link
+    first."""
+    if not terms and not tables:
+        return []
+    if terms:
+        start = f"MATCH (t:{gs.TERM})\nWHERE t.id IN $ids AND {_term('t')}\n"
+        represents = f"{start}MATCH (x:{gs.TABLE})-[:{gs.REPRESENTS}]->(t)\n"
+        through = (
+            f"{start}MATCH (a:{gs.COLUMN_ATTRIBUTE})-[:{gs.PROPERTY_OF}]->(t)\n"
+            f"WHERE a.source = '{gs.SEMANTIC_SOURCE}'\n"
+            f"MATCH (c:{gs.COLUMN})-[r:{gs.HAS_ATTRIBUTE}|{gs.SEMANTIC_FK}]->(a)\n"
+            f"MATCH (x:{gs.TABLE})-[:{gs.CONTAINS}]->(c)\n"
+        )
+    else:
+        start = f"MATCH (x:{gs.TABLE})\nWHERE x.id IN $ids\n"
+        represents = (
+            f"{start}MATCH (x)-[:{gs.REPRESENTS}]->(t:{gs.TERM})\nWHERE {_term('t')}\n"
+        )
+        through = (
+            f"{start}MATCH (x)-[:{gs.CONTAINS}]->(c:{gs.COLUMN})"
+            f"-[r:{gs.HAS_ATTRIBUTE}|{gs.SEMANTIC_FK}]->(a:{gs.COLUMN_ATTRIBUTE})\n"
+            f"WHERE a.source = '{gs.SEMANTIC_SOURCE}'\n"
+            f"MATCH (a)-[:{gs.PROPERTY_OF}]->(t:{gs.TERM})\nWHERE {_term('t')}\n"
+        )
+    ids = list(terms or tables)
+    found = [
+        *run.read(
+            f"{represents}RETURN DISTINCT t.id AS term, t.name AS term_name,"
+            f" x.id AS table, x.name AS table_name, '{gs.REPRESENTS}' AS how,"
+            " null AS column",
+            ids=ids,
+        ),
+        *run.read(
+            f"{through}RETURN DISTINCT t.id AS term, t.name AS term_name,"
+            " x.id AS table, x.name AS table_name, type(r) AS how, c.name AS column",
+            ids=ids,
+        ),
+    ]
+    links = [
+        _Link(
+            Item(str(r["term"]), gs.TERM, str(r["term_name"] or "")),
+            Item(str(r["table"]), gs.TABLE, str(r["table_name"] or "")),
+            str(r["how"]),
+            r["column"],
+        )
+        for r in found
+    ]
+    links.sort(
+        key=lambda link: (
+            _LINKS.index(link.how),
+            link.table.name.casefold(),
+            str(link.column or "").casefold(),
+            link.table.id,
+            link.term.id,
+        )
+    )
+    return links
+
+
+def _linked_rows(item: Item, run: _Run) -> list[dict[str, Any]]:
+    """What the Terms page relates ``item`` to that no relationship of its
+    own does: a Term's tables through their columns and the Terms it shares
+    a table with, a table's Terms through its columns; one row each, by its
+    preferred link."""
+    if item.type not in (gs.TERM, gs.TABLE):
+        return []
+    rows: dict[str, dict[str, Any]] = {}
+
+    def add(other: Item, statement: str) -> None:
+        rows.setdefault(
+            other.id,
+            {
+                "name": other.name,
+                "type": other.type,
+                "depth": 1,
+                "statement": statement,
+                "via": None,
+                "id": other.id,
+            },
+        )
+
+    if item.type == gs.TABLE:
+        for link in _links(run, tables=[item.id]):
+            if link.how != gs.REPRESENTS:
+                add(link.term, link.statement())
+        return list(rows.values())
+    own = _links(run, terms=[item.id])
+    for link in own:
+        if link.how != gs.REPRESENTS:
+            add(link.table, link.statement())
+    tables: dict[str, _Link] = {}
+    for link in own:
+        tables.setdefault(link.table.id, link)
+    for link in _links(run, tables=list(tables)):
+        if link.term.id != item.id:
+            add(
+                link.term,
+                f"{item.name} and {link.term.name} share the table {link.table.name}",
+            )
+    return list(rows.values())
+
+
+def _linked_path(
+    start: Item, end: Item, run: _Run
+) -> tuple[list[Item], list[str]] | None:
+    """The path the Terms page relates ``start`` and ``end`` by, its nodes
+    and its clauses: one step between a Term and a table that reaches it, two
+    through a table two Terms share; ``None`` when it relates them by
+    none."""
+    types = {start.type, end.type}
+    if types == {gs.TERM, gs.TABLE}:
+        term, table = (start, end) if start.type == gs.TERM else (end, start)
+        reaching = [
+            link for link in _links(run, terms=[term.id]) if link.table.id == table.id
+        ]
+        return ([start, end], [reaching[0].statement()]) if reaching else None
+    if types != {gs.TERM} or start.id == end.id:
+        return None
+    first: dict[str, _Link] = {}
+    last: dict[str, _Link] = {}
+    for link in _links(run, terms=[start.id, end.id]):
+        (first if link.term.id == start.id else last).setdefault(link.table.id, link)
+    shared = sorted(
+        set(first) & set(last),
+        key=lambda table: (
+            _LINKS.index(first[table].how) + _LINKS.index(last[table].how),
+            first[table].table.name.casefold(),
+            table,
+        ),
+    )
+    if not shared:
+        return None
+    a, b = first[shared[0]], last[shared[0]]
+    return [start, a.table, end], [a.statement(), b.statement()]
+
+
 def _neighbours(asked: Asked, resolved: Mapping[str, Resolution], run: _Run) -> Answer:
     item = resolved["name"].item
     assert item is not None
@@ -1029,6 +1266,10 @@ def _neighbours(asked: Asked, resolved: Mapping[str, Resolution], run: _Run) -> 
         }
         for r in near
     ]
+    if not asked.relationship:
+        named = {row["id"] for row in rows}
+        rows += [row for row in _linked_rows(item, run) if row["id"] not in named]
+        rows.sort(key=lambda row: (str(row["name"]).casefold(), row["id"]))
     if asked.depth == 2 and len(rows) <= ROW_CAP:
         kind2 = (
             "AND type(r1) = $relationship AND type(r2) = $relationship "
@@ -1049,6 +1290,7 @@ def _neighbours(asked: Asked, resolved: Mapping[str, Resolution], run: _Run) -> 
             relationship=asked.relationship,
             limit=ROW_CAP + 1 - len(rows),
         )
+        near_ids = {row["id"] for row in rows}
         rows += [
             {
                 "name": r["name"],
@@ -1063,6 +1305,7 @@ def _neighbours(asked: Asked, resolved: Mapping[str, Resolution], run: _Run) -> 
                 "id": r["id"],
             }
             for r in far
+            if r["id"] not in near_ids
         ]
     cut = len(rows) > ROW_CAP
     rows = rows[:ROW_CAP]
@@ -1142,7 +1385,13 @@ def _process(asked: Asked, resolved: Mapping[str, Resolution], run: _Run) -> Ans
     rows = rows[:ROW_CAP]
     text = f'The process "{item.name}" has {plural(len(steps), "step")}'
     if rules:
-        text += f", and its documents state {plural(len(rules), 'business rule')}"
+        # The extraction ties a rule to no process or step, only to what it
+        # is about (ABOUT), so the rules are those of the same documents.
+        stated = "is" if len(rules) == 1 else "are"
+        text += (
+            f"; {plural(len(rules), 'business rule')} {stated} stated in the same "
+            "documents"
+        )
     text += ":" if rows else "."
     if cut:
         text = text[:-1] + f"; the list is cut at {ROW_CAP:,} rows:"
@@ -1156,6 +1405,9 @@ def _path(asked: Asked, resolved: Mapping[str, Resolution], run: _Run) -> Answer
     if start.id == end.id:
         text = f"{start.said()[0].upper()}{start.said()[1:]} is the item the path ends at too."
         return Answer(asked, text, ["position", "name", "type", "id"], [])
+    linked = _linked_path(start, end, run)
+    if linked is not None:
+        return _path_answer(asked, start, end, *linked, run)
     found = run.read(
         f"MATCH (a:{start.type} {{id: $start}}), (b:{end.type} {{id: $end}})\n"
         f"MATCH p = shortestPath((a)-[*..{MAX_PATH}]-(b))\n"
@@ -1181,6 +1433,17 @@ def _path(asked: Asked, resolved: Mapping[str, Resolution], run: _Run) -> Answer
             clauses.append(_reading(here.name, kind, called, there.name))
         else:
             clauses.append(_reading(there.name, kind, called, here.name))
+    return _path_answer(asked, start, end, nodes, clauses, run)
+
+
+def _path_answer(
+    asked: Asked,
+    start: Item,
+    end: Item,
+    nodes: Sequence[Item],
+    clauses: Sequence[str],
+    run: _Run,
+) -> Answer:
     rows = [
         {
             "position": number,

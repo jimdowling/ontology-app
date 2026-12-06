@@ -251,6 +251,47 @@ GRAPH = {
 }
 
 
+def test_a_graph_answer_asked_as_a_chart_is_kept_as_its_chart_with_no_model_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_model(**_kwargs: Any) -> None:
+        raise AssertionError("a graph answer asks no model for its chart")
+
+    monkeypatch.setattr(chat, "analyze_and_visualize", no_model)
+    monkeypatch.setattr(chat, "is_visualization_enabled", lambda: True)
+    monkeypatch.setattr(chat, "_non_reasoning_llm", object())
+    conversation_id = uuid.uuid4()
+    prepared = conversation_dal.prepare_conversation(
+        conversation_id=conversation_id,
+        user_id=MEMBER,
+        question="How many Terms and Roles? As a bar chart.",
+        source="app",
+    )
+    conversation_dal.persist_assistant_result(
+        conversation_id=conversation_id,
+        user_id=MEMBER,
+        analytics_id=prepared.analytics_id,
+        response="There are 16 Terms and 4 roles.",
+        sql_code=None,
+        semantic_query={"kind": "graph", "graph": GRAPH, "rows": 2, "cut": False},
+    )
+    counted = [{"type": "Term", "count": 16}, {"type": "Role", "count": 4}]
+    answer = {
+        "response": "There are 16 Terms and 4 roles.",
+        "sql_response_from_db": [json.dumps(counted)],
+        "as_table": True,
+        "charts": [SPEC],
+    }
+
+    event = chat._build_charts_event(_slot(conversation_id), answer)
+
+    assert event is not None
+    assert chart_in(event["content"]) == SPEC
+    kept = conversation_dal.get_conversation(str(conversation_id), MEMBER)
+    assert kept is not None
+    assert chart_in(kept["messages"][-1]["content"]) == SPEC
+
+
 def test_a_graph_answer_is_kept_as_its_table_and_handed_back_with_its_query(
     monkeypatch: pytest.MonkeyPatch, client: TestClient
 ) -> None:

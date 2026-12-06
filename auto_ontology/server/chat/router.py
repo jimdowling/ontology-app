@@ -372,7 +372,8 @@ def _build_charts_event(slot: _Slot, answer: dict[str, Any]) -> dict[str, Any] |
     consumer renders it immediately), or ``None`` when there's nothing to
     show (no executed result). An answer that shows an earlier result again
     (``redrawn``) brings its chart, or none for a table, and asks no model;
-    so does a graph query's answer (``as_table``), whose rows are a table.
+    so does a graph query's answer (``as_table``), whose rows are a table
+    unless it brings the chart its question asked for (``charts``).
     """
 
     # Stateless calls (no ``conversation_id``) have nowhere to persist a
@@ -390,7 +391,7 @@ def _build_charts_event(slot: _Slot, answer: dict[str, Any]) -> dict[str, Any] |
     if isinstance(redrawn, dict):
         charts = redrawn.get("charts") or None
     elif answer.get("as_table"):
-        charts = None
+        charts = answer.get("charts") or None
     elif llm is not None:
         try:
             if is_visualization_enabled():

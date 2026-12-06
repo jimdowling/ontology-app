@@ -96,6 +96,28 @@ def test_a_count_is_one_row_of_what_the_views_show() -> None:
 
 
 @WWI
+def test_a_count_of_several_types_is_one_row_each_and_the_sentence_names_them() -> None:
+    answer = run(query="count", type="Term", types=["Term", "roles", "System"])
+    more = run(query="count", types=["Process", "Step"], state="extracted")
+
+    assert answer.rows == [
+        {"type": "Term", "count": 17},
+        {"type": "Role", "count": 6},
+        {"type": "System", "count": 5},
+    ]
+    assert answer.columns == ["type", "count"]
+    assert answer.text == "There are 17 Terms, 6 roles and 5 systems."
+    assert answer.record()["parameters"] == {
+        "type": "Term",
+        "types": ["Term", "Role", "System"],
+    }
+    assert more.text == "There are 3 extracted processes and 11 extracted steps."
+    one = gq.check(asked(query="count", type="Term", types=["Term"]))
+    assert isinstance(one, gq.Asked) and one.types == ()
+    assert "types" not in one.parameters()
+
+
+@WWI
 def test_a_count_by_state_and_by_the_document_items_came_from() -> None:
     returns = node_id("Process", "Handling a return")
     statements.certify("Process", returns, by="mira")
@@ -239,10 +261,16 @@ def test_a_process_has_its_steps_in_order_their_roles_systems_and_rules() -> Non
         "Revenue is counted on the order date, not on the delivery date.",
         "Unit prices are stored in US cents and shown in dollars.",
     ]
+    # The extraction ties a rule to no process: the rules are those of the
+    # documents that describe the process, and the sentence says so.
     assert answer.text == (
-        'The process "Handling a return" has 4 steps, and its documents state 3 '
-        "business rules:"
+        'The process "Handling a return" has 4 steps; 3 business rules are stated '
+        "in the same documents:"
     )
+    assert "its documents state" not in answer.text
+    assert cypher.read(
+        "MATCH (:BusinessRule)-[r]-(n) WHERE n:Process OR n:Step RETURN count(r) AS count"
+    ) == [{"count": 0}]
 
 
 @WWI
@@ -262,6 +290,55 @@ def test_the_shortest_path_between_two_items() -> None:
     assert none.text == (
         'No path of at most 4 steps joins the Term "Frog run" and the acronym "EAN".'
     )
+
+
+@WWI
+def test_two_terms_the_terms_page_relates_are_joined_through_the_table_they_share() -> (
+    None
+):
+    """The Terms page relates Customer and City (``dal.terms``): sales_customers
+    represents Customer, and its column city_id refers to City. The path is
+    that table, not the schema both tables are in."""
+    found = run(query="path", name="customer", to="city")
+    reverse = run(query="path", name="city", to="customer")
+    table = run(query="path", name="city", to="sales_customers", to_type="Table")
+
+    assert names(found) == ["Customer", "sales_customers", "City"]
+    assert found.text == (
+        'A path of 2 steps joins "Customer" and "City": sales_customers represents '
+        "Customer; sales_customers has the column city_id, which refers to City."
+    )
+    assert [row["type"] for row in found.rows] == ["Term", "Table", "Term"]
+    assert found.rows[1]["focus"] is not None
+    assert names(reverse) == ["City", "sales_customers", "Customer"]
+    assert names(table) == ["City", "sales_customers"]
+    assert table.text.endswith(
+        "sales_customers has the column city_id, which refers to City."
+    )
+
+
+@WWI
+def test_neighbours_hold_what_the_terms_page_relates_an_item_to() -> None:
+    city = run(query="neighbours", name="city", type="Term")
+    orders = run(query="neighbours", name="sales_orders", type="Table")
+    by_part = run(query="neighbours", name="city", type="Term", relationship="IS_A")
+
+    said = {row["name"]: row["statement"] for row in city.rows}
+    assert said["sales_customers"] == (
+        "sales_customers has the column city_id, which refers to City"
+    )
+    assert said["Customer"] == "City and Customer share the table sales_customers"
+    assert said["State Province"] == (
+        "City and State Province share the table sales_cities"
+    )
+    assert said["sales_cities"] == "sales_cities represents City"
+    assert names(city) == sorted(names(city), key=str.casefold)
+    assert dict(
+        (row["name"], row["statement"]) for row in orders.rows if row["type"] == "Term"
+    )["Customer"] == (
+        "sales_orders has the column customer_id, which refers to Customer"
+    )
+    assert "Customer" not in names(by_part)
 
 
 @WWI
@@ -481,6 +558,18 @@ def test_each_statement_runs_with_what_is_left_of_the_time_limit() -> None:
         (
             {"query": "count", "type": "Document", "document": "x"},
             "documents come from no",
+        ),
+        (
+            {"query": "list", "type": "Term", "types": ["Term", "Role"]},
+            "only a count query takes types",
+        ),
+        (
+            {"query": "count", "types": ["Term", "Dragon"]},
+            "type 'Dragon' is none of Term",
+        ),
+        (
+            {"query": "count", "types": ["Term", "Table"], "state": "extracted"},
+            "tables are never extracted",
         ),
     ],
 )

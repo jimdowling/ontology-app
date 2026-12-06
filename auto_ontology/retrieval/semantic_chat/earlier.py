@@ -101,12 +101,33 @@ def turns(history: Sequence[Mapping[str, Any]]) -> list[plan.Earlier]:
     return found
 
 
+#: What a graph answer asked for as a chart says when its rows hold no
+#: quantity (:data:`~.graph_queries.NUMBERS`).
+NOTHING_TO_CHART = "There is nothing to chart: these rows hold no number to draw."
+
+
 def drawn(turn: plan.Earlier, shown: str) -> str:
     """The text of a redraw of ``turn`` as ``shown``."""
     return (
         f'Here is the result of "{turn.subject}" again, as {plan.shown_as(shown)}, '
         f"drawn from the {plural(len(turn.rows), 'row')} it showed; no query was run."
     )
+
+
+def nothing_to_chart(turn: plan.Earlier) -> str:
+    """The text of a redraw as a chart of a graph answer whose rows hold no
+    quantity: its rows again as a table."""
+    return (
+        f'There is nothing to chart in the result of "{turn.subject}", which holds '
+        "no number, so here it is again as a table; no query was run."
+    )
+
+
+def charted(turn: plan.Earlier) -> bool:
+    """Whether a chart of ``turn``'s rows has a number to draw: always for
+    a query's result, for a graph answer only a quantity
+    (:data:`~.graph_queries.NUMBERS`), not a position or a depth."""
+    return turn.graph is None or any(c in graph_queries.NUMBERS for c in turn.columns)
 
 
 def _clip(text: str, limit: int) -> str:
@@ -137,6 +158,10 @@ def chart(turn: plan.Earlier, asked: plan.ChartAsked) -> dict[str, Any] | str:
         if not _time(c) and bool(pd.to_numeric(frame[c], errors="coerce").notna().all())
     ]
     measures = metrics or numeric[-1:]
+    if turn.graph is not None:
+        measures = [c for c in columns if c in graph_queries.NUMBERS]
+        if not measures:
+            return "its rows hold no number to draw"
     dimensions = [c for c in columns if c not in measures]
 
     def named(name: str | None, role: str) -> str | None:

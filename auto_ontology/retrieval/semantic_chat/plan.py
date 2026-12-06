@@ -142,7 +142,9 @@ asks for. No query. refers_to is that turn and chart says how: type one of \
 bar, hbar, line, area, grouped-bar, delta, kpi or table, and x, y and hue \
 columns of that result, or null to have them chosen: x the categories or \
 the time, y the numbers, whichever way the chart is drawn. When the result \
-lacks what is asked (it is not by month, say), write the query instead.
+lacks what is asked (it is not by month, say), write the query instead. For \
+an earlier graph answer, type is the chart the question asks for even when \
+its rows hold no number: the answer then says there is nothing to chart.
 - about_result: a question about an earlier turn's result or what it means \
 (which is largest, why one is lower, what a column counts). No query: it is \
 answered from that result's rows and the definitions. refers_to is that \
@@ -224,19 +226,29 @@ only over a semantic model whose rows are the thing, and with no such model \
 no draft.
 
 The ontology's graph (kind graph):
-- graph names one query: count, the items of type; list, the items of \
-type by name, page_size of them (at most 200, 50 when null) from offset (0 \
-when null); neighbours, what the item name is related to, depth 1 or 2 \
-steps away, by one relationship when the question names one; process, the \
-steps of the process name in order with their roles and systems, and the \
-business rules of its documents; path, how the item name is related to the \
-item to, in at most 4 steps; gaps, the items of type missing a definition, \
-a source, or whose source was lost (missing: definition, source or \
+- graph names one query: count, the items of type, or of each of types \
+when the question counts several; list, the items of type by name, \
+page_size of them (at most 200, 50 when null) from offset (0 when null); \
+neighbours, what the item name is related to, depth 1 or 2 steps away, by \
+one relationship when the question names one, with the tables and Terms \
+the Terms page relates a Term or a table to; process, the steps of the \
+process name in order with their roles and systems, and the business rules \
+stated in the same documents; path, how the item name is related to the \
+item to: through a table two Terms share, as the Terms page relates them, \
+else in at most 4 steps; gaps, the items of type missing a definition, a \
+source, or whose source was lost (missing: definition, source or \
 source_lost).
 - type is one of Term, Acronym, Process, Step, Role, System, BusinessRule, \
 Table, Column, Metric, Document, Database, Schema or Tag: the items \
 counted, listed or checked; for neighbours and path the type of name, and \
-to_type of to, when the question says it, else null.
+to_type of to, when the question says it, else null. types, only for a \
+count of several types, lists each of them as type names one ("How many \
+Terms, Roles and Systems are there?" is count with types Term, Role and \
+System), else null.
+- chart, for a graph question that also asks to see the answer as a chart: \
+its type as for a redraw, x, y and hue null; null otherwise. A count draws \
+one bar per type; rows without a number have nothing to chart, which the \
+answer says.
 - name and to are an item as the question names it, without "the" or its \
 type: "the returns process" is name "returns". Never an id.
 - state (extracted, waiting for review, or certified), document (the \
@@ -271,7 +283,10 @@ _DOCUMENTS = """
 The organization's documents:
 - document: a further kind, for a question the passages of the \
 documents shown answer with no query (what a term means, how a process \
-runs, what a rule says), in the question's own language. Write the answer \
+runs, what a rule says), in the question's own language. A question for \
+the steps, roles or rules of a named process, or for a count, a list or a \
+path of the ontology's items, is graph even when passages describe it: the \
+graph holds them complete and in order, the passages shown only some. Write the answer \
 in statements, one or two sentences each, source "document", with the \
 numbers of the passages that state it in passages and the labels of the \
 statements from documents it rests on in items, never in its text, and in \
@@ -333,8 +348,9 @@ class DraftMetric(StrictLLMOutputModel):
 
 
 class ChartAsked(StrictLLMOutputModel):
-    """How a redraw shows an earlier result: a chart type of
-    :data:`REDRAW_TYPES` and its columns, ``None`` to have them chosen."""
+    """How a redraw shows an earlier result, or a graph answer its rows: a
+    chart type of :data:`REDRAW_TYPES` and its columns, ``None`` to have them
+    chosen."""
 
     type: str
     x: str | None
@@ -348,6 +364,8 @@ class GraphAsked(StrictLLMOutputModel):
 
     query: str
     type: str | None
+    #: The types a count of several counts, one row each.
+    types: list[str] | None
     name: str | None
     to: str | None
     to_type: str | None
@@ -387,7 +405,8 @@ class SemanticPlan(StrictLLMOutputModel):
     counts: str | None
     #: The number of the earlier turn the reply is about or builds on.
     refers_to: int | None
-    #: How a redraw shows the earlier result.
+    #: How a redraw shows the earlier result, or a graph answer the chart
+    #: its question asks for.
     chart: ChartAsked | None
     #: The graph query of a ``graph`` reply.
     graph: GraphAsked | None
