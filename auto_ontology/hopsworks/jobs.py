@@ -93,6 +93,16 @@ def _latest_state(job: Any) -> str | None:
     return None if latest is None else str(latest.state).upper()
 
 
+def _active(job: Any) -> bool:
+    """Whether ``job`` has an execution queued or running; False when its
+    executions cannot be read."""
+    try:
+        return _latest_state(job) in ACTIVE_STATES
+    except Exception:
+        logger.exception("Could not read the executions of the %s job", job.name)
+        return False
+
+
 def is_running(step: str, *, argument: str | None = None) -> bool:
     """Whether ``step``'s job has an execution queued or running, and with
     ``argument``, one run with that argument. False on any error."""
@@ -439,7 +449,7 @@ def documents_job(*, create: bool = False, start: bool = False) -> DocumentsJob:
             problems = _set_up(api, config, name, job, ingest)
         if start:
             started = _start(job, DOCUMENTS)
-        running = started or _latest_state(job) in ACTIVE_STATES
+        running = started or _active(job)
     except Exception as error:
         logger.exception("Could not make or start the documents job %s", name)
         problems.append(_reason(error))

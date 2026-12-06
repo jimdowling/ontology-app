@@ -157,6 +157,29 @@ def test_without_an_ingest_job_or_a_request_to_create_nothing_is_made(
     assert api.created == []
 
 
+def test_executions_that_cannot_be_read_say_no_run_and_no_error(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from auto_ontology.hopsworks.tests.system_files import (
+        ingest_job,
+        job_api,
+        system_directory,
+    )
+
+    system_directory(tmp_path, monkeypatch)
+    api = job_api(monkeypatch, ingest_job())
+    jobs.documents_job(create=True, start=True)
+    job = api.jobs["sales-ontology-documents"]
+
+    def unreadable() -> list[object]:
+        raise ConnectionError("executions failed")
+
+    monkeypatch.setattr(job, "get_executions", unreadable)
+
+    found = jobs.documents_job()
+    assert (found.exists, found.running, found.error) == (True, False, None)
+
+
 def _failing_once(monkeypatch: pytest.MonkeyPatch, target: object, name: str) -> None:
     """``target.name`` raises on its first call and works after."""
     original = getattr(target, name)
