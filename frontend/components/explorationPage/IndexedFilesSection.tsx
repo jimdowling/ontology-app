@@ -11,10 +11,17 @@ import { DocumentDetails } from '@/components/documents/DocumentDetails';
 import { DocumentTable, type DocumentGroup } from '@/components/documents/DocumentRows';
 import { KindFilterControl } from '@/components/documents/KindFilterControl';
 import { Permission } from '@/enums/auth';
+import type { KindFilter } from '@/enums/documents';
 import { useKindFilter } from '@/hooks/useKindFilter';
 import { useMe } from '@/hooks/useMe';
 import { useRememberedFlag } from '@/hooks/useRememberedFlag';
-import { DOCUMENTS_VIEW, documentsByEntry, filterByKind, kindsLabel } from '@/lib/documents';
+import {
+	DOCUMENTS_VIEW,
+	documentsByEntry,
+	filterByKind,
+	kindsLabel,
+	matchesKind,
+} from '@/lib/documents';
 import { documentQueries } from '@/lib/queries/documents';
 import type { DocumentSummary, DocumentsEntryView } from '@/types/documents';
 
@@ -92,6 +99,10 @@ export const IndexedFilesSection = () => {
 	const opened = documents.data?.find((document) => document.id === openedId) ?? null;
 	const openDocument = (document: DocumentSummary) =>
 		setOpenedId((current) => (current === document.id ? null : document.id));
+	const chooseKind = (next: KindFilter) => {
+		setKind(next);
+		if (opened != null && !matchesKind(opened.kinds, next)) setOpenedId(null);
+	};
 
 	return (
 		<section
@@ -117,7 +128,7 @@ export const IndexedFilesSection = () => {
 					</button>
 				</h2>
 				<div className="ml-auto flex items-center gap-3">
-					{open && <KindFilterControl value={kind} onChange={setKind} />}
+					{open && <KindFilterControl value={kind} onChange={chooseKind} />}
 					<Link to={DOCUMENTS_VIEW} className={`text-xs ${LINK_CLASS}`}>
 						Manage documents
 					</Link>

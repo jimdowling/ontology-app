@@ -242,6 +242,41 @@ describe('the details beside the files', () => {
 		);
 	});
 
+	it('close when the filter chosen hides their file, which the URL then leaves out', async () => {
+		mockDocuments();
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
+		at('/data?view=documents&kind=all&file=doc-glossary');
+
+		await screen.findByRole('region', { name: 'Details of wwi_glossary.pdf' });
+		fireEvent.click(screen.getByRole('button', { name: 'Glossary' }));
+		await waitFor(() => expect(params().get('kind')).toBe('glossary'));
+		expect(params().get('file')).toBe('doc-glossary');
+		expect(screen.getByRole('region', { name: 'Details of wwi_glossary.pdf' })).toBeTruthy();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Guide' }));
+		await waitFor(() => expect(params().get('kind')).toBe('guide'));
+		expect(params().get('file')).toBeNull();
+		expect(screen.queryByRole('region', { name: /^Details of / })).toBeNull();
+		expect(screen.getByText('Select a file to see its details.')).toBeTruthy();
+	});
+
+	it('close on a file available for indexing that the filter chosen hides', async () => {
+		mockDocuments();
+		at('/data?view=documents&kind=all');
+
+		await tree();
+		fireEvent.click(row(/^wwi_notices/));
+		fireEvent.click(row('wwi_recall_notice.pdf, available for indexing'));
+		expect(
+			screen.getByRole('region', { name: 'Details of wwi_recall_notice.pdf' }),
+		).toBeTruthy();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Glossary' }));
+		expect(screen.queryByRole('region', { name: /^Details of / })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'All' }));
+		expect(screen.queryByRole('region', { name: /^Details of / })).toBeNull();
+	});
+
 	it('open the file a link names, whatever the filter', async () => {
 		mockDocuments();
 		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });

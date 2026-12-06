@@ -69,6 +69,12 @@ export const FilesView = ({
 		[documents, available, search],
 	);
 	const opened = fileId == null ? null : (allDocuments.find((d) => d.id === fileId) ?? null);
+	// A file available for indexing that the kind filter now hides is no longer selected.
+	if (
+		localKey?.startsWith(FILE_KEY) &&
+		!available.some((file) => file.path === localKey.slice(FILE_KEY.length))
+	)
+		setLocalKey(null);
 
 	const [expanded, setExpanded] = useState<ReadonlySet<string>>(
 		() =>

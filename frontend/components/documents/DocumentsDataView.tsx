@@ -36,6 +36,7 @@ import {
 	filterByKind,
 	jobErrorTitle,
 	kindsLabel,
+	matchesKind,
 } from '@/lib/documents';
 import { documentQueries } from '@/lib/queries/documents';
 import type {
@@ -215,6 +216,12 @@ export const DocumentsDataView = () => {
 
 	const allEntries = entries.data?.entries ?? [];
 	const allDocuments = documents.data ?? [];
+	const chooseKind = (next: KindFilter) => {
+		const opened = allDocuments.find((document) => document.id === fileId);
+		setKind(next, (params) => {
+			if (opened != null && !matchesKind(opened.kinds, next)) params.delete('file');
+		});
+	};
 	const shown = filterByKind(allEntries, allDocuments, kind);
 	const { groups, orphans } = documentsByEntry(shown.entries, shown.documents);
 	const open = (document: DocumentSummary) =>
@@ -277,7 +284,7 @@ export const DocumentsDataView = () => {
 				)}
 			</div>
 			<div className="flex flex-wrap items-center gap-3">
-				<KindFilterControl value={kind} onChange={setKind} />
+				<KindFilterControl value={kind} onChange={chooseKind} />
 				<TabList label="Documents views" variant={TabsVariant.Segmented}>
 					{Object.values(DocumentsTab).map((value) => (
 						<Tab

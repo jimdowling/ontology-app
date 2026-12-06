@@ -31,7 +31,8 @@ const store = (filter: KindFilter) => {
  * The kind filter of the documents views and its setter. The browser
  * remembers the last one chosen or opened by a link. With `inUrl`, it is
  * the URL's `kind` too: a URL that names none is given the remembered one,
- * so a link carries it.
+ * so a link carries it; the setter's `change` edits the URL's other
+ * parameters in the same navigation.
  */
 export const useKindFilter = ({ inUrl }: { inUrl: boolean }) => {
 	const [searchParams, setSearchParams] = useSearchParams();
@@ -53,7 +54,7 @@ export const useKindFilter = ({ inUrl }: { inUrl: boolean }) => {
 	}, [inUrl, fromUrl, remembered, setSearchParams]);
 
 	const choose = useCallback(
-		(next: KindFilter) => {
+		(next: KindFilter, change?: (params: URLSearchParams) => void) => {
 			store(next);
 			setRemembered(next);
 			if (inUrl)
@@ -61,6 +62,7 @@ export const useKindFilter = ({ inUrl }: { inUrl: boolean }) => {
 					(current) => {
 						const params = new URLSearchParams(current);
 						params.set('kind', next);
+						change?.(params);
 						return params;
 					},
 					{ replace: true },

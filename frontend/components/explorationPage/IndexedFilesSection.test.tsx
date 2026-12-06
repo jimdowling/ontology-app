@@ -219,6 +219,22 @@ describe('the indexed files under the Data view', () => {
 		expect(screen.queryByRole('region', { name: /^Details of/ })).toBeNull();
 	});
 
+	it('closes the details of a file the filter chosen hides', async () => {
+		mocked();
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
+		renderWithMe(<IndexedFilesSection />, READER);
+
+		fireEvent.click(await screen.findByRole('button', { name: 'wwi_glossary.pdf' }));
+		const filter = screen.getByRole('group', { name: 'Show the documents read as' });
+		fireEvent.click(within(filter).getByRole('button', { name: 'Glossary' }));
+		expect(screen.getByRole('region', { name: 'Details of wwi_glossary.pdf' })).toBeTruthy();
+
+		fireEvent.click(within(filter).getByRole('button', { name: 'Guide' }));
+		expect(screen.queryByRole('region', { name: /^Details of/ })).toBeNull();
+		fireEvent.click(within(filter).getByRole('button', { name: 'All' }));
+		expect(screen.queryByRole('region', { name: /^Details of/ })).toBeNull();
+	});
+
 	it('shows the kind filter of Data > Documents, remembered by the browser', async () => {
 		mocked();
 		localStorage.setItem(KIND_FILTER_KEY, 'other');
