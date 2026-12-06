@@ -187,8 +187,13 @@ def test_classify_sends_the_text_or_the_names_and_keeps_what_was_asked(
     )
     assert answered.status_code == 200, answered.text
     assert answered.json()["data"] == [
-        {"path": paths[0], "kinds": ["glossary"], "reason": "Terms"},
-        {"path": paths[1], "kinds": ["glossary", "guide"], "reason": "Both"},
+        {"path": paths[0], "kinds": ["glossary"], "reason": "Terms", "read": True},
+        {
+            "path": paths[1],
+            "kinds": ["glossary", "guide"],
+            "reason": "Both",
+            "read": True,
+        },
     ]
     ((_, _, sent),) = model.asked
     assert "Backorder" in sent
@@ -201,6 +206,7 @@ def test_classify_sends_the_text_or_the_names_and_keeps_what_was_asked(
         headers=_signed(OWNER),
     )
     assert names.status_code == 200
+    assert [found["read"] for found in names.json()["data"]] == [False, False]
     ((_, _, sent),) = model.asked
     assert "Text:" not in sent and sent.count("(name only)") == 2
 

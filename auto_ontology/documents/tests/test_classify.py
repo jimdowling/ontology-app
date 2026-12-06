@@ -220,3 +220,24 @@ def test_an_auto_entry_without_an_answer_or_a_readable_file_has_no_kinds() -> No
     assert (gone.kinds, gone.reason) == (None, "none of its files could be read")
     assert asked == []
     assert by_majority([]) is None
+
+
+def test_each_answer_says_whether_the_file_was_judged_by_its_text() -> None:
+    ask, asked = _answering("glossary", "other")
+
+    def unreadable_contacts(path: str, max_bytes: int) -> bytes:
+        if path == "wwi_returns_contacts.txt":
+            raise OSError("gone")
+        return _reading(path, max_bytes)
+
+    found = samples(
+        ["wwi_glossary.pdf", "wwi_returns_contacts.txt"], unreadable_contacts
+    )
+    answered = classify(found, ask)
+
+    assert answered is not None
+    assert [(a["path"], a["read"]) for a in answered] == [
+        ("wwi_glossary.pdf", True),
+        ("wwi_returns_contacts.txt", False),
+    ]
+    assert "(name only)" in asked[0].split("File: wwi_returns_contacts.txt")[1]

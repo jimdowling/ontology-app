@@ -176,6 +176,10 @@ class FileClass(BaseModel):
     path: str
     kinds: list[str]
     reason: str
+    #: Whether the model was sent the beginning of its text, not only its
+    #: name: false for every file when ``read_text`` is, and for one that
+    #: could not be read.
+    read: bool
 
 
 class FileClassList(BaseModel):
@@ -437,7 +441,8 @@ def classify_files(body: ClassifyBody) -> dict:
     ``guide``, both or ``other``, with a short reason. It is sent each
     file's path and, unless ``read_text`` is false, the first 2,000
     characters of its text as the documents job reads it, before personal
-    identifiers are removed. A file it did not answer for is left out. 403
+    identifiers are removed; ``read`` says whether it was. A file it did not
+    answer for is left out. 403
     for a guarded path; 409 when the model does not answer."""
     guard = _guard()
     try:

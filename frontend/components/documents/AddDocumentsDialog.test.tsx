@@ -58,10 +58,25 @@ const mocked = ({ notices = [3, 7] as [number, number] } = {}) => {
 };
 
 const ANSWERS: FileClass[] = [
-	{ path: `${ROOT}/wwi_glossary.pdf`, kinds: ['glossary'], reason: 'Terms and codes' },
-	{ path: `${ROOT}/wwi_order_guide.docx`, kinds: ['guide'], reason: 'Steps' },
-	{ path: `${ROOT}/notices/wwi_returns_notice.pdf`, kinds: ['other'], reason: 'A notice' },
-	{ path: `${ROOT}/notices/wwi_closing_notice.pdf`, kinds: ['other'], reason: 'A notice' },
+	{
+		path: `${ROOT}/wwi_glossary.pdf`,
+		kinds: ['glossary'],
+		reason: 'Terms and codes',
+		read: true,
+	},
+	{ path: `${ROOT}/wwi_order_guide.docx`, kinds: ['guide'], reason: 'Steps', read: true },
+	{
+		path: `${ROOT}/notices/wwi_returns_notice.pdf`,
+		kinds: ['other'],
+		reason: 'A notice',
+		read: true,
+	},
+	{
+		path: `${ROOT}/notices/wwi_closing_notice.pdf`,
+		kinds: ['other'],
+		reason: 'A notice',
+		read: false,
+	},
 ];
 
 afterEach(() => {
@@ -130,17 +145,36 @@ describe('the Add files for indexing dialog', () => {
 		expect(kind('wwi_order_guide.docx')).toBe('guide');
 		expect(kind(`${ROOT}/notices`)).toBe('other');
 		expect(row(`${ROOT}/notices`).textContent).toContain('2 of 2 of its files read as Other');
+		// What the model was given, and the count route's estimate, said as they are.
+		expect(row('wwi_glossary.pdf').textContent).toContain(
+			'Classified by the beginning of its text',
+		);
+		expect(row('wwi_glossary.pdf').textContent).toContain(
+			'The documents job can read it: about 1 passage, estimated from its size',
+		);
+		expect(row(`${ROOT}/notices`).textContent).toContain(
+			'Classified by the text of 1 and the names of 1 of 2 files in it',
+		);
+		expect(row(`${ROOT}/notices`).textContent).toContain(
+			'The documents job can read 3 of its 4 files: about 7 passages, estimated from their sizes',
+		);
+		expect(row(`${ROOT}/notices`).textContent).not.toContain('file read');
 		const add_button = screen.getByRole('button', { name: 'Add and read now' });
 
 		fireEvent.change(within(row('wwi_order_guide.docx')).getByRole('combobox'), {
 			target: { value: 'both' },
 		});
 		fireEvent.click(screen.getByRole('checkbox', { name: 'Read the beginning of each file' }));
+		expect(row('wwi_order_guide.docx').textContent).not.toContain('Classified by');
 		classify.mockResolvedValue({
-			data: ANSWERS.map((answer) => ({ ...answer, reason: 'By its name' })),
+			data: ANSWERS.map((answer) => ({ ...answer, reason: 'By its name', read: false })),
 		});
 		fireEvent.click(screen.getByRole('button', { name: 'Classify' }));
 		await waitFor(() => expect(row('wwi_glossary.pdf').textContent).toContain('By its name'));
+		expect(row('wwi_glossary.pdf').textContent).toContain('Classified by its name only');
+		expect(row(`${ROOT}/notices`).textContent).toContain(
+			'Classified by the names of 2 files in it',
+		);
 		expect(classify).toHaveBeenLastCalledWith(
 			[
 				`${ROOT}/wwi_glossary.pdf`,
@@ -308,7 +342,12 @@ describe('the Add files for indexing dialog', () => {
 		classify
 			.mockReturnValueOnce(new Promise((resolve) => (answerFirst = resolve)))
 			.mockResolvedValueOnce({
-				data: NOTICE_SAMPLE.map((path) => ({ path, kinds: ['guide'], reason: 'Steps' })),
+				data: NOTICE_SAMPLE.map((path) => ({
+					path,
+					kinds: ['guide'],
+					reason: 'Steps',
+					read: true,
+				})),
 			});
 		renderWithMe(<AddDocumentsDialog open onClose={vi.fn()} />, ADMIN);
 
@@ -408,7 +447,9 @@ describe('the Add files for indexing dialog', () => {
 
 		const notices = row(`${ROOT}/notices`);
 		await waitFor(() =>
-			expect(notices.textContent).toContain('0 of 1 file read, about 1 passage'),
+			expect(notices.textContent).toContain(
+				'The documents job can read 0 of its 1 file: about 1 passage, estimated from their sizes',
+			),
 		);
 		fireEvent.change(within(notices).getByRole('textbox', { name: 'Which files of notices' }), {
 			target: { value: 'only the PDFs' },

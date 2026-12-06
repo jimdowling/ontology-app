@@ -4112,6 +4112,10 @@
             "title": "Path",
             "type": "string"
           },
+          "read": {
+            "title": "Read",
+            "type": "boolean"
+          },
           "reason": {
             "title": "Reason",
             "type": "string"
@@ -4120,7 +4124,8 @@
         "required": [
           "path",
           "kinds",
-          "reason"
+          "reason",
+          "read"
         ],
         "title": "FileClass",
         "type": "object"
@@ -10947,7 +10952,7 @@
     },
     "/api/documents/classify": {
       "post": {
-        "description": "What the system's fast model says each file is: ``glossary``,\n``guide``, both or ``other``, with a short reason. It is sent each\nfile's path and, unless ``read_text`` is false, the first 2,000\ncharacters of its text as the documents job reads it, before personal\nidentifiers are removed. A file it did not answer for is left out. 403\nfor a guarded path; 409 when the model does not answer.",
+        "description": "What the system's fast model says each file is: ``glossary``,\n``guide``, both or ``other``, with a short reason. It is sent each\nfile's path and, unless ``read_text`` is false, the first 2,000\ncharacters of its text as the documents job reads it, before personal\nidentifiers are removed; ``read`` says whether it was. A file it did not\nanswer for is left out. 403\nfor a guarded path; 409 when the model does not answer.",
         "operationId": "classify_files_api_documents_classify_post",
         "requestBody": {
           "content": {

@@ -311,7 +311,8 @@ def classify(
     found: Mapping[str, str | None], ask: Ask = default_ask
 ) -> list[dict[str, Any]] | None:
     """Each path of ``found`` the model answered, once, in the order asked,
-    with ``kinds`` as an entry takes them and the model's ``reason``;
+    with ``kinds`` as an entry takes them, the model's ``reason`` and
+    whether it was judged by its text (``read``) rather than its name alone;
     ``None`` when the model did not answer."""
     answer = ask(
         [SystemMessage(_CLASSIFY), HumanMessage(classify_message(found))], FileKinds
@@ -327,6 +328,7 @@ def classify(
             "path": path,
             "kinds": KINDS[kinds[path].kind],
             "reason": kinds[path].reason.strip()[:_REASON_CHARS],
+            "read": bool(found[path]),
         }
         for path in found
         if path in kinds

@@ -152,6 +152,8 @@ export type FileClass = {
 	path: string;
 	kinds: string[];
 	reason: string;
+	/** Whether it was judged by the beginning of its text rather than its name alone. */
+	read: boolean;
 };
 
 /** Patterns the fast model made of a description in words, with what they select. */

@@ -40,6 +40,11 @@ export type ChosenItem = FileSelection & {
 	kind: DocumentClass | null;
 	/** The fast model's reason for `kind`; null once the member chose it. */
 	reason: string | null;
+	/**
+	 * How many of the files the fast model was asked about it, `of`, it judged by
+	 * their text rather than their names; null with `reason`.
+	 */
+	judged: { read: number; of: number } | null;
 	/** Whether the member chose `kind`, which a later Classify leaves as it is. */
 	chosen: boolean;
 	/** Counts the changes to which files a directory selects; an answer for an earlier one is dropped. */
@@ -58,6 +63,7 @@ const choose = (item: ProjectFile, id: number): ChosenItem => ({
 	exclude: [],
 	kind: null,
 	reason: null,
+	judged: null,
 	chosen: false,
 	revision: 0,
 });
@@ -75,7 +81,7 @@ const selectionOf = ({ path, recursive, include, exclude }: ChosenItem): FileSel
  */
 const revised = (item: ChosenItem, next: ChosenItem): ChosenItem => {
 	if (JSON.stringify(selectionOf(item)) === JSON.stringify(selectionOf(next))) return next;
-	const asked = next.chosen ? {} : { kind: null, reason: null };
+	const asked = next.chosen ? {} : { kind: null, reason: null, judged: null };
 	return { ...next, ...asked, revision: item.revision + 1 };
 };
 
@@ -96,8 +102,24 @@ const lines = (text: string): string[] =>
 		.map((line) => line.trim())
 		.filter(Boolean);
 
-const countText = (count: FileCount): string =>
-	`${count.readable} of ${plural(count.files, 'file')} read, about ${plural(count.passages_estimate, 'passage')}`;
+/** What the count route says of a chosen item: what of it the documents job can read, and the passages its sizes suggest. */
+const countText = (count: FileCount, dir: boolean): string => {
+	const estimate = `about ${plural(count.passages_estimate, 'passage')}, estimated from ${dir ? 'their sizes' : 'its size'}`;
+	if (!dir)
+		return count.readable > 0
+			? `The documents job can read it: ${estimate}`
+			: 'The documents job cannot read it';
+	return `The documents job can read ${count.readable} of its ${plural(count.files, 'file')}: ${estimate}`;
+};
+
+const judgedText = ({ read, of }: { read: number; of: number }, dir: boolean): string => {
+	if (!dir)
+		return read > 0 ? 'Classified by the beginning of its text' : 'Classified by its name only';
+	if (read === of)
+		return `Classified by the beginning of the text of ${plural(of, 'file')} in it`;
+	if (read === 0) return `Classified by the names of ${plural(of, 'file')} in it`;
+	return `Classified by the text of ${read} and the names of ${of - read} of ${plural(of, 'file')} in it`;
+};
 
 const Chips = ({ label, patterns }: { label: string; patterns: string[] }) =>
 	patterns.length === 0 ? null : (
@@ -401,7 +423,8 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 					const reason = item.dir
 						? `${votes.get(kind)} of ${answers.length} of its files read as ${CLASS_LABEL[kind]}`
 						: answers[0].reason;
-					return { ...item, kind, reason };
+					const read = answers.filter((found) => found.read).length;
+					return { ...item, kind, reason, judged: { read, of: answers.length } };
 				}),
 			);
 		} finally {
@@ -517,6 +540,7 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 														kind: (event.target.value ||
 															null) as DocumentClass | null,
 														reason: null,
+														judged: null,
 														chosen: event.target.value !== '',
 													})
 												}
@@ -550,13 +574,18 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 												{item.reason}
 											</p>
 										)}
+										{item.judged != null && (
+											<p className="text-xs text-muted-foreground">
+												{judgedText(item.judged, item.dir)}
+											</p>
+										)}
 										{item.dir && (
 											<DirectoryOptions item={item} onChange={change} />
 										)}
 										<p className="text-xs text-muted-foreground">
 											{found?.error ??
 												(found?.count != null
-													? countText(found.count)
+													? countText(found.count, item.dir)
 													: 'Counting…')}
 											{found?.count?.truncated &&
 												'; the listing stopped at 10,000 files'}
