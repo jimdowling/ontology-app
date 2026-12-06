@@ -25,6 +25,11 @@
   fenced code; HTML comments and lines of bare HTML tags are dropped.
 * Plain text: paragraphs between blank lines.
 
+A DOCX, XLSX or PPTX file is a zip archive, refused before it is parsed
+when its directory declares more than :data:`MAX_MEMBERS` members, one
+larger than :data:`MAX_MEMBER_BYTES` or expanding more than
+:data:`MAX_RATIO` times, or more than :data:`MAX_EXPANDED_BYTES` in all.
+
 :func:`read` raises :class:`~auto_ontology.documents.model.DocumentError` for
 one file that cannot be read; nothing else escapes it for a broken file.
 """
@@ -35,6 +40,7 @@ import datetime
 import hashlib
 import io
 import re
+import zipfile
 from collections.abc import Iterator
 from pathlib import PurePosixPath
 from typing import Any
@@ -57,6 +63,22 @@ MAX_BYTES = 64 * 1024 * 1024
 #: A PDF page with fewer characters of text than this has no text layer
 #: worth reading, such as a scanned page with a stamped page number.
 MIN_PAGE_TEXT = 40
+
+#: Bounds on the zip archive of a DOCX, XLSX or PPTX file, checked on its
+#: directory before a parser opens it. Python's zipfile reads a member no
+#: further than the uncompressed size the directory declares, so these bound
+#: what the parsers hold: python-docx and python-pptx load every part into
+#: memory, and an XML part parses to several times its size. A deck of a
+#: thousand slides stores about four members a slide; a sheet of a million
+#: short rows is about 256 MiB of XML; the total is twice that, eight times
+#: MAX_BYTES; and a member past 1 MiB that expands more than 100 times is
+#: refused, the bound Apache POI's ZipSecureFile uses, where Office XML
+#: expands 10 to 30 times.
+MAX_MEMBERS = 10_000
+MAX_MEMBER_BYTES = 256 * 1024 * 1024
+MAX_EXPANDED_BYTES = 512 * 1024 * 1024
+MAX_RATIO = 100
+RATIO_FROM = 1024 * 1024
 
 FORMATS = {
     ".pdf": "pdf",
@@ -81,14 +103,15 @@ def read(name: str, data: bytes, *, max_bytes: int = MAX_BYTES) -> ReadDocument:
     """The file ``name`` holding ``data``, read by its format.
 
     Raises :class:`DocumentError` for a format the reader does not take, a
-    file larger than ``max_bytes``, an encrypted PDF and a file its parser
-    cannot read.
+    file larger than ``max_bytes``, an Office archive past the bounds, an
+    encrypted PDF and a file its parser cannot read.
     """
     found = format_of(name)
     if found is None:
         raise DocumentError(f"{PurePosixPath(name).suffix or 'no suffix'} is not read")
     if len(data) > max_bytes:
         raise too_large(max_bytes, len(data))
+    archived = found in ("docx", "xlsx", "pptx")
     reader = {
         "pdf": _pdf,
         "docx": _docx,
@@ -98,6 +121,8 @@ def read(name: str, data: bytes, *, max_bytes: int = MAX_BYTES) -> ReadDocument:
         "text": _text,
     }[found]
     try:
+        if archived:
+            _check_archive(data)
         return reader(data)
     except DocumentError:
         raise
@@ -105,6 +130,38 @@ def read(name: str, data: bytes, *, max_bytes: int = MAX_BYTES) -> ReadDocument:
         raise DocumentError(
             f"the {found} file cannot be read: {type(error).__name__}: {error}"
         ) from error
+
+
+def _check_archive(data: bytes) -> None:
+    """Raise :class:`DocumentError` for an archive whose directory declares
+    more members, or larger or more compressed ones, than the bounds allow."""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        members = archive.infolist()
+    if len(members) > MAX_MEMBERS:
+        raise DocumentError(
+            f"the archive holds {len(members)} members, more than the "
+            f"{MAX_MEMBERS} read"
+        )
+    total = 0
+    for member in members:
+        size = member.file_size
+        if size > MAX_MEMBER_BYTES:
+            raise DocumentError(
+                f"{member.filename} expands to {size} bytes, more than the "
+                f"{MAX_MEMBER_BYTES} read"
+            )
+        if size > RATIO_FROM and size > MAX_RATIO * member.compress_size:
+            raise DocumentError(
+                f"{member.filename} expands "
+                f"{size // max(member.compress_size, 1)} times its compressed "
+                f"size, more than {MAX_RATIO}"
+            )
+        total += size
+    if total > MAX_EXPANDED_BYTES:
+        raise DocumentError(
+            f"the archive expands to {total} bytes, more than the "
+            f"{MAX_EXPANDED_BYTES} read"
+        )
 
 
 def _clean(text: str) -> str:

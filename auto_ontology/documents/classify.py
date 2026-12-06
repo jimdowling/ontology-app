@@ -8,9 +8,11 @@ file is, and which files of a directory a sentence of theirs means.
 :data:`SAMPLE_CHARS` characters, as the reader reads it, so a PDF is judged
 by its text layer: a file of at most :data:`PARSE_BYTES`, or the first
 :data:`HEAD_BYTES` of Markdown or text, is read in a worker process that is
-killed past :data:`PARSE_SECONDS`, so that a malformed file cannot stall
-the app (:class:`Parser`). A file that cannot be read, or a member's
-choice to send names only, leaves the file's name alone to judge it by.
+killed past :data:`PARSE_SECONDS` and cannot map more than
+:data:`WORKER_MEMORY` beyond what it started with, so that a malformed file
+cannot stall the app or take its memory (:class:`Parser`). A file that
+cannot be read, or a member's choice to send names only, leaves the file's
+name alone to judge it by.
 The text goes to the system's own fast model, which reads the same
 documents for extraction, before personal identifiers are removed.
 
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import logging
 import multiprocessing
+import os
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from multiprocessing.connection import Connection
@@ -59,6 +62,11 @@ PARSE_SECONDS = 20.0
 START_SECONDS = 60.0
 #: What a worker sends once it can read.
 READY = "ready"
+#: Address space a worker may map beyond what it holds once started: twice
+#: the most the reader's archive bounds let a file's parts expand to
+#: (:data:`~auto_ontology.documents.reader.MAX_EXPANDED_BYTES`), so that a
+#: file that parses to more fails in the worker, not in the app pod.
+WORKER_MEMORY = 1024 * 1024 * 1024
 #: Files classified in one request.
 MAX_PATHS = 50
 #: Paths below a directory the model is shown to write its patterns.
@@ -105,12 +113,33 @@ def text_of(document: ReadDocument) -> str:
     return "\n".join(lines)
 
 
+def limit_memory(budget: int) -> None:
+    """Cap the calling process's address space at what it maps now plus
+    ``budget`` bytes, so that an allocation past it raises ``MemoryError``.
+    For a worker process only: the cap cannot be raised again. Caps nothing
+    where the platform has no ``/proc`` or no ``RLIMIT_AS``."""
+    try:
+        import resource
+
+        with open("/proc/self/statm") as statm:
+            mapped = int(statm.read().split()[0]) * os.sysconf("SC_PAGE_SIZE")
+        _, hard = resource.getrlimit(resource.RLIMIT_AS)
+        limit = mapped + budget
+        if hard != resource.RLIM_INFINITY:
+            limit = min(limit, hard)
+        resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+    except (ImportError, OSError, ValueError) as error:
+        logger.warning("The worker that reads documents has no memory cap: %s", error)
+
+
 def _serve(connection: Connection) -> None:
-    """A worker's loop: :data:`READY` out once it can read, then a file's
-    ``(name, bytes)`` in, the beginning of its text out, ``None`` for one
-    that cannot be read; ``None`` in ends it."""
+    """A worker's loop, within :data:`WORKER_MEMORY` of what it holds once
+    started: :data:`READY` out once it can read, then a file's ``(name,
+    bytes)`` in, the beginning of its text out, ``None`` for one that cannot
+    be read or does not fit; ``None`` in ends it."""
     from auto_ontology.documents.reader import read
 
+    limit_memory(WORKER_MEMORY)
     connection.send(READY)
     while True:
         item = connection.recv()
@@ -125,9 +154,10 @@ def _serve(connection: Connection) -> None:
 
 class Parser:
     """PDF, DOCX, XLSX and PPTX files read into text in a worker process,
-    one at a time, each within ``seconds``; a worker that overruns is
-    killed, the file counts as unreadable and the next file gets a new
-    worker. Use it in a ``with`` block, which ends the worker."""
+    one at a time, each within ``seconds`` and the worker's
+    :data:`WORKER_MEMORY`; a worker that overruns is killed, the file counts
+    as unreadable and the next file gets a new worker. Use it in a ``with``
+    block, which ends the worker."""
 
     def __init__(
         self,

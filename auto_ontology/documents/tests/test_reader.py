@@ -291,3 +291,73 @@ def test_a_file_that_cannot_be_read_is_one_document_error(
 def test_a_file_over_the_size_cap_is_refused_before_it_is_parsed() -> None:
     with pytest.raises(DocumentError, match="more than the 10 read"):
         read("big.md", b"x" * 11, max_bytes=10)
+
+
+def _office(name: str) -> bytes:
+    from auto_ontology.documents.tests.support import returns_deck
+
+    return returns_deck() if name.endswith(".pptx") else (FIXTURES / name).read_bytes()
+
+
+def _with_member(
+    data: bytes, member: str, content: bytes, *, stored: bool = False
+) -> bytes:
+    """``data``, a zip archive, with ``member`` added."""
+    import zipfile
+
+    out = io.BytesIO(data)
+    with zipfile.ZipFile(out, "a") as archive:
+        archive.writestr(
+            member,
+            content,
+            compress_type=zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED,
+        )
+    return out.getvalue()
+
+
+OFFICE = ["wwi_order_guide.docx", "wwi_codes.xlsx", "wwi_returns.pptx"]
+
+
+@pytest.mark.parametrize("name", OFFICE)
+def test_an_office_file_whose_member_expands_too_far_is_refused(name: str) -> None:
+    from auto_ontology.documents import reader
+
+    data = _office(name)
+    read(name, data)
+    bomb = _with_member(data, "customXml/fill.xml", b"0" * (2 * reader.RATIO_FROM))
+    with pytest.raises(DocumentError, match="customXml/fill.xml expands .* times"):
+        read(name, bomb)
+
+
+@pytest.mark.parametrize("name", OFFICE)
+def test_an_office_file_past_the_member_count_or_sizes_is_refused(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import zipfile
+
+    from auto_ontology.documents import reader
+
+    def sizes(archive: bytes) -> list[int]:
+        return [
+            info.file_size for info in zipfile.ZipFile(io.BytesIO(archive)).infolist()
+        ]
+
+    data = _office(name)
+    monkeypatch.setattr(reader, "MAX_MEMBERS", len(sizes(data)))
+    read(name, data)
+    with pytest.raises(DocumentError, match="holds .* members, more than the"):
+        read(name, _with_member(data, "customXml/one.xml", b"<a/>"))
+
+    monkeypatch.setattr(reader, "MAX_MEMBERS", len(sizes(data)) + 1)
+    largest = max(sizes(data))
+    big = _with_member(data, "customXml/big.bin", b"x" * (largest + 1), stored=True)
+    monkeypatch.setattr(reader, "MAX_MEMBER_BYTES", largest)
+    with pytest.raises(DocumentError, match=f"big.bin expands to {largest + 1} bytes"):
+        read(name, big)
+
+    monkeypatch.setattr(reader, "MAX_MEMBER_BYTES", largest + 1)
+    monkeypatch.setattr(reader, "MAX_EXPANDED_BYTES", sum(sizes(big)) - 1)
+    with pytest.raises(DocumentError, match=f"expands to {sum(sizes(big))} bytes"):
+        read(name, big)
+    monkeypatch.setattr(reader, "MAX_EXPANDED_BYTES", sum(sizes(big)))
+    read(name, big)

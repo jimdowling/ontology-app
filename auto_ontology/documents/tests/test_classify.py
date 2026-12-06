@@ -11,14 +11,19 @@ from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from auto_ontology.documents import classify as classify_module
 from auto_ontology.documents.classify import (
     PARSE_BYTES,
     READY,
     SAMPLE_CHARS,
+    WORKER_MEMORY,
     Parser,
     by_majority,
     classify,
     classify_entry,
+    limit_memory,
     samples,
 )
 
@@ -37,6 +42,57 @@ def _stalls_on_the_first(connection: Connection) -> None:
         if name == "stall.pdf":
             time.sleep(60)
         connection.send(name)
+
+
+def _allocates_past_its_cap(connection: Connection) -> None:
+    """A worker capped at 64 MiB that answers whether it could allocate the
+    number of MiB asked."""
+    limit_memory(64 * 1024 * 1024)
+    connection.send(READY)
+    while True:
+        item = connection.recv()
+        if item is None:
+            return
+        try:
+            held = bytearray(item[1] * 1024 * 1024)
+            connection.send(f"allocated {len(held) // (1024 * 1024)}")
+        except MemoryError:
+            connection.send("refused")
+
+
+def test_a_capped_worker_cannot_allocate_past_its_cap() -> None:
+    with Parser(serve=_allocates_past_its_cap) as parser:
+        assert parser.text("small", 16) == "allocated 16"
+        assert parser.text("large", 512) == "refused"
+
+
+class _Connection:
+    def __init__(self, *items: Any) -> None:
+        self.items = list(items)
+        self.sent: list[Any] = []
+
+    def send(self, item: Any) -> None:
+        self.sent.append(item)
+
+    def recv(self) -> Any:
+        return self.items.pop(0)
+
+
+def test_the_worker_caps_its_memory_before_it_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    capped: list[tuple[int, int]] = []
+    connection = _Connection(
+        ("wwi_handbook.md", b"# Order desk\n\nBook the return."), None
+    )
+    monkeypatch.setattr(
+        classify_module,
+        "limit_memory",
+        lambda budget: capped.append((budget, len(connection.sent))),
+    )
+    classify_module._serve(connection)  # type: ignore[arg-type]
+    assert capped == [(WORKER_MEMORY, 0)]
+    assert connection.sent == [READY, "Order desk\nBook the return."]
 
 
 def test_each_format_is_sampled_by_its_text_or_left_to_its_name() -> None:
