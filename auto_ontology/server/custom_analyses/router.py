@@ -11,7 +11,11 @@ job. Certifying or rejecting one changes it in the store at once and starts
 the compile job with ``--publish-only``, which publishes that database's saved
 queries again: the job holds the pipeline lease, so a semantic project is
 never written by two writers at once, and a run already queued or running
-makes the start a no-op. Running one asks the semantic layer for the rows of
+makes the start a no-op. A decision waits for publication until a run of the
+graph that holds it publishes
+(:func:`~auto_ontology.dal.custom_analyses.decisions_unpublished`), so a
+start that failed, or never came, is made by the next decision, a batch that
+changes nothing included. Running one asks the semantic layer for the rows of
 its saved query, as the app's Hopsworks login. Every route that calls
 Hopsworks is a plain ``def`` so FastAPI runs it on a worker thread.
 """
@@ -27,6 +31,7 @@ from pydantic import BaseModel, Field
 
 from auto_ontology.dal import schema as s
 from auto_ontology.dal.custom_analyses import (
+    decisions_unpublished,
     get_suggestion,
     get_suggestions,
     list_suggestions,
@@ -76,8 +81,8 @@ class SuggestionSkipped(BaseModel):
 class SuggestionsBulkResult(BaseModel):
     done: list[CustomAnalysis]
     skipped: list[SuggestionSkipped]
-    #: ``started``, ``job_active`` or ``not_started``; null when no question
-    #: changed.
+    #: ``started``, ``job_active`` or ``not_started``; null when no decision
+    #: waits for publication.
     publication: str | None
 
 
@@ -196,7 +201,10 @@ def decide_suggestions(request: Request, body: SuggestionsBulk) -> dict:
     The compile job's ``--publish-only`` run publishes every suggested
     question not rejected, whatever started it, so this starts it once for
     the batch; ``publication`` says whether it started, as the single routes
-    do, and is null when no question changed state, which starts nothing.
+    do. It starts while any decision, this batch's or an earlier one's,
+    waits for a publication that succeeds, so repeating a batch whose
+    publication did not start starts it; ``publication`` is null when none
+    waits.
 
     ``done`` lists the questions now in the state asked, as they stand, one
     that already was included; ``skipped`` the ids that are no suggested
@@ -212,6 +220,7 @@ def decide_suggestions(request: Request, body: SuggestionsBulk) -> dict:
     with graph_binding.writing(request):
         moved = set_suggestion_states(ids, state)
         found = get_suggestions(ids)
+        waiting = decisions_unpublished()
         if moved:
             graph_binding.after_commit(lambda: _update_vectors(moved))
     if moved:
@@ -229,7 +238,7 @@ def decide_suggestions(request: Request, body: SuggestionsBulk) -> dict:
                 for analysis_id in ids
                 if analysis_id not in found
             ],
-            "publication": republish() if moved else None,
+            "publication": republish() if waiting else None,
         }
     }
 

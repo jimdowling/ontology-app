@@ -44,7 +44,9 @@ semantic project again with the suggested questions members have not
 rejected, which is how a certify or a reject in the app reaches the semantic
 layer. It runs whether or not compilation is switched off, publishes
 nothing to the graph, records no pass, and exits non-zero when the
-publication failed.
+publication failed. Once a publication succeeds, it records the states it
+published (:func:`~auto_ontology.dal.custom_analyses.record_published`),
+which ends the wait of the decisions it carried.
 """
 
 from __future__ import annotations
@@ -54,7 +56,11 @@ import logging
 import time
 from dataclasses import dataclass, field
 
-from auto_ontology.dal.custom_analyses import list_suggestions
+from auto_ontology.dal.custom_analyses import (
+    list_suggestions,
+    record_published,
+    suggestion_states_digest,
+)
 from auto_ontology.documents import language
 from auto_ontology.hopsworks.descriptions import write_back
 from auto_ontology.hopsworks.semantic_publish import (
@@ -236,10 +242,13 @@ def main(argv: list[str]) -> int:
         pipeline("compile", JOB_LEASE_WAIT_SECONDS) as run,
     ):
         if args.publish_only:
+            states = suggestion_states_digest()
             publication = publish_compiled(
                 suggested_databases(), suggester=Suggester(generate=False)
             )
             succeeded = not publication.failed
+            if publication.state == PUBLISHED:
+                record_published(states)
         elif not args.force and not is_semantic_compilation_enabled():
             logger.info("Semantic compilation is switched off in Settings; skipping")
             return 0

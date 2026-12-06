@@ -421,11 +421,25 @@ def test_a_mixed_batch_moves_only_what_is_not_yet_rejected(
     assert jobs.started == [("compile", "--publish-only")]
 
 
+@pytest.fixture
+def published() -> Any:
+    """Records the suggestions' states as published, as a publication that
+    succeeded records them, and forgets them after the test."""
+    from auto_ontology.dal import schema as s
+    from auto_ontology.dal.session import store
+
+    yield lambda: ca.record_published(ca.suggestion_states_digest())
+    store().query_write(
+        s.configurations.delete().where(s.configurations.c.key == ca.PUBLISHED_KEY)
+    )
+
+
 def test_a_batch_that_changes_nothing_starts_no_publication(
-    client: TestClient, database: str, jobs: Jobs, vectors: list
+    client: TestClient, database: str, jobs: Jobs, vectors: list, published: Any
 ) -> None:
     row = _suggest(database)
     ca.set_suggestion_state(row["id"], "certified")
+    published()
 
     answer = _bulk(client, "certify", [row["id"], str(uuid.uuid4())])
 
@@ -434,6 +448,47 @@ def test_a_batch_that_changes_nothing_starts_no_publication(
     assert [found["id"] for found in data["done"]] == [row["id"]]
     assert data["publication"] is None
     assert (jobs.started, vectors) == ([], [])
+
+
+def test_a_batch_repeated_starts_the_publication_its_decisions_wait_for(
+    client: TestClient, database: str, jobs: Jobs, vectors: list, published: Any
+) -> None:
+    rows = [_suggest(database, "a"), _suggest(database, "b")]
+    ids = [row["id"] for row in rows]
+    published()
+    jobs.result = RuntimeError("the jobs service did not answer")
+
+    first = _bulk(client, "reject", ids).json()["data"]
+    assert first["publication"] == module.NOT_STARTED
+
+    jobs.result = True
+    again = _bulk(client, "reject", ids).json()["data"]
+    assert [row["state"] for row in again["done"]] == ["rejected", "rejected"]
+    assert again["publication"] == module.STARTED
+    assert len(jobs.started) == 2
+    assert [sorted(found) for _, found in vectors] == [sorted(ids)]
+
+    # A single decision waits as a batch's does.
+    ca.set_suggestion_state(ids[0], "certified")
+    assert _bulk(client, "certify", ids[:1]).json()["data"]["publication"] == (
+        module.STARTED
+    )
+
+    published()
+    assert _bulk(client, "certify", ids[:1]).json()["data"]["publication"] is None
+    assert len(jobs.started) == 3
+
+
+def test_decisions_wait_until_a_publication_of_their_states_succeeds(
+    database: str, published: Any
+) -> None:
+    assert ca.decisions_unpublished() is False
+    row = _suggest(database)
+    assert ca.decisions_unpublished() is True
+    published()
+    assert ca.decisions_unpublished() is False
+    ca.set_suggestion_state(row["id"], "rejected")
+    assert ca.decisions_unpublished() is True
 
 
 @pytest.mark.parametrize(

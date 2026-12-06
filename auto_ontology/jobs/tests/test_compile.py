@@ -70,6 +70,10 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[object]:
             or Publication(PUBLISHED)
         ),
     )
+    monkeypatch.setattr(compile_job, "suggestion_states_digest", lambda: "states")
+    monkeypatch.setattr(
+        compile_job, "record_published", lambda states: seen.append(("record", states))
+    )
     return seen
 
 
@@ -123,7 +127,10 @@ def finished(calls: list[object], monkeypatch: pytest.MonkeyPatch) -> list[objec
 
 @pytest.mark.parametrize("args", [["--force"], ["--publish-only"]])
 def test_a_publication_that_fails_fails_the_job_and_the_recorded_pass(
-    finished: list[object], monkeypatch: pytest.MonkeyPatch, args: list[str]
+    calls: list[object],
+    finished: list[object],
+    monkeypatch: pytest.MonkeyPatch,
+    args: list[str],
 ) -> None:
     def times_out(*_: Any, **__: Any) -> Publication:
         raise TimeoutError("the semantic layer did not answer in 330 s")
@@ -139,10 +146,11 @@ def test_a_publication_that_fails_fails_the_job_and_the_recorded_pass(
     else:
         # Publishing alone is no compilation pass: the job's state says it.
         assert finished == []
+    assert not [call for call in calls if call[0] == "record"]
 
 
 def test_a_skipped_publication_is_said_and_fails_nothing(
-    finished: list[object], monkeypatch: pytest.MonkeyPatch
+    calls: list[object], finished: list[object], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     skipped = Publication(
         PUBLICATION_SKIPPED,
@@ -157,6 +165,8 @@ def test_a_skipped_publication_is_said_and_fails_nothing(
         ("finish", "succeeded"),
     ]
     assert compile_job.main(["--publish-only"]) == 0
+    # Nothing was published: the decisions still wait.
+    assert not [call for call in calls if call[0] == "record"]
 
 
 def test_a_pass_that_is_switched_off_publishes_nothing(
@@ -194,7 +204,7 @@ def test_publishing_only_compiles_nothing_and_suggests_nothing(
 
     assert compile_job.main(["--publish-only"]) == 0
 
-    assert calls == [("publish", ["retail", "sales"], False)]
+    assert calls == [("publish", ["retail", "sales"], False), ("record", "states")]
 
 
 def test_a_pass_records_each_databases_tables_at_most_every_few_seconds(

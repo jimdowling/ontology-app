@@ -10,6 +10,14 @@ suggested), which carries the semantic-layer query that answers it in
 or rejects it; a rejected one is kept so that it is never suggested again,
 and no list of analyses shows it.
 
+A member's decision reaches the semantic layer when the compile job
+publishes the suggestions again. Until then it waits: the suggestions'
+states in the graph differ from the ones the last publication that
+succeeded published, whose digest the job keeps in the app's
+configurations (:func:`decisions_unpublished`, :func:`record_published`).
+A decision and its waiting are one write of the graph, and the waiting ends
+only when a publication of that graph succeeds.
+
 The read that feeds retrieval answers ``True`` for
 :func:`custom_analysis_exists` when the store fails, as on RonDB; called with
 no graph bound it still raises
@@ -19,6 +27,8 @@ started without ``carry()``, a programming error.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from collections.abc import Collection, Iterable, Mapping
 from typing import Any
@@ -29,6 +39,7 @@ from auto_ontology.dal.schema import (
     ANALYSIS_STATE_SUGGESTED,
     ANALYSIS_SUGGESTED,
 )
+from auto_ontology.dal.settings import get_configuration, set_configuration
 from auto_ontology.store import cypher, graph_schema
 from auto_ontology.store.context import GraphContextError, graph_transaction
 
@@ -322,3 +333,41 @@ def set_suggestion_states(analysis_ids: Iterable[str], state: str) -> list[str]:
             state=state,
         )
     return [row["id"] for row in rows]
+
+
+#: The configuration that holds :func:`suggestion_states_digest` of the
+#: suggestions the last publication that succeeded published.
+PUBLISHED_KEY = "suggestions_published"
+
+
+def _digest(states: list[list[str]]) -> str:
+    return hashlib.sha256(json.dumps(states).encode()).hexdigest()
+
+
+def suggestion_states_digest() -> str:
+    """A digest of each suggested analysis's id and state in the bound
+    graph: what a member's decisions change of what a publication of the
+    suggestions publishes."""
+    rows = cypher.read(
+        "MATCH (ca:CustomAnalysis {origin: $suggested})\n"
+        "WHERE ca.structured_query IS NOT NULL\n"
+        "RETURN ca.id AS id, ca.state AS state\n"
+        "ORDER BY id",
+        suggested=ANALYSIS_SUGGESTED,
+    )
+    return _digest([[row["id"], row["state"]] for row in rows])
+
+
+def record_published(digest: str) -> None:
+    """Keep ``digest``, the :func:`suggestion_states_digest` of the graph a
+    publication of the suggestions just published."""
+    set_configuration(PUBLISHED_KEY, digest)
+
+
+def decisions_unpublished() -> bool:
+    """Whether the suggestions' states in the bound graph differ from the
+    ones the last publication that succeeded published: a decision waits
+    for a publication. A system that never published waits once it has a
+    suggestion."""
+    published = get_configuration(PUBLISHED_KEY) or _digest([])
+    return suggestion_states_digest() != published
