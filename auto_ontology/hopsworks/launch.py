@@ -52,14 +52,17 @@ JOB_MODULES = {
     "reset": "reset",
     "resolve": "resolve",
     "documents": "documents",
+    "translate": "translate_ui",
 }
 #: Steps whose cpu-mode embedding model loads on the first text they embed,
-#: not at start: a documents run that finds nothing changed embeds nothing.
-EMBED_WHEN_NEEDED = frozenset({"documents"})
+#: not at start: a documents run that finds nothing changed embeds nothing,
+#: and a translate run embeds nothing at all.
+EMBED_WHEN_NEEDED = frozenset({"documents", "translate"})
 #: Steps that never fall back to ``ONTOLOGY_CONFIG`` or ``./ontology.yaml``:
 #: a documents run reads the files its entries name as the member who runs
-#: it, so it reads only the entries of the system its job was made for.
-CONFIG_REQUIRED = frozenset({"documents"})
+#: it, so it reads only the entries of the system its job was made for, and
+#: a translate run writes beside the one ``ontology.yaml`` it is given.
+CONFIG_REQUIRED = frozenset({"documents", "translate"})
 
 
 def _arguments(value: Any) -> dict[str, str]:

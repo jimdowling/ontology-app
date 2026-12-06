@@ -633,3 +633,26 @@ def test_the_systems_language_is_a_code() -> None:
     assert parse({**copy.deepcopy(DOCUMENT), "language": " SV "}).language == "sv"
     with pytest.raises(ConfigError, match="ISO 639-1"):
         parse({**copy.deepcopy(DOCUMENT), "language": "Swedish"})
+
+
+def test_the_apps_text_is_english_unless_ui_names_another_language() -> None:
+    assert parse(copy.deepcopy(DOCUMENT)).ui_language == "en"
+    for language in ("en", "fr", "es", "de", "it"):
+        document = {**copy.deepcopy(DOCUMENT), "ui": {"language": language}}
+        assert parse(document).ui_language == language
+
+
+@pytest.mark.parametrize(
+    ("ui", "message"),
+    [
+        ({"language": "sv"}, "ui.language must be en, fr, es, de or it, not 'sv'"),
+        ({"language": "French"}, "ui.language must be"),
+        ("fr", "ui must be a mapping"),
+        ({"language": "fr", "theme": "dark"}, "ui must be a mapping"),
+    ],
+)
+def test_a_ui_language_the_app_has_no_catalog_for_is_refused(
+    ui: object, message: str
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        parse({**copy.deepcopy(DOCUMENT), "ui": ui})

@@ -124,7 +124,8 @@ def test_a_job_waits_for_the_embedding_model_before_its_step_and_the_app_does_no
 
 
 @pytest.mark.parametrize(
-    ("step", "at_start"), [("documents", False), ("compile", True), ("ingest", True)]
+    ("step", "at_start"),
+    [("documents", False), ("translate", False), ("compile", True), ("ingest", True)],
 )
 def test_the_documents_job_loads_the_embedding_model_only_when_it_embeds(
     monkeypatch: pytest.MonkeyPatch, step: str, at_start: bool
@@ -279,6 +280,34 @@ def test_the_documents_step_loads_its_one_config(
     )
     with pytest.raises(_Loaded, match=CONFIG):
         launch.job("documents")
+
+
+@pytest.mark.parametrize("argv", UNNAMED)
+def test_the_translate_step_starts_only_from_one_config(
+    loading: None, monkeypatch: pytest.MonkeyPatch, argv: list[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["translate.py", *argv])
+    with pytest.raises(SystemExit, match="Not started: --config"):
+        launch.job("translate")
+
+
+def test_the_translate_step_runs_the_ui_translation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    imported: list[str] = []
+
+    def import_module(name: str) -> SimpleNamespace:
+        imported.append(name)
+        return SimpleNamespace(main=lambda rest: 0)
+
+    monkeypatch.setattr(launch, "_in_spawned_child", lambda: False)
+    monkeypatch.setattr(launch, "bootstrap", lambda argv, **kwargs: [])
+    monkeypatch.setattr(launch, "import_module", import_module)
+    with pytest.raises(SystemExit) as ended:
+        launch.job("translate")
+    assert (ended.value.code, imported) == (0, ["auto_ontology.jobs.translate_ui"])
 
 
 @pytest.mark.parametrize("argv", [[], ["--config", ""], ["--config="]])

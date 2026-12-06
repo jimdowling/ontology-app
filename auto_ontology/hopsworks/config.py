@@ -50,6 +50,11 @@ in it. Without it the system's language is the one most of its glossary
 and guide passages are in, which the documents job records once
 (:mod:`auto_ontology.documents.language`).
 
+``ui: {language: fr}`` is the language of the app's own text, one of
+:data:`UI_LANGUAGES`; without it, English. The translate job writes that
+language's catalog (:mod:`auto_ontology.jobs.translate_ui`), which the app
+reads as it starts.
+
 ``include`` and ``exclude`` are shell-style patterns matched against a file's
 path below the entry's directory, where ``*`` also matches ``/``. A file two
 entries cover belongs to the more specific one, the one whose path is longer:
@@ -100,6 +105,9 @@ OTHER = "other"
 AUTO = "auto"
 #: The kinds of an entry whose documents the app classifies.
 AUTO_KINDS = (AUTO,)
+
+#: The languages of the app's own text, English, the catalog it ships, first.
+UI_LANGUAGES = ("en", "fr", "es", "de", "it")
 
 #: Keys of schema version 1 that version 2 does not have.
 _RETIRED_KEYS = ("mount_tables", "schemas", "table_regex")
@@ -249,6 +257,8 @@ class OntologyConfig:
     #: The system's language, an ISO 639-1 code; ``None`` leaves it to the
     #: documents (:func:`auto_ontology.documents.language.system_language`).
     language: str | None = None
+    #: ``ui.language``: the language of the app's own text.
+    ui_language: str = "en"
 
     def __post_init__(self) -> None:
         if not self.feature_group_stem:
@@ -533,6 +543,20 @@ def _language(value: Any) -> str | None:
     return value.strip().lower()
 
 
+def _ui_language(raw: Any) -> str:
+    if raw is None:
+        return "en"
+    if not isinstance(raw, dict) or set(raw) - {"language"}:
+        raise ConfigError("ui must be a mapping with one key, language")
+    language = raw.get("language") or "en"
+    if language not in UI_LANGUAGES:
+        raise ConfigError(
+            f"ui.language must be {', '.join(UI_LANGUAGES[:-1])} or "
+            f"{UI_LANGUAGES[-1]}, not {language!r}"
+        )
+    return language
+
+
 def _semantic_project(raw: Any, system: str) -> SemanticProjectConfig:
     raw = raw or {}
     if not isinstance(raw, dict):
@@ -779,6 +803,7 @@ def parse(document: dict[str, Any]) -> OntologyConfig:
             documents=documents_entries(document.get("documents")),
             vision_model=_vision_model(document["llm"]),
             language=_language(document.get("language")),
+            ui_language=_ui_language(document.get("ui")),
         )
     except KeyError as missing:
         raise ConfigError(f"ontology.yaml is missing {missing}") from None
