@@ -121,6 +121,32 @@ def test_a_broken_answer_is_asked_again_and_a_key_failing_twice_stays_english(
     )
 
 
+def test_the_run_ends_with_one_line_of_its_requests_translated_keys_and_fallbacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Two first batches, and one more for the key refused in them: three
+    requests, three keys translated, one fell back."""
+    monkeypatch.setattr(translate_ui, "BATCH_KEYS", 2)
+
+    def answer(entries: dict[str, Message], call: int) -> str:
+        found = {key: FRENCH[key] for key in entries}
+        if "orders.placedBy" in found:
+            found["orders.placedBy"] = "Passée par {customer}"
+        return json.dumps(found)
+
+    model = FakeModel(answer)
+    english = _write_english(tmp_path, ENGLISH)
+    with caplog.at_level("INFO", logger=translate_ui.__name__):
+        assert run("fr", tmp_path, lambda: model, english) == 0
+
+    assert len(model.prompts) == 3
+    last = caplog.records[-1].getMessage()
+    assert last.endswith(
+        ": 3 of 4 keys in French, 3 translated now, 0 kept, 0 removed, "
+        "1 fell back to English, in 3 requests to the model"
+    )
+
+
 def test_a_refused_key_is_retried_once_with_the_reason() -> None:
     def answer(entries: dict[str, Message], call: int) -> str:
         found = {key: FRENCH[key] for key in entries}

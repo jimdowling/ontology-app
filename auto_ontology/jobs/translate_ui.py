@@ -15,8 +15,9 @@ A rerun sends only the keys that are new, whose English changed or that an
 earlier run could not translate, and drops the keys the catalog no longer
 has. A key whose answer fails a check is asked once more with the reason;
 one that fails again is left out, and the app shows its English. The run
-logs how many keys that is, and fails only when it translated none of the
-keys it had to.
+ends with one line of how many requests it sent the model, how many keys
+it translated and how many fell back to English, and fails only when it
+translated none of the keys it had to.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from auto_ontology.infra.ui_messages import (
     placeholders,
     write_translation,
 )
+from auto_ontology.utils.plural import plural
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +78,8 @@ class Outcome:
     removed: int
     #: Keys this run had to translate and could not: the app shows their English.
     fell_back: tuple[str, ...]
+    #: Requests sent to the model: one per batch, retries included.
+    requests: int = 0
 
     @property
     def changed(self) -> bool:
@@ -280,15 +284,14 @@ def translate(
         for key, message in english_catalog.items()
         if key not in kept_messages
     }
-    done, failed = _ask_all(ask, language, batches(needed))
+    first = batches(needed)
+    done, failed = _ask_all(ask, language, first)
+    requests = len(first)
     if failed:
         logger.info("Asking again for %d keys whose answers were refused", len(failed))
-        retried, failed = _ask_all(
-            ask,
-            language,
-            batches({key: needed[key] for key in failed}),
-            failed,
-        )
+        again = batches({key: needed[key] for key in failed})
+        retried, failed = _ask_all(ask, language, again, failed)
+        requests += len(again)
         done.update(retried)
     for key, reason in sorted(failed.items()):
         logger.warning("%s stays in English: %s", key, reason)
@@ -305,6 +308,7 @@ def translate(
         kept=len(kept_messages),
         removed=removed,
         fell_back=tuple(sorted(failed)),
+        requests=requests,
     )
 
 
@@ -337,7 +341,7 @@ def run(
         write_translation(path, catalog, outcome.translation)
     logger.info(
         "%s: %d of %d keys in %s, %d translated now, %d kept, %d removed, "
-        "%d fell back to English",
+        "%d fell back to English, in %s to the model",
         path,
         len(outcome.translation.messages),
         len(catalog),
@@ -346,6 +350,7 @@ def run(
         outcome.kept,
         outcome.removed,
         len(outcome.fell_back),
+        plural(outcome.requests, "request"),
     )
     if outcome.fell_back and not outcome.translated:
         logger.error(
