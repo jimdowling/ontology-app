@@ -85,7 +85,9 @@ const ExtractedCell = ({ document }: { document: DocumentSummary }) => {
 	const note = extractionNote(document);
 	return (
 		<Tooltip content={note}>
-			<span className="cursor-help text-muted-foreground">
+			{/* relative holds the absolute sr-only note inside the list that scrolls; placed
+			    against the page, the notes made the page itself scroll. */}
+			<span className="relative cursor-help text-muted-foreground">
 				<span aria-hidden>–</span>
 				<span className="sr-only">{note}</span>
 			</span>
