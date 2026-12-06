@@ -111,7 +111,7 @@ const sendInBatches = async (ids: string[], dryRun: boolean): Promise<Outcome> =
 			break;
 		}
 		outcome.counts = added(outcome.counts, res.data.counts);
-		outcome.job ??= res.data.job;
+		outcome.job ??= res.job ?? null;
 		for (const file of res.data.files) {
 			if (file.leaves && file.id != null) outcome.removed.push(file.id);
 			else outcome.failed.set(file.id ?? file.asked, file.reason ?? 'It was not removed.');

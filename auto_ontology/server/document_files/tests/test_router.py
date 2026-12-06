@@ -1059,9 +1059,9 @@ def test_documents_are_removed_after_a_dry_run_says_what_leaves(
     removed = _remove(client, {"paths": [glossary, handbook]})
 
     assert removed.status_code == 200, removed.text
-    body = removed.json()["data"]
-    assert [f["leaves"] for f in body["files"]] == [True, True]
-    assert (body["job"]["started"], body["counts"]) == (True, None)
+    body = removed.json()
+    assert [f["leaves"] for f in body["data"]["files"]] == [True, True]
+    assert (body["job"]["started"], body["data"]["counts"]) == (True, None)
     assert len(api.jobs["sales-ontology-documents"].executions) == 1
     stored = yaml.safe_load(path.read_text())["documents"]
     assert stored == [

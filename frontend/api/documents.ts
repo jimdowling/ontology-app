@@ -109,5 +109,8 @@ export const documentsApi = {
 	 * next run, started now, takes out of the index and the graph; `dryRun` only counts what leaves.
 	 */
 	remove: (ids: string[], dryRun: boolean) =>
-		requests.post<{ data: DocumentRemoval }>('documents/remove', { ids, dry_run: dryRun }),
+		requests.post<{ data: DocumentRemoval; job: DocumentsJob | null }>('documents/remove', {
+			ids,
+			dry_run: dryRun,
+		}),
 };

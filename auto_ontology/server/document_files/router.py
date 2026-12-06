@@ -363,12 +363,12 @@ class Removal(BaseModel):
     files: list[FileRemoval]
     #: With ``dry_run`` only.
     counts: RemovalCounts | None = None
-    #: The documents job the removal started; never with ``dry_run``.
-    job: DocumentsJobView | None = None
 
 
 class RemovalResponse(BaseModel):
     data: Removal
+    #: The documents job the removal started; never with ``dry_run``.
+    job: DocumentsJobView | None = None
 
 
 # endregion
@@ -905,7 +905,7 @@ def remove_documents(request: Request, body: RemoveBody) -> dict:
             sorted(leaves.values()),
             current_caller(request).username,
         )
-    return {"data": {"dry_run": False, "files": files, "job": job}}
+    return {"data": {"dry_run": False, "files": files}, "job": job}
 
 
 def _dry_run(

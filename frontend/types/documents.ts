@@ -247,8 +247,6 @@ export type DocumentRemoval = {
 	files: FileRemoval[];
 	/** With a dry run only. */
 	counts: RemovalCounts | null;
-	/** The documents job the removal started; never with a dry run. */
-	job: DocumentsJob | null;
 };
 
 export type DocumentGraphNode = {

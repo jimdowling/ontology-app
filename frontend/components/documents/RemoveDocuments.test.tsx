@@ -22,7 +22,12 @@ const COUNTS: RemovalCounts = {
 	kept: 0,
 };
 
-const removal = (ids: string[], dryRun: boolean, failed: string[] = []): DocumentRemoval => ({
+const removal = (ids: string[], dryRun: boolean, failed: string[] = []) => ({
+	data: answer(ids, dryRun, failed),
+	job: dryRun ? null : { ...JOB, started: true },
+});
+
+const answer = (ids: string[], dryRun: boolean, failed: string[]): DocumentRemoval => ({
 	dry_run: dryRun,
 	files: ids.map((id) => ({
 		asked: id,
@@ -35,7 +40,6 @@ const removal = (ids: string[], dryRun: boolean, failed: string[] = []): Documen
 		passages: dryRun ? 7 : null,
 	})),
 	counts: dryRun ? COUNTS : null,
-	job: dryRun ? null : { ...JOB, started: true },
 });
 
 const entriesTab = async () => {
@@ -57,7 +61,7 @@ describe('removing documents from Data > Documents', () => {
 		mockDocuments();
 		const remove = vi
 			.spyOn(documentsApi, 'remove')
-			.mockImplementation(async (ids, dryRun) => ({ data: removal(ids, dryRun) }));
+			.mockImplementation(async (ids, dryRun) => removal(ids, dryRun));
 		renderWithMe(<DocumentsDataView />, ADMIN, '/data?view=documents&tab=entries');
 		await entriesTab();
 
@@ -102,9 +106,9 @@ describe('removing documents from Data > Documents', () => {
 
 	it('keeps a file it could not remove chosen, with the reason', async () => {
 		mockDocuments();
-		vi.spyOn(documentsApi, 'remove').mockImplementation(async (ids, dryRun) => ({
-			data: removal(ids, dryRun, ['doc-handbook']),
-		}));
+		vi.spyOn(documentsApi, 'remove').mockImplementation(async (ids, dryRun) =>
+			removal(ids, dryRun, ['doc-handbook']),
+		);
 		renderWithMe(<DocumentsDataView />, ADMIN, '/data?view=documents&tab=entries');
 		await entriesTab();
 
