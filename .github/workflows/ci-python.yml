@@ -94,6 +94,14 @@ jobs:
           uv venv --python ${{ matrix.python }}
           uv pip install -c dev_tools/constraints/python-app-pipeline.txt -e '.[cpu]' --group dev
 
+      # pdftotext, which the app reads a PDF's classification sample with;
+      # the runner image does not ship it.
+      - name: Install poppler-utils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+          pdftotext -v
+
       - name: Start the NDB cluster
         run: docker compose -f dev_tools/ndb/docker-compose.yml up -d --wait
 

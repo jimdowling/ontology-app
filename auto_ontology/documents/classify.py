@@ -5,12 +5,19 @@
 file is, and which files of a directory a sentence of theirs means.
 
 :func:`samples` takes the beginning of each file's text, the first
-:data:`SAMPLE_CHARS` characters, as the reader reads it, so a PDF is judged
-by its text layer: a file of at most :data:`PARSE_BYTES`, or the first
-:data:`HEAD_BYTES` of Markdown or text, is read in a worker process that is
-killed past :data:`PARSE_SECONDS`, so that a malformed file cannot stall
-the app (:class:`Parser`). A file that cannot be read, or a member's
-choice to send names only, leaves the file's name alone to judge it by. The text goes to the system's own fast model, which reads the same
+:data:`SAMPLE_CHARS` characters, so a PDF is judged by its text layer. A
+file of at most :data:`PARSE_BYTES` is read, or the first
+:data:`HEAD_BYTES` of Markdown or text. A PDF's text is what poppler's
+``pdftotext`` finds on its first :data:`PDF_PAGES` pages (:func:`pdf_text`):
+a child process given a private copy of the file, within
+:data:`PDF_MEMORY` of address space, killed past :data:`PARSE_SECONDS`,
+and read for :data:`HEAD_BYTES` of output at most. Where ``pdftotext`` is
+not on ``PATH``, and for the other formats, the reader reads the file in a
+worker process that is killed past :data:`PARSE_SECONDS` (:class:`Parser`),
+as the documents job reads it. Either way a malformed file cannot stall the
+app. A file that cannot be read, a PDF without a text layer, or a member's
+choice to send names only, leaves the file's name alone to judge it by.
+The text goes to the system's own fast model, which reads the same
 documents for extraction, before personal identifiers are removed.
 
 :func:`classify` answers one of the kinds a documents entry takes for each
@@ -26,6 +33,13 @@ from __future__ import annotations
 
 import logging
 import multiprocessing
+import os
+import selectors
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from multiprocessing.connection import Connection
@@ -43,12 +57,19 @@ from auto_ontology.utils.llm_invoke import StrictLLMOutputModel
 logger = logging.getLogger(__name__)
 
 SAMPLE_CHARS = 2_000
-#: Bytes of Markdown or text read for a sample, cut at a line: 2,000
-#: characters in any encoding the reader takes.
+#: Bytes of Markdown or text read for a sample, cut at a line, and of
+#: ``pdftotext``'s output: 2,000 characters in any encoding the reader takes.
 HEAD_BYTES = 16 * 1024
 #: The largest file read for a sample.
 PARSE_BYTES = 16 * 1024 * 1024
 PARSE_SECONDS = 20.0
+#: Pages of a PDF ``pdftotext`` reads: a page of prose holds about 3,000
+#: characters, so five reach :data:`SAMPLE_CHARS` past a title page and a
+#: contents page that hold little text.
+PDF_PAGES = 5
+#: The address space ``pdftotext`` may take, in bytes; a few pages of a PDF
+#: take under 64 MiB, so only a file built to exhaust memory reaches it.
+PDF_MEMORY = 512 * 1024 * 1024
 #: Seconds a new worker may take to start, which the time a file is read in
 #: does not count.
 START_SECONDS = 60.0
@@ -200,6 +221,108 @@ class Parser:
         return None
 
 
+#: Run as ``python -c``: sets the address-space limit ``argv[1]`` and
+#: becomes the program ``argv[2:]``. A fresh interpreter does it because
+#: ``subprocess``'s ``preexec_fn`` can deadlock a process with threads, as
+#: the app is.
+_LIMITED = (
+    "import os, resource, sys; "
+    "limit = int(sys.argv[1]); "
+    "resource.setrlimit(resource.RLIMIT_AS, (limit, limit)); "
+    "resource.setrlimit(resource.RLIMIT_CORE, (0, 0)); "
+    "os.execv(sys.argv[2], sys.argv[2:])"
+)
+
+
+def _output(name: str, command: list[str], seconds: float) -> bytes | None:
+    """The first :data:`HEAD_BYTES` of what ``command`` writes, its error
+    output discarded, the process killed once that much is read; ``None``
+    when it exits other than 0 first or runs past ``seconds``."""
+    deadline = time.monotonic() + seconds
+    try:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env={},
+        )
+    except OSError as error:
+        logger.warning("Cannot run pdftotext on %s: %s", name, error)
+        return None
+    assert process.stdout is not None
+    output = bytearray()
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            while len(output) < HEAD_BYTES:
+                left = deadline - time.monotonic()
+                if left <= 0 or not selector.select(left):
+                    raise subprocess.TimeoutExpired(command, seconds)
+                chunk = os.read(process.stdout.fileno(), HEAD_BYTES - len(output))
+                if not chunk:
+                    break
+                output += chunk
+        if len(output) >= HEAD_BYTES:
+            return bytes(output)
+        if process.wait(max(deadline - time.monotonic(), 0)) != 0:
+            logger.warning("pdftotext could not read %s", name)
+            return None
+        return bytes(output)
+    except subprocess.TimeoutExpired:
+        logger.warning("pdftotext took over %.0f s on %s; stopped", seconds, name)
+        return None
+    finally:
+        process.kill()
+        process.wait()
+        process.stdout.close()
+
+
+def pdf_text(
+    name: str, data: bytes, program: str, *, seconds: float = PARSE_SECONDS
+) -> str | None:
+    """The beginning of the text layer of the PDF ``name`` holding ``data``,
+    as ``program`` (``pdftotext``) reads its first :data:`PDF_PAGES`
+    pages, one line of single spaces per line it writes, without blank
+    lines, at most :data:`SAMPLE_CHARS` characters. The bytes are written
+    to a file in a directory only the app can read, removed on return.
+    ``None`` when the program fails, runs past ``seconds`` or finds no
+    text."""
+    with tempfile.TemporaryDirectory(prefix="pdf-sample-") as directory:
+        path = os.path.join(directory, "sample.pdf")
+        with open(path, "xb") as file:
+            file.write(data)
+        output = _output(
+            name,
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                "-c",
+                _LIMITED,
+                str(PDF_MEMORY),
+                program,
+                "-q",
+                "-f",
+                "1",
+                "-l",
+                str(PDF_PAGES),
+                "-enc",
+                "UTF-8",
+                "-nopgbrk",
+                path,
+                "-",
+            ],
+            seconds,
+        )
+    if output is None:
+        return None
+    lines = (
+        " ".join(line.split()) for line in output.decode("utf-8", "ignore").splitlines()
+    )
+    return "\n".join(line for line in lines if line)[:SAMPLE_CHARS] or None
+
+
 def samples(
     paths: Sequence[str],
     read: Callable[[str, int], bytes],
@@ -209,10 +332,13 @@ def samples(
 ) -> dict[str, str | None]:
     """The beginning of each file's text by path, ``None`` for one judged
     by its name: every file unless ``read_text``, and one that ``read``
-    (``(path, max_bytes) -> bytes``) or its parser cannot read."""
+    (``(path, max_bytes) -> bytes``), ``pdftotext`` or the parser cannot
+    read. A PDF goes to :func:`pdf_text` when ``pdftotext`` is on
+    ``PATH``."""
     found: dict[str, str | None] = dict.fromkeys(paths)
     if not read_text:
         return found
+    pdftotext = shutil.which("pdftotext")
     with parser() as parsing:
         for path in paths:
             kind = format_of(path)
@@ -222,6 +348,9 @@ def samples(
                 data = read(path, PARSE_BYTES)
             except Exception as error:
                 logger.warning("Cannot read %s for a sample: %s", path, error)
+                continue
+            if kind == "pdf" and pdftotext is not None:
+                found[path] = pdf_text(path, data, pdftotext)
                 continue
             if kind in ("markdown", "text") and len(data) > HEAD_BYTES:
                 head = data[:HEAD_BYTES]
