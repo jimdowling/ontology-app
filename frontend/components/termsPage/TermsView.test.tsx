@@ -199,6 +199,58 @@ describe('the compact Terms', () => {
 		);
 	});
 
+	it('keeps the Terms a bulk action left alone selected, with the reason, after the list is read again', async () => {
+		const list = vi.spyOn(termsApi, 'list').mockResolvedValue(page(desk, 1, 1));
+		vi.spyOn(termsApi, 'bulk').mockResolvedValue({
+			data: {
+				done: ['t-back'],
+				skipped: [
+					{ id: 't-order', reason: 'It stands for a table; compile makes it again.' },
+				],
+			},
+		});
+		renderTerms();
+
+		await openCompact();
+		fireEvent.click(screen.getByRole('checkbox', { name: 'Select every Term loaded' }));
+		const calls = list.mock.calls.length;
+		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		fireEvent.click(
+			within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }),
+		);
+
+		await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(calls));
+		await openCompact();
+		const checked = (name: string) =>
+			(screen.getByRole('checkbox', { name: `Select ${name}` }) as HTMLInputElement).checked;
+		await waitFor(() => expect(checked('Sales Order')).toBe(true));
+		expect(checked('Backorder')).toBe(false);
+		expect(screen.getByText('1 selected')).toBeTruthy();
+		expect(screen.getByText('It stands for a table; compile makes it again.')).toBeTruthy();
+	});
+
+	it('keeps every Term selected, with why, when the request fails', async () => {
+		const list = vi.spyOn(termsApi, 'list').mockResolvedValue(page(desk, 1, 1));
+		vi.spyOn(termsApi, 'bulk').mockResolvedValue({
+			error: true,
+			message: 'The ontology is being updated by a job; try again shortly.',
+		} as Awaited<ReturnType<typeof termsApi.bulk>>);
+		renderTerms();
+
+		await openCompact();
+		fireEvent.click(screen.getByRole('checkbox', { name: 'Select every Term loaded' }));
+		const calls = list.mock.calls.length;
+		fireEvent.click(screen.getByRole('button', { name: 'Certify' }));
+
+		await waitFor(() =>
+			expect(
+				screen.getAllByText('The ontology is being updated by a job; try again shortly.'),
+			).toHaveLength(2),
+		);
+		expect(screen.getByText('2 selected')).toBeTruthy();
+		expect(list.mock.calls.length).toBe(calls);
+	});
+
 	it('gives a reader rows without checkboxes', async () => {
 		vi.spyOn(termsApi, 'list').mockResolvedValue(page(desk, 1, 1));
 		renderTerms('/terms', READER);

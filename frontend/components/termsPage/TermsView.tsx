@@ -53,7 +53,7 @@ import { Toggle } from '@/common/Toggle';
 import { OwnerLabel } from '@/common/OwnerLabel';
 import type { Owner } from '@/types/owners';
 import type { ColumnAttribute, Term, TermCount, TermDetail } from '@/types/terms';
-import { CompactTermList } from './CompactTermList';
+import { CompactTermList, NO_SELECTION, type TermSelection } from './CompactTermList';
 import { TermDocumentsSection } from './TermDocumentsSection';
 import { TermEntitiesSection } from './TermEntitiesSection';
 import { TermMetricsSection } from './TermMetricsSection';
@@ -275,6 +275,14 @@ export const TermsView = () => {
 	useEffect(() => {
 		listKeyRef.current = listKey;
 	}, [listKey]);
+	// The compact list's selection, of the list it was made on: it outlives
+	// the list read again after a bulk action, and another search, view or
+	// filter starts with none.
+	const [termSelection, setTermSelection] = useState<TermSelection & { key: string }>({
+		...NO_SELECTION,
+		key: listKey,
+	});
+	const selection = termSelection.key === listKey ? termSelection : NO_SELECTION;
 	/**
 	 * The focused term as the single-term endpoint returned it. A term opened by
 	 * link isn't necessarily on the pages the list has loaded, so the detail
@@ -1130,6 +1138,8 @@ export const TermsView = () => {
 						terms={terms}
 						canEdit={canEditCatalog}
 						onOpen={handleCardClick}
+						selection={selection}
+						onSelect={(next) => setTermSelection({ ...next, key: listKey })}
 						onChanged={reloadTerms}
 					/>
 				)}

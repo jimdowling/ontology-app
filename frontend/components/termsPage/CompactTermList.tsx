@@ -14,46 +14,63 @@ import { BulkAction, TermSource } from '@/enums/terms';
 import { plural } from '@/lib/plural';
 import type { Term } from '@/types/terms';
 
+/** The Terms chosen, and why each one a bulk action left alone was not changed. */
+export type TermSelection = { ids: ReadonlySet<string>; failed: ReadonlyMap<string, string> };
+
+export const NO_SELECTION: TermSelection = { ids: new Set(), failed: new Map() };
+
 type CompactTermListProps = {
 	terms: Term[];
 	/** Whether the caller may certify and remove: shows the checkboxes and the bar. */
 	canEdit: boolean;
 	onOpen: (term: Term) => void;
+	/** Held by the caller, so that it outlives the list read again after a bulk action. */
+	selection: TermSelection;
+	onSelect: (next: TermSelection) => void;
 	/** After a bulk action changed Terms, so the list is read again. */
 	onChanged: () => void;
 };
 
 const fromDocument = (term: Term) => term.source === TermSource.Document;
 
-type Outcome = { done: string[]; skipped: { id: string; reason: string }[]; error?: string };
+type Outcome = {
+	done: string[];
+	/** Each id not changed, with the reason. */
+	failed: Map<string, string>;
+};
 
-/** Sends the ids `BULK_LIMIT` at a time, stopping at the first failure. */
+/**
+ * Sends the ids `BULK_LIMIT` at a time, stopping at the first failure, which
+ * every id not yet sent fails with.
+ */
 const sendInBatches = async (action: BulkAction, ids: string[]): Promise<Outcome> => {
-	const outcome: Outcome = { done: [], skipped: [] };
+	const outcome: Outcome = { done: [], failed: new Map() };
 	for (let start = 0; start < ids.length; start += BULK_LIMIT) {
 		const res = await termsApi.bulk(action, ids.slice(start, start + BULK_LIMIT));
 		if (res.error || res.data == null) {
-			outcome.error = res.message ?? 'The Terms could not be changed.';
+			const reason = res.message ?? 'The Terms could not be changed.';
+			for (const id of ids.slice(start)) outcome.failed.set(id, reason);
 			break;
 		}
 		outcome.done.push(...res.data.done);
-		outcome.skipped.push(...res.data.skipped);
+		for (const { id, reason } of res.data.skipped) outcome.failed.set(id, reason);
 	}
 	return outcome;
 };
 
-const summary = (skipped: Outcome['skipped']): string => {
-	const byReason = new Map<string, number>();
-	for (const { reason } of skipped) byReason.set(reason, (byReason.get(reason) ?? 0) + 1);
-	return [...byReason].map(([reason, count]) => `${count} skipped: ${reason}`).join(' ');
-};
-
 /** One row per Term, with a checkbox for certifying or removing many at once. */
-export const CompactTermList = ({ terms, canEdit, onOpen, onChanged }: CompactTermListProps) => {
-	const [selected, setSelected] = useState<Set<string>>(() => new Set());
+export const CompactTermList = ({
+	terms,
+	canEdit,
+	onOpen,
+	selection,
+	onSelect,
+	onChanged,
+}: CompactTermListProps) => {
 	const [running, setRunning] = useState<BulkAction | null>(null);
 	const [confirmingRemove, setConfirmingRemove] = useState(false);
 	const headerRef = useRef<HTMLInputElement>(null);
+	const selected = selection.ids;
 
 	const chosen = terms.filter((term) => selected.has(term.id));
 	const allChosen = terms.length > 0 && chosen.length === terms.length;
@@ -65,13 +82,12 @@ export const CompactTermList = ({ terms, canEdit, onOpen, onChanged }: CompactTe
 		}
 	}, [chosen.length, allChosen]);
 
-	const choose = (termId: string, on: boolean) =>
-		setSelected((held) => {
-			const next = new Set(held);
-			if (on) next.add(termId);
-			else next.delete(termId);
-			return next;
-		});
+	const choose = (termId: string, on: boolean) => {
+		const next = new Set(selected);
+		if (on) next.add(termId);
+		else next.delete(termId);
+		onSelect({ ...selection, ids: next });
+	};
 
 	const run = async (action: BulkAction) => {
 		setRunning(action);
@@ -81,16 +97,20 @@ export const CompactTermList = ({ terms, canEdit, onOpen, onChanged }: CompactTe
 		);
 		setRunning(null);
 		setConfirmingRemove(false);
-		if (outcome.done.length > 0 || outcome.skipped.length > 0) {
-			setSelected(new Set());
-			onChanged();
-		}
-		if (outcome.error != null) {
-			notify.error('The Terms were not all changed', outcome.error);
-			return;
-		}
+		const done = new Set(outcome.done);
+		onSelect({
+			ids: new Set([...selected].filter((id) => !done.has(id))),
+			failed: outcome.failed,
+		});
+		if (outcome.done.length > 0) onChanged();
 		const verb = action === BulkAction.Certify ? 'certified' : 'removed';
-		notify.success(`${plural(outcome.done.length, 'Term')} ${verb}`, summary(outcome.skipped));
+		const title = `${plural(outcome.done.length, 'Term')} ${verb}`;
+		if (outcome.failed.size > 0)
+			notify.error(
+				title,
+				`${plural(outcome.failed.size, 'Term')} not ${verb}, still selected: the reason is under each.`,
+			);
+		else notify.success(title);
 	};
 
 	return (
@@ -104,11 +124,12 @@ export const CompactTermList = ({ terms, canEdit, onOpen, onChanged }: CompactTe
 						aria-label="Select every Term loaded"
 						checked={allChosen}
 						onChange={(event) =>
-							setSelected(
-								event.target.checked
+							onSelect({
+								...selection,
+								ids: event.target.checked
 									? new Set(terms.map((term) => term.id))
 									: new Set(),
-							)
+							})
 						}
 					/>
 					<span className="text-muted-foreground">
@@ -142,36 +163,44 @@ export const CompactTermList = ({ terms, canEdit, onOpen, onChanged }: CompactTe
 				</div>
 			)}
 			<ul aria-label="Terms">
-				{terms.map((term) => (
-					<li
-						key={term.id}
-						className="flex items-center gap-3 border-b border-border px-3 py-2 text-sm last:border-b-0"
-					>
-						{canEdit && (
-							<input
-								type="checkbox"
-								className={CHECKBOX_CLASS}
-								aria-label={`Select ${term.name}`}
-								checked={selected.has(term.id)}
-								onChange={(event) => choose(term.id, event.target.checked)}
-							/>
-						)}
-						<button
-							type="button"
-							className="max-w-[40%] shrink-0 truncate text-left font-medium text-foreground hover:underline"
-							onClick={() => onOpen(term)}
+				{terms.map((term) => {
+					const reason = selection.failed.get(term.id);
+					return (
+						<li
+							key={term.id}
+							className="border-b border-border px-3 py-2 text-sm last:border-b-0"
 						>
-							{term.name}
-						</button>
-						<span className="min-w-0 flex-1 truncate text-muted-foreground">
-							{term.synonyms?.join(', ')}
-						</span>
-						<span className="shrink-0 text-xs text-muted-foreground">
-							{fromDocument(term) ? 'From a document' : 'From data'}
-						</span>
-						<CertificationBadge status={term.certification} />
-					</li>
-				))}
+							<div className="flex items-center gap-3">
+								{canEdit && (
+									<input
+										type="checkbox"
+										className={CHECKBOX_CLASS}
+										aria-label={`Select ${term.name}`}
+										checked={selected.has(term.id)}
+										onChange={(event) => choose(term.id, event.target.checked)}
+									/>
+								)}
+								<button
+									type="button"
+									className="max-w-[40%] shrink-0 truncate text-left font-medium text-foreground hover:underline"
+									onClick={() => onOpen(term)}
+								>
+									{term.name}
+								</button>
+								<span className="min-w-0 flex-1 truncate text-muted-foreground">
+									{term.synonyms?.join(', ')}
+								</span>
+								<span className="shrink-0 text-xs text-muted-foreground">
+									{fromDocument(term) ? 'From a document' : 'From data'}
+								</span>
+								<CertificationBadge status={term.certification} />
+							</div>
+							{reason != null && (
+								<p className="mt-1 text-xs text-destructive-foreground">{reason}</p>
+							)}
+						</li>
+					);
+				})}
 			</ul>
 			<ConfirmModal
 				open={confirmingRemove}
