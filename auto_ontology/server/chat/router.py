@@ -871,7 +871,7 @@ def _keep_stopped(slot: _Slot) -> None:
         return
     try:
         persist_stopped(conversation_id=slot.conversation_id, user_id=slot.user_id)
-    except Exception:  # noqa: BLE001 — the run is stopped whether or not it is marked
+    except Exception:  # noqa: BLE001 (the run is stopped whether or not it is marked)
         logger.exception("Could not mark a stopped question in its conversation")
 
 
