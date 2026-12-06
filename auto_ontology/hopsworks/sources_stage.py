@@ -911,7 +911,7 @@ class SourcesStage:
                 ],
             )
         except PlatformIntelligenceOff:
-            logger.info("Platform Intelligence is off on this cluster")
+            logger.info("Platform Intelligence is not available to this project")
             self._platform_intelligence = False
         except Exception:
             logger.warning(
