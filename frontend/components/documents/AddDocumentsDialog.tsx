@@ -42,6 +42,8 @@ export type ChosenItem = FileSelection & {
 	reason: string | null;
 	/** Whether the member chose `kind`, which a later Classify leaves as it is. */
 	chosen: boolean;
+	/** Counts the changes to which files a directory selects; an answer for an earlier one is dropped. */
+	revision: number;
 };
 
 /** Files of a directory classified to say what the directory is. */
@@ -57,6 +59,7 @@ const choose = (item: ProjectFile, id: number): ChosenItem => ({
 	kind: null,
 	reason: null,
 	chosen: false,
+	revision: 0,
 });
 
 const selectionOf = ({ path, recursive, include, exclude }: ChosenItem): FileSelection => ({
@@ -65,6 +68,16 @@ const selectionOf = ({ path, recursive, include, exclude }: ChosenItem): FileSel
 	include,
 	exclude,
 });
+
+/**
+ * `next` in place of `item`: one that selects other files is a new revision,
+ * whose kind the model is asked again unless the member chose it.
+ */
+const revised = (item: ChosenItem, next: ChosenItem): ChosenItem => {
+	if (JSON.stringify(selectionOf(item)) === JSON.stringify(selectionOf(next))) return next;
+	const asked = next.chosen ? {} : { kind: null, reason: null };
+	return { ...next, ...asked, revision: item.revision + 1 };
+};
 
 const countQuery = (selection: FileSelection) => ({
 	queryKey: ['document-file-count', selection],
@@ -283,15 +296,30 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 		items.every((item) => item.kind != null) &&
 		selections === JSON.stringify(items.map(selectionOf));
 
+	// What a classification reads when its request is about to go out, and
+	// after its answer: the items and the text setting as they are then, and
+	// whether the dialog was closed meanwhile.
+	const itemsRef = useRef(items);
+	const readTextRef = useRef(readText);
+	const sessionRef = useRef(0);
+	useEffect(() => {
+		itemsRef.current = items;
+	}, [items]);
+	useEffect(() => {
+		readTextRef.current = readText;
+	}, [readText]);
+
 	const close = () => {
+		sessionRef.current += 1;
 		setItems([]);
+		setRunning(0);
 		setProblem(null);
 		onClose();
 	};
 
 	const lastId = useRef(0);
-	/** Items a run has asked about, so that the automatic run asks once for each. */
-	const asked = useRef(new Set<number>());
+	/** The revision of each item a run has asked about, so that the automatic run asks once for each. */
+	const asked = useRef(new Map<number, number>());
 	const classifying = running > 0;
 
 	const toggle = (file: ProjectFile) => {
@@ -305,65 +333,89 @@ export const AddDocumentsDialog = ({ open, onClose, onAdded }: AddDocumentsDialo
 	};
 
 	const change = (next: ChosenItem) =>
-		setItems((current) => current.map((item) => (item.path === next.path ? next : item)));
+		setItems((current) =>
+			current.map((item) => (item.path === next.path ? revised(item, next) : item)),
+		);
 
 	/**
 	 * Asks the fast model what each item of `batch` is: a file by its own
-	 * sample, a directory by its first matched files. An answer is applied
-	 * only to an item still chosen whose kind the member has not chosen.
+	 * sample, a directory by its first matched files. Only items still
+	 * chosen, at the revision sampled and with a kind the member has not
+	 * chosen, are asked about and answered, with the text setting as it is
+	 * when the request goes out; nothing is sent or applied once the dialog
+	 * closed.
 	 */
 	const classify = async (batch: ChosenItem[]) => {
-		batch.forEach((item) => asked.current.add(item.id));
+		const session = sessionRef.current;
+		const open = () => sessionRef.current === session;
+		const wanted = (id: number, revision: number) => {
+			const item = itemsRef.current.find((found) => found.id === id);
+			return item != null && !item.chosen && item.revision === revision;
+		};
+		batch.forEach((item) => asked.current.set(item.id, item.revision));
 		setRunning((count) => count + 1);
-		const samples = await Promise.all(
-			batch.map(async (item): Promise<[number, string[]]> => {
-				if (!item.dir) return [item.id, [item.path]];
-				const count = await queryClient
-					.fetchQuery(countQuery(selectionOf(item)))
-					.catch(() => null);
-				const sample = count?.matched_sample ?? [];
-				return [
-					item.id,
-					sample.slice(0, DIRECTORY_SAMPLE).map((below) => `${item.path}/${below}`),
-				];
-			}),
-		);
-		const pathsOf = new Map(samples);
-		const paths = [...new Set(samples.flatMap(([, below]) => below))];
-		const res = paths.length === 0 ? null : await documentsApi.classify(paths, readText);
-		setRunning((count) => count - 1);
-		if (res == null) return;
-		if (res.error || res.data == null) {
-			setProblem(res.message ?? 'The files were not classified.');
-			return;
+		try {
+			const samples = await Promise.all(
+				batch.map(async (item): Promise<[number, number, string[]]> => {
+					if (!item.dir) return [item.id, item.revision, [item.path]];
+					const count = await queryClient
+						.fetchQuery(countQuery(selectionOf(item)))
+						.catch(() => null);
+					const sample = count?.matched_sample ?? [];
+					return [
+						item.id,
+						item.revision,
+						sample.slice(0, DIRECTORY_SAMPLE).map((below) => `${item.path}/${below}`),
+					];
+				}),
+			);
+			if (!open()) return;
+			const live = samples.filter(([id, revision]) => wanted(id, revision));
+			const sampled = new Map(live.map(([id, revision, paths]) => [id, { revision, paths }]));
+			const paths = [...new Set(live.flatMap(([, , below]) => below))];
+			if (paths.length === 0) return;
+			const res = await documentsApi.classify(paths, readTextRef.current);
+			if (!open()) return;
+			if (res.error || res.data == null) {
+				setProblem(res.message ?? 'The files were not classified.');
+				return;
+			}
+			setProblem(null);
+			const byPath = new Map(res.data.map((found) => [found.path, found]));
+			setItems((current) =>
+				current.map((item) => {
+					const asked = sampled.get(item.id);
+					if (item.chosen || asked == null || asked.revision !== item.revision)
+						return item;
+					const answers = asked.paths
+						.map((path) => byPath.get(path))
+						.filter((found) => found != null);
+					if (answers.length === 0) return item;
+					const votes = new Map<DocumentClass, number>();
+					answers.forEach((found) => {
+						const kind = classOf(found.kinds);
+						if (kind != null) votes.set(kind, (votes.get(kind) ?? 0) + 1);
+					});
+					const [kind] = [...votes.entries()].sort((a, b) => b[1] - a[1])[0] ?? [null];
+					if (kind == null) return item;
+					const reason = item.dir
+						? `${votes.get(kind)} of ${answers.length} of its files read as ${CLASS_LABEL[kind]}`
+						: answers[0].reason;
+					return { ...item, kind, reason };
+				}),
+			);
+		} finally {
+			if (open()) setRunning((count) => count - 1);
 		}
-		setProblem(null);
-		const byPath = new Map(res.data.map((found) => [found.path, found]));
-		setItems((current) =>
-			current.map((item) => {
-				const answers = (pathsOf.get(item.id) ?? [])
-					.map((path) => byPath.get(path))
-					.filter((found) => found != null);
-				if (item.chosen || answers.length === 0) return item;
-				const votes = new Map<DocumentClass, number>();
-				answers.forEach((found) => {
-					const kind = classOf(found.kinds);
-					if (kind != null) votes.set(kind, (votes.get(kind) ?? 0) + 1);
-				});
-				const [kind] = [...votes.entries()].sort((a, b) => b[1] - a[1])[0] ?? [null];
-				if (kind == null) return item;
-				const reason = item.dir
-					? `${votes.get(kind)} of ${answers.length} of its files read as ${CLASS_LABEL[kind]}`
-					: answers[0].reason;
-				return { ...item, kind, reason };
-			}),
-		);
 	};
 
-	// The items chosen since the last run, once the choice has settled, so
-	// that files chosen one after the other go in one request.
+	// The items chosen, or selecting other files, since the last run, once
+	// the choice has settled, so that files chosen one after the other go in
+	// one request.
 	const classifyAdded = useEffectEvent(() => {
-		const added = items.filter((item) => !item.chosen && !asked.current.has(item.id));
+		const added = items.filter(
+			(item) => !item.chosen && asked.current.get(item.id) !== item.revision,
+		);
 		if (added.length > 0) void classify(added);
 	});
 	useEffect(() => classifyAdded(), [selections]);

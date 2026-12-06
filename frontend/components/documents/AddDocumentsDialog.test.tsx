@@ -150,15 +150,22 @@ describe('the Add files for indexing dialog', () => {
 		);
 		expect(kind('wwi_order_guide.docx')).toBe('both');
 
+		// Another selection of the directory's files is asked about again.
 		fireEvent.click(
 			within(row(`${ROOT}/notices`)).getByRole('checkbox', {
 				name: 'Include subdirectories',
 			}),
 		);
+		expect(kind(`${ROOT}/notices`)).toBe('');
+		await waitFor(() => expect(classify).toHaveBeenCalledTimes(3));
+		expect(classify).toHaveBeenLastCalledWith(
+			[`${ROOT}/notices/wwi_returns_notice.pdf`, `${ROOT}/notices/wwi_closing_notice.pdf`],
+			false,
+		);
 		await waitFor(() => expect((add_button as HTMLButtonElement).disabled).toBe(false));
 		fireEvent.click(add_button);
 		await waitFor(() => expect(added).toHaveBeenCalled());
-		expect(classify).toHaveBeenCalledTimes(2);
+		expect(classify).toHaveBeenCalledTimes(3);
 		expect(add).toHaveBeenCalledWith(
 			[
 				{
@@ -233,6 +240,111 @@ describe('the Add files for indexing dialog', () => {
 		);
 		await waitFor(() => expect(classify).toHaveBeenCalledTimes(2));
 		expect(classify).toHaveBeenLastCalledWith([`${ROOT}/wwi_order_guide.docx`], false);
+	});
+
+	const NOTICE_SAMPLE = [
+		`${ROOT}/notices/wwi_returns_notice.pdf`,
+		`${ROOT}/notices/wwi_closing_notice.pdf`,
+	];
+
+	/** The count of the notices directory, answered when the test says. */
+	const countLater = (count: ReturnType<typeof mocked>['count']) => {
+		let answer: () => void = () => undefined;
+		count.mockImplementation(
+			(selection) =>
+				new Promise((resolve) => {
+					answer = () => resolve({ data: counted(selection, 3, 7) });
+				}),
+		);
+		return () => answer();
+	};
+
+	it('sends names only when the member clears reading the text while a directory is counted', async () => {
+		const { count, classify } = mocked();
+		const answerCount = countLater(count);
+		renderWithMe(<AddDocumentsDialog open onClose={vi.fn()} />, ADMIN);
+
+		await choose('notices');
+		await waitFor(() => expect(count).toHaveBeenCalled());
+		fireEvent.click(screen.getByRole('checkbox', { name: 'Read the beginning of each file' }));
+		await act(async () => answerCount());
+
+		await waitFor(() => expect(classify).toHaveBeenCalledWith(NOTICE_SAMPLE, false));
+		expect(classify).toHaveBeenCalledTimes(1);
+	});
+
+	it('sends nothing for a directory removed while it is counted', async () => {
+		const { count, classify } = mocked();
+		const answerCount = countLater(count);
+		renderWithMe(<AddDocumentsDialog open onClose={vi.fn()} />, ADMIN);
+
+		await choose('notices');
+		await waitFor(() => expect(count).toHaveBeenCalled());
+		fireEvent.click(screen.getByRole('button', { name: `Remove ${ROOT}/notices` }));
+		await act(async () => answerCount());
+
+		expect(classify).not.toHaveBeenCalled();
+	});
+
+	it('sends nothing once the dialog is closed while a directory is counted', async () => {
+		const { count, classify } = mocked();
+		const answerCount = countLater(count);
+		const closed = vi.fn();
+		renderWithMe(<AddDocumentsDialog open onClose={closed} />, ADMIN);
+
+		await choose('notices');
+		await waitFor(() => expect(count).toHaveBeenCalled());
+		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		expect(closed).toHaveBeenCalled();
+		await act(async () => answerCount());
+
+		expect(classify).not.toHaveBeenCalled();
+	});
+
+	it('drops an answer for the files a directory selected before, and asks for the new ones', async () => {
+		const { classify } = mocked();
+		let answerFirst: (value: { data: FileClass[] }) => void = () => undefined;
+		classify
+			.mockReturnValueOnce(new Promise((resolve) => (answerFirst = resolve)))
+			.mockResolvedValueOnce({
+				data: NOTICE_SAMPLE.map((path) => ({ path, kinds: ['guide'], reason: 'Steps' })),
+			});
+		renderWithMe(<AddDocumentsDialog open onClose={vi.fn()} />, ADMIN);
+
+		await choose('notices');
+		await waitFor(() => expect(classify).toHaveBeenCalledTimes(1));
+		fireEvent.click(
+			within(row(`${ROOT}/notices`)).getByRole('checkbox', {
+				name: 'Include subdirectories',
+			}),
+		);
+		await waitFor(() => expect(classify).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(kind(`${ROOT}/notices`)).toBe('guide'));
+		await act(async () => answerFirst({ data: ANSWERS }));
+
+		expect(kind(`${ROOT}/notices`)).toBe('guide');
+		expect(row(`${ROOT}/notices`).textContent).toContain('2 of 2 of its files read as Guide');
+	});
+
+	it('keeps the kind the member chose when a directory selects other files', async () => {
+		const { classify } = mocked();
+		classify.mockResolvedValue({ data: ANSWERS });
+		renderWithMe(<AddDocumentsDialog open onClose={vi.fn()} />, ADMIN);
+
+		await choose('notices');
+		await waitFor(() => expect(kind(`${ROOT}/notices`)).toBe('other'));
+		fireEvent.change(within(row(`${ROOT}/notices`)).getByRole('combobox'), {
+			target: { value: 'glossary' },
+		});
+		fireEvent.click(
+			within(row(`${ROOT}/notices`)).getByRole('checkbox', {
+				name: 'Include subdirectories',
+			}),
+		);
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 500)));
+
+		expect(kind(`${ROOT}/notices`)).toBe('glossary');
+		expect(classify).toHaveBeenCalledTimes(1);
 	});
 
 	it('turns words into patterns a directory then reads, and warns of a large one', async () => {
