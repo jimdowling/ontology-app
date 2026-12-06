@@ -238,6 +238,9 @@
   "POST /api/conversations/{}/messages": [
     "conversation:write"
   ],
+  "POST /api/custom-analyses/bulk": [
+    "analysis:manage"
+  ],
   "POST /api/custom-analyses/{}/certify": [
     "analysis:manage"
   ],

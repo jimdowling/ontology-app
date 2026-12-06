@@ -56,11 +56,13 @@
     "custom_analysis_exists": "(database_name: 'str | None' = None) -> 'bool'",
     "find_analysis_by_name": "(name: 'str', exclude_id: 'str | None') -> 'dict[str, str] | None'",
     "get_suggestion": "(analysis_id: 'str') -> 'dict[str, Any] | None'",
+    "get_suggestions": "(analysis_ids: 'Iterable[str]') -> 'dict[str, dict[str, Any]]'",
     "insert_suggestion": "(name: 'str', description: 'str | None', structured_query: 'Mapping[str, Any]') -> 'dict[str, Any]'",
     "list_custom_analyses": "(*, search: 'str | None' = None, skip: 'int' = 0, limit: 'int | None' = None) -> 'list[dict[str, Any]]'",
     "list_suggestions": "(database_name: 'str | None' = None, *, states: 'Collection[str] | None' = None) -> 'list[dict[str, Any]]'",
     "listed": "(variable: 'str') -> 'str'",
-    "set_suggestion_state": "(analysis_id: 'str', state: 'str') -> 'dict[str, Any] | None'"
+    "set_suggestion_state": "(analysis_id: 'str', state: 'str') -> 'dict[str, Any] | None'",
+    "set_suggestion_states": "(analysis_ids: 'Iterable[str]', state: 'str') -> 'list[str]'"
   },
   "dashboard": {
     "count_tiles": "(message_id: 'str | None' = None) -> 'int'",

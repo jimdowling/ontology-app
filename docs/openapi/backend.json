@@ -6996,6 +6996,99 @@
         "title": "SuggestionDecision",
         "type": "object"
       },
+      "SuggestionSkipped": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reason"
+        ],
+        "title": "SuggestionSkipped",
+        "type": "object"
+      },
+      "SuggestionsBulk": {
+        "properties": {
+          "action": {
+            "enum": [
+              "certify",
+              "reject"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "action",
+          "ids"
+        ],
+        "title": "SuggestionsBulk",
+        "type": "object"
+      },
+      "SuggestionsBulkResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SuggestionsBulkResult"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "SuggestionsBulkResponse",
+        "type": "object"
+      },
+      "SuggestionsBulkResult": {
+        "properties": {
+          "done": {
+            "items": {
+              "$ref": "#/components/schemas/CustomAnalysis"
+            },
+            "title": "Done",
+            "type": "array"
+          },
+          "publication": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publication"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestionSkipped"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "done",
+          "skipped",
+          "publication"
+        ],
+        "title": "SuggestionsBulkResult",
+        "type": "object"
+      },
       "SystemFileState": {
         "additionalProperties": true,
         "description": "How the app reads a file of the system directory that is replaced\nwhile it runs, ``ontology.yaml`` or ``system.yaml``, through the dataset\nAPI. ``current`` is false when the latest read failed or did not parse,\n``error`` says why, and the app goes on with the version it read at\n``read_at``, null for the one it read when it started.",
@@ -10085,6 +10178,48 @@
         "summary": "List Custom Analyses",
         "tags": [
           "datasources"
+        ]
+      }
+    },
+    "/api/custom-analyses/bulk": {
+      "post": {
+        "description": "Certify or reject up to 200 suggested questions in one write of the\nontology, each as the single certify or reject route decides one.\n\nThe compile job's ``--publish-only`` run publishes every suggested\nquestion not rejected, whatever started it, so this starts it once for\nthe batch; ``publication`` says whether it started, as the single routes\ndo, and is null when no question changed state, which starts nothing.\n\n``done`` lists the questions now in the state asked, as they stand, one\nthat already was included; ``skipped`` the ids that are no suggested\nquestion, with the reason; each in the order asked. 422 above 200 ids or\nfor another action; 423 while a job holds the ontology.",
+        "operationId": "decide_suggestions_api_custom_analyses_bulk_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestionsBulk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionsBulkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Suggestions",
+        "tags": [
+          "custom-analyses"
         ]
       }
     },

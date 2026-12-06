@@ -73,6 +73,10 @@ EXCEPTIONS: dict[str, str] = {
     "DELETE /api/custom-prompts/{}": _RONDB,
     "POST /api/custom-analyses/validate": _POST_READS,
     "POST /api/custom-analyses/{}/run": _POST_READS + ", and asks the semantic layer",
+    "POST /api/custom-analyses/bulk": (
+        "a write of its own: its answer says whether the compile job started "
+        "after the acceptance"
+    ),
     "POST /api/custom-analyses/{}/certify": (
         "a write of its own: its answer says whether the compile job started "
         "after the acceptance"

@@ -81,6 +81,7 @@
   "POST /api/commands/interpret": "read",
   "POST /api/conversations": "none",
   "POST /api/conversations/{}/messages": "none",
+  "POST /api/custom-analyses/bulk": "manual",
   "POST /api/custom-analyses/{}/certify": "manual",
   "POST /api/custom-analyses/{}/reject": "manual",
   "POST /api/custom-analyses/{}/run": "read",

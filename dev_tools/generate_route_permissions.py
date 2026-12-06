@@ -45,6 +45,7 @@ EXTRA: dict[str, list[str]] = {
     "POST /api/custom-analyses/{}/run": ["chat:use"],
     "POST /api/custom-analyses/{}/certify": ["analysis:manage"],
     "POST /api/custom-analyses/{}/reject": ["analysis:manage"],
+    "POST /api/custom-analyses/bulk": ["analysis:manage"],
     # A member deletes their own conversations; the route lets a holder of
     # conversation:delete delete anyone's.
     "DELETE /api/conversations/{}": ["conversation:write"],

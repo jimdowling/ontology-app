@@ -20,7 +20,7 @@ started without ``carry()``, a programming error.
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
 from auto_ontology.dal.schema import (
@@ -236,6 +236,21 @@ def get_suggestion(analysis_id: str) -> dict[str, Any] | None:
     return _suggestion(rows[0]) if rows else None
 
 
+def get_suggestions(analysis_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """The suggested analyses among *analysis_ids*, by id, each as
+    :func:`get_suggestion` returns it; an id that is no suggestion is
+    absent."""
+    rows = cypher.read_rows(
+        "UNWIND $rows AS analysis_id\n"
+        "MATCH (ca:CustomAnalysis {id: analysis_id})\n"
+        "WHERE ca.origin = $suggested AND ca.structured_query IS NOT NULL\n"
+        f"RETURN {_SUGGESTION_FIELDS}",
+        list(dict.fromkeys(analysis_ids)),
+        suggested=ANALYSIS_SUGGESTED,
+    )
+    return {row["id"]: _suggestion(row) for row in rows}
+
+
 def insert_suggestion(
     name: str,
     description: str | None,
@@ -285,3 +300,25 @@ def set_suggestion_state(analysis_id: str, state: str) -> dict[str, Any] | None:
             state=state,
         )
         return get_suggestion(analysis_id)
+
+
+def set_suggestion_states(analysis_ids: Iterable[str], state: str) -> list[str]:
+    """Move each suggested analysis of *analysis_ids* not yet in *state* to
+    it, in one statement a batch, and return the ids moved; an id that is no
+    suggestion, or already in *state*, is left alone. Raises ``ValueError``
+    as :func:`set_suggestion_state` does."""
+    if state not in graph_schema.ANALYSIS_STATES:
+        raise ValueError(f"no analysis state {state!r}")
+    with graph_transaction():
+        rows = cypher.write_rows(
+            "UNWIND $rows AS analysis_id\n"
+            "MATCH (ca:CustomAnalysis {id: analysis_id})\n"
+            "WHERE ca.origin = $suggested AND ca.structured_query IS NOT NULL\n"
+            "  AND ca.state <> $state\n"
+            + cypher.changing("ca", "SET ca.state = $state")
+            + "\nRETURN ca.id AS id",
+            list(dict.fromkeys(analysis_ids)),
+            suggested=ANALYSIS_SUGGESTED,
+            state=state,
+        )
+    return [row["id"] for row in rows]

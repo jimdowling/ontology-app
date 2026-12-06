@@ -87,6 +87,27 @@ def test_only_a_suggestion_changes_state(database: str) -> None:
         ca.set_suggestion_state(found["id"], "maybe")
 
 
+def test_many_move_at_once_and_only_the_suggestions_not_yet_there(
+    database: str,
+) -> None:
+    first = ca.insert_suggestion(f"A {database}", None, _query(database, "a"))
+    second = ca.insert_suggestion(f"B {database}", None, _query(database, "b"))
+    third = ca.insert_suggestion(f"C {database}", None, _query(database, "c"))
+    ca.set_suggestion_state(second["id"], s.ANALYSIS_STATE_CERTIFIED)
+    missing = str(uuid.uuid4())
+    asked = [first["id"], missing, second["id"], third["id"], first["id"]]
+
+    moved = ca.set_suggestion_states(asked, s.ANALYSIS_STATE_CERTIFIED)
+
+    assert sorted(moved) == sorted([first["id"], third["id"]])
+    found = ca.get_suggestions(asked)
+    assert set(found) == {first["id"], second["id"], third["id"]}
+    assert {row["state"] for row in found.values()} == {"certified"}
+    assert found[third["id"]] == ca.get_suggestion(third["id"])
+    with pytest.raises(ValueError):
+        ca.set_suggestion_states([first["id"]], "maybe")
+
+
 def test_the_analyses_list_shows_suggestions_but_not_rejected_ones(
     database: str,
 ) -> None:

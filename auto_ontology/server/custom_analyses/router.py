@@ -2,7 +2,8 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The questions the ontology suggests: list them, certify or reject one, run one.
+"""The questions the ontology suggests: list them, certify or reject one or
+many, run one.
 
 A suggestion is a custom analysis whose ``structured_query`` is a question of a
 database's semantic project, published there as a saved query by the compile
@@ -18,16 +19,19 @@ Hopsworks is a plain ``def`` so FastAPI runs it on a worker thread.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
+from pydantic import BaseModel, Field
 
 from auto_ontology.dal import schema as s
 from auto_ontology.dal.custom_analyses import (
     get_suggestion,
+    get_suggestions,
     list_suggestions,
     set_suggestion_state,
+    set_suggestion_states,
 )
 from auto_ontology.dal.types import utcnow
 from auto_ontology.server import graph_binding
@@ -35,7 +39,7 @@ from auto_ontology.server.authz import current_caller
 from auto_ontology.vectors import bound as bound_vectors
 from auto_ontology.vectors import render
 from auto_ontology.server.chat.sources import build_sources
-from auto_ontology.server.models import SourceSemanticQuery
+from auto_ontology.server.models import CustomAnalysis, SourceSemanticQuery
 from auto_ontology.store import context
 from auto_ontology.server.responses import (
     CustomAnalysisListResponse,
@@ -54,6 +58,32 @@ STARTED = "started"
 JOB_ACTIVE = "job_active"
 NOT_STARTED = "not_started"
 
+#: Questions one bulk request decides at most, as for Terms.
+BULK_LIMIT = 200
+NOT_A_SUGGESTION = "No such suggested question."
+
+
+class SuggestionsBulk(BaseModel):
+    action: Literal["certify", "reject"]
+    ids: list[str] = Field(min_length=1, max_length=BULK_LIMIT)
+
+
+class SuggestionSkipped(BaseModel):
+    id: str
+    reason: str
+
+
+class SuggestionsBulkResult(BaseModel):
+    done: list[CustomAnalysis]
+    skipped: list[SuggestionSkipped]
+    #: ``started``, ``job_active`` or ``not_started``; null when no question
+    #: changed.
+    publication: str | None
+
+
+class SuggestionsBulkResponse(BaseModel):
+    data: SuggestionsBulkResult
+
 
 def republish() -> str:
     """Start the compile job's ``--publish-only`` run; returns
@@ -69,12 +99,12 @@ def republish() -> str:
         return NOT_STARTED
 
 
-def _update_vector(analysis_id: str) -> None:
+def _update_vectors(analysis_ids: list[str]) -> None:
     try:
-        bound_vectors.refresh({render.CUSTOM_ANALYSIS: [analysis_id]})
+        bound_vectors.refresh({render.CUSTOM_ANALYSIS: analysis_ids})
     except Exception:
         # The decision stands without its vector: chat only loses the example.
-        logger.exception("Could not update the vector of analysis %s", analysis_id)
+        logger.exception("Could not update the vectors of analyses %s", analysis_ids)
 
 
 def _decide(analysis_id: str, state: str, request: Request) -> dict[str, Any]:
@@ -86,7 +116,7 @@ def _decide(analysis_id: str, state: str, request: Request) -> dict[str, Any]:
             raise HTTPException(
                 status_code=404, detail=f"No suggested analysis {analysis_id!r}"
             )
-        graph_binding.after_commit(lambda: _update_vector(analysis_id))
+        graph_binding.after_commit(lambda: _update_vectors([analysis_id]))
     # The table has no column for who decided; the log is the record until
     # the graph store carries it (D29).
     logger.info(
@@ -156,6 +186,52 @@ def reject_suggestion(analysis_id: str, request: Request) -> dict:
     not a suggestion.
     """
     return _decide(analysis_id, s.ANALYSIS_STATE_REJECTED, request)
+
+
+@router.post("/custom-analyses/bulk", response_model=SuggestionsBulkResponse)
+def decide_suggestions(request: Request, body: SuggestionsBulk) -> dict:
+    """Certify or reject up to 200 suggested questions in one write of the
+    ontology, each as the single certify or reject route decides one.
+
+    The compile job's ``--publish-only`` run publishes every suggested
+    question not rejected, whatever started it, so this starts it once for
+    the batch; ``publication`` says whether it started, as the single routes
+    do, and is null when no question changed state, which starts nothing.
+
+    ``done`` lists the questions now in the state asked, as they stand, one
+    that already was included; ``skipped`` the ids that are no suggested
+    question, with the reason; each in the order asked. 422 above 200 ids or
+    for another action; 423 while a job holds the ontology.
+    """
+    state = (
+        s.ANALYSIS_STATE_CERTIFIED
+        if body.action == "certify"
+        else s.ANALYSIS_STATE_REJECTED
+    )
+    ids = list(dict.fromkeys(body.ids))
+    with graph_binding.writing(request):
+        moved = set_suggestion_states(ids, state)
+        found = get_suggestions(ids)
+        if moved:
+            graph_binding.after_commit(lambda: _update_vectors(moved))
+    if moved:
+        logger.info(
+            "Suggested analyses %s %s by %s",
+            ", ".join(moved),
+            state,
+            current_caller(request).username,
+        )
+    return {
+        "data": {
+            "done": [found[analysis_id] for analysis_id in ids if analysis_id in found],
+            "skipped": [
+                {"id": analysis_id, "reason": NOT_A_SUGGESTION}
+                for analysis_id in ids
+                if analysis_id not in found
+            ],
+            "publication": republish() if moved else None,
+        }
+    }
 
 
 @router.post(
