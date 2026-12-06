@@ -56,7 +56,10 @@ export type UseInfiniteListResult<T> = {
 	/**
 	 * Drops the rows `drop` picks, for a write that took them out of the
 	 * server's list: `total` and the next page's skip count them out, so the
-	 * rows after them are neither skipped nor read twice.
+	 * rows after them are neither skipped nor read twice. A page in flight is
+	 * dropped: the server may have read it after the write, from an offset the
+	 * removed rows no longer fill. A first page is read again at once; a later
+	 * one by the next `loadMore`, from the corrected offset.
 	 */
 	removeItems: (drop: (item: T) => boolean) => void;
 };
@@ -129,6 +132,8 @@ export function useInfiniteList<T>(
 	// only reaches `loadMore` on the next render, and the scroll watcher can ask
 	// twice before then — which would fetch the same page twice.
 	const inFlightRef = useRef(false);
+	// The skip of the read outstanding, for `removeItems`.
+	const inFlightSkipRef = useRef(0);
 	const [reload, setReload] = useState(0);
 	// Held in a ref so a caller passing `itemKey` inline — the natural way to
 	// write it — doesn't give the read below a new identity on every render,
@@ -144,6 +149,7 @@ export function useInfiniteList<T>(
 			requestRef.current += 1;
 			const requestId = requestRef.current;
 			inFlightRef.current = true;
+			inFlightSkipRef.current = skip;
 			let page: InfinitePage<T> | InfinitePageFailure;
 			try {
 				page = await fetchPage(skip, pageSize);
@@ -230,18 +236,28 @@ export function useInfiniteList<T>(
 		}));
 	}, []);
 
-	const removeItems = useCallback((drop: (item: T) => boolean) => {
-		setState((prev) => {
-			const kept = prev.items.filter((item) => !drop(item));
-			const removed = prev.items.length - kept.length;
-			return {
-				...prev,
-				items: kept,
-				total: Math.max(0, prev.total - removed),
-				fetchedCount: Math.max(0, prev.fetchedCount - removed),
-			};
-		});
-	}, []);
+	const removeItems = useCallback(
+		(drop: (item: T) => boolean) => {
+			const overlapped = inFlightRef.current;
+			if (overlapped) {
+				requestRef.current += 1;
+				inFlightRef.current = false;
+			}
+			setState((prev) => {
+				const kept = prev.items.filter((item) => !drop(item));
+				const removed = prev.items.length - kept.length;
+				return {
+					...prev,
+					items: kept,
+					total: Math.max(0, prev.total - removed),
+					fetchedCount: Math.max(0, prev.fetchedCount - removed),
+					isLoadingMore: overlapped ? false : prev.isLoadingMore,
+				};
+			});
+			if (overlapped && inFlightSkipRef.current === 0) void load(0);
+		},
+		[load],
+	);
 
 	const startOver = useCallback(() => setReload((count) => count + 1), []);
 
