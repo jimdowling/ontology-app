@@ -362,7 +362,11 @@ export const DocumentDetails = ({ document, entry, kind, onClose }: DocumentDeta
 				<Field label="Entry">
 					{entry != null ? (
 						<Link
-							to={documentsHref({ tab: DocumentsTab.Entries, kind })}
+							to={documentsHref({
+								tab: DocumentsTab.Entries,
+								kind,
+								entry: entry.path,
+							})}
 							className={`font-mono ${LINK_CLASS}`}
 						>
 							{entry.path}

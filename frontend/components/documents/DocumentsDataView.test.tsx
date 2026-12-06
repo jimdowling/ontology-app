@@ -277,20 +277,67 @@ describe('the details beside the files', () => {
 		expect(screen.queryByRole('region', { name: /^Details of / })).toBeNull();
 	});
 
-	it('link to the entries under the filter of the page', async () => {
+	it('keep the folder of their file in view when they close, by the X or the filter', async () => {
 		mockDocuments();
 		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
+		at('/data?view=documents&kind=all&file=doc-guide');
+
+		const details = await screen.findByRole('region', {
+			name: 'Details of wwi_order_guide.docx',
+		});
+		const crumbs = screen.getByRole('navigation', { name: 'Folder in view' });
+		const inOrders = () => {
+			expect(crumbs.textContent).toBe('ProjectResourceswwi_documentsorders');
+			expect(within(crumbs).getByText('orders').getAttribute('aria-current')).toBe(
+				'location',
+			);
+		};
+		inOrders();
+		fireEvent.click(
+			within(details).getByRole('button', {
+				name: 'Close the details of wwi_order_guide.docx',
+			}),
+		);
+		await waitFor(() => expect(params().get('file')).toBeNull());
+		inOrders();
+
+		fireEvent.click(row('wwi_order_guide.docx'));
+		await screen.findByRole('region', { name: 'Details of wwi_order_guide.docx' });
+		fireEvent.click(screen.getByRole('button', { name: 'Glossary' }));
+		await waitFor(() => expect(params().get('file')).toBeNull());
+		inOrders();
+
+		fireEvent.click(within(crumbs).getByRole('button', { name: 'Project' }));
+		expect(crumbs.textContent).toBe('Project');
+	});
+
+	it('link to their entry under the filter of the page, which the Entries tab marks', async () => {
+		mockDocuments();
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
+		const scrolled = vi.fn();
+		Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+			value: scrolled,
+			configurable: true,
+		});
 		at('/data?view=documents&kind=glossary&file=doc-glossary');
 
 		const details = await screen.findByRole('region', { name: 'Details of wwi_glossary.pdf' });
 		const entryLink = within(details).getByRole('link', { name: DOCS });
 		expect(entryLink.getAttribute('href')).toBe(
-			'/data?view=documents&tab=entries&kind=glossary',
+			`/data?view=documents&tab=entries&kind=glossary&entry=${encodeURIComponent(DOCS)}`,
 		);
 		fireEvent.click(entryLink);
 		await screen.findByRole('table', { name: 'Documents entries' });
 		expect(params().get('kind')).toBe('glossary');
 		expect(pressed('Glossary')).toBe('true');
+		const marked = entryGroups().filter((group) => group.getAttribute('aria-current'));
+		expect(marked).toHaveLength(1);
+		expect(within(marked[0]).getByRole('heading', { name: DOCS })).toBeTruthy();
+		await waitFor(() => expect(scrolled.mock.contexts).toEqual([marked[0]]));
+
+		fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
+		expect(params().get('entry')).toBeNull();
+		Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
 	});
 
 	it('open the file a link names, whatever the filter', async () => {

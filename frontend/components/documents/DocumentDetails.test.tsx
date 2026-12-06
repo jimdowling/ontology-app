@@ -78,7 +78,7 @@ describe("an indexed file's details", () => {
 		).toBe(fileLink(DOCS, 'wwi_glossary.pdf'));
 		expect(field(panel, 'Read as')).toBe('Glossary');
 		expect(within(panel).getByRole('link', { name: DOCS }).getAttribute('href')).toBe(
-			'/data?view=documents&tab=entries',
+			`/data?view=documents&tab=entries&entry=${encodeURIComponent(DOCS)}`,
 		);
 		expect(field(panel, 'State')).toBe('Indexed');
 		expect(field(panel, 'Pages')).toBe(
@@ -98,7 +98,7 @@ describe("an indexed file's details", () => {
 			READER,
 		);
 		expect(screen.getByRole('link', { name: DOCS }).getAttribute('href')).toBe(
-			'/data?view=documents&tab=entries&kind=guide',
+			`/data?view=documents&tab=entries&kind=guide&entry=${encodeURIComponent(DOCS)}`,
 		);
 	});
 

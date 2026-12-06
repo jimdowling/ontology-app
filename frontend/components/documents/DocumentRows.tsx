@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
 import { formatDate } from '@/common/date';
 import { Icon, IconName } from '@/common/icons';
@@ -102,6 +102,8 @@ export type DocumentGroup = {
 	empty?: ReactNode;
 	/** Under the files, across the columns. */
 	footer?: ReactNode;
+	/** Scrolled to and marked, as the entry a file's details link to. */
+	marked?: boolean;
 };
 
 const COLUMNS = 6;
@@ -120,70 +122,85 @@ type DocumentTableProps = {
  * one group to the next: name and path, kind, state, pages, passages and
  * extraction, the column names staying in view as the list scrolls.
  */
-export const DocumentTable = ({ label, groups, onOpen, selectedId = null }: DocumentTableProps) => (
-	<table aria-label={label} className="w-full text-left text-xs">
-		<thead className="sticky top-0 z-10 bg-card text-muted-foreground">
-			<tr>
-				<th className="py-1 pr-3 font-medium">File</th>
-				<th className="py-1 pr-3 font-medium">Kind</th>
-				<th className="py-1 pr-3 font-medium">State</th>
-				<th className="py-1 pr-3 font-medium">Pages</th>
-				<th className="py-1 pr-3 font-medium">Passages</th>
-				<th className="py-1 font-medium">Extracted</th>
-			</tr>
-		</thead>
-		{groups.map((group) => (
-			<tbody key={group.key} className="border-t border-border">
+export const DocumentTable = ({ label, groups, onOpen, selectedId = null }: DocumentTableProps) => {
+	const marked = groups.find((group) => group.marked)?.key ?? null;
+	const bodies = useRef(new Map<string, HTMLTableSectionElement>());
+	useEffect(() => {
+		if (marked != null) bodies.current.get(marked)?.scrollIntoView?.({ block: 'center' });
+	}, [marked]);
+	return (
+		<table aria-label={label} className="w-full text-left text-xs">
+			<thead className="sticky top-0 z-10 bg-card text-muted-foreground">
 				<tr>
-					<th scope="rowgroup" colSpan={COLUMNS} className="pt-3 pb-1.5 font-normal">
-						{group.header}
-					</th>
+					<th className="py-1 pr-3 font-medium">File</th>
+					<th className="py-1 pr-3 font-medium">Kind</th>
+					<th className="py-1 pr-3 font-medium">State</th>
+					<th className="py-1 pr-3 font-medium">Pages</th>
+					<th className="py-1 pr-3 font-medium">Passages</th>
+					<th className="py-1 font-medium">Extracted</th>
 				</tr>
-				{group.documents.length === 0 && group.empty != null && (
+			</thead>
+			{groups.map((group) => (
+				<tbody
+					key={group.key}
+					ref={(element) => {
+						if (element != null) bodies.current.set(group.key, element);
+						else bodies.current.delete(group.key);
+					}}
+					aria-current={group.marked ? 'true' : undefined}
+					className={`border-t border-border ${group.marked ? 'bg-primary/10' : ''}`}
+				>
 					<tr>
-						<td colSpan={COLUMNS} className="pb-3 text-muted-foreground">
-							{group.empty}
-						</td>
+						<th scope="rowgroup" colSpan={COLUMNS} className="pt-3 pb-1.5 font-normal">
+							{group.header}
+						</th>
 					</tr>
-				)}
-				{group.documents.map((document) => (
-					<tr
-						key={document.id}
-						className={`border-t border-border align-top ${
-							document.id === selectedId ? 'bg-muted' : ''
-						}`}
-					>
-						<td className="py-1 pr-3 wrap-anywhere">
-							<FileCell
-								document={document}
-								selected={document.id === selectedId}
-								onOpen={onOpen}
-							/>
-							{document.error && (
-								<span className="block text-destructive-foreground">
-									{document.error}
-								</span>
-							)}
-						</td>
-						<td className="py-1 pr-3">{kindsLabel(document.kinds)}</td>
-						<td className="py-1 pr-3">
-							<StateBadge state={document.state} />
-						</td>
-						<td className="py-1 pr-3 tabular-nums">{document.pages ?? ''}</td>
-						<td className="py-1 pr-3 tabular-nums">{document.passages ?? ''}</td>
-						<td className="py-1 tabular-nums">
-							<ExtractedCell document={document} />
-						</td>
-					</tr>
-				))}
-				{group.footer != null && (
-					<tr>
-						<td colSpan={COLUMNS} className="pt-1 pb-3">
-							{group.footer}
-						</td>
-					</tr>
-				)}
-			</tbody>
-		))}
-	</table>
-);
+					{group.documents.length === 0 && group.empty != null && (
+						<tr>
+							<td colSpan={COLUMNS} className="pb-3 text-muted-foreground">
+								{group.empty}
+							</td>
+						</tr>
+					)}
+					{group.documents.map((document) => (
+						<tr
+							key={document.id}
+							className={`border-t border-border align-top ${
+								document.id === selectedId ? 'bg-muted' : ''
+							}`}
+						>
+							<td className="py-1 pr-3 wrap-anywhere">
+								<FileCell
+									document={document}
+									selected={document.id === selectedId}
+									onOpen={onOpen}
+								/>
+								{document.error && (
+									<span className="block text-destructive-foreground">
+										{document.error}
+									</span>
+								)}
+							</td>
+							<td className="py-1 pr-3">{kindsLabel(document.kinds)}</td>
+							<td className="py-1 pr-3">
+								<StateBadge state={document.state} />
+							</td>
+							<td className="py-1 pr-3 tabular-nums">{document.pages ?? ''}</td>
+							<td className="py-1 pr-3 tabular-nums">{document.passages ?? ''}</td>
+							<td className="py-1 tabular-nums">
+								<ExtractedCell document={document} />
+							</td>
+						</tr>
+					))}
+					{group.footer != null && (
+						<tr>
+							<td colSpan={COLUMNS} className="pt-1 pb-3">
+								{group.footer}
+							</td>
+						</tr>
+					)}
+				</tbody>
+			))}
+		</table>
+	);
+};

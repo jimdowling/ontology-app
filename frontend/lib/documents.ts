@@ -129,20 +129,27 @@ export const DOCUMENTS_VIEW = '/data?view=documents';
 export const kindFilterOf = (value: string | null): KindFilter | null =>
 	Object.values(KindFilter).find((kind) => kind === value) ?? null;
 
-/** Data > Documents at a tab, with a kind filter and a file open; what is left out the view decides. */
+/**
+ * Data > Documents at a tab, with a kind filter, a file open and, on the
+ * Entries tab, an entry scrolled to and marked; what is left out the view
+ * decides.
+ */
 export const documentsHref = ({
 	tab,
 	kind,
 	file,
+	entry,
 }: {
 	tab?: DocumentsTab;
 	kind?: KindFilter | null;
 	file?: string | null;
+	entry?: string | null;
 }): string => {
 	const params = new URLSearchParams({ view: 'documents' });
 	if (tab != null) params.set('tab', tab);
 	if (kind != null) params.set('kind', kind);
 	if (file) params.set('file', file);
+	if (entry) params.set('entry', entry);
 	return `/data?${params}`;
 };
 

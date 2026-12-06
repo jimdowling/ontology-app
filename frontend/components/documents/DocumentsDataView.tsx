@@ -169,10 +169,15 @@ export const DocumentsDataView = () => {
 	const entries = useQuery(documentQueries.entries());
 	const documents = useQuery(documentQueries.list());
 
+	const markedEntry = tab === DocumentsTab.Entries ? searchParams.get('entry') : null;
+
 	const show = (next: { tab?: DocumentsTab; file?: string | null }) =>
 		setSearchParams((current) => {
 			const params = new URLSearchParams(current);
-			if (next.tab != null) params.set('tab', next.tab);
+			if (next.tab != null) {
+				params.set('tab', next.tab);
+				params.delete('entry');
+			}
 			if (next.file !== undefined) {
 				if (next.file == null) params.delete('file');
 				else params.set('file', next.file);
@@ -244,6 +249,7 @@ export const DocumentsDataView = () => {
 		documents: owned,
 		empty: 'No file of it is indexed yet.',
 		footer: entry.available.length > 0 ? <AvailableFiles entry={entry} /> : undefined,
+		marked: entry.path === markedEntry,
 	}));
 	if (orphans.length > 0)
 		entryGroups.push({ key: '/orphans', header: ORPHANS_HEADER, documents: orphans });

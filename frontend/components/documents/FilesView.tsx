@@ -86,6 +86,8 @@ export const FilesView = ({
 				...(opened ? folderPaths(opened.path) : []),
 			]),
 	);
+	/** The folder in view while nothing is selected: the folder of the file whose details closed. */
+	const [kept, setKept] = useState('');
 	// A file opened by a link or from another tab shows in its folder.
 	const [prevOpened, setPrevOpened] = useState(opened?.path ?? null);
 	if ((opened?.path ?? null) !== prevOpened) {
@@ -93,7 +95,9 @@ export const FilesView = ({
 		if (opened != null) {
 			setLocalKey(null);
 			setExpanded((current) => new Set([...current, ...folderPaths(opened.path)]));
-		}
+		} else if (prevOpened != null && !documents.some((d) => d.path === prevOpened))
+			// The kind filter hid the file and closed its details.
+			setKept(parentPath(prevOpened));
 	}
 	// A search opens every folder holding a match.
 	const [prevSearch, setPrevSearch] = useState(search);
@@ -106,7 +110,12 @@ export const FilesView = ({
 	const rows = useMemo(() => visibleRows(tree, expanded), [tree, expanded]);
 	const selectedKey = opened != null ? treeKey({ type: 'file', path: opened.path }) : localKey;
 	const selectedPath = selectedKey?.slice(2) ?? '';
-	const inView = selectedKey?.startsWith(FOLDER_KEY) ? selectedPath : parentPath(selectedPath);
+	const inView =
+		selectedKey == null
+			? kept
+			: selectedKey.startsWith(FOLDER_KEY)
+				? selectedPath
+				: parentPath(selectedPath);
 
 	const toggle = (folder: TreeFolder, open: boolean) =>
 		setExpanded((current) => {
@@ -134,6 +143,7 @@ export const FilesView = ({
 		onOpenFile(null);
 		if (path === '') {
 			setLocalKey(null);
+			setKept('');
 			setFocus((current) => ({ key: rows[0]?.key ?? null, request: current.request + 1 }));
 			return;
 		}
@@ -219,7 +229,10 @@ export const FilesView = ({
 							null
 						}
 						kind={kind}
-						onClose={() => onOpenFile(null)}
+						onClose={() => {
+							setKept(parentPath(opened.path));
+							onOpenFile(null);
+						}}
 					/>
 				) : selectedKey?.startsWith(FOLDER_KEY) ? (
 					<FolderSummary folder={findFolder(tree, selectedPath)} path={selectedPath} />
