@@ -209,7 +209,7 @@ describe('the indexed files under the Data view', () => {
 		expect(name.getAttribute('aria-pressed')).toBe('true');
 		const details = screen.getByRole('region', { name: 'Details of wwi_order_guide.docx' });
 		expect(within(details).getByRole('link', { name: DOCS }).getAttribute('href')).toBe(
-			'/data?view=documents&tab=entries',
+			'/data?view=documents&tab=entries&kind=all',
 		);
 		fireEvent.click(
 			within(details).getByRole('button', {
@@ -289,12 +289,22 @@ describe('the indexed files under the Data view', () => {
 		expect(localStorage.getItem(FILES_OPEN_KEY)).toBe('true');
 	});
 
-	it('links to Data > Documents to add and index files', async () => {
+	it("links to Data > Documents to add and index files, and its links keep the section's filter", async () => {
 		mocked();
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
 		renderWithMe(<IndexedFilesSection />, ADMIN);
 
 		const manage = await screen.findByRole('link', { name: 'Manage documents' });
-		expect(manage.getAttribute('href')).toBe('/data?view=documents');
+		expect(manage.getAttribute('href')).toBe('/data?view=documents&kind=all');
+
+		const filter = screen.getByRole('group', { name: 'Show the documents read as' });
+		fireEvent.click(within(filter).getByRole('button', { name: 'Guide' }));
+		expect(manage.getAttribute('href')).toBe('/data?view=documents&kind=guide');
+		fireEvent.click(screen.getByRole('button', { name: 'wwi_order_guide.docx' }));
+		const details = screen.getByRole('region', { name: 'Details of wwi_order_guide.docx' });
+		expect(within(details).getByRole('link', { name: DOCS }).getAttribute('href')).toBe(
+			'/data?view=documents&tab=entries&kind=guide',
+		);
 	});
 
 	it('says so in one line when no documents are configured, and links there', async () => {

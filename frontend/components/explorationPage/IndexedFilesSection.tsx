@@ -18,6 +18,7 @@ import { useRememberedFlag } from '@/hooks/useRememberedFlag';
 import {
 	DOCUMENTS_VIEW,
 	documentsByEntry,
+	documentsHref,
 	filterByKind,
 	kindsLabel,
 	matchesKind,
@@ -72,9 +73,9 @@ const ORPHANS_HEADER = (
  * The files the system's documents entries have indexed, under the Data
  * view's graph: grouped by entry, from the reads Data > Documents makes, to
  * which it links for adding and indexing files, under the kind filter of
- * Data > Documents, which the browser remembers; a file's name opens its
- * details beside the list. Collapsible; open or closed is remembered by the
- * browser.
+ * Data > Documents, which the browser remembers and its links there carry;
+ * a file's name opens its details beside the list. Collapsible; open or
+ * closed is remembered by the browser.
  */
 export const IndexedFilesSection = () => {
 	const bodyId = useId();
@@ -129,7 +130,7 @@ export const IndexedFilesSection = () => {
 				</h2>
 				<div className="ml-auto flex items-center gap-3">
 					{open && <KindFilterControl value={kind} onChange={chooseKind} />}
-					<Link to={DOCUMENTS_VIEW} className={`text-xs ${LINK_CLASS}`}>
+					<Link to={documentsHref({ kind })} className={`text-xs ${LINK_CLASS}`}>
 						Manage documents
 					</Link>
 				</div>
@@ -183,6 +184,7 @@ export const IndexedFilesSection = () => {
 										entry.document_ids.includes(opened.id),
 									) ?? null
 								}
+								kind={kind}
 								onClose={() => setOpenedId(null)}
 							/>
 						</aside>
