@@ -16,6 +16,11 @@
 * XLSX (openpyxl, read-only, cached values): each sheet a table whose first
   non-empty row is the header, its columns trimmed to the ones that hold a
   value.
+* PPTX (python-pptx): each slide in order under the heading ``Slide <n>``
+  with its title, then its text frames, a block each, and its tables, in
+  the order the slide stores them, shapes in groups included, and last its
+  speaker notes under ``Speaker notes``. Hidden slides are read; charts,
+  pictures and SmartArt are not.
 * Markdown: ATX and setext headings, paragraphs, lists, pipe tables and
   fenced code; HTML comments and lines of bare HTML tags are dropped.
 * Plain text: paragraphs between blank lines.
@@ -57,6 +62,7 @@ FORMATS = {
     ".pdf": "pdf",
     ".docx": "docx",
     ".xlsx": "xlsx",
+    ".pptx": "pptx",
     ".md": "markdown",
     ".markdown": "markdown",
     ".txt": "text",
@@ -87,6 +93,7 @@ def read(name: str, data: bytes, *, max_bytes: int = MAX_BYTES) -> ReadDocument:
         "pdf": _pdf,
         "docx": _docx,
         "xlsx": _xlsx,
+        "pptx": _pptx,
         "markdown": _markdown,
         "text": _text,
     }[found]
@@ -418,6 +425,82 @@ def _xlsx(data: bytes) -> ReadDocument:
     finally:
         workbook.close()
     return ReadDocument("xlsx", tuple(blocks))
+
+
+# endregion
+# region PPTX
+
+
+def _line(text: str) -> str:
+    """``text`` on one line: python-pptx gives a line break inside a
+    paragraph as a vertical tab."""
+    return _clean(text.replace("\v", " ")).replace("\n", " ")
+
+
+def _frame_text(frame: Any) -> str:
+    """A text frame's paragraphs, one line each, empty ones left out."""
+    lines = (_line(paragraph.text) for paragraph in frame.paragraphs)
+    return "\n".join(line for line in lines if line)
+
+
+def _shapes(shapes: Any) -> Iterator[Any]:
+    """``shapes`` in the order the slide stores them, a group's shapes in
+    its place."""
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+    for shape in shapes:
+        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+            yield from _shapes(shape.shapes)
+        else:
+            yield shape
+
+
+def _pptx(data: bytes) -> ReadDocument:
+    from pptx import Presentation
+
+    deck = Presentation(io.BytesIO(data))
+    blocks: list[Block] = []
+    for number, slide in enumerate(deck.slides, start=1):
+        title_shape = slide.shapes.title
+        title = "" if title_shape is None else _frame_text(title_shape.text_frame)
+        heading = f"Slide {number}: {' '.join(title.splitlines())}".removesuffix(": ")
+        for shape in _shapes(slide.shapes):
+            if title_shape is not None and shape.shape_id == title_shape.shape_id:
+                continue
+            if shape.has_table:
+                rows = [
+                    tuple(_line(cell.text) for cell in row.cells if not cell.is_spanned)
+                    for row in shape.table.rows
+                ]
+                rows = [row for row in rows if any(row)]
+                if rows:
+                    blocks.append(
+                        Block(
+                            TABLE,
+                            headings=(heading,),
+                            offset=len(blocks),
+                            header=rows[0],
+                            rows=tuple(rows[1:]),
+                        )
+                    )
+            elif shape.has_text_frame:
+                text = _frame_text(shape.text_frame)
+                if text:
+                    blocks.append(
+                        Block(PARAGRAPH, text, (heading,), offset=len(blocks))
+                    )
+        if slide.has_notes_slide and slide.notes_slide.notes_text_frame is not None:
+            notes = _frame_text(slide.notes_slide.notes_text_frame)
+            if notes:
+                blocks.append(
+                    Block(
+                        PARAGRAPH,
+                        notes,
+                        (heading, "Speaker notes"),
+                        offset=len(blocks),
+                    )
+                )
+    return ReadDocument("pptx", tuple(blocks))
 
 
 # endregion

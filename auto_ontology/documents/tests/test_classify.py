@@ -59,6 +59,20 @@ def test_each_format_is_sampled_by_its_text_or_left_to_its_name() -> None:
     assert samples(paths, reading, read_text=False) == dict.fromkeys(paths)
 
 
+def test_a_pptx_is_sampled_by_its_slides_in_the_worker() -> None:
+    from auto_ontology.documents.tests.support import returns_deck
+
+    deck = returns_deck()
+    found = samples(["wwi_returns.pptx"], lambda path, max_bytes: deck)
+    text = found["wwi_returns.pptx"] or ""
+    assert text.startswith(
+        "Slide 1: Wide World Importers: returns\nOrder desk training"
+    )
+    assert "Slide 2: Returning stock\nCheck the order line" in text
+    assert "Ask the customer for the invoice number." in text
+    assert "RET | Return" in text
+
+
 def test_the_model_is_told_each_kind_in_the_terms_members_use() -> None:
     told: list[str] = []
 

@@ -170,6 +170,37 @@ def test_an_xlsx_sheet_is_trimmed_to_the_cells_that_hold_values() -> None:
     assert (block.row_numbers, block.columns) == ((4, 6), ("C", "D"))
 
 
+def test_a_pptx_is_read_slide_by_slide_with_its_tables_and_notes() -> None:
+    from auto_ontology.documents.tests.support import returns_deck
+
+    document = read("wwi_returns.pptx", returns_deck())
+    assert (document.format, document.pages, document.unread) == ("pptx", 0, ())
+    assert [(block.kind, block.headings, block.text) for block in document.blocks] == [
+        (PARAGRAPH, ("Slide 1: Wide World Importers: returns",), "Order desk training"),
+        (
+            PARAGRAPH,
+            ("Slide 2: Returning stock",),
+            "Check the order line\nBook the return within 14 days",
+        ),
+        (
+            PARAGRAPH,
+            ("Slide 2: Returning stock", "Speaker notes"),
+            "Ask the customer for the invoice number.",
+        ),
+        (TABLE, ("Slide 3: Return codes",), ""),
+        (
+            PARAGRAPH,
+            ("Slide 3: Return codes",),
+            "Backorder: an order line that waits for stock.",
+        ),
+        (PARAGRAPH, ("Slide 4",), "Questions go to the order desk."),
+    ]
+    table = document.blocks[3]
+    assert table.header == ("Code", "Meaning")
+    assert table.rows == (("RET", "Return"), ("BO", "Backorder"))
+    assert [block.offset for block in document.blocks] == list(range(6))
+
+
 def test_markdown_is_read_by_its_structure() -> None:
     document = _read("wwi_handbook.md")
     assert document.format == "markdown"
@@ -245,7 +276,8 @@ def test_an_encrypted_pdf_is_read_only_without_a_password() -> None:
         ("broken.pdf", b"%PDF-1.4\nnot a pdf", "the pdf file cannot be read"),
         ("broken.docx", b"PK\x03\x04 not a zip", "the docx file cannot be read"),
         ("broken.xlsx", b"not a workbook", "the xlsx file cannot be read"),
-        ("slides.pptx", b"PK", r"\.pptx is not read"),
+        ("slides.pptx", b"PK", "the pptx file cannot be read"),
+        ("slides.ppt", b"\xd0\xcf\x11\xe0", r"\.ppt is not read"),
         ("README", b"text", "no suffix is not read"),
     ],
 )

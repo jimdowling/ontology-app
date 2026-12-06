@@ -119,10 +119,10 @@ def _serve(connection: Connection) -> None:
 
 
 class Parser:
-    """PDF, DOCX and XLSX files read into text in a worker process, one at a
-    time, each within ``seconds``; a worker that overruns is killed, the
-    file counts as unreadable and the next file gets a new worker. Use it in
-    a ``with`` block, which ends the worker."""
+    """PDF, DOCX, XLSX and PPTX files read into text in a worker process,
+    one at a time, each within ``seconds``; a worker that overruns is
+    killed, the file counts as unreadable and the next file gets a new
+    worker. Use it in a ``with`` block, which ends the worker."""
 
     def __init__(
         self,

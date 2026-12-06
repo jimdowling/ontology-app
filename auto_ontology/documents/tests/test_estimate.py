@@ -31,6 +31,7 @@ LISTED = [
     _info("orders/wwi_order_guide.docx", 37_591),
     _info("orders/wwi_order_guide_draft.docx", 37_000),
     _info("wwi_codes.xlsx", 8_621),
+    _info("wwi_returns.pptx", 31_000),
     _info("logo.png", 12_000),
 ]
 
@@ -39,6 +40,7 @@ def test_passages_follow_the_readmes_sizes() -> None:
     assert passages("a.pdf", 48_001) == 3
     assert passages("a.md", 3_416) == 5
     assert passages("a.docx", 37_591) == 6
+    assert passages("a.pptx", 300_001) == 3
     assert passages("a.txt", 0) == 1
     assert passages("a.png", 12_000) == 0
     assert embed_rate("cpu") == 2 * CPU_RATE_PER_CORE
@@ -48,15 +50,16 @@ def test_passages_follow_the_readmes_sizes() -> None:
 
 def test_a_count_follows_the_entrys_recursion_and_patterns() -> None:
     every = count(DocumentsEntry(ROOT, ("guide",), exclude=("*draft*",)), LISTED)
-    assert (every.files, every.matched, every.readable) == (6, 5, 4)
-    assert every.by_extension == {"pdf": 1, "md": 1, "docx": 1, "xlsx": 1}
-    assert every.bytes == 8_258 + 3_416 + 37_591 + 8_621
-    assert every.passages_estimate == 1 + 5 + 6 + 2
+    assert (every.files, every.matched, every.readable) == (7, 6, 5)
+    assert every.by_extension == {"pdf": 1, "md": 1, "docx": 1, "xlsx": 1, "pptx": 1}
+    assert every.bytes == 8_258 + 3_416 + 37_591 + 8_621 + 31_000
+    assert every.passages_estimate == 1 + 5 + 6 + 2 + 1
     assert every.matched_sample == [
         "wwi_glossary.pdf",
         "wwi_handbook.md",
         "orders/wwi_order_guide.docx",
         "wwi_codes.xlsx",
+        "wwi_returns.pptx",
     ]
     assert every.left_out_sample == ["orders/wwi_order_guide_draft.docx", "logo.png"]
     assert not every.truncated

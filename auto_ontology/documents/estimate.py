@@ -12,8 +12,9 @@ which the documents job refuses before downloading it. A PDF makes one per
 :data:`PDF_BYTES`, the median over a large set of PDFs, whose pages hold
 images and fonts beside their text; Markdown and text one per
 :data:`TEXT_BYTES`, as the splitter cuts long text; a Word or Excel file one
-per :data:`OFFICE_BYTES`, coarser, since the text is compressed inside it.
-Every readable file makes at least one.
+per :data:`OFFICE_BYTES`, coarser, since the text is compressed inside it;
+a PowerPoint deck one per :data:`PPTX_BYTES`, whose masters, layouts and
+pictures outweigh its text. Every readable file makes at least one.
 """
 
 from __future__ import annotations
@@ -33,7 +34,15 @@ PDF_BYTES = 24_000
 #: The wwi order guide, 37,591 bytes of DOCX, makes 5 passages by the
 #: README's count of its text.
 OFFICE_BYTES = 7_500
-_BYTES = {"pdf": PDF_BYTES, "docx": OFFICE_BYTES, "xlsx": OFFICE_BYTES}
+#: A hypothesis until a set of decks measures it: a deck of 20 slides in
+#: 2 MB, about 500 characters a slide, makes 13 passages of 800 characters.
+PPTX_BYTES = 150_000
+_BYTES = {
+    "pdf": PDF_BYTES,
+    "docx": OFFICE_BYTES,
+    "xlsx": OFFICE_BYTES,
+    "pptx": PPTX_BYTES,
+}
 
 #: Passages of about 800 characters embedded a second, by embedding mode
 #: (plan section 7 item 9): an endpoint of the OpenAI API, the gateway's or
