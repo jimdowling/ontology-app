@@ -34,6 +34,7 @@ const GRAPH_QUERIES: Record<string, TextKey> = {
 
 const GRAPH_PARAMETERS: Record<string, TextKey> = {
 	type: 'chat.query.graph.parameters.type',
+	types: 'chat.query.graph.parameters.types',
 	state: 'chat.query.graph.parameters.state',
 	contains: 'chat.query.graph.parameters.contains',
 	depth: 'chat.query.graph.parameters.depth',
@@ -65,7 +66,11 @@ const graphRows = (graph: GraphRecord): [string, string][] => {
 	const rows: [string, string][] = [[t('chat.query.graph.query'), query]];
 	for (const [key, label] of Object.entries(GRAPH_PARAMETERS)) {
 		const value = graph.parameters[key];
-		if (value != null) rows.push([t(label), String(value)]);
+		// A count of several types names each under Types, the first included.
+		if (key === 'type' && graph.parameters.types != null) continue;
+		if (value != null) {
+			rows.push([t(label), Array.isArray(value) ? value.join(', ') : String(value)]);
+		}
 	}
 	for (const [key, label] of Object.entries(NAMES)) {
 		const found = graph.resolved[key];

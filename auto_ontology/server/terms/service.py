@@ -34,7 +34,7 @@ def list_terms_page(
     """Assemble one page of the Terms list, or of one ``view`` of it, with
     its per-card count breakdowns and how many Terms each view holds under
     *search*, *certified* and *zone_ids* (``view_totals``). Each Term
-    carries its ``source`` and review ``state``
+    carries its ``source``, review ``state`` and ``source_lost``
     (:func:`~auto_ontology.dal.terms.term_origins`).
 
     Resolving *zone_ids* to accessible catalog ids costs several store round
@@ -64,7 +64,11 @@ def list_terms_page(
     origins = terms_dal.term_origins(term["id"] for term in terms)
     for term in terms:
         term["glossary"] = term["id"] in glossary
-        term.update(origins.get(term["id"], {"source": None, "state": None}))
+        term.update(
+            origins.get(
+                term["id"], {"source": None, "state": None, "source_lost": None}
+            )
+        )
     # `terms` only holds every matching term when neither paging argument was
     # given — a `skip` alone (no `limit`) still returns a partial read, so it
     # needs the same separate count query and the same page-scoped id list.

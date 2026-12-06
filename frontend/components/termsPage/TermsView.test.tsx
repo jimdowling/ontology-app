@@ -168,6 +168,19 @@ describe('the compact Terms', () => {
 		expect(counted.getAllByText('Column Attributes')).toHaveLength(1);
 	});
 
+	it('says that the document of a Term from a document is gone', async () => {
+		const kept = { ...fromDocument('t-dock', 'Dock-to-stock time'), source_lost: true };
+		vi.spyOn(termsApi, 'list').mockResolvedValue(page([...desk, kept], 1, 1));
+		renderTerms();
+
+		const rows = await openCompact();
+		const row = within(rows).getByText('Dock-to-stock time').closest('li') as HTMLElement;
+		expect(row.textContent).toContain('Its document is gone');
+		expect(row.textContent).not.toContain('From a document');
+		const backorder = within(rows).getByText('Backorder').closest('li') as HTMLElement;
+		expect(backorder.textContent).toContain('From a document');
+	});
+
 	it('certifies every Term selected in one request and reads the list again', async () => {
 		const list = vi.spyOn(termsApi, 'list').mockResolvedValue(page(desk, 1, 1));
 		const bulk = vi

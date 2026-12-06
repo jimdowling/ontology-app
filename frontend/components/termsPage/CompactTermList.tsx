@@ -33,6 +33,11 @@ type CompactTermListProps = {
 
 const fromDocument = (term: Term) => term.source === TermSource.Document;
 
+const origin = (term: Term): string => {
+	if (!fromDocument(term)) return t('terms.compact.fromData');
+	return term.source_lost ? t('terms.compact.documentGone') : t('terms.compact.fromDocument');
+};
+
 type Outcome = {
 	done: string[];
 	/** Each id not changed, with the reason. */
@@ -197,9 +202,7 @@ export const CompactTermList = ({
 									{term.synonyms?.join(', ')}
 								</span>
 								<span className="shrink-0 text-xs text-muted-foreground">
-									{fromDocument(term)
-										? t('terms.compact.fromDocument')
-										: t('terms.compact.fromData')}
+									{origin(term)}
 								</span>
 								<CertificationBadge status={term.certification} />
 							</div>

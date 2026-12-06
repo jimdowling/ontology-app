@@ -638,14 +638,16 @@ def glossary_ids(term_ids: Iterable[str]) -> set[str]:
 
 
 def term_origins(term_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
-    """``{term_id: {source, state}}`` for those of ``term_ids`` that
-    :func:`fetch_all_terms` would return: ``source`` is ``document`` for a
-    Term a document made and ``semantic`` for one compile made for a table;
-    ``state`` is a document's Term's review state (``extracted`` or
-    ``certified``) and ``None`` for a Term from data."""
+    """``{term_id: {source, state, source_lost}}`` for those of ``term_ids``
+    that :func:`fetch_all_terms` would return: ``source`` is ``document``
+    for a Term a document made and ``semantic`` for one compile made for a
+    table; ``state`` is a document's Term's review state (``extracted`` or
+    ``certified``) and ``None`` for a Term from data; ``source_lost`` is
+    whether a document's Term outlived its document, which was removed."""
     match, parameters = _visible_terms(term_ids=sorted(set(term_ids)))
     rows = cypher.read(
-        f"{match}RETURN t.id AS id, t.source AS source, t.state AS state",
+        f"{match}RETURN t.id AS id, t.source AS source, t.state AS state,"
+        " coalesce(t.source_lost, false) AS source_lost",
         **parameters,
     )
     document = graph_schema.DOCUMENT_SOURCE
@@ -655,6 +657,7 @@ def term_origins(term_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
             "state": (row["state"] or "extracted")
             if row["source"] == document
             else None,
+            "source_lost": bool(row["source_lost"]) and row["source"] == document,
         }
         for row in rows
     }

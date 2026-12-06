@@ -1708,6 +1708,15 @@ def test_the_next_run_cleans_what_the_rules_no_longer_state(world, sales) -> Non
     assert not {"D", "SALES_ORDERS", "SKU", "Colour"} & set(terms)
     assert (terms["S"]["state"], terms["C"]["state"]) == ("certified", "rejected")
     assert terms["Date"]["source_lost"]
+    # The Terms list says so too, as Extracted items does.
+    from auto_ontology.server.terms.service import list_terms_page
+
+    listed = {term["name"]: term for term in list_terms_page()["terms"]}
+    assert (listed["Date"]["source"], listed["Date"]["source_lost"]) == (
+        "document",
+        True,
+    )
+    assert listed["S"]["source_lost"] is False
 
 
 def test_a_term_an_older_run_made_of_a_relations_end_goes_with_the_relation(

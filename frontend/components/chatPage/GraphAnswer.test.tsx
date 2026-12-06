@@ -125,6 +125,25 @@ describe('a graph answer', () => {
 		expect(within(section).queryByText('Semantic project')).toBeNull();
 	});
 
+	it('names each type a count of several counts, under Types', () => {
+		const counted: SemanticQuery = {
+			...GRAPH,
+			graph: {
+				...GRAPH.graph!,
+				query: 'count',
+				parameters: { type: 'Term', types: ['Term', 'Role', 'System'] },
+				resolved: {},
+			},
+		};
+		render(<SemanticQuerySection query={counted} />);
+
+		const section = screen.getByRole('region', { name: 'Semantic query' });
+		const row = (term: string) =>
+			within(section).getByText(term).nextElementSibling?.textContent ?? null;
+		expect(row('Types')).toBe('Term, Role, System');
+		expect(within(section).queryByText('Type')).toBeNull();
+	});
+
 	it('shows its query in the language of the app', () => {
 		setCatalog('fr', {
 			'chat.query.graph.query': 'Requête du graphe',

@@ -617,6 +617,8 @@ class TermListItem(Term):
     source: str | None = None
     #: A document's Term's review state: ``extracted`` or ``certified``.
     state: str | None = None
+    #: Whether a document's Term outlived its document, which was removed.
+    source_lost: bool | None = None
 
 
 class TermCountEntry(ApiModel):

@@ -277,7 +277,7 @@
 	"documents.remove.failure": "{name}: {reason}",
 	"documents.remove.fileNotRemoved": "It was not removed.",
 	"documents.remove.filesLeave": {
-		"one": "{count} file leave the index and the ontology. The files stay in the project's file system.",
+		"one": "{count} file leaves the index and the ontology. The file stays in the project's file system.",
 		"other": "{count} files leave the index and the ontology. The files stay in the project's file system."
 	},
 	"documents.remove.jobStarted": "The documents job started and takes them out.",

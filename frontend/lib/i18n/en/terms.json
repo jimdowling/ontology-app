@@ -33,6 +33,7 @@
 	"terms.certificationFailed": "Failed to update certification",
 	"terms.compact.certify": "Certify",
 	"terms.compact.fromData": "From data",
+	"terms.compact.documentGone": "Its document is gone",
 	"terms.compact.fromDocument": "From a document",
 	"terms.compact.listLabel": "Terms",
 	"terms.compact.loaded": {
@@ -63,6 +64,7 @@
 	"terms.documents.help": "What the system's documents state of this Term, each with the passage it comes from. It is used at once; a person certifies or rejects it.",
 	"terms.documents.narrower": "Narrower Terms",
 	"terms.documents.open": "Open {name}",
+	"terms.documents.sourceLost": "The document this Term was read from was removed. The Term stays because a person certified or edited it, with no file to cite.",
 	"terms.documents.title": "From documents",
 	"terms.entities.certified": "Certified columns",
 	"terms.entities.certifiedBy": "Certified by {who}",

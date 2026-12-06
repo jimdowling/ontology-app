@@ -51,7 +51,7 @@ export type GraphItem = { id: string; type: string; name: string };
 export type GraphRecord = {
 	/** `count`, `list`, `neighbours`, `process`, `path` or `gaps`. */
 	query: string;
-	parameters: Record<string, string | number>;
+	parameters: Record<string, string | number | string[]>;
 	/** What each name of the query was taken for, and what fit as well. */
 	resolved: Record<
 		string,

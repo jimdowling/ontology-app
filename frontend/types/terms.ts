@@ -41,6 +41,8 @@ export type Term = {
 	source?: string | null;
 	/** A document's Term's review state: `extracted` or `certified`. */
 	state?: string | null;
+	/** A document's Term that outlived its document, which was removed. */
+	source_lost?: boolean | null;
 	/**
 	 * Chips on the list card. The paged list resolves them with the page.
 	 * Absent only on a response that predates that, which the card treats as

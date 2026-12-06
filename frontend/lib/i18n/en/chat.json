@@ -64,6 +64,7 @@
 	"chat.query.graph.parameters.relationship": "Relationship",
 	"chat.query.graph.parameters.state": "State",
 	"chat.query.graph.parameters.type": "Type",
+	"chat.query.graph.parameters.types": "Types",
 	"chat.query.graph.queries.count": "Count",
 	"chat.query.graph.queries.gaps": "Missing",
 	"chat.query.graph.queries.list": "List",

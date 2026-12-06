@@ -71,6 +71,9 @@ export const TermDocumentsSection = ({
 			),
 		);
 	const { definitions, broader, narrower, related, rules } = termStatements(termId, items);
+	const sourceLost = items.some(
+		(item) => item.kind === 'Term' && item.id === termId && item.source_lost,
+	);
 
 	const row = (item: DocumentItem, other: DocumentItemEnd | null) => (
 		<li key={`${item.kind}-${item.id}`} className="space-y-1 py-3">
@@ -100,6 +103,11 @@ export const TermDocumentsSection = ({
 					{t('terms.documents.title')}
 				</h2>
 				<p className="text-sm text-muted-foreground">{t('terms.documents.help')}</p>
+				{sourceLost && (
+					<p className="mt-2 text-sm text-foreground">
+						{t('terms.documents.sourceLost')}
+					</p>
+				)}
 			</header>
 			{definitions.length > 0 && (
 				<Group title={t('terms.documents.definition')}>

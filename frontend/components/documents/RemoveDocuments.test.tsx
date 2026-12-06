@@ -104,6 +104,25 @@ describe('removing documents from Data > Documents', () => {
 		expect(glossary.disabled).toBe(true);
 	});
 
+	it('says one file leaves, in the singular', async () => {
+		mockDocuments();
+		vi.spyOn(documentsApi, 'remove').mockImplementation(async (ids, dryRun) => ({
+			data: { ...answer(ids, dryRun, []), counts: dryRun ? { ...COUNTS, files: 1 } : null },
+			job: null,
+		}));
+		renderWithMe(<DocumentsDataView />, ADMIN, '/data?view=documents&tab=entries');
+		await entriesTab();
+
+		select('wwi_glossary.pdf');
+		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+
+		const dialog = await screen.findByRole('dialog');
+		await within(dialog).findByText(
+			"1 file leaves the index and the ontology. The file stays in the project's file system.",
+		);
+		expect(dialog.textContent).toContain('Remove 1 file?');
+	});
+
 	it('keeps a file it could not remove chosen, with the reason', async () => {
 		mockDocuments();
 		vi.spyOn(documentsApi, 'remove').mockImplementation(async (ids, dryRun) =>

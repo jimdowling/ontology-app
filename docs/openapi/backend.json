@@ -8534,6 +8534,17 @@
             ],
             "title": "Source"
           },
+          "source_lost": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Lost"
+          },
           "state": {
             "anyOf": [
               {
