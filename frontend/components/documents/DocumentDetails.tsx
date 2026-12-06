@@ -147,12 +147,11 @@ const KindsEditor = ({ document, onSaved }: KindsEditorProps) => {
 
 	return (
 		<div className="space-y-1">
-			<div className="flex flex-wrap items-center gap-3">
-				<span className="text-xs font-medium text-muted-foreground">Read as</span>
+			<div role="group" aria-label="Read as" className="flex flex-wrap items-center gap-3">
 				{Object.values(DocumentKind).map((kind) => (
 					<label
 						key={kind}
-						className="flex cursor-pointer items-center gap-1.5 text-sm text-foreground"
+						className="flex cursor-pointer items-center gap-1.5 text-foreground"
 					>
 						<input
 							type="checkbox"
@@ -349,7 +348,17 @@ export const DocumentDetails = ({ document, entry, kind, onClose }: DocumentDeta
 				</a>
 			)}
 			<dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1">
-				<Field label="Read as">{kindsLabel(document.kinds)}</Field>
+				<Field label="Read as">
+					{canDecide ? (
+						<KindsEditor
+							key={document.kinds.join(',')}
+							document={document}
+							onSaved={changed}
+						/>
+					) : (
+						kindsLabel(document.kinds)
+					)}
+				</Field>
 				<Field label="Entry">
 					{entry != null ? (
 						<Link
@@ -398,13 +407,8 @@ export const DocumentDetails = ({ document, entry, kind, onClose }: DocumentDeta
 					{document.error}
 				</p>
 			)}
-			{canDecide && (
+			{canDecide && (hasPagesToScan(document) || refusal != null) && (
 				<div className="space-y-2 border-t border-border pt-2">
-					<KindsEditor
-						key={document.kinds.join(',')}
-						document={document}
-						onSaved={changed}
-					/>
 					{hasPagesToScan(document) && (
 						<div className="flex flex-wrap items-center gap-2">
 							<Button

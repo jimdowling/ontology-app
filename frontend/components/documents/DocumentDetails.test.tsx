@@ -212,6 +212,25 @@ describe('the kinds and the scan in the details', () => {
 		expect(scan).toHaveBeenCalledWith('doc-notice');
 	});
 
+	it('are edited where the panel says what the file is read as, under one label', () => {
+		const { panel } = details(GLOSSARY, EDITOR);
+
+		expect(within(panel).getAllByText('Read as')).toHaveLength(1);
+		const readAs = within(panel).getByText('Read as', { selector: 'dt' })
+			.nextElementSibling as HTMLElement;
+		const kinds = within(readAs).getByRole('group', { name: 'Read as' });
+		expect(
+			within(kinds)
+				.getAllByRole('checkbox')
+				.map((box) => [box.parentElement?.textContent, (box as HTMLInputElement).checked]),
+		).toEqual([
+			['Glossary', true],
+			['Guide', false],
+			['Other', false],
+		]);
+		expect(within(readAs).getByRole('button', { name: /Save the kinds/ })).toBeTruthy();
+	});
+
 	it('offer no scan of a file without pages to scan', () => {
 		details(HANDBOOK, EDITOR);
 		expect(screen.queryByRole('button', { name: /Ask for a scan/ })).toBeNull();
