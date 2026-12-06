@@ -2,16 +2,19 @@
 // All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BackPanelLayout } from '@/common/BackPanelLayout';
 import type { NodePatch } from '@/api/types';
 import type { BreadcrumbItem } from '@/common/Breadcrumbs';
 import { EmptyState } from '@/common/EmptyState';
-import { Icon, IconName } from '@/common/icons';
+import { IconName } from '@/common/icons';
+import { PageHeader } from '@/common/PageHeader';
+import { tabClass } from '@/common/Tabs';
 import { DocumentsDataView } from '@/components/documents/DocumentsDataView';
 import { DOCUMENTS_VIEW, documentsHref, kindFilterOf } from '@/lib/documents';
+import { documentQueries } from '@/lib/queries/documents';
 import { useBreadcrumbTrail } from '@/contexts/BreadcrumbContext';
 import { SkeletonBlock, SkeletonCard, SkeletonRows } from '@/common/Skeleton';
 import { DataModels } from '@/enums/datasources';
@@ -41,18 +44,38 @@ import { datasources } from '@/api/datasources';
 
 export type DataWorkspaceViewProps = Record<string, never>;
 
-const DocumentsLink = ({ selected, kind }: { selected: boolean; kind?: KindFilter | null }) => (
-	<Link
-		to={documentsHref({ kind })}
-		aria-current={selected ? 'page' : undefined}
-		className={`mx-3 mb-2 flex min-h-9 items-center gap-2 rounded-lg px-3 text-sm font-medium sm:mx-4 ${
-			selected ? 'bg-muted text-foreground' : 'text-foreground hover:bg-muted/90'
-		}`}
-	>
-		<Icon name={IconName.Document} className="size-4 text-muted-foreground" />
-		Documents
-	</Link>
-);
+/**
+ * The Data page's two views, as tabs at its head: the catalog, and the
+ * documents with how many files are indexed. The link to the documents keeps
+ * their kind filter while they are open.
+ */
+const DataTabs = ({ documentsView, kind }: { documentsView: boolean; kind: KindFilter | null }) => {
+	const documents = useQuery(documentQueries.list());
+	const tabs = [
+		{ label: 'Catalog', href: '/data', selected: !documentsView, count: undefined },
+		{
+			label: 'Documents',
+			href: documentsHref({ kind }),
+			selected: documentsView,
+			count: documents.data?.length,
+		},
+	];
+	return (
+		<nav aria-label="Data views" className="flex flex-wrap items-center gap-x-1 gap-y-1">
+			{tabs.map(({ label, href, selected, count }) => (
+				<Link
+					key={label}
+					to={href}
+					aria-current={selected ? 'page' : undefined}
+					className={tabClass(selected)}
+				>
+					{label}
+					{count != null && <span className="text-muted-foreground">{count}</span>}
+				</Link>
+			))}
+		</nav>
+	);
+};
 
 type CatalogNodePatch = Partial<Database> & Partial<Schema> & Partial<Table> & Partial<Column>;
 
@@ -408,8 +431,32 @@ export function DataWorkspaceView() {
 
 	const canEditFocusedCatalog = can(Permission.CatalogEdit);
 
+	const page = (body: ReactNode) => (
+		<div className="flex h-full w-full flex-col bg-background">
+			<PageHeader
+				title="Data"
+				icon={IconName.Database}
+				tabs={
+					<DataTabs
+						documentsView={documentsView}
+						kind={kindFilterOf(searchParams.get('kind'))}
+					/>
+				}
+			/>
+			<div className="flex min-h-0 flex-1">{body}</div>
+		</div>
+	);
+
+	if (documentsView) {
+		return page(
+			<main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+				<DocumentsDataView />
+			</main>,
+		);
+	}
+
 	if (loadError) {
-		return (
+		return page(
 			<div className="mx-auto flex w-full max-w-lg flex-1 flex-col items-center justify-center px-4 py-16 text-center">
 				<div className="rounded-lg border border-destructive/30 bg-card px-8 py-10 shadow-xl dark:shadow-none">
 					<div
@@ -425,12 +472,12 @@ export function DataWorkspaceView() {
 						{loadError}
 					</pre>
 				</div>
-			</div>
+			</div>,
 		);
 	}
 
 	if (loading && databases.length === 0) {
-		return (
+		return page(
 			<div className="flex h-full flex-1" role="status" aria-label="Loading databases">
 				<aside className="w-72 border-r border-border p-4">
 					<SkeletonBlock className="mb-5 h-6 w-24" />
@@ -440,65 +487,50 @@ export function DataWorkspaceView() {
 					<SkeletonCard rows={4} />
 					<SkeletonCard rows={4} />
 				</main>
-			</div>
+			</div>,
 		);
 	}
 
 	if (!workspaceDb) {
-		return documentsView ? (
-			<main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-				<DocumentsDataView />
-			</main>
-		) : (
+		return page(
 			<div className="flex flex-1 flex-col">
 				<EmptyState
 					variant={EmptyStateVariant.Borderless}
 					icon={IconName.Database}
 					title="No Databases Found"
 				/>
-				<DocumentsLink selected={false} />
-			</div>
+			</div>,
 		);
 	}
 
-	return (
+	return page(
 		<BackPanelLayout
 			panelAriaLabel="Datasource tree"
 			expandAriaLabel="Expand explorer"
 			collapseAriaLabel="Collapse explorer"
 			panel={
-				<div className="flex min-h-0 flex-1 flex-col">
-					<DataTree
-						key="data-catalog-tree"
-						initialDatabases={treeDatabases}
-						selectedId={documentsView ? undefined : (treeFocusId ?? undefined)}
-						pathBase="/data"
-						onTreeDataUpdated={handleTreeDataUpdated}
-					/>
-					<DocumentsLink
-						selected={documentsView}
-						kind={kindFilterOf(searchParams.get('kind'))}
-					/>
-				</div>
+				<DataTree
+					key="data-catalog-tree"
+					initialDatabases={treeDatabases}
+					selectedId={treeFocusId ?? undefined}
+					pathBase="/data"
+					onTreeDataUpdated={handleTreeDataUpdated}
+				/>
 			}
 		>
 			<main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-				{documentsView ? (
-					<DocumentsDataView />
-				) : (
-					<SinglePageView
-						dataId={workspaceDataId}
-						treeFocusId={treeFocusId}
-						treeDataEpoch={treeDataEpoch}
-						getSinglePage={getSinglePage}
-						onPatchEdits={handleSave}
-						onDataTableRowClick={handleDataTableRowClick}
-						onCertificationChange={handleCertificationChange}
-						onDataTableCertificationChange={handleChildCertificationChange}
-						canCertifyDataTableRow={() => canEditFocusedCatalog}
-						hideEditToolbar={!canEditFocusedCatalog}
-					/>
-				)}
+				<SinglePageView
+					dataId={workspaceDataId}
+					treeFocusId={treeFocusId}
+					treeDataEpoch={treeDataEpoch}
+					getSinglePage={getSinglePage}
+					onPatchEdits={handleSave}
+					onDataTableRowClick={handleDataTableRowClick}
+					onCertificationChange={handleCertificationChange}
+					onDataTableCertificationChange={handleChildCertificationChange}
+					canCertifyDataTableRow={() => canEditFocusedCatalog}
+					hideEditToolbar={!canEditFocusedCatalog}
+				/>
 			</main>
 			<Toast
 				open={certError != null}
@@ -506,6 +538,6 @@ export function DataWorkspaceView() {
 				variant={ToastVariant.Error}
 				onClose={() => setCertError(null)}
 			/>
-		</BackPanelLayout>
+		</BackPanelLayout>,
 	);
 }
