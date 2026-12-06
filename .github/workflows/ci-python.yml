@@ -47,12 +47,9 @@ jobs:
       matrix:
         include:
           - versions: uv.lock
-          # The versions and the Python of the python-app-pipeline image, which
-          # Hopsworks Python apps run on, with the cpu extra at the versions
-          # python-feature-pipeline carries, which the ontology app runs on.
-          # A freeze of python-feature-pipeline replaces the constraints file
-          # once that image is published with them.
-          - versions: python-app-pipeline
+          # The versions and the Python of the python-agent-pipeline image,
+          # which the ontology app and its jobs run on, with the cpu extra.
+          - versions: python-agent-pipeline
             python: '3.13'
 
     env:
@@ -74,11 +71,11 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
-      - name: Resolve against python-app-pipeline's versions
-        if: matrix.versions == 'python-app-pipeline'
+      - name: Resolve against python-agent-pipeline's versions
+        if: matrix.versions == 'python-agent-pipeline'
         run: >-
           uv pip compile pyproject.toml --extra cpu
-          -c dev_tools/constraints/python-app-pipeline.txt
+          -c dev_tools/constraints/python-agent-pipeline.txt
           --python-version ${{ matrix.python }}
           --python-platform x86_64-manylinux_2_28
           --no-header
@@ -87,12 +84,12 @@ jobs:
         if: matrix.versions == 'uv.lock'
         run: uv sync --locked
 
-      - name: Install dependencies at python-app-pipeline's versions
-        if: matrix.versions == 'python-app-pipeline'
+      - name: Install dependencies at python-agent-pipeline's versions
+        if: matrix.versions == 'python-agent-pipeline'
         run: |
           echo "UV_PYTHON=${{ matrix.python }}" >> "$GITHUB_ENV"
           uv venv --python ${{ matrix.python }}
-          uv pip install -c dev_tools/constraints/python-app-pipeline.txt -e '.[cpu]' --group dev
+          uv pip install -c dev_tools/constraints/python-agent-pipeline.txt -e '.[cpu]' --group dev
 
       # pdftotext, which the app reads a PDF's classification sample with;
       # the runner image does not ship it.

@@ -101,7 +101,7 @@ def ingest_job(cron: str | None = "0 0 2 * * ?") -> FakeJob:
             "type": "pythonJobConfiguration",
             "appName": "sales-ontology-ingest",
             "appPath": "/Projects/sales/Users/meb10000/sales-ontology/jobs/ingest.py",
-            "environmentName": "python-feature-pipeline",
+            "environmentName": "python-agent-pipeline",
             "defaultArgs": "--config Users/meb10000/sales-ontology/ontology.yaml",
             "resourceConfig": {"cores": 2.0, "memory": 4096, "gpus": 0},
         },

@@ -2,8 +2,8 @@
 # All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Hopsworks installs this package from git into a clone of the
-# python-feature-pipeline environment; these targets cover local development only.
+# Hopsworks installs this package from git into the python-agent-pipeline
+# environment or a clone of it; these targets cover local development only.
 
 NDB := docker compose -f dev_tools/ndb/docker-compose.yml
 TEST_ENV := MYSQL_HOST=127.0.0.1 MYSQL_PORT=33306 MYSQL_USER=root MYSQL_PASSWORD=ndbtest MYSQL_DB=ontology AUTO_ONTOLOGY_VDB=memory

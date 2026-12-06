@@ -440,7 +440,7 @@ def test_an_environment_without_torch_is_refused_naming_the_image_and_the_modes(
         embedding_cpu.check(_config())
     message = str(refused.value)
     assert "has no torch" in message
-    assert "python-feature-pipeline" in message
+    assert "python-agent-pipeline" in message
     assert "embedding.mode to deployment" in message
 
 

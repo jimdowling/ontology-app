@@ -346,10 +346,10 @@ def check(config: EmbeddingConfig) -> str:
         raise ModelConfigError(
             "embedding.mode cpu loads the embedding model in this process, and "
             f"its environment has no {' or '.join(missing)}: run the system in "
-            "an environment of python-feature-pipeline from a Hopsworks release "
-            "that carries torch and sentence-transformers, or set "
-            "embedding.mode to deployment, for the project's CPU embedding "
-            "deployment, or to gateway"
+            "python-agent-pipeline or an environment cloned from it, which carry "
+            "torch and sentence-transformers, or set embedding.mode to "
+            "deployment, for the project's CPU embedding deployment, or to "
+            "gateway"
         )
     files = _files(config)
     if files is None:
