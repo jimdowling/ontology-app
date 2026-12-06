@@ -19,8 +19,21 @@ const readDocuments = async (): Promise<DocumentSummary[]> => {
 	return res.data ?? [];
 };
 
-/** The system's `documents` entries with the documents job, and its documents. */
+const readIndexedCount = async (): Promise<number | null> => {
+	const res = await documentsApi.indexedCount();
+	if (res.error || res.data == null)
+		throw new Error(res.message ?? 'Failed to count the documents.');
+	return res.data.indexed;
+};
+
+/**
+ * The system's `documents` entries with the documents job, its documents, and
+ * how many of them are indexed. The count's key is under the list's, so what
+ * refreshes the list refreshes it.
+ */
 export const documentQueries = {
 	entries: () => queryOptions({ queryKey: ['document-entries'], queryFn: readEntries }),
 	list: () => queryOptions({ queryKey: ['documents'], queryFn: readDocuments }),
+	indexedCount: () =>
+		queryOptions({ queryKey: ['documents', 'indexed-count'], queryFn: readIndexedCount }),
 };

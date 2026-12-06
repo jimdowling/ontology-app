@@ -21,6 +21,7 @@ import {
 	documentsHref,
 	entryKindsLabel,
 	filterByKind,
+	indexedCount,
 	matchesKind,
 } from '@/lib/documents';
 import { documentQueries } from '@/lib/queries/documents';
@@ -92,7 +93,7 @@ export const IndexedFilesSection = () => {
 	const allEntries = entries.data?.entries ?? [];
 	const shown = filterByKind(allEntries, documents.data ?? [], kind);
 	const { groups, orphans } = documentsByEntry(shown.entries, shown.documents);
-	const count = groups.reduce((sum, group) => sum + group.documents.length, 0) + orphans.length;
+	const count = indexedCount([...groups.flatMap((group) => group.documents), ...orphans]);
 	const nothing = loaded && allEntries.length === 0 && orphans.length === 0;
 	const tableGroups = groups.map(entryGroup);
 	if (orphans.length > 0)

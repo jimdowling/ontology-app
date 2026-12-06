@@ -113,11 +113,11 @@ afterEach(() => {
 });
 
 describe('the indexed files under the Data view', () => {
-	it('lists the files grouped by their entry, with the count in its header', async () => {
+	it('lists the files grouped by their entry, with the count of the indexed ones in its header', async () => {
 		mocked();
 		renderWithMe(<IndexedFilesSection />, READER);
 
-		const toggle = await screen.findByRole('button', { name: 'Indexed files (4)' });
+		const toggle = await screen.findByRole('button', { name: 'Indexed files (1)' });
 		expect(toggle.getAttribute('aria-expanded')).toBe('true');
 		const groups = entryGroups();
 		expect(groups.map((group) => within(group).getByRole('heading').textContent)).toEqual([
@@ -157,7 +157,7 @@ describe('the indexed files under the Data view', () => {
 		mocked();
 		renderWithMe(<IndexedFilesSection />, READER);
 
-		await screen.findByRole('button', { name: 'Indexed files (4)' });
+		await screen.findByRole('button', { name: 'Indexed files (1)' });
 		expect(screen.getAllByRole('table')).toHaveLength(1);
 		const [names] = within(
 			screen.getByRole('table', { name: 'Indexed files by entry' }),
@@ -240,7 +240,8 @@ describe('the indexed files under the Data view', () => {
 		localStorage.setItem(KIND_FILTER_KEY, 'other');
 		renderWithMe(<IndexedFilesSection />, READER);
 
-		await screen.findByRole('button', { name: 'Indexed files (1)' });
+		// The returns notice is listed under Other but could not be read.
+		await screen.findByRole('button', { name: 'Indexed files (0)' });
 		const filter = screen.getByRole('group', { name: 'Show the documents read as' });
 		expect(
 			within(filter).getByRole('button', { name: 'Other' }).getAttribute('aria-pressed'),
@@ -263,7 +264,7 @@ describe('the indexed files under the Data view', () => {
 		mocked();
 		renderWithMe(<IndexedFilesSection />, READER);
 
-		await screen.findByRole('button', { name: 'Indexed files (4)' });
+		await screen.findByRole('button', { name: 'Indexed files (1)' });
 		// The column names, 4 group headers, the line of the entry without files, and 4 files.
 		expect(screen.getAllByRole('row')).toHaveLength(1 + 4 + 1 + 4);
 		expect(screen.queryByText(/doc-refused/)).toBeNull();
@@ -273,16 +274,16 @@ describe('the indexed files under the Data view', () => {
 		mocked();
 		const { unmount } = renderWithMe(<IndexedFilesSection />, READER);
 
-		fireEvent.click(await screen.findByRole('button', { name: 'Indexed files (4)' }));
+		fireEvent.click(await screen.findByRole('button', { name: 'Indexed files (1)' }));
 		expect(
-			screen.getByRole('button', { name: 'Indexed files (4)' }).getAttribute('aria-expanded'),
+			screen.getByRole('button', { name: 'Indexed files (1)' }).getAttribute('aria-expanded'),
 		).toBe('false');
 		expect(screen.queryByRole('table', { name: 'Indexed files by entry' })).toBeNull();
 		expect(localStorage.getItem(FILES_OPEN_KEY)).toBe('false');
 		unmount();
 
 		renderWithMe(<IndexedFilesSection />, READER);
-		const toggle = await screen.findByRole('button', { name: 'Indexed files (4)' });
+		const toggle = await screen.findByRole('button', { name: 'Indexed files (1)' });
 		expect(screen.queryByRole('table', { name: 'Indexed files by entry' })).toBeNull();
 		fireEvent.click(toggle);
 		expect(screen.getByRole('table', { name: 'Indexed files by entry' })).toBeTruthy();

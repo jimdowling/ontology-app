@@ -538,6 +538,48 @@ def test_a_document_the_guard_refuses_now_is_listed_nowhere_even_in_no_entry(
     assert listed() == {**dict.fromkeys(fixtures, "pending"), **leaving}
 
 
+def test_the_count_is_the_indexed_documents_the_list_shows(
+    client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import copy
+
+    from auto_ontology.documents.tests.world import ROOT, World
+    from auto_ontology.hopsworks.config import parse
+    from auto_ontology.hopsworks.tests.test_config import DOCUMENT
+
+    def counted() -> int | None:
+        found = client.get("/api/documents/count", headers=_signed(READER))
+        assert found.status_code == 200, found.text
+        return found.json()["data"]["indexed"]
+
+    assert counted() is None
+
+    notes = "Users/colleague/private/wwi_notes.md"
+    entries = [
+        {"path": ROOT, "kinds": ["other"]},
+        {"path": "Users/colleague/private", "kinds": ["other"]},
+    ]
+    world = World()
+    world.files.put(f"{ROOT}/wwi_broken.pdf", b"not a PDF")
+    world.files.put(notes, b"# Notes\nThe wwi order desk opens at eight.\n")
+    world.run(entries, guard=_Open(None, None))
+    _graph_only(f"{ROOT}/wwi_order_guide_2025.md", "Order line")
+    store = world.store()
+    monkeypatch.setattr(documents, "_store", lambda: store)
+    monkeypatch.setattr(
+        documents, "_guard", lambda: Guard("Users/meb10000/sales-ontology", "meb10000")
+    )
+    configured = copy.deepcopy(DOCUMENT)
+    configured["documents"] = entries
+    monkeypatch.setattr(documents, "_config", lambda: parse(configured))
+
+    listed = client.get("/api/documents", headers=_signed(READER)).json()["data"]
+    states = sorted(d["state"] for d in listed)
+    assert states.count("failed") == 1 and states.count("removing") == 1
+    assert notes not in {d["path"] for d in listed}
+    assert counted() == states.count("indexed") == len(listed) - 2
+
+
 class _Passages:
     """A passages feature group that holds none and remembers what it was
     asked for."""

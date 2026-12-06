@@ -83,6 +83,9 @@
   "GET /api/documents": [
     "catalog:read"
   ],
+  "GET /api/documents/count": [
+    "catalog:read"
+  ],
   "GET /api/documents/entries": [
     "catalog:read"
   ],

@@ -23,6 +23,9 @@ import type {
 export const documentsApi = {
 	list: () => requests.get<ResponseWithCount<DocumentSummary[]>>('documents'),
 
+	/** How many documents the list shows in state `indexed`; null when the app cannot read them. */
+	indexedCount: () => requests.get<{ data: { indexed: number | null } }>('documents/count'),
+
 	/** 409 with the reason when no page can be scanned. */
 	scan: (documentId: string) =>
 		requests.post<{ data: DocumentSummary }>(

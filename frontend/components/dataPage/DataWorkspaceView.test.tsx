@@ -38,9 +38,19 @@ describe('the Data section', () => {
 		expect(catalogTab().getAttribute('href')).toBe('/data');
 		expect(documentsTab().getAttribute('aria-current')).toBeNull();
 		expect(documentsTab().getAttribute('href')).toBe('/data?view=documents');
-		await waitFor(() =>
-			expect(documentsTab().textContent).toBe(`Documents${DOCUMENTS.length}`),
-		);
+		// Two of the five are indexed; the catalog reads the count, never the list.
+		await waitFor(() => expect(documentsTab().textContent).toBe('Documents2'));
+		expect(DOCUMENTS).toHaveLength(5);
+		expect(documentsApi.list).not.toHaveBeenCalled();
+	});
+
+	it('counts the indexed files of the list the documents view reads', async () => {
+		mockDocuments();
+		vi.spyOn(datasources, 'getDBs').mockResolvedValue({ data: [SALES], count: 1 });
+		renderWithMe(<DataWorkspaceView />, READER, '/data?view=documents');
+
+		await waitFor(() => expect(documentsTab().textContent).toBe('Documents2'));
+		expect(documentsApi.indexedCount).not.toHaveBeenCalled();
 	});
 
 	it('keeps the tabs above the catalog when its tree is collapsed', async () => {

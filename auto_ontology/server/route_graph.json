@@ -27,6 +27,7 @@
   "GET /api/dashboard": "none",
   "GET /api/datasources/dbs": "read",
   "GET /api/documents": "read",
+  "GET /api/documents/count": "read",
   "GET /api/documents/entries": "none",
   "GET /api/documents/graph": "read",
   "GET /api/documents/items": "read",

@@ -2269,6 +2269,38 @@
         "title": "DocumentCitation",
         "type": "object"
       },
+      "DocumentCount": {
+        "properties": {
+          "indexed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indexed"
+          }
+        },
+        "required": [
+          "indexed"
+        ],
+        "title": "DocumentCount",
+        "type": "object"
+      },
+      "DocumentCountResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DocumentCount"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "DocumentCountResponse",
+        "type": "object"
+      },
       "DocumentGraph": {
         "additionalProperties": true,
         "description": "What documents state as a graph; empty without documents.",
@@ -10945,6 +10977,28 @@
           }
         },
         "summary": "Classify Files",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/documents/count": {
+      "get": {
+        "description": "How many of the documents ``GET /api/documents`` lists are in state\n``indexed``, without the list: none the path guard refuses now, or\nwhose entry it refuses. ``indexed`` is null when the documents feature\ngroup cannot be read.",
+        "operationId": "count_documents_api_documents_count_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentCountResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Count Documents",
         "tags": [
           "documents"
         ]

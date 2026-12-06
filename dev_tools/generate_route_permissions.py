@@ -72,6 +72,7 @@ EXTRA: dict[str, list[str]] = {
     "POST /api/terms/{}/entities/merge": ["catalog:read"],
     "POST /api/terms/{}/entities/{}/split": ["catalog:read"],
     "GET /api/documents": ["catalog:read"],
+    "GET /api/documents/count": ["catalog:read"],
     "GET /api/documents/items": ["catalog:read"],
     "GET /api/documents/graph": ["catalog:read"],
     "GET /api/documents/processes": ["catalog:read"],

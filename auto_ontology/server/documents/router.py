@@ -53,6 +53,16 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+class DocumentCount(BaseModel):
+    #: Documents in state ``indexed`` the caller sees; null when the
+    #: documents feature group cannot be read.
+    indexed: int | None
+
+
+class DocumentCountResponse(BaseModel):
+    data: DocumentCount
+
+
 class KindsBody(BaseModel):
     """What a document is: a non-empty list of ``glossary`` and ``guide``,
     or ``other`` alone, or null for what its ``documents`` entry says."""
@@ -344,6 +354,30 @@ def _summaries(store: Any, *, reads_passages: bool) -> list[dict[str, Any]]:
     return sorted(out, key=lambda summary: (summary["path"], summary["id"]))
 
 
+def _indexed(store: Any) -> int | None:
+    """How many of the documents :func:`_summaries` lists are ``indexed``;
+    ``None`` when the documents feature group cannot be read."""
+    from auto_ontology.documents.sources import guarded
+
+    if store is None:
+        return None
+    try:
+        rows = store.documents()
+    except Exception:
+        logger.warning("Cannot read the documents feature group", exc_info=True)
+        return None
+    done = graph.extracted()
+    entries = _entries()
+    guard = _guard()
+    return sum(
+        1
+        for document_id, row in rows.items()
+        if row.path
+        and guarded(row.path, entries, guard) is None
+        and _state(row, row.path, done.get(document_id), entries) == "indexed"
+    )
+
+
 def _refused() -> set[str]:
     """The ids of the documents the graph holds that the path guard refuses
     now, or whose entry it refuses (``documents.sources.guarded``): what
@@ -390,6 +424,15 @@ def list_documents(request: Request) -> dict:
         for row in rows:
             row["items"].pop(REJECTED, None)
     return {"data": rows, "count": len(rows)}
+
+
+@router.get("/documents/count", response_model=DocumentCountResponse)
+def count_documents() -> dict:
+    """How many of the documents ``GET /api/documents`` lists are in state
+    ``indexed``, without the list: none the path guard refuses now, or
+    whose entry it refuses. ``indexed`` is null when the documents feature
+    group cannot be read."""
+    return {"data": {"indexed": _indexed(_store())}}
 
 
 @router.post("/documents/{document_id}/scan", response_model=DocumentResponse)

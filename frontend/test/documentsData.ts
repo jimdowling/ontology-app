@@ -129,4 +129,10 @@ export const DOCUMENTS: DocumentSummary[] = [
 export const mockDocuments = (entries = ENTRIES, documents = DOCUMENTS) => {
 	vi.spyOn(documentsApi, 'entries').mockResolvedValue({ data: entries, job: JOB });
 	vi.spyOn(documentsApi, 'list').mockResolvedValue({ data: documents, count: documents.length });
+	vi.spyOn(documentsApi, 'indexedCount').mockResolvedValue({
+		data: {
+			indexed: documents.filter((document) => document.state === DocumentState.Indexed)
+				.length,
+		},
+	});
 };

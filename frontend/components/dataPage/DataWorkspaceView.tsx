@@ -13,7 +13,7 @@ import { IconName } from '@/common/icons';
 import { PageHeader } from '@/common/PageHeader';
 import { tabClass } from '@/common/Tabs';
 import { DocumentsDataView } from '@/components/documents/DocumentsDataView';
-import { DOCUMENTS_VIEW, documentsHref, kindFilterOf } from '@/lib/documents';
+import { DOCUMENTS_VIEW, documentsHref, indexedCount, kindFilterOf } from '@/lib/documents';
 import { documentQueries } from '@/lib/queries/documents';
 import { useBreadcrumbTrail } from '@/contexts/BreadcrumbContext';
 import { SkeletonBlock, SkeletonCard, SkeletonRows } from '@/common/Skeleton';
@@ -47,17 +47,22 @@ export type DataWorkspaceViewProps = Record<string, never>;
 /**
  * The Data page's two views, as tabs at its head: the catalog, and the
  * documents with how many files are indexed. The link to the documents keeps
- * their kind filter while they are open.
+ * their kind filter while they are open. The count comes from the list the
+ * documents view reads anyway, and on the catalog from a count of its own,
+ * so a catalog visit never reads every document.
  */
 const DataTabs = ({ documentsView, kind }: { documentsView: boolean; kind: KindFilter | null }) => {
-	const documents = useQuery(documentQueries.list());
+	const documents = useQuery({ ...documentQueries.list(), enabled: documentsView });
+	const counted = useQuery({ ...documentQueries.indexedCount(), enabled: !documentsView });
+	const listed = documents.data != null ? indexedCount(documents.data) : undefined;
+	const indexed = documentsView ? listed : (counted.data ?? undefined);
 	const tabs = [
 		{ label: 'Catalog', href: '/data', selected: !documentsView, count: undefined },
 		{
 			label: 'Documents',
 			href: documentsHref({ kind }),
 			selected: documentsView,
-			count: documents.data?.length,
+			count: indexed,
 		},
 	];
 	return (

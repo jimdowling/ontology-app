@@ -227,6 +227,10 @@ export const kindsLabel = (kinds: readonly string[]): string => {
 	return found != null ? CLASS_LABEL[found] : kinds.join(', ');
 };
 
+/** How many of `documents` are indexed: the count the Data page's Documents tab and the Indexed files section show. */
+export const indexedCount = (documents: readonly DocumentSummary[]): number =>
+	documents.filter((document) => document.state === DocumentState.Indexed).length;
+
 /** What an entry's files are read as, or that the app has yet to classify an entry whose kinds say `auto`. */
 export const entryKindsLabel = (entry: DocumentsEntryView): string =>
 	entry.app_classification?.state === AppClassificationState.Waiting
