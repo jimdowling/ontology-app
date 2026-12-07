@@ -109,8 +109,9 @@ one is queued or under way, so when a run is done the job reads the file
 again as HopsFS holds it now (:func:`entries_changed`): when its
 ``documents`` entries are not the ones the run read, a member changed them
 while it ran, such as by removing documents, and the job runs again with
-them, unless there are none, each run with its report, at most
-:data:`RUNS` runs. Only the first run scans what ``--scan`` names.
+them, each run with its report, at most :data:`RUNS` runs. Only the first
+run scans what ``--scan`` names. A run with no entry reads no file and
+takes every document out, as removing the last entry asks.
 """
 
 from __future__ import annotations
@@ -1318,9 +1319,6 @@ def main(argv: list[str]) -> int:
     from auto_ontology.utils.llm_invoke import get_llm_client
 
     config = load()
-    if not config.documents:
-        logger.info("ontology.yaml names no documents")
-        return 0
     features = feature_store(config.feature_store)
     project = login()
     store = DocumentStore(
@@ -1383,7 +1381,7 @@ def main(argv: list[str]) -> int:
             or report.extraction.get("failed_calls")
         )
         changed = entries_changed(config)
-        if changed is None or not changed.documents:
+        if changed is None:
             break
         if number == RUNS:
             logger.warning(

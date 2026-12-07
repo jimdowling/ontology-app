@@ -527,6 +527,8 @@ class IndexHashes:
         self._project = project
 
     def hashes(self, directories: Sequence[str]) -> dict[str, str]:
+        if not directories:
+            return {}
         newest: dict[str, Any] = {}
         for group in self._feature_store.get_feature_groups() or ():
             names = {feature.name for feature in getattr(group, "features", ())}

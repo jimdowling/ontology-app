@@ -310,6 +310,17 @@ def test_a_listing_with_a_limit_asks_for_no_page_past_it(monkeypatch) -> None:
 
 #: The glob test vectors hopsworks-ee's factory file count is checked
 #: against (its ``factory/glob-vectors.json``), so both count alike.
+def test_no_directory_reads_no_sync_index() -> None:
+    """A run with no documents entry asks for the hashes under no
+    directory, which reads none of the project's feature groups."""
+
+    class Unread:
+        def get_feature_groups(self) -> list:
+            raise AssertionError("read the feature groups")
+
+    assert sources.IndexHashes(Unread(), "p").hashes([]) == {}
+
+
 GLOB_VECTORS = Path(__file__).parent / "fixtures" / "glob" / "glob-vectors.json"
 
 

@@ -1645,6 +1645,66 @@ def test_entries_changed_during_a_run_are_read_by_the_same_execution(
     assert len(list((tmp_path / "documents" / "runs").glob("*.json"))) == 2
 
 
+def test_removing_the_only_entry_takes_its_file_out(
+    world, monkeypatch, tmp_path
+) -> None:
+    """The wwi handbook's own entry, the only one, is removed: the next
+    execution, which ontology.yaml names no documents for, takes its
+    passages, its row and its statements out."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.hopsworks import config
+    from auto_ontology.jobs import documents as job
+
+    handbook = f"{ROOT}/wwi_handbook.md"
+    run, _ = _job_main(
+        world, monkeypatch, tmp_path, [{"path": handbook, "kinds": ["guide"]}]
+    )
+    assert job.main([]) == 0
+    assert document_id(handbook) in graph.extracted()
+    none_left = dataclasses.replace(config.load(), documents=())
+    monkeypatch.setattr(config, "load", lambda: none_left)
+    monkeypatch.setattr(config, "current", lambda: none_left)
+
+    assert job.main([]) == 0
+
+    assert world.store().documents() == {}
+    assert world.store().passages(document_id(handbook)) == []
+    assert document_id(handbook) not in graph.extracted()
+    assert run.published == ["documents", "documents"]
+
+
+def test_the_only_entry_removed_during_a_run_is_taken_out_by_the_same_execution(
+    world, monkeypatch, tmp_path
+) -> None:
+    """The wwi handbook's own entry, the only one, is removed while a run
+    is under way: the execution runs again with no entry, which takes the
+    handbook out, and then stops."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.hopsworks import config
+    from auto_ontology.jobs import documents as job
+
+    handbook = f"{ROOT}/wwi_handbook.md"
+    run, _ = _job_main(
+        world, monkeypatch, tmp_path, [{"path": handbook, "kinds": ["guide"]}]
+    )
+    none_left = dataclasses.replace(config.load(), documents=())
+    reads: list[int] = []
+
+    def current() -> config.OntologyConfig:
+        reads.append(1)
+        return none_left
+
+    monkeypatch.setattr(config, "current", current)
+
+    assert job.main([]) == 0
+
+    assert len(reads) == 2
+    assert world.store().documents() == {}
+    assert document_id(handbook) not in graph.extracted()
+    assert run.published == ["documents", "documents"]
+    assert len(list((tmp_path / "documents" / "runs").glob("*.json"))) == 2
+
+
 def test_a_malformed_run_report_orders_nothing_and_stops_nothing(tmp_path):
     from auto_ontology.jobs import documents as job
 
