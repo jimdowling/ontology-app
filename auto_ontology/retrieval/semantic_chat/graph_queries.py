@@ -642,7 +642,8 @@ class Answer:
     def record(self) -> dict[str, Any]:
         """What the answer's ``semantic_query`` keeps of it: the query, its
         parameters, what each name was taken for, the rows' count, whether
-        they were cut, and the total of a list."""
+        they were cut, and the total of a list or of a process's steps and
+        rules."""
         return {
             "query": self.asked.query,
             "parameters": self.asked.parameters(),
@@ -1320,9 +1321,10 @@ def _neighbours(asked: Asked, resolved: Mapping[str, Resolution], run: _Run) -> 
     if not rows:
         text = f"Nothing is related to {item.said()}{by}, {away}."
     else:
+        at_least = "at least " if cut else ""
         text = (
             f"{item.said()[0].upper()}{item.said()[1:]} is related to "
-            f"{plural(count, 'item')}{by}, {away}"
+            f"{at_least}{plural(count, 'item')}{by}, {away}"
         )
         if cut:
             text += f"; the list is cut at the first {ROW_CAP:,} rows"
@@ -1342,24 +1344,31 @@ def _process(asked: Asked, resolved: Mapping[str, Resolution], run: _Run) -> Ans
         f"[(s)-[_x:{gs.USES}]->(_y:{gs.SYSTEM}) WHERE {_reviewed('_y')}"
         f" AND {_related('_x')} | _y.name]"
     )
-    steps = run.read(
+    of_steps = (
         f"MATCH (p:{gs.PROCESS} {{id: $id}})-[:{gs.HAS_STEP}]->(s:{gs.PROCESS_STEP})\n"
         f"WHERE {_reviewed('s')}\n"
-        f"RETURN s.id AS id, s.position AS position, s.text AS name,\n"
+    )
+    steps = run.read(
+        f"{of_steps}RETURN s.id AS id, s.position AS position, s.text AS name,\n"
         f"  {roles} AS roles, {systems} AS systems\n"
         "ORDER BY position, id\nLIMIT $limit",
         id=item.id,
         limit=ROW_CAP + 1,
     )
-    rules = run.read(
+    of_rules = (
         f"MATCH (p:{gs.PROCESS} {{id: $id}})\n"
         f"WITH [_i IN {_documents_of('p')} WHERE NOT _i IN $hidden] AS stating\n"
         f"MATCH (b:{gs.BUSINESS_RULE})\n"
         f"WHERE {_reviewed('b')} AND any(_i IN {_documents_of('b')} WHERE _i IN stating)\n"
-        "RETURN b.id AS id, b.text AS name\nORDER BY toLower(name), id\nLIMIT $limit",
+    )
+    rules = run.read(
+        f"{of_rules}RETURN b.id AS id, b.text AS name\n"
+        "ORDER BY toLower(name), id\nLIMIT $limit",
         id=item.id,
         limit=ROW_CAP + 1,
     )
+    step_count = _total(run, of_steps, "s", steps, id=item.id)
+    rule_count = _total(run, of_rules, "b", rules, id=item.id)
     rows = [
         {
             "position": r["position"],
@@ -1383,20 +1392,32 @@ def _process(asked: Asked, resolved: Mapping[str, Resolution], run: _Run) -> Ans
     ]
     cut = len(rows) > ROW_CAP
     rows = rows[:ROW_CAP]
-    text = f'The process "{item.name}" has {plural(len(steps), "step")}'
-    if rules:
+    text = f'The process "{item.name}" has {plural(step_count, "step")}'
+    if rule_count:
         # The extraction ties a rule to no process or step, only to what it
         # is about (ABOUT), so the rules are those of the same documents.
-        stated = "is" if len(rules) == 1 else "are"
+        stated = "is" if rule_count == 1 else "are"
         text += (
-            f"; {plural(len(rules), 'business rule')} {stated} stated in the same "
+            f"; {plural(rule_count, 'business rule')} {stated} stated in the same "
             "documents"
         )
     text += ":" if rows else "."
     if cut:
         text = text[:-1] + f"; the list is cut at {ROW_CAP:,} rows:"
     columns = ["position", "name", "type", "roles", "systems", "id"]
-    return Answer(asked, text, columns, rows, cut)
+    return Answer(asked, text, columns, rows, cut, step_count + rule_count)
+
+
+def _total(
+    run: _Run, matched: str, name: str, found: Sequence[Any], **parameters: Any
+) -> int:
+    """How many rows ``matched``, a ``MATCH`` and ``WHERE`` binding
+    ``name``, gives: ``found``, its rows read with a limit one past
+    :data:`ROW_CAP`, when it holds no more than the cap, and else a count."""
+    if len(found) <= ROW_CAP:
+        return len(found)
+    [row] = run.read(f"{matched}RETURN count({name}) AS count", **parameters)
+    return int(row["count"])
 
 
 def _path(asked: Asked, resolved: Mapping[str, Resolution], run: _Run) -> Answer:

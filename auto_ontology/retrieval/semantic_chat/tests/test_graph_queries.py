@@ -267,10 +267,43 @@ def test_a_process_has_its_steps_in_order_their_roles_systems_and_rules() -> Non
         'The process "Handling a return" has 4 steps; 3 business rules are stated '
         "in the same documents:"
     )
+    assert (answer.cut, answer.total) == (False, 7)
     assert "its documents state" not in answer.text
     assert cypher.read(
         "MATCH (:BusinessRule)-[r]-(n) WHERE n:Process OR n:Step RETURN count(r) AS count"
     ) == [{"count": 0}]
+
+
+@WWI
+def test_a_process_cut_at_the_row_cap_says_how_many_steps_and_rules_it_has(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The returns process has 4 steps and 3 rules; with a cap of 2 its
+    answer shows 2 rows and still counts all of them."""
+    monkeypatch.setattr(gq, "ROW_CAP", 2)
+    answer = run(query="process", name="the returns process")
+
+    assert [r["position"] for r in answer.rows] == [1, 2]
+    assert answer.text == (
+        'The process "Handling a return" has 4 steps; 3 business rules are stated '
+        "in the same documents; the list is cut at 2 rows:"
+    )
+    assert (answer.record()["rows"], answer.record()["total"]) == (2, 7)
+    assert answer.record()["cut"] is True
+
+
+@WWI
+def test_neighbours_cut_at_the_row_cap_say_at_least_how_many_items(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gq, "ROW_CAP", 3)
+    far = run(query="neighbours", name="frog run", depth=2)
+
+    assert len(far.rows) == 3 and far.cut
+    assert far.text == (
+        'The Term "Frog run" is related to at least 3 items, within 2 steps; '
+        "the list is cut at the first 3 rows:"
+    )
 
 
 @WWI

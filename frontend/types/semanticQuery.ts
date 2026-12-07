@@ -58,7 +58,7 @@ export type GraphRecord = {
 		{ asked: string; item: GraphItem | null; how: string | null; others: GraphItem[] }
 	>;
 	rows: number;
-	/** How many a list or the gaps hold in all. */
+	/** How many a list, the gaps, or a process's steps and rules hold in all. */
 	total: number | null;
 	cut: boolean;
 	/** False when a name fit nothing and no query ran. */
