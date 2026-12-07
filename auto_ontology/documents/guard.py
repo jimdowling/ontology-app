@@ -15,7 +15,10 @@ indexed and then read their passages. A path is refused when:
   ``:`` (a shared dataset's ``<project>::<dataset>`` alias, or a scheme),
   a ``%`` (an encoded name), a backslash or a control character, each of
   which the dataset API may resolve to another path than the one checked;
-- it is in a member's home other than the owner's;
+- it is in a member's home other than the owner's, or, for a request of a
+  member other than the owner (:meth:`Guard.for_member`), in any member's
+  home: Hopsworks lets a member list and read only their own home, and the
+  app reads the owner's as the owner;
 - it is the system directory, or at or under one of its directories that
   hold what the app serves (:data:`DATA`): the graph and the vectors, the
   chats, the questions' analytics and the dashboard's results.
@@ -32,7 +35,7 @@ the directory that holds it.
 from __future__ import annotations
 
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from auto_ontology.hopsworks.identity import app_owner
 
@@ -68,6 +71,11 @@ class Guard:
         """``Users/<owner>``."""
         return f"{USERS}/{self.owner}" if self.owner else None
 
+    def for_member(self, username: str) -> Guard:
+        """This guard for a request of ``username``: as it is for the owner,
+        and with no member's home open for anyone else."""
+        return self if username == self.owner else replace(self, owner=None)
+
     def browsable(self, path: str) -> str:
         """``path`` normalised, a directory the app may list, the project's
         root as ``""`` and ``Users``, which it lists as the owner's home
@@ -86,8 +94,8 @@ class Guard:
             home = "/".join(parts[:2])
             if len(parts) < 2 or home != self.owner_home:
                 raise PathRefused(
-                    f"{found} is in a member's home; only the system owner's "
-                    "home is read"
+                    f"{found} is in a member's home; the app reads only the "
+                    "system owner's home, and only for the owner"
                 )
         if self.system and (
             found == self.system
@@ -125,10 +133,13 @@ class Guard:
 
     def listed(self, parent: str, path: str) -> bool:
         """Whether ``path``, an item of the listing of ``parent``, is shown:
-        of ``Users`` only the owner's home, and nothing refused."""
+        ``Users`` while a home is open, of it only the owner's home, and
+        nothing refused."""
         if parent == USERS:
             return path == self.owner_home
-        return path == USERS or self.refusal(path) is None
+        if path == USERS:
+            return self.owner is not None
+        return self.refusal(path) is None
 
 
 def _at_or_under(path: str, directory: str) -> bool:

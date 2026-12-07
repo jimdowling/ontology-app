@@ -34,6 +34,8 @@ from auto_ontology.server.document_files import router as files_router
 from auto_ontology.server.entities.tests.test_router import KEY, _signed
 
 OWNER, SCIENTIST, OBSERVER = "meb10000", "scientist", "observer"
+#: A Data owner of the project who is not the system's owner.
+CURATOR = "curator"
 SYSTEM = "Users/meb10000/sales-ontology"
 ROOT = "Resources/wwi_documents"
 FIXTURES = Path(__file__).parents[3] / "documents" / "tests" / "fixtures" / "wwi"
@@ -89,7 +91,7 @@ def system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def client(monkeypatch: pytest.MonkeyPatch, files: Files, system: Path) -> TestClient:
     monkeypatch.setenv(identity.KEY_ENV, KEY)
     monkeypatch.delenv("ONTOLOGY_DEV_USER", raising=False)
-    roles = {OWNER: "admin", SCIENTIST: "editor", OBSERVER: "reader"}
+    roles = {OWNER: "admin", CURATOR: "admin", SCIENTIST: "editor", OBSERVER: "reader"}
     monkeypatch.setattr(identity.member_roles, "role", roles.get)
     monkeypatch.setattr(files_router, "_guard", lambda: GUARD)
     monkeypatch.setattr(files_router, "_rows", lambda: {})
@@ -130,6 +132,64 @@ def test_a_data_owner_browses_the_project_behind_the_guard(client) -> None:
     for member in (SCIENTIST, OBSERVER):
         refused = client.get("/api/project-files", headers=_signed(member))
         assert refused.status_code == 403
+
+
+def test_another_data_owner_is_refused_the_owners_home(
+    client, system: Path, monkeypatch
+) -> None:
+    """The app reads the owner's home as the owner, and Hopsworks lets a
+    member read only their own home: another Data owner may not list it,
+    count it, have its files classified or add it, and the project's root
+    lists no Users to them. Elsewhere they choose files as the owner does."""
+    job_api(monkeypatch, ingest_job())
+    model = Model(
+        FileKinds={"files": [{"path": "x", "kind": "guide", "reason": "Desk"}]},
+        Patterns={"include": ["*.md"], "exclude": [], "explanation": "Markdown"},
+    )
+    monkeypatch.setattr(files_router, "_ask", model)
+    handbooks = "Users/meb10000/handbooks"
+    desk = f"{handbooks}/desk.md"
+    before = (system / "ontology.yaml").read_text()
+    curator = _signed(CURATOR)
+
+    for refused in (
+        client.get(f"/api/project-files?path={handbooks}", headers=curator),
+        client.post(
+            "/api/documents/files/count", json={"path": handbooks}, headers=curator
+        ),
+        client.post("/api/documents/classify", json={"paths": [desk]}, headers=curator),
+        client.post(
+            "/api/documents/patterns",
+            json={"path": handbooks, "request": "the desk handbooks"},
+            headers=curator,
+        ),
+        client.post(
+            "/api/documents/entries",
+            json={"entries": [{"path": handbooks, "kinds": ["guide"]}]},
+            headers=curator,
+        ),
+    ):
+        assert refused.status_code == 403, refused.text
+        assert "a member's home" in refused.json()["detail"]
+    assert model.asked == []
+    assert (system / "ontology.yaml").read_text() == before
+    root = client.get("/api/project-files", headers=curator).json()
+    assert [i["path"] for i in root["data"]] == ["Resources"]
+    users = client.get("/api/project-files?path=Users", headers=curator).json()
+    assert (users["data"], users["count"]) == ([], 0)
+
+    counted = client.post(
+        "/api/documents/files/count", json={"path": ROOT}, headers=curator
+    )
+    assert counted.status_code == 200, counted.text
+    owner = _signed(OWNER)
+    mine = client.post(
+        "/api/documents/files/count", json={"path": handbooks}, headers=owner
+    )
+    assert (mine.status_code, mine.json()["data"]["matched_sample"]) == (
+        200,
+        ["desk.md"],
+    )
 
 
 def test_a_count_follows_recursion_patterns_and_the_cap(client, monkeypatch) -> None:

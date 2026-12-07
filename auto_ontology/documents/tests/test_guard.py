@@ -49,6 +49,20 @@ def test_the_guard_keeps_other_homes_and_the_systems_data_out() -> None:
         Guard(None, None).readable("Users/meb10000/handbooks")
 
 
+def test_a_member_other_than_the_owner_reads_no_home() -> None:
+    owner, curator = GUARD.for_member(OWNER), GUARD.for_member("curator")
+    assert owner == GUARD
+    assert owner.readable("Users/meb10000/handbooks/desk.md")
+    with pytest.raises(PathRefused, match="a member's home"):
+        curator.readable("Users/meb10000/handbooks/desk.md")
+    with pytest.raises(PathRefused, match="a member's home"):
+        curator.entry(f"{SYSTEM}/wwi_documents")
+    assert curator.readable("Resources/wwi_documents") == "Resources/wwi_documents"
+    assert owner.listed("", "Users")
+    assert not curator.listed("", "Users")
+    assert not curator.listed("Users", "Users/meb10000")
+
+
 def test_a_directory_of_documents_in_the_system_directory_may_be_read() -> None:
     documents = f"{SYSTEM}/wwi_documents"
     assert GUARD.entry(documents) == documents

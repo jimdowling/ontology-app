@@ -10,7 +10,11 @@ every path goes through the path guard
 (:mod:`auto_ontology.documents.guard`) first: 403 with the reason for a path
 written otherwise than as the project's datasets name it, in another
 member's home, or in the system's own directory or the directories in it
-that hold what it serves. A file or directory a directory's listing finds
+that hold what it serves. A path a member chooses from, counts, has
+classified or adds is guarded for that member
+(:meth:`~auto_ontology.documents.guard.Guard.for_member`): a member other
+than the owner is refused the owner's home too, as Hopsworks refuses them
+it. A file or directory a directory's listing finds
 that the guard refuses is left out of what the listing counts, samples
 and offers, and a directory left out is not listed. A directory's listing
 stops at :data:`~auto_ontology.documents.estimate.MAX_FILES` files and says
@@ -106,6 +110,10 @@ def _files() -> Any:
 
 def _guard() -> Guard:
     return configured()
+
+
+def _member_guard(request: Request) -> Guard:
+    return _guard().for_member(current_caller(request).username)
 
 
 def _store() -> Any:
@@ -477,6 +485,7 @@ def _shown(
 
 @router.get("/project-files", response_model=ProjectFileList)
 def list_project_files(
+    request: Request,
     path: str = Query(default="", description="A directory of the project."),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=PAGE),
@@ -486,9 +495,10 @@ def list_project_files(
     for an empty path; ``has_more``, whether items follow the page, and
     ``count``, how many it shows, null when the listing stopped before its
     end once it found an item after the page. A path the guard refuses is
-    left out of a listing, and ``Users`` lists the owner's home alone. 403
-    for such a path, 404 for nothing there."""
-    guard = _guard()
+    left out of a listing, and ``Users`` lists the owner's home alone, to
+    the owner; to any other member it is not listed. 403 for such a path,
+    404 for nothing there."""
+    guard = _member_guard(request)
     try:
         directory = guard.browsable(path)
     except PathRefused as error:
@@ -511,7 +521,7 @@ def list_project_files(
 
 
 @router.post("/documents/files/count", response_model=FileCountResponse)
-def count_files(body: Selection) -> dict:
+def count_files(request: Request, body: Selection) -> dict:
     """What the file or directory ``path`` holds of the files a documents
     entry with these ``recursive``, ``include`` and ``exclude`` reads: the
     files listed, those the patterns select, the readable ones among them
@@ -519,12 +529,12 @@ def count_files(body: Selection) -> dict:
     them, estimated from their sizes, and up to 20 paths of what is read
     and of what is left out. A file or directory below ``path`` the path
     guard refuses is left out of all of it. 403 for a guarded path."""
-    guard = _guard()
+    guard = _member_guard(request)
     return {"data": _counted(guard, _selection(guard, body))}
 
 
 @router.post("/documents/classify", response_model=FileClassList)
-def classify_files(body: ClassifyBody) -> dict:
+def classify_files(request: Request, body: ClassifyBody) -> dict:
     """What the system's fast model says each file is: ``glossary``,
     ``guide``, both or ``other``, with a short reason. It is sent each
     file's path and, unless ``read_text`` is false, the first 2,000
@@ -532,7 +542,7 @@ def classify_files(body: ClassifyBody) -> dict:
     identifiers are removed; ``read`` says whether it was. A file it did not
     answer for is left out. 403
     for a guarded path; 409 when the model does not answer."""
-    guard = _guard()
+    guard = _member_guard(request)
     try:
         paths = list(dict.fromkeys(guard.readable(path) for path in body.paths))
     except PathRefused as error:
@@ -549,7 +559,7 @@ def classify_files(body: ClassifyBody) -> dict:
 
 
 @router.post("/documents/patterns", response_model=FilePatternsResponse)
-def files_patterns(body: PatternsBody) -> dict:
+def files_patterns(request: Request, body: PatternsBody) -> dict:
     """The ``include`` and ``exclude`` patterns the system's fast model
     makes of ``request``, a description in words of which files of the
     directory to read, with what they select. The model is sent the
@@ -557,7 +567,7 @@ def files_patterns(body: PatternsBody) -> dict:
     their content. 403 for a guarded path; 409 when the model does not
     answer, or answers a pattern an entry cannot take, or more than 20 in
     a list, which refuses the whole answer."""
-    guard = _guard()
+    guard = _member_guard(request)
     entry = _selection(guard, Selection(path=body.path, recursive=body.recursive))
     listed = _listed(guard, entry)
     names = [info.path[len(entry.path) + 1 :] for info in listed[:MAX_FILES]]
@@ -717,7 +727,7 @@ def _update(change: Any) -> Any:
 
 
 @router.post("/documents/entries", response_model=EntriesWritten)
-def add_entries(body: EntriesBody) -> dict:
+def add_entries(request: Request, body: EntriesBody) -> dict:
     """Add the entries to ``ontology.yaml``'s ``documents``, each in place of
     one of its path, and, with ``run``, start the documents job, created
     first from the ingest job's configuration when the system has none;
@@ -732,7 +742,7 @@ def add_entries(body: EntriesBody) -> dict:
     system's, 422 for an entry its contract refuses."""
     from auto_ontology.hopsworks.ontology_yaml import entry_document, readded
 
-    guard = _guard()
+    guard = _member_guard(request)
     added: list[dict[str, Any]] = []
     for item in body.entries:
         refused = kinds_problem(item.kinds)
