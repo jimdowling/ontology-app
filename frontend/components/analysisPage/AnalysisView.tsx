@@ -16,21 +16,21 @@ import { PopoverMenu } from '@/common/PopoverMenu';
 import { SearchInput } from '@/common/SearchInput';
 import { SkeletonCard } from '@/common/Skeleton';
 import { Text } from '@/common/Text';
-import { Toast } from '@/common/Toast';
+import { Toggle } from '@/common/Toggle';
+import { notify } from '@/common/notifier';
 import { TextVariant } from '@/enums/text';
-import { ToastVariant } from '@/enums/toast';
-import { AnalysisState } from '@/enums/analysis';
+import { AnalysisBulkAction, AnalysisState } from '@/enums/analysis';
 import { analyses } from '@/api/analyses';
 import type { CustomAnalysis } from '@/types/analysis';
 import { Permission } from '@/enums/auth';
 import { useMe } from '@/hooks/useMe';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { DEFAULT_PAGE_SIZE, useInfiniteList } from '@/hooks/useInfiniteList';
+import { t } from '@/lib/i18n';
+import { CompactAnalysisList } from './CompactAnalysisList';
 import { PUBLICATION_MESSAGE, SuggestionBadge, SuggestionQuery } from './SuggestionDetails';
 
 export type AnalysisViewProps = Record<string, never>;
-
-type Notice = { message: string; variant: ToastVariant };
 
 const SKELETON_CARD_HEIGHT = 184;
 const SKELETON_CARD_GAP = 16;
@@ -57,9 +57,9 @@ export const AnalysisView = () => {
 	const debouncedSearchQuery = useDebouncedValue(searchQuery.trim(), 1000);
 	const [hasLoaded, setHasLoaded] = useState(false);
 	const [loadingSkeletonCount, setLoadingSkeletonCount] = useState(3);
+	const [detailed, setDetailed] = useState(false);
 
 	const [deciding, setDeciding] = useState<string | null>(null);
-	const [notice, setNotice] = useState<Notice | null>(null);
 
 	useEffect(() => {
 		const updateLoadingSkeletonCount = () => setLoadingSkeletonCount(getLoadingSkeletonCount());
@@ -78,7 +78,7 @@ export const AnalysisView = () => {
 				limit,
 			};
 			const res = await analyses.list(params);
-			if (res.error) return { error: res.message ?? 'Failed to load custom analyses' };
+			if (res.error) return { error: res.message ?? t('analysis.list.loadFailed') };
 			setHasLoaded(true);
 			return {
 				items: res.data ?? [],
@@ -97,6 +97,7 @@ export const AnalysisView = () => {
 		hasMore,
 		loadMore,
 		reload,
+		removeItems,
 	} = useInfiniteList(fetchAnalysesPage, {
 		pageSize: DEFAULT_PAGE_SIZE,
 		itemKey: (item) => item.id,
@@ -117,29 +118,33 @@ export const AnalysisView = () => {
 		document
 			.getElementById(`analysis-${focusId}`)
 			?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-	}, [focusId, items, loading]);
+	}, [focusId, items, loading, detailed]);
+
+	/** A rejected question leaves the list; a certified one is shown as it now stands. */
+	const applyDecided = (action: AnalysisBulkAction, decided: CustomAnalysis[]) => {
+		const byId = new Map(decided.map((analysis) => [analysis.id, analysis]));
+		if (action === AnalysisBulkAction.Reject) removeItems((analysis) => byId.has(analysis.id));
+		else setItems((prev) => prev.map((analysis) => byId.get(analysis.id) ?? analysis));
+	};
 
 	const handleDecision = async (item: CustomAnalysis, certify: boolean) => {
 		setDeciding(item.id);
 		const res = certify ? await analyses.certify(item.id) : await analyses.reject(item.id);
 		setDeciding(null);
 		if (res.error) {
-			setNotice({
-				message: res.message ?? `Failed to ${certify ? 'certify' : 'reject'} the question`,
-				variant: ToastVariant.Error,
-			});
+			notify.error(
+				certify ? t('analysis.decision.notCertified') : t('analysis.decision.notRejected'),
+				res.message,
+			);
 			return;
 		}
-		setNotice({
-			message: `${certify ? 'Certified' : 'Rejected'}. ${PUBLICATION_MESSAGE[res.data.publication]}`,
-			variant: ToastVariant.Success,
-		});
-		if (certify) {
-			setItems((prev) => prev.map((a) => (a.id === item.id ? res.data.analysis : a)));
-		} else {
-			// A rejected question leaves the list, which shifts every later row up one.
-			reload();
-		}
+		notify.success(
+			certify ? t('analysis.decision.certified') : t('analysis.decision.rejected'),
+			PUBLICATION_MESSAGE[res.data.publication],
+		);
+		applyDecided(certify ? AnalysisBulkAction.Certify : AnalysisBulkAction.Reject, [
+			res.data.analysis,
+		]);
 	};
 
 	const menuItems = (a: CustomAnalysis) => {
@@ -149,14 +154,14 @@ export const AnalysisView = () => {
 				? []
 				: [
 						{
-							label: 'Certify',
+							label: t('analysis.actions.certify'),
 							icon: <Icon name={IconName.Certification} className="h-3.5 w-3.5" />,
 							onClick: () => void handleDecision(a, true),
 							disabled: busy,
 						},
 					]),
 			{
-				label: 'Reject',
+				label: t('analysis.actions.reject'),
 				icon: <Icon name={IconName.Close} className="h-3.5 w-3.5" />,
 				onClick: () => void handleDecision(a, false),
 				disabled: busy,
@@ -167,9 +172,9 @@ export const AnalysisView = () => {
 	return (
 		<div className="flex h-full w-full flex-col bg-background">
 			<PageHeader
-				title="Analysis"
+				title={t('analysis.page.title')}
 				icon={IconName.ChartBar}
-				description="Questions the semantic layer answers with a saved query, suggested by the ontology and certified by a Data owner."
+				description={t('analysis.page.description')}
 			/>
 
 			<InfiniteScroll
@@ -180,20 +185,30 @@ export const AnalysisView = () => {
 				error={items.length > 0 ? error : null}
 			>
 				{hasLoaded && (
-					<SearchInput
-						value={searchQuery}
-						onChange={setSearchQuery}
-						placeholder="Search Custom Analyses…"
-						aria-label="Search custom analyses"
-						className="mb-6 w-full"
-					/>
+					<div className="mb-6 flex flex-wrap items-center gap-x-5 gap-y-2">
+						<SearchInput
+							value={searchQuery}
+							onChange={setSearchQuery}
+							placeholder={t('analysis.list.searchPlaceholder')}
+							aria-label={t('analysis.list.searchLabel')}
+							className="min-w-64 flex-1"
+						/>
+						<div className="flex items-center gap-2 text-sm text-foreground">
+							<Toggle
+								checked={detailed}
+								onChange={setDetailed}
+								aria-label={t('analysis.list.detailed')}
+							/>
+							{t('analysis.list.detailed')}
+						</div>
+					</div>
 				)}
 
 				{loading && (
 					<div
 						className="flex min-h-[calc(100dvh-7rem)] flex-col gap-4"
 						role="status"
-						aria-label="Loading custom analyses"
+						aria-label={t('analysis.list.loading')}
 					>
 						{Array.from({ length: loadingSkeletonCount }).map((_, index) => (
 							<SkeletonCard key={index} rows={4} />
@@ -204,7 +219,7 @@ export const AnalysisView = () => {
 				{!loading && error != null && items.length === 0 && (
 					<div className="mx-auto max-w-lg rounded-lg border border-destructive/30 bg-card px-8 py-10 text-center shadow-xl dark:shadow-none">
 						<h2 className="text-lg font-semibold tracking-tight text-destructive-foreground">
-							Couldn&apos;t load custom analyses
+							{t('analysis.list.loadErrorTitle')}
 						</h2>
 						<pre className="mt-4 max-w-full overflow-x-auto rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-left text-xs text-destructive-foreground/80">
 							{error}
@@ -219,7 +234,7 @@ export const AnalysisView = () => {
 								type="button"
 								onClick={reload}
 							>
-								Retry
+								{t('common.actions.retry')}
 							</Button>
 						</div>
 					</div>
@@ -230,13 +245,23 @@ export const AnalysisView = () => {
 						variant={EmptyStateVariant.Borderless}
 						title={
 							debouncedSearchQuery
-								? 'No Custom Analyses Match Your Search'
-								: 'No Custom Analyses Suggested Yet'
+								? t('analysis.list.emptySearch')
+								: t('analysis.list.empty')
 						}
 					/>
 				)}
 
-				{!loading && items.length > 0 && (
+				{!loading && items.length > 0 && !detailed && (
+					<CompactAnalysisList
+						key={debouncedSearchQuery}
+						analyses={items}
+						canManage={canManage}
+						focusId={focusId}
+						onDecided={applyDecided}
+					/>
+				)}
+
+				{!loading && items.length > 0 && detailed && (
 					<ul className="flex flex-col gap-4">
 						{items.map((a) => (
 							<li
@@ -273,7 +298,9 @@ export const AnalysisView = () => {
 													iconOnly
 													type="button"
 													onClick={toggle}
-													aria-label={`Actions for ${a.name}`}
+													aria-label={t('analysis.list.actionsFor', {
+														name: a.name,
+													})}
 												>
 													<Icon
 														name={IconName.DotsVertical}
@@ -302,13 +329,6 @@ export const AnalysisView = () => {
 					</ul>
 				)}
 			</InfiniteScroll>
-
-			<Toast
-				open={notice != null}
-				message={notice?.message ?? ''}
-				variant={notice?.variant}
-				onClose={() => setNotice(null)}
-			/>
 		</div>
 	);
 };

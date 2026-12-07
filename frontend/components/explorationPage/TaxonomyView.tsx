@@ -5,13 +5,16 @@ import { useMemo, useState } from 'react';
 
 import { Icon, IconName } from '@/common/icons';
 import { ReviewStateChip } from '@/components/documents/ReviewStateChip';
+import { CommandTab } from '@/enums/commands';
 import { ReviewState } from '@/enums/documents';
+import { t } from '@/lib/i18n';
 import type {
 	DocumentGraph,
 	DocumentGraphLink,
 	DocumentGraphNode,
 	DocumentItem,
 } from '@/types/documents';
+import { CommandPanel } from './CommandPanel';
 import { statementLabel } from './ExplorationSemantic';
 import { PANEL_CARD_CLASS, StatementCard } from './StatementCard';
 
@@ -134,6 +137,8 @@ type TaxonomyViewProps = {
 	canDecide: boolean;
 	onDecided: (item: DocumentItem) => void;
 	onOpenTerm: (termId: string) => void;
+	/** After a command changed the ontology. */
+	onChanged?: () => void;
 };
 
 /** The Terms of the documents as a hierarchy, with the related Terms of the selected one beside it. */
@@ -143,6 +148,7 @@ export const TaxonomyView = ({
 	canDecide,
 	onDecided,
 	onOpenTerm,
+	onChanged,
 }: TaxonomyViewProps) => {
 	const layout = useMemo(() => taxonomyLayout(graph), [graph]);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -166,91 +172,111 @@ export const TaxonomyView = ({
 		const other = link.source === selected?.id ? link.target : link.source;
 		let how = statementLabel(link);
 		if (HIERARCHY.has(link.kind))
-			how = link.source === selected?.id ? `${how} (broader)` : `${how} (narrower)`;
+			how = t(
+				link.source === selected?.id
+					? 'exploration.taxonomy.broader'
+					: 'exploration.taxonomy.narrower',
+				{ how },
+			);
 		return { other, how };
 	};
 
 	return (
 		<div className="flex h-full min-h-0 gap-4 px-4 pb-4 pt-20">
-			<div
-				className="min-h-0 min-w-0 flex-1 overflow-auto rounded-lg border border-border bg-card/80"
-				aria-label="Taxonomy"
-			>
+			<div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
 				<div
-					className="relative"
-					style={{ width: layout.width, height: layout.height + BOX_H }}
+					className="min-h-0 min-w-0 flex-1 overflow-auto rounded-lg border border-border bg-card/80"
+					aria-label={t('exploration.views.taxonomy')}
 				>
-					<svg
-						className="pointer-events-none absolute inset-0"
-						width={layout.width}
-						height={layout.height + BOX_H}
-						aria-hidden
+					{layout.boxes.length === 0 && (
+						<p className="p-4 text-sm text-muted-foreground">
+							{t(
+								canDecide
+									? 'exploration.taxonomy.emptyEditable'
+									: 'exploration.taxonomy.empty',
+							)}
+						</p>
+					)}
+					<div
+						className="relative"
+						style={{ width: layout.width, height: layout.height + BOX_H }}
 					>
+						<svg
+							className="pointer-events-none absolute inset-0"
+							width={layout.width}
+							height={layout.height + BOX_H}
+							aria-hidden
+						>
+							{layout.boxes.map((box) => {
+								const parent = box.parentKey ? byKey.get(box.parentKey) : null;
+								if (parent == null || box.relation == null) return null;
+								return (
+									<g key={box.key}>
+										<path
+											d={connector(parent, box)}
+											fill="none"
+											className="stroke-primary"
+											strokeOpacity={
+												linkState(box.relation) === ReviewState.Rejected
+													? 0.3
+													: 0.85
+											}
+											strokeWidth={1.5}
+										/>
+										<text
+											x={box.x - COL_GAP / 4}
+											y={box.y + BOX_H / 2 - 5}
+											textAnchor="middle"
+											className="fill-muted-foreground text-[10px]"
+										>
+											{statementLabel(box.relation)}
+										</text>
+									</g>
+								);
+							})}
+						</svg>
 						{layout.boxes.map((box) => {
-							const parent = box.parentKey ? byKey.get(box.parentKey) : null;
-							if (parent == null || box.relation == null) return null;
+							const isSelected = box.term.id === selectedId;
+							const fromDocuments = box.term.source === 'document';
 							return (
-								<g key={box.key}>
-									<path
-										d={connector(parent, box)}
-										fill="none"
-										className="stroke-primary"
-										strokeOpacity={
-											linkState(box.relation) === ReviewState.Rejected
-												? 0.3
-												: 0.85
-										}
-										strokeWidth={1.5}
+								<button
+									key={box.key}
+									type="button"
+									onClick={() => setSelectedId(box.term.id)}
+									title={box.term.name}
+									aria-pressed={isSelected}
+									style={{ left: box.x, top: box.y, width: BOX_W, height: BOX_H }}
+									className={`absolute flex items-center gap-1.5 rounded-md border px-2 text-left text-xs font-medium text-foreground shadow-sm transition-colors ${
+										isSelected
+											? 'border-primary bg-primary/15 ring-2 ring-primary/40'
+											: 'border-(--node-term) bg-(--node-term)/15 hover:bg-(--node-term)/25'
+									} ${stateOf(box.term) === ReviewState.Rejected ? 'line-through opacity-60' : ''}`}
+								>
+									<Icon
+										name={IconName.Terms}
+										className="h-3.5 w-3.5 shrink-0 text-(--node-term)"
 									/>
-									<text
-										x={box.x - COL_GAP / 4}
-										y={box.y + BOX_H / 2 - 5}
-										textAnchor="middle"
-										className="fill-muted-foreground text-[10px]"
-									>
-										{statementLabel(box.relation)}
-									</text>
-								</g>
+									<span className="min-w-0 flex-1 truncate">{box.term.name}</span>
+									{fromDocuments && (
+										<Icon
+											name={IconName.Copy}
+											aria-label={t('exploration.taxonomy.fromDocuments')}
+											className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+										/>
+									)}
+								</button>
 							);
 						})}
-					</svg>
-					{layout.boxes.map((box) => {
-						const isSelected = box.term.id === selectedId;
-						const fromDocuments = box.term.source === 'document';
-						return (
-							<button
-								key={box.key}
-								type="button"
-								onClick={() => setSelectedId(box.term.id)}
-								title={box.term.name}
-								aria-pressed={isSelected}
-								style={{ left: box.x, top: box.y, width: BOX_W, height: BOX_H }}
-								className={`absolute flex items-center gap-1.5 rounded-md border px-2 text-left text-xs font-medium text-foreground shadow-sm transition-colors ${
-									isSelected
-										? 'border-primary bg-primary/15 ring-2 ring-primary/40'
-										: 'border-(--node-term) bg-(--node-term)/15 hover:bg-(--node-term)/25'
-								} ${stateOf(box.term) === ReviewState.Rejected ? 'line-through opacity-60' : ''}`}
-							>
-								<Icon
-									name={IconName.Terms}
-									className="h-3.5 w-3.5 shrink-0 text-(--node-term)"
-								/>
-								<span className="min-w-0 flex-1 truncate">{box.term.name}</span>
-								{fromDocuments && (
-									<Icon
-										name={IconName.Copy}
-										aria-label="From documents"
-										className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-									/>
-								)}
-							</button>
-						);
-					})}
+					</div>
 				</div>
 			</div>
 			{selected != null && (
 				<StatementCard
-					kindLabel={selected.source === 'document' ? 'Term from documents' : 'Term'}
+					kindLabel={t(
+						selected.source === 'document'
+							? 'exploration.kind.termFromDocuments'
+							: 'exploration.kind.term',
+					)}
 					icon={IconName.Terms}
 					title={selected.name}
 					state={stateOf(selected)}
@@ -271,15 +297,18 @@ export const TaxonomyView = ({
 							onClick={() => onOpenTerm(selected.id)}
 							className="text-xs font-medium text-primary underline hover:text-primary-strong"
 						>
-							View Term
+							{t('exploration.termCard.view')}
 						</button>
 					</div>
 					{links.length > 0 && (
 						<div>
 							<p className="mb-1 text-xs font-semibold text-foreground">
-								Broader, narrower and related Terms
+								{t('exploration.taxonomy.relatedHeading')}
 							</p>
-							<ul aria-label="Related Terms" className="space-y-1">
+							<ul
+								aria-label={t('exploration.hoverCard.relatedTerms')}
+								className="space-y-1"
+							>
 								{links.map((link) => {
 									const { other, how } = related(link);
 									return (
@@ -308,6 +337,7 @@ export const TaxonomyView = ({
 					)}
 				</StatementCard>
 			)}
+			{canDecide && <CommandPanel tab={CommandTab.Taxonomy} onApplied={onChanged} />}
 		</div>
 	);
 };

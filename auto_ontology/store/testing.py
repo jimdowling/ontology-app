@@ -27,11 +27,13 @@ test store, which holds the history.
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
+
+import relate
 
 from auto_ontology.dal.types import new_id
 from auto_ontology.store import context, graph_schema, history
@@ -45,6 +47,8 @@ from auto_ontology.store.writer import Writer, first_start
 SESSION_STORE = "graph-test"
 APP_STORE = "graph-app"
 _QUICK = {"poll_seconds": 0.05}
+
+T = TypeVar("T")
 
 
 def _forget(store_name: str) -> None:
@@ -142,6 +146,9 @@ class LazyCandidate:
         self, query: str, parameters: dict[str, Any] | None = None
     ) -> list[dict[str, Any]]:
         return self.writer().execute(query, parameters)
+
+    def call(self, work: Callable[[relate.Connection], T]) -> T:
+        return self.writer().call(work)
 
     @contextmanager
     def transaction(self) -> Iterator[None]:

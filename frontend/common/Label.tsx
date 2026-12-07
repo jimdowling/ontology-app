@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Text } from '@/common/Text';
+import { t } from '@/lib/i18n';
 
 // A label carries a name, so it is capped and clipped rather than allowed to
 // grow: one oversized value (a description that ended up in a name field, say)
@@ -65,8 +66,8 @@ export const Label = ({ label, onClick, onRemove }: LabelProps) => {
 				<button
 					type="button"
 					onClick={onRemove}
-					aria-label={`Remove ${label}`}
-					title={`Remove ${label}`}
+					aria-label={t('common.label.remove', { label })}
+					title={t('common.label.remove', { label })}
 					className="-mr-1 ml-1.5 flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-foreground/10"
 				>
 					<svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden>

@@ -31,6 +31,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from auto_ontology.documents.model import EntryKinds
+
 __all__ = [
     "AnswerSources",
     "ApiModel",
@@ -610,6 +612,13 @@ class TermListItem(Term):
     #: In the organisation's glossary: a document made or defines it, or a
     #: person edited or certified it; otherwise it only stands for a table.
     glossary: bool | None = None
+    #: ``document`` for a Term a document made, ``semantic`` for one compile
+    #: made for a table.
+    source: str | None = None
+    #: A document's Term's review state: ``extracted`` or ``certified``.
+    state: str | None = None
+    #: Whether a document's Term outlived its document, which was removed.
+    source_lost: bool | None = None
 
 
 class TermCountEntry(ApiModel):
@@ -737,7 +746,9 @@ class SourceSemanticQuery(ApiModel):
     system's documents alone, HWORKS-3942), ``redraw`` (an earlier result
     shown again another way, from its rows), ``about_result`` (an answer
     about an earlier result, from its rows), ``no_earlier_turn`` (nothing
-    earlier to refer to) or ``refused``; ``request`` the query
+    earlier to refer to), ``graph`` (an answer from one of the app's fixed
+    graph queries of the ontology; ``graph`` says which) or ``refused``;
+    ``request`` the query
     (metrics, group-bys, filters, time range); ``sql`` what the gateway
     planned, the statement Trino ran; ``rows`` how many it returned, ``cut``
     whether the answer keeps fewer, ``truncated`` whether the gateway's cap
@@ -779,6 +790,12 @@ class SourceSemanticQuery(ApiModel):
     #: was shown), ``message_id`` and ``question``, the question its rows
     #: answer.
     refers_to: dict[str, Any] | None = None
+    #: A graph answer's query: ``query`` (count, list, neighbours, process,
+    #: path or gaps), its ``parameters``, ``resolved``, what each name it
+    #: gives was taken for (``asked``, ``item``, ``how`` and the ``others``
+    #: that fit as well), ``rows``, ``total`` (of a list or the gaps),
+    #: ``cut`` and ``ran``, false when a name fit nothing and no query ran.
+    graph: dict[str, Any] | None = None
 
 
 class SourceModels(ApiModel):
@@ -1034,6 +1051,8 @@ class DocumentProcessStep(ApiModel):
     item: DocumentItem
     roles: list[DocumentProcessActor] = Field(default_factory=list)
     systems: list[DocumentProcessActor] = Field(default_factory=list)
+    #: The steps a ``NEXT`` leads to, none rejected.
+    next: list[str] = Field(default_factory=list)
 
 
 class DocumentProcess(ApiModel):
@@ -1047,14 +1066,50 @@ class DocumentProcess(ApiModel):
     steps: list[DocumentProcessStep] = Field(default_factory=list)
 
 
+class AppClassification(ApiModel):
+    """What the app made of a documents entry whose kinds say ``auto``:
+    ``waiting`` until a documents run lists a file under it and classifies
+    it; ``classified`` with the system's fast model's ``kinds`` and
+    ``reason``; ``unclassified`` when the model gave none, or no file could
+    be read, with why in ``reason``: its files are read as ``other`` until
+    an owner chooses their kinds. ``classified_at`` is when the run
+    classified it. The model's own reason for one file may quote its text,
+    so a caller who may not read the passages gets ``reason`` only when it
+    counts the files read as each kind, or says why there are no kinds,
+    and null otherwise."""
+
+    state: str
+    kinds: list[str] = Field(default_factory=list)
+    reason: str | None = None
+    classified_at: datetime | None = None
+
+    @staticmethod
+    def of(found: EntryKinds | None, *, reads_passages: bool) -> dict[str, Any]:
+        """``found``, what an entry was classified as, ``None`` while it
+        waits, as the app shows it to a caller who may, or may not, read
+        the passages."""
+        from auto_ontology.documents.classify import content_free_reason
+
+        if found is None:
+            return {"state": "waiting", "kinds": []}
+        return {
+            "state": "classified" if found.kinds else "unclassified",
+            "kinds": list(found.read_as),
+            "reason": found.reason if reads_passages else content_free_reason(found),
+            "classified_at": found.classified_at,
+        }
+
+
 class DocumentSummary(ApiModel):
     """A document of the system: one the documents job read, or one the
     graph holds statements of (HWORKS-3942).
 
     ``kinds`` are what the next run reads it as: an owner's
     (``kinds_set_by`` names who), or its ``documents`` entry's as
-    ``ontology.yaml`` has it now, or, when no entry covers it any more, what
-    the last run read it as. ``status`` is ``read`` or
+    ``ontology.yaml`` has it now, or what the app classified an entry whose
+    kinds say ``auto`` as (``app_classification``, set when no owner chose
+    its kinds), or, when no entry covers it any more, what the last run
+    read it as. ``status`` is ``read`` or
     ``failed`` with ``error``. ``pages`` is a PDF's page count (0 for other
     formats), of which ``pages_with_text`` have a text layer and the rest
     are ``pages_scanned``, ``pages_failed`` (a scan that failed) or
@@ -1062,6 +1117,12 @@ class DocumentSummary(ApiModel):
     null when the documents feature group cannot be read or the job has
     not read the document. ``scan_requested`` says a scan was asked for
     that the next run does. ``items`` counts its statements by state.
+    ``state`` is ``indexed``, ``pending`` (its statements wait for a run
+    to extract them), ``failed`` or ``removing`` (the next run takes it
+    out), null when the feature group cannot be read; ``extracted_at`` and
+    ``extraction_version`` say when and how its statements were extracted.
+    ``link`` opens the file in the Hopsworks file browser, as a citation's
+    does; null when the project is not known.
     """
 
     id: str
@@ -1069,6 +1130,7 @@ class DocumentSummary(ApiModel):
     name: str | None = None
     kinds: list[str] = Field(default_factory=list)
     kinds_set_by: str | None = None
+    app_classification: AppClassification | None = None
     status: str | None = None
     error: str | None = None
     format: str | None = None
@@ -1083,6 +1145,10 @@ class DocumentSummary(ApiModel):
     scan_requested_by: str | None = None
     scan_requested_at: datetime | None = None
     items: dict[str, int] = Field(default_factory=dict)
+    state: str | None = None
+    extracted_at: datetime | None = None
+    extraction_version: int | None = None
+    link: str | None = None
 
 
 class EntityColumn(ApiModel):

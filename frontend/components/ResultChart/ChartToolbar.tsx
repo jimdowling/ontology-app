@@ -3,6 +3,7 @@
 
 import type { FC } from 'react';
 import { ChevronDown, ChevronUp, Download } from '@/adapters/ui/icons';
+import { t } from '@/lib/i18n';
 import { downloadCsv } from './export-csv';
 import type { ChartSpec } from './types';
 
@@ -27,17 +28,17 @@ export const ChartToolbar: FC<{
 				) : (
 					<ChevronDown className="h-3.5 w-3.5" />
 				)}
-				{dataOpen ? 'Hide data' : 'Show data'}
+				{dataOpen ? t('chart.toolbar.hideData') : t('chart.toolbar.showData')}
 			</button>
 		)}
 		<button
 			type="button"
 			className="result-chart-tool"
-			title="Download the Chart Data as CSV"
+			title={t('chart.toolbar.downloadCsv')}
 			onClick={() => downloadCsv(spec)}
 		>
 			<Download className="h-3.5 w-3.5" />
-			CSV
+			{t('chart.toolbar.csv')}
 		</button>
 	</div>
 );

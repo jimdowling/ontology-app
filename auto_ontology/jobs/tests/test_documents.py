@@ -9,12 +9,16 @@ from __future__ import annotations
 import dataclasses
 import json
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
-from auto_ontology.documents.model import SCAN, document_id
+from auto_ontology.documents.access import MemberAccess
+from auto_ontology.documents.guard import Guard
+from auto_ontology.documents.model import SCAN, EntryKinds, document_id
 from auto_ontology.documents.scan import FAILED, SCANNED, SKIPPED, Reading
 from auto_ontology.documents.sources import DOWNLOAD_CHUNK
+from auto_ontology.documents.store import DocumentStore
 from auto_ontology.documents.tests.fakes import ApiError, dataset_files, embedding
 from auto_ontology.documents.tests.world import (
     ENTRIES,
@@ -78,6 +82,28 @@ def test_a_second_run_over_unchanged_files_reads_and_sends_nothing(world) -> Non
     assert report.pages_scanned == 1
 
 
+def test_files_listed_in_milliseconds_are_neither_read_nor_rewritten_again(
+    world, monkeypatch
+) -> None:
+    """The online table keeps a modification time to the second."""
+    listed = datetime(2026, 12, 2, 14, 5, 30, 112000, tzinfo=UTC)
+    for path, (data, _) in list(world.files.files.items()):
+        world.files.put(path, data, listed)
+    world.run(ENTRIES)
+    written: list = []
+    write = DocumentStore.write_documents
+
+    def recording(store: DocumentStore, rows: list) -> None:
+        written.extend(rows)
+        write(store, rows)
+
+    monkeypatch.setattr(DocumentStore, "write_documents", recording)
+    report = world.run(ENTRIES)
+    assert (report.read, report.unchanged) == (0, 5)
+    assert world.files.reads == []
+    assert written == []
+
+
 def test_a_changed_file_keeps_the_vectors_of_its_unchanged_passages(world) -> None:
     world.run(ENTRIES)
     path = f"{ROOT}/wwi_handbook.md"
@@ -121,6 +147,303 @@ def test_an_entry_that_cannot_be_listed_keeps_its_documents(world) -> None:
             "error": f"not listed: listing {ROOT}/notices failed",
         }
     ]
+
+
+SYSTEM = "Users/meb10000/sales-ontology"
+NOTES = "Users/colleague/private/wwi_notes.md"
+CHAT = f"{SYSTEM}/chats/1/wwi_answer.md"
+OWN = f"{SYSTEM}/wwi_documents/wwi_desk.md"
+
+
+def test_an_entry_the_path_guard_refuses_is_a_failure_and_none_of_its_files_is_read(
+    world,
+) -> None:
+    """A hand-written or older ontology.yaml cannot have another member's
+    home, the system's chats or a full path read; the other entries are
+    read, and the refused entry's documents are kept as an unlisted
+    entry's are."""
+    for path in (NOTES, CHAT, OWN):
+        world.files.put(path, b"# Desk\nThe wwi order desk opens at eight.\n")
+    refused = [
+        {"path": "Users/colleague/private", "kinds": ["guide"]},
+        {"path": f"{SYSTEM}/chats", "kinds": ["guide"]},
+        {"path": f"Projects/sales/{ROOT}", "kinds": ["guide"]},
+        {"path": "Users/meb10000", "kinds": ["guide"]},
+    ]
+    entries = [*ENTRIES, {"path": f"{SYSTEM}/wwi_documents", "kinds": ["guide"]}]
+    lenient = Guard(SYSTEM, "colleague")
+    world.run([*entries, refused[0]], guard=lenient)
+    assert document_id(NOTES) in world.store().documents()
+
+    # Listing one would fail it as not listed instead of refused.
+    world.files.unlistable.update(entry["path"] for entry in refused)
+    report = world.run([*entries, *refused], guard=Guard(SYSTEM, "meb10000"))
+
+    assert [(f["path"], f["error"].split(":")[0]) for f in report.failures] == [
+        (entry["path"], "refused") for entry in refused
+    ]
+    assert not {NOTES, CHAT} & set(world.files.reads)
+    assert OWN in world.files.reads
+    documents = world.store().documents()
+    assert document_id(NOTES) in documents
+    assert document_id(CHAT) not in documents
+    assert document_id(NOTICE) in documents
+    assert report.removed == 0
+
+
+class _Lenient(Guard):
+    """The guard before it looked below an entry: every child is read."""
+
+    def refusal(self, path: str) -> str | None:
+        return None
+
+
+def test_a_child_the_guard_refuses_is_skipped_however_it_is_reached(
+    world, monkeypatch
+) -> None:
+    """The picker hides a name with a % and a directory with a :, so the
+    wwi directory that holds them reads neither, and lists nothing below
+    the directory; one read before loses its documents. Named on its own,
+    the file is a refused entry."""
+    hidden = f"{ROOT}/50%-complete.md"
+    folder = f"{ROOT}/desk:archive"
+    archived = f"{folder}/wwi_orders.md"
+    world.files.put(hidden, b"# Desk\nThe wwi order desk opens at eight.\n")
+    world.files.put(archived, b"# Orders\nThe wwi order desk closes at five.\n")
+    listed, api = dataset_files(monkeypatch, world.files)
+    assert world.run(ENTRIES, files=listed, guard=_Lenient(None, None)).read == 7
+    api.pages.clear()
+
+    report = world.run(ENTRIES, files=listed)
+
+    assert sorted(skipped["path"] for skipped in report.skipped) == [hidden, folder]
+    assert all("not a path in the project" in s["reason"] for s in report.skipped)
+    assert (report.documents, report.failures, report.removed) == (5, [], 2)
+    assert world.files.reads == []
+    assert folder not in {path for path, _ in api.pages}
+    documents = world.store().documents()
+    assert not {document_id(hidden), document_id(archived)} & set(documents)
+
+    direct = world.run([{"path": hidden, "kinds": ["guide"]}], files=listed)
+    assert [(f["path"], f["error"].split(":")[0]) for f in direct.failures] == [
+        (hidden, "refused")
+    ]
+    assert direct.skipped == [] and world.files.reads == []
+
+
+def test_a_stored_document_the_guard_refuses_now_is_never_read_for_extraction(
+    world,
+) -> None:
+    """Upgraded from before the guard looked below an entry: a wwi guide
+    with a % in its name, and another member's notes, were indexed and are
+    due for extraction. While the guide's directory cannot be listed and
+    the notes' entry is refused, both rows are kept, and extraction
+    downloads neither and asks the model nothing; each is named in
+    ``skipped``."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.guard import PathRefused
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.infra.mysql import store_configured
+    from auto_ontology.jobs.documents import extract_and_write
+
+    if not store_configured():
+        pytest.skip("MYSQL_* not set")
+    desk = f"{ROOT}/desk"
+    guide = f"{desk}/50%-wwi_order_guide.md"
+    world.files.put(guide, b"# Order desk\nThe wwi order desk opens at eight.\n")
+    world.files.put(NOTES, b"# Desk\nThe wwi order desk closes at five.\n")
+    entries = [
+        {"path": desk, "kinds": ["guide"]},
+        {"path": "Users/colleague/private", "kinds": ["guide"]},
+    ]
+    assert world.run(entries, guard=_Lenient(SYSTEM, "colleague")).read == 2
+
+    world.files.unlistable.add(desk)
+    report = world.run(entries, guard=Guard(SYSTEM, "meb10000"))
+    assert [(f["path"], f["error"].split(":")[0]) for f in report.failures] == [
+        (desk, "not listed"),
+        ("Users/colleague/private", "refused"),
+    ]
+    stored = world.store().documents()
+    assert {document_id(guide), document_id(NOTES)} <= set(stored)
+    with pytest.raises(PathRefused):
+        world.last.pending(stored[document_id(guide)])
+
+    model = oracle_model()
+    extraction = extract_and_write(world.last, model, budget=10)
+
+    assert world.files.reads == []
+    assert (model.usage.calls, extraction["documents"]) == (0, 0)
+    skipped = {s["path"]: s["reason"] for s in world.last.report.skipped}
+    assert set(skipped) == {guide, NOTES}
+    assert "not a path in the project" in skipped[guide]
+    assert skipped[NOTES].startswith("its entry Users/colleague/private is refused")
+    assert not {document_id(guide), document_id(NOTES)} & set(graph.extracted())
+
+
+#: The wwi documents as an entry the curator, not the owner, added.
+ADDED = [{"path": ROOT, "kinds": ["glossary", "guide"], "added_by": "curator"}]
+BOARD = f"{ROOT}/board/wwi_board_minutes.md"
+
+
+def _as_member(world: World) -> dict:
+    """What the job is given to ask Hopsworks what a member may read: what
+    ``world``'s files say HopsFS lets them read."""
+    return {
+        "member_access": lambda member: MemberAccess(
+            world.files, member, ask=world.files.access, addressed=False
+        ),
+        "guard": Guard(SYSTEM, "meb10000"),
+    }
+
+
+def test_of_an_entry_a_member_added_the_run_reads_what_they_may_read_now(
+    world,
+) -> None:
+    """The run reads as the owner. Minutes the curator may not read, added
+    after the curator added the entry, are not read, and the notice they
+    may no longer read leaves the index; the owner's own entry over the
+    same directory reads both."""
+    first = world.run(ADDED, **_as_member(world))
+    assert first.failures == []
+    assert document_id(NOTICE) in world.store().documents()
+    world.files.put(BOARD, b"# Board\nThe wwi board meets on Mondays.\n")
+    world.files.refused["curator"] = {f"{ROOT}/board", NOTICE}
+    world.files.asked.clear()
+
+    report = world.run(ADDED, **_as_member(world))
+
+    assert (report.failures, report.removed) == ([], 1)
+    assert BOARD not in world.files.reads
+    stored = world.store().documents()
+    assert document_id(NOTICE) not in stored and document_id(BOARD) not in stored
+    assert {member for member, _ in world.files.asked} == {"curator"}
+    owned = [{"path": ROOT, "kinds": ["glossary", "guide"], "added_by": "meb10000"}]
+    world.files.asked.clear()
+    mine = world.run(owned, **_as_member(world))
+    assert (mine.failures, world.files.asked) == ([], [])
+    assert {document_id(NOTICE), document_id(BOARD)} <= set(world.store().documents())
+
+
+def test_an_entry_whose_member_may_not_read_its_path_reads_nothing(world) -> None:
+    world.run(ADDED, **_as_member(world))
+    world.files.refused["curator"] = {ROOT}
+    world.files.strangers.add("former")
+
+    report = world.run(ADDED, **_as_member(world))
+
+    assert report.failures == []
+    assert report.skipped == [{"path": ROOT, "reason": f"curator cannot list {ROOT}"}]
+    assert world.store().documents() == {}
+    gone = [{**ADDED[0], "added_by": "former"}]
+    world.run(ENTRIES)
+    assert world.run(gone, **_as_member(world)).skipped[0]["path"] == ROOT
+    assert world.store().documents() == {}
+
+
+def test_while_hopsworks_cannot_say_a_members_entry_is_neither_read_nor_emptied(
+    world,
+) -> None:
+    """Hopsworks not answering, or no way to ask it, leaves the entry as one
+    that could not be listed: its documents stay, nothing of it is read,
+    and its stored documents are not downloaded for extraction."""
+    from auto_ontology.documents.guard import PathRefused
+
+    world.run(ADDED, **_as_member(world))
+    kept = set(world.store().documents())
+    world.files.down = True
+
+    report = world.run(ADDED, **_as_member(world))
+
+    ((failure,),) = [report.failures]
+    assert failure["path"] == ROOT
+    assert "Hopsworks could not say whether curator may read" in failure["error"]
+    assert world.files.reads == []
+    stored = world.store().documents()
+    assert set(stored) == kept
+    with pytest.raises(PathRefused, match="curator, who added its entry, may not"):
+        world.last.pending(stored[document_id(NOTICE)])
+    unasked = world.run(ADDED, guard=Guard(SYSTEM, "meb10000"))
+    assert (
+        "nothing asks Hopsworks what curator may read" in unasked.failures[0]["error"]
+    )
+    assert set(world.store().documents()) == kept
+
+
+NOTICES = f"{ROOT}/notices"
+ARCHIVED = f"{NOTICES}/archive/wwi_old_returns_notice.md"
+#: The owner's entry over the wwi documents, and one over their notices,
+#: which the curator added.
+NESTED = [
+    {"path": ROOT, "kinds": ["glossary", "guide"]},
+    {"path": NOTICES, "kinds": ["guide"], "added_by": "curator"},
+]
+
+
+@pytest.mark.parametrize(
+    "refused", [NOTICES, NOTICE, f"{NOTICES}/archive"], ids=["entry", "file", "folder"]
+)
+def test_what_hopsworks_says_the_adder_of_its_entry_may_not_read_leaves_the_index(
+    world, monkeypatch, refused: str
+) -> None:
+    """The owner's entry over the wwi documents still lists the notices
+    once the curator, who added the notices' entry, may not read the
+    notices' directory, a notice, or a folder of them: those the curator
+    may not read leave the index, and the owner's entry does not read them
+    in their place."""
+    world.files.put(ARCHIVED, b"# Returns\nThe wwi desk took returns for 14 days.\n")
+    listed, _ = dataset_files(monkeypatch, world.files)
+    first = world.run(NESTED, files=listed, **_as_member(world))
+    assert first.failures == []
+    assert {document_id(NOTICE), document_id(ARCHIVED)} <= set(
+        world.store().documents()
+    )
+    world.files.refused["curator"] = {refused}
+    gone = {p for p in (NOTICE, ARCHIVED) if p.startswith(refused)}
+
+    report = world.run(NESTED, files=listed, **_as_member(world))
+
+    assert (report.failures, report.removed) == ([], len(gone))
+    assert not set(world.files.reads) & gone
+    stored = {row.path for row in world.store().documents().values()}
+    assert not stored & gone
+    assert {NOTICE, ARCHIVED} - gone <= stored
+    assert f"{ROOT}/wwi_handbook.md" in stored
+
+
+@pytest.mark.parametrize("disagreement", ["not listed", "unanswered", "missing"])
+def test_a_listing_that_disagrees_with_a_broader_one_keeps_the_documents(
+    world, monkeypatch, disagreement: str
+) -> None:
+    """The owner's entry over the wwi documents lists the notice, while
+    the notices' entry, which the curator added, could not be listed,
+    Hopsworks could not say what the curator may read, or its listing does
+    not name the notice: nothing says the curator may not read it, so its
+    passages stay, and it is not read under the owner's entry."""
+    first = world.run(NESTED, **_as_member(world))
+    assert first.failures == []
+    kept = world.store().documents()[document_id(NOTICE)]
+    if disagreement == "not listed":
+        world.files.unlistable.add(NOTICES)
+    elif disagreement == "unanswered":
+        world.files.down = True
+    else:
+        listing = world.files.list
+
+        def without_the_notice(path: str, *args: Any, **kwargs: Any) -> list:
+            found = listing(path, *args, **kwargs)
+            return [i for i in found if path != NOTICES or i.path != NOTICE]
+
+        monkeypatch.setattr(world.files, "list", without_the_notice)
+
+    report = world.run(NESTED, **_as_member(world))
+
+    assert report.removed == 0
+    assert NOTICE not in world.files.reads
+    assert world.store().documents()[document_id(NOTICE)] == kept
+    assert [f["path"] for f in report.failures] == (
+        [] if disagreement == "missing" else [NOTICES]
+    )
 
 
 HANDBOOK = f"{ROOT}/wwi_handbook.md"
@@ -786,6 +1109,140 @@ def test_kinds_an_owner_gave_a_document_replace_its_entrys_and_extract_it_again(
     assert world.store().documents()[document_id(guide)].kinds == "glossary,guide"
 
 
+class Classified(dict):
+    """What entries whose kinds say ``auto`` were classified as, by path, kept
+    as RonDB keeps them: the first answer for a path stays."""
+
+    def __call__(self, path: str, found: EntryKinds) -> EntryKinds:
+        return self.setdefault(path, found)
+
+
+def test_an_auto_entry_is_classified_once_by_its_file_or_first_files(world) -> None:
+    codes = f"{ROOT}/wwi_codes.xlsx"
+    world.files.put(f"{ROOT}/logo.png", b"png")
+    world.files.put(f"{ROOT}/wwi_zz_desk_notes.md", b"# Desk notes\n\nCall back.\n")
+    asked: list[list[str]] = []
+
+    def classify(paths: list[str]) -> EntryKinds:
+        asked.append(paths)
+        if paths == [codes]:
+            return EntryKinds(("glossary",), "Codes and what they mean")
+        return EntryKinds(("guide",), "3 of 5 of its files read as guide")
+
+    kept = Classified()
+    entries = [{"path": ROOT, "kinds": ["auto"]}, {"path": codes, "kinds": ["auto"]}]
+    report = world.run(entries, classified=kept, record_kinds=kept, classify=classify)
+
+    listed = sorted(path for path in world.files.files if not path.endswith(".png"))
+    assert len(listed) == 6
+    # The codes file belongs to its own entry, the longer path, so the
+    # directory is classified by the five files it owns.
+    assert asked == [[path for path in listed if path != codes], [codes]]
+    assert report.classified == [
+        {
+            "path": ROOT,
+            "kinds": ["guide"],
+            "reason": "3 of 5 of its files read as guide",
+        },
+        {"path": codes, "kinds": ["glossary"], "reason": "Codes and what they mean"},
+    ]
+    rows = world.store().documents()
+    assert rows[document_id(codes)].kinds == "glossary"
+    assert rows[document_id(NOTICE)].kinds == "guide"
+    assert rows[document_id(f"{ROOT}/wwi_handbook.md")].kinds == "guide"
+
+    again = world.run(entries, classified=kept, record_kinds=kept, classify=classify)
+    assert (len(asked), again.classified, again.read) == (2, [], 0)
+
+
+def test_an_auto_entry_owning_no_file_a_nested_entry_owns_waits(world) -> None:
+    asked: list[list[str]] = []
+
+    def classify(paths: list[str]) -> EntryKinds:
+        asked.append(paths)
+        return EntryKinds(("glossary",), "Return codes")
+
+    kept = Classified()
+    entries = [
+        {"path": f"{ROOT}/notices", "kinds": ["auto"]},
+        {"path": NOTICE, "kinds": ["guide"]},
+    ]
+    world.run(entries, classified=kept, record_kinds=kept, classify=classify)
+
+    assert (asked, kept) == ([], {})
+    assert world.store().documents()[document_id(NOTICE)].kinds == "guide"
+
+
+def test_an_auto_entry_the_model_cannot_classify_is_read_as_other_once(
+    world,
+) -> None:
+    asked: list[list[str]] = []
+
+    def classify(paths: list[str]) -> EntryKinds:
+        asked.append(paths)
+        return EntryKinds(None, "the fast model did not answer")
+
+    kept = Classified()
+    entries = [{"path": f"{ROOT}/notices", "kinds": ["auto"]}]
+    report = world.run(entries, classified=kept, record_kinds=kept, classify=classify)
+
+    assert report.classified == [
+        {
+            "path": f"{ROOT}/notices",
+            "kinds": None,
+            "reason": "the fast model did not answer",
+        }
+    ]
+    assert world.store().documents()[document_id(NOTICE)].kinds == "other"
+    world.run(entries, classified=kept, record_kinds=kept, classify=classify)
+    assert asked == [[NOTICE]]
+
+
+def test_an_auto_entry_that_cannot_be_classified_now_is_asked_again(world) -> None:
+    def classify(paths: list[str]) -> EntryKinds:
+        raise ConnectionError("the worker did not start")
+
+    kept = Classified()
+    entries = [{"path": f"{ROOT}/notices", "kinds": ["auto"]}]
+    report = world.run(entries, classified=kept, record_kinds=kept, classify=classify)
+    assert report.failures == [
+        {"path": f"{ROOT}/notices", "error": "not classified: the worker did not start"}
+    ]
+    assert world.store().documents()[document_id(NOTICE)].kinds == "other"
+    assert kept == {}
+
+
+def test_an_other_document_is_indexed_and_never_extracted(world) -> None:
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.infra.mysql import store_configured
+    from auto_ontology.jobs.documents import extract_and_write
+
+    if not store_configured():
+        pytest.skip("MYSQL_* not set")
+    other = [ENTRIES[0], {"path": f"{ROOT}/notices", "kinds": ["other"]}]
+    report = world.run(other)
+    store = world.store()
+    notice = store.documents()[document_id(NOTICE)]
+    assert (notice.kinds, notice.status) == ("other", "read")
+    assert store.passages(document_id(NOTICE))
+    assert report.passages_embedded == report.passages_written
+
+    model = oracle_model()
+    extraction = extract_and_write(world.last, model)
+    assert extraction["documents"] == 4
+    assert not any("wwi_returns_notice" in user for _, _, user in model.asked)
+    assert document_id(NOTICE) not in graph.extracted()
+
+    world.run(ENTRIES)
+    extract_and_write(world.last, oracle_model())
+    assert document_id(NOTICE) in graph.extracted()
+    world.run(other)
+    again = extract_and_write(world.last, oracle_model())
+    assert again["documents_removed"] == 1
+    assert document_id(NOTICE) not in graph.extracted()
+
+
 @pytest.fixture
 def desk(world) -> str:
     """The two-section desk glossary, alone in its entry's folder."""
@@ -858,7 +1315,7 @@ def test_a_document_keeps_its_last_extraction_until_a_run_extracts_it_whole(
 
 
 #: The desk's notes, after the desk glossary by path.
-NOTES = f"{ROOT}/desk/wwi_desk_notes.md"
+DESK_NOTES = f"{ROOT}/desk/wwi_desk_notes.md"
 
 
 def _relations() -> set[tuple[str, str, str]]:
@@ -897,15 +1354,15 @@ def test_a_relation_to_a_term_only_an_incomplete_document_defines_waits_for_it(
     from auto_ontology.documents.tests.support import oracle_model
     from auto_ontology.jobs.documents import extract_and_write
 
-    world.files.put(NOTES, RELATES)
+    world.files.put(DESK_NOTES, RELATES)
 
     world.run(DESK)
     first = extract_and_write(world.last, oracle_model(fails_on="Backorder"))
 
     assert (first["extracted"], first["incomplete"]) == (1, [desk])
-    assert (first["awaited"], first["held"]) == (["Buying group"], [NOTES])
+    assert (first["awaited"], first["held"]) == (["Buying group"], [DESK_NOTES])
     assert _relations() == BUYING_GROUP
-    assert not _stamped(NOTES)
+    assert not _stamped(DESK_NOTES)
 
     world.run(DESK)
     second = extract_and_write(world.last, oracle_model(), history=[first])
@@ -913,7 +1370,7 @@ def test_a_relation_to_a_term_only_an_incomplete_document_defines_waits_for_it(
     assert (second["documents"], second["extracted"], second["held"]) == (2, 2, [])
     assert _relations() == BUYING_GROUP
     assert {"Buying group", "Backorder"} <= _terms()
-    assert _stamped(NOTES) and _stamped(desk)
+    assert _stamped(DESK_NOTES) and _stamped(desk)
 
     without = world.files.files[desk][0].replace(
         b"A group of customers, such as Tailspin Toys or Wingtip Toys, that agrees "
@@ -937,22 +1394,22 @@ def test_a_relation_waits_for_its_definition_through_a_deferred_run(
     from auto_ontology.documents.tests.support import oracle_model
     from auto_ontology.jobs.documents import extract_and_write
 
-    world.files.put(NOTES, RELATES)
+    world.files.put(DESK_NOTES, RELATES)
     world.run(DESK)
     failed = extract_and_write(world.last, oracle_model(fails_on="Backorder"))
-    assert (failed["incomplete"], failed["held"]) == ([desk], [NOTES])
+    assert (failed["incomplete"], failed["held"]) == ([desk], [DESK_NOTES])
 
     world.files.put(f"{ROOT}/desk/wwi_desk_hours.md", HOURS)
     world.run(DESK)
     deferred = extract_and_write(world.last, oracle_model(), budget=1, history=[failed])
-    assert (deferred["extracted"], deferred["waiting"]) == (1, [desk, NOTES])
+    assert (deferred["extracted"], deferred["waiting"]) == (1, [desk, DESK_NOTES])
 
     world.run(DESK)
     whole = extract_and_write(world.last, oracle_model(), history=[failed, deferred])
 
     assert (whole["extracted"], whole["incomplete"], whole["held"]) == (2, [], [])
     assert _relations() == BUYING_GROUP
-    assert _stamped(NOTES) and _stamped(desk)
+    assert _stamped(DESK_NOTES) and _stamped(desk)
 
 
 def test_a_held_document_is_extracted_once_more_and_then_stands(
@@ -963,7 +1420,7 @@ def test_a_held_document_is_extracted_once_more_and_then_stands(
     from auto_ontology.documents.tests.support import oracle_model
     from auto_ontology.jobs.documents import extract_and_write
 
-    world.files.put(NOTES, RELATES)
+    world.files.put(DESK_NOTES, RELATES)
     reports: list[dict] = []
     for _ in range(3):
         world.run(DESK)
@@ -973,9 +1430,9 @@ def test_a_held_document_is_extracted_once_more_and_then_stands(
             )
         )
 
-    assert [r["held"] for r in reports] == [[NOTES], [], []]
+    assert [r["held"] for r in reports] == [[DESK_NOTES], [], []]
     assert [r["documents"] for r in reports] == [2, 2, 1]
-    assert _stamped(NOTES)
+    assert _stamped(DESK_NOTES)
 
 
 def test_a_relation_to_a_waiting_documents_term_is_kept(world, sales, desk) -> None:
@@ -1016,12 +1473,12 @@ def test_a_document_left_incomplete_goes_after_the_others_on_the_next_run(
     from auto_ontology.documents.tests.support import oracle_model
     from auto_ontology.jobs.documents import extract_and_write
 
-    world.files.put(NOTES, HOURS)
+    world.files.put(DESK_NOTES, HOURS)
 
     world.run(DESK)
     first = extract_and_write(world.last, oracle_model(fails_on="Backorder"), budget=2)
 
-    assert (first["incomplete"], first["waiting"]) == ([desk], [NOTES])
+    assert (first["incomplete"], first["waiting"]) == ([desk], [DESK_NOTES])
 
     world.run(DESK)
     second = extract_and_write(
@@ -1029,7 +1486,7 @@ def test_a_document_left_incomplete_goes_after_the_others_on_the_next_run(
     )
 
     assert (second["extracted"], second["waiting"]) == (1, [desk])
-    assert set(graph.extracted()) == {document_id(NOTES)}
+    assert set(graph.extracted()) == {document_id(DESK_NOTES)}
 
 
 def test_two_documents_that_keep_failing_do_not_starve_a_third(world, desk) -> None:
@@ -1040,7 +1497,7 @@ def test_two_documents_that_keep_failing_do_not_starve_a_third(world, desk) -> N
 
     copy = f"{ROOT}/desk/wwi_desk_glossary_2.md"
     world.files.put(copy, desk_glossary())
-    world.files.put(NOTES, HOURS)
+    world.files.put(DESK_NOTES, HOURS)
     reports: list[dict] = []
     for _ in range(3):
         world.run(DESK)
@@ -1055,7 +1512,7 @@ def test_two_documents_that_keep_failing_do_not_starve_a_third(world, desk) -> N
 
     assert [r["incomplete"] for r in reports] == [[desk], [copy], []]
     assert reports[2]["extracted"] == 1
-    assert _stamped(NOTES)
+    assert _stamped(DESK_NOTES)
 
 
 def test_a_document_an_earlier_version_wrote_in_part_is_extracted_again(
@@ -1135,7 +1592,8 @@ def test_every_changed_document_is_split_and_the_embedding_estimated_first(
 
 def test_in_cpu_mode_the_estimate_counts_the_jobs_cores(world, monkeypatch) -> None:
     from auto_ontology.hopsworks import embedding_cpu
-    from auto_ontology.jobs.documents import CPU_RATE_PER_CORE, DocumentsRun
+    from auto_ontology.documents.estimate import CPU_RATE_PER_CORE
+    from auto_ontology.jobs.documents import DocumentsRun
 
     monkeypatch.setattr(embedding_cpu, "cores", lambda: 4)
     world.run(ENTRIES)
@@ -1209,17 +1667,20 @@ class _Run:
         self.published.append(f"vectors: {what}")
 
 
-def test_the_job_publishes_reports_and_starts_compile_only_on_a_change(
-    world, monkeypatch, tmp_path
-) -> None:
+def _job_main(
+    world, monkeypatch, tmp_path, entries: list[dict[str, Any]]
+) -> tuple[_Run, list[str]]:
+    """The documents job's ``main`` over ``world``, its ``ontology.yaml``
+    naming ``entries`` as it starts and when read again; the pipeline's
+    publications and the jobs it starts, recorded."""
     import contextlib
     import copy
     from types import SimpleNamespace
 
-    from auto_ontology.dal import document_requests
     from auto_ontology.documents import extract, scan, sources
     from auto_ontology.documents.tests.support import oracle_model
     from auto_ontology.hopsworks import client, config, system_record
+    from auto_ontology.hopsworks.tests.system_files import no_runs_asked
     from auto_ontology.hopsworks.tests.test_config import DOCUMENT
     from auto_ontology.infra.mysql import store_configured
     from auto_ontology.jobs import documents as job
@@ -1230,10 +1691,14 @@ def test_the_job_publishes_reports_and_starts_compile_only_on_a_change(
     if not store_configured():
         pytest.skip("MYSQL_* not set")
     document = copy.deepcopy(DOCUMENT)
-    document["documents"] = [{"path": ROOT, "kinds": ["glossary", "guide"]}]
+    document["documents"] = entries
     run = _Run()
     started: list[str] = []
     monkeypatch.setattr(config, "load", lambda: config.parse(document))
+    monkeypatch.setattr(config, "current", lambda: config.parse(document))
+    monkeypatch.setattr(config, "read_now", lambda: config.parse(document))
+    monkeypatch.setattr(job, "READ_WAIT", 0)
+    no_runs_asked()
     monkeypatch.setattr(config, "system_directory", lambda: tmp_path)
     monkeypatch.setattr(client, "feature_store", lambda name=None: world.features)
     monkeypatch.setattr(client, "login", lambda: SimpleNamespace(name="p", id=119))
@@ -1263,6 +1728,20 @@ def test_the_job_publishes_reports_and_starts_compile_only_on_a_change(
     monkeypatch.setattr(scan.VisionReader, "configured", lambda config: world.vision)
     monkeypatch.setattr(job, "_compilation_enabled", lambda: True)
     monkeypatch.setattr(job, "_start_job", lambda step: started.append(step) or True)
+    return run, started
+
+
+def test_the_job_publishes_reports_and_starts_compile_only_on_a_change(
+    world, monkeypatch, tmp_path
+) -> None:
+    from auto_ontology.dal import document_requests
+    from auto_ontology.documents import extract
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.jobs import documents as job
+
+    run, started = _job_main(
+        world, monkeypatch, tmp_path, [{"path": ROOT, "kinds": ["glossary", "guide"]}]
+    )
     document_requests.ask_scan(document_id(NOTICE), NOTICE, by="anna")
 
     assert job.main([]) == 0
@@ -1298,6 +1777,321 @@ def test_the_job_publishes_reports_and_starts_compile_only_on_a_change(
     ]
     assert job.recent_extractions(tmp_path)[-1]["incomplete"] == [handbook]
     assert job.recent_extractions(tmp_path / "elsewhere") == []
+
+
+def test_entries_changed_during_a_run_are_read_by_the_same_execution(
+    world, monkeypatch, tmp_path
+) -> None:
+    """The wwi handbook is removed while a run is under way, after the run
+    read ontology.yaml: the execution reads the file again when the run is
+    done, runs again with the entries as they are now, which takes the
+    handbook out, and then stops."""
+    from auto_ontology.hopsworks import config
+    from auto_ontology.jobs import documents as job
+
+    entries = [{"path": ROOT, "kinds": ["glossary", "guide"]}]
+    run, _ = _job_main(world, monkeypatch, tmp_path, entries)
+    handbook = f"{ROOT}/wwi_handbook.md"
+    removed = [
+        {**entries[0], "exclude": ["wwi_handbook.md"], "removed": ["wwi_handbook.md"]}
+    ]
+    started_with = config.load()
+    reads: list[int] = []
+
+    def current() -> config.OntologyConfig:
+        reads.append(1)
+        return dataclasses.replace(
+            started_with, documents=config.documents_entries(removed)
+        )
+
+    monkeypatch.setattr(config, "current", current)
+    monkeypatch.setattr(config, "read_now", current)
+
+    assert job.main([]) == 0
+
+    assert len(reads) == 2
+    assert run.published == ["documents", "documents"]
+    assert document_id(handbook) not in world.store().documents()
+    assert document_id(f"{ROOT}/wwi_glossary.pdf") in world.store().documents()
+    assert len(list((tmp_path / "documents" / "runs").glob("*.json"))) == 2
+
+
+def test_a_removal_during_a_run_is_read_past_the_reused_read(
+    world, monkeypatch, tmp_path
+) -> None:
+    """The wwi handbook is removed while a run is under way, and the
+    process still reuses its last read of ontology.yaml: the run asked for,
+    counted in RonDB, and a read of the file as HopsFS holds it now have
+    the execution run again, which takes the handbook out, and close."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks import config
+    from auto_ontology.jobs import documents as job
+
+    entries = [{"path": ROOT, "kinds": ["glossary", "guide"]}]
+    run, _ = _job_main(world, monkeypatch, tmp_path, entries)
+    handbook = f"{ROOT}/wwi_handbook.md"
+    removed = [
+        {**entries[0], "exclude": ["wwi_handbook.md"], "removed": ["wwi_handbook.md"]}
+    ]
+    held = {"read": config.load(), "file": config.load()}
+    monkeypatch.setattr(config, "current", lambda: held["read"])
+    monkeypatch.setattr(config, "read_now", lambda: held["file"])
+    report = job.write_report
+
+    def removing(*args: Any) -> Any:
+        if len(run.published) == 1:
+            held["file"] = dataclasses.replace(
+                held["file"], documents=config.documents_entries(removed)
+            )
+            document_requests.ask_run()
+        return report(*args)
+
+    monkeypatch.setattr(job, "write_report", removing)
+
+    assert job.main([]) == 0
+
+    assert run.published == ["documents", "documents"]
+    assert document_id(handbook) not in world.store().documents()
+    assert document_requests.ask_run().claim is not None
+
+
+def test_runs_asked_for_during_every_run_hand_over_to_a_new_execution(
+    world, monkeypatch, tmp_path
+) -> None:
+    """A run is asked for during each of an execution's runs: after the
+    last it may make, the execution closes and starts the job again."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks import jobs
+    from auto_ontology.jobs import documents as job
+
+    _job_main(world, monkeypatch, tmp_path, [{"path": ROOT, "kinds": ["glossary"]}])
+    report = job.write_report
+
+    def asking(*args: Any) -> Any:
+        document_requests.ask_run()
+        return report(*args)
+
+    started: list[dict[str, bool]] = []
+
+    def documents_job(**asked: bool) -> jobs.DocumentsJob:
+        started.append(asked)
+        return jobs.DocumentsJob("sales-ontology-documents", started=True)
+
+    monkeypatch.setattr(job, "write_report", asking)
+    monkeypatch.setattr(jobs, "documents_job", documents_job)
+
+    assert job.main([]) == 0
+
+    reports = list((tmp_path / "documents" / "runs").glob("*.json"))
+    assert len(reports) == job.RUNS
+    assert started == [{"start": True}]
+    assert document_requests.ask_run().claim is not None
+
+
+def test_removing_the_only_entry_takes_its_file_out(
+    world, monkeypatch, tmp_path
+) -> None:
+    """The wwi handbook's own entry, the only one, is removed: the next
+    execution, which ontology.yaml names no documents for, takes its
+    passages, its row and its statements out."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.hopsworks import config
+    from auto_ontology.jobs import documents as job
+
+    handbook = f"{ROOT}/wwi_handbook.md"
+    run, _ = _job_main(
+        world, monkeypatch, tmp_path, [{"path": handbook, "kinds": ["guide"]}]
+    )
+    assert job.main([]) == 0
+    assert document_id(handbook) in graph.extracted()
+    none_left = dataclasses.replace(config.load(), documents=())
+    monkeypatch.setattr(config, "load", lambda: none_left)
+    monkeypatch.setattr(config, "current", lambda: none_left)
+    monkeypatch.setattr(config, "read_now", lambda: none_left)
+
+    assert job.main([]) == 0
+
+    assert world.store().documents() == {}
+    assert world.store().passages(document_id(handbook)) == []
+    assert document_id(handbook) not in graph.extracted()
+    assert run.published == ["documents", "documents"]
+
+
+def test_the_only_entry_removed_during_a_run_is_taken_out_by_the_same_execution(
+    world, monkeypatch, tmp_path
+) -> None:
+    """The wwi handbook's own entry, the only one, is removed while a run
+    is under way: the execution runs again with no entry, which takes the
+    handbook out, and then stops."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.hopsworks import config
+    from auto_ontology.jobs import documents as job
+
+    handbook = f"{ROOT}/wwi_handbook.md"
+    run, _ = _job_main(
+        world, monkeypatch, tmp_path, [{"path": handbook, "kinds": ["guide"]}]
+    )
+    none_left = dataclasses.replace(config.load(), documents=())
+    reads: list[int] = []
+
+    def current() -> config.OntologyConfig:
+        reads.append(1)
+        return none_left
+
+    monkeypatch.setattr(config, "current", current)
+    monkeypatch.setattr(config, "read_now", current)
+
+    assert job.main([]) == 0
+
+    assert len(reads) == 2
+    assert world.store().documents() == {}
+    assert document_id(handbook) not in graph.extracted()
+    assert run.published == ["documents", "documents"]
+    assert len(list((tmp_path / "documents" / "runs").glob("*.json"))) == 2
+
+
+def test_an_edit_is_answered_only_once_ontology_yaml_is_read_again(
+    world, monkeypatch, tmp_path
+) -> None:
+    """The handbook's own entry, the only one, is removed during a run,
+    and ontology.yaml cannot be read when the run is done: the run is left
+    open and the job fails, the handbook still indexed, so that the next
+    request starts a run once no execution is active, which takes it out.
+    A read that fails and then succeeds changes nothing."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks import config
+    from auto_ontology.jobs import documents as job
+
+    handbook = f"{ROOT}/wwi_handbook.md"
+    run, _ = _job_main(
+        world, monkeypatch, tmp_path, [{"path": handbook, "kinds": ["guide"]}]
+    )
+    none_left = dataclasses.replace(config.load(), documents=())
+    reads: list[int] = []
+    failing = {"reads": job.READS}
+
+    def read_now() -> config.OntologyConfig:
+        reads.append(1)
+        if len(reads) <= failing["reads"]:
+            raise config.ConfigError("cannot read ontology.yaml now: HopsFS is away")
+        return none_left
+
+    def asking(*args: Any) -> Any:
+        if len(run.published) == 1:
+            document_requests.ask_run()
+        return report(*args)
+
+    report = job.write_report
+    monkeypatch.setattr(config, "read_now", read_now)
+    monkeypatch.setattr(job, "write_report", asking)
+
+    assert job.main([]) == 1
+
+    assert (len(reads), run.published) == (job.READS, ["documents"])
+    assert document_id(handbook) in world.store().documents()
+    after = document_requests.ask_run()
+    assert (after.claim, after.stale) == (None, True)
+
+    monkeypatch.setattr(config, "load", lambda: none_left)
+    reads.clear()
+    failing["reads"] = job.READS - 1
+    assert job.main([]) == 0
+    assert len(reads) == job.READS
+    assert world.store().documents() == {}
+    assert document_requests.ask_run().claim is not None
+
+
+def _asked_during_every_run(world, monkeypatch, tmp_path) -> None:
+    """The documents job's ``main`` over ``world`` (:func:`_job_main`),
+    with a run asked for during each of its runs, so that after the last
+    it may make it hands over to a new execution."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.jobs import documents as job
+
+    _job_main(world, monkeypatch, tmp_path, [{"path": ROOT, "kinds": ["glossary"]}])
+    report = job.write_report
+
+    def asking(*args: Any) -> Any:
+        document_requests.ask_run()
+        return report(*args)
+
+    monkeypatch.setattr(job, "write_report", asking)
+
+
+@pytest.mark.parametrize(
+    ("successor", "code"),
+    [
+        ({"started": True}, 0),
+        ({"error": "ConnectionError: no room for the execution"}, 1),
+    ],
+)
+def test_a_handover_no_successor_takes_fails_the_job(
+    world, monkeypatch, tmp_path, successor: dict[str, Any], code: int
+) -> None:
+    """After the last run, the job ends 0 when it started the next
+    execution, and 1 when it could not start it."""
+    from auto_ontology.hopsworks import jobs
+    from auto_ontology.jobs import documents as job
+
+    _asked_during_every_run(world, monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        jobs,
+        "documents_job",
+        lambda **asked: jobs.DocumentsJob(
+            "sales-ontology-documents", exists=True, **successor
+        ),
+    )
+
+    assert job.main([]) == code
+
+
+def test_a_handover_to_a_documents_job_that_is_gone_fails_the_job(
+    world, monkeypatch, tmp_path
+) -> None:
+    """The documents job is no longer in the project when an execution
+    hands over after its last run: the job ends 1, and the run asked for is
+    left to the next request, which starts it."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks.tests.system_files import ingest_job, job_api
+    from auto_ontology.jobs import documents as job
+
+    _asked_during_every_run(world, monkeypatch, tmp_path)
+    api = job_api(monkeypatch, ingest_job())
+
+    assert job.main([]) == 1
+
+    assert api.created == []
+    assert document_requests.ask_run().claim is not None
+
+
+def test_a_handover_another_request_holds_ends_the_job_without_error(
+    world, monkeypatch, tmp_path
+) -> None:
+    """Another request claims the start of the next run after the
+    execution closed its runs, before the execution asks to start one: the
+    execution starts none and ends 0, and the claim stays the other
+    request's."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks.tests.system_files import job_api, pipeline_job
+    from auto_ontology.jobs import documents as job
+
+    _asked_during_every_run(world, monkeypatch, tmp_path)
+    documents = pipeline_job("documents")
+    job_api(monkeypatch, documents)
+    close = document_requests.close_runs
+    claims: list[str | None] = []
+
+    def closed_and_claimed() -> None:
+        close()
+        claims.append(document_requests.ask_run().claim)
+
+    monkeypatch.setattr(document_requests, "close_runs", closed_and_claimed)
+
+    assert job.main([]) == 0
+
+    assert claims[0] is not None
+    assert documents.executions == []
+    assert document_requests.ask_run() == document_requests.Asked()
 
 
 def test_a_malformed_run_report_orders_nothing_and_stops_nothing(tmp_path):
@@ -1417,6 +2211,15 @@ def test_the_next_run_cleans_what_the_rules_no_longer_state(world, sales) -> Non
     assert not {"D", "SALES_ORDERS", "SKU", "Colour"} & set(terms)
     assert (terms["S"]["state"], terms["C"]["state"]) == ("certified", "rejected")
     assert terms["Date"]["source_lost"]
+    # The Terms list says so too, as Extracted items does.
+    from auto_ontology.server.terms.service import list_terms_page
+
+    listed = {term["name"]: term for term in list_terms_page()["terms"]}
+    assert (listed["Date"]["source"], listed["Date"]["source_lost"]) == (
+        "document",
+        True,
+    )
+    assert listed["S"]["source_lost"] is False
 
 
 def test_a_term_an_older_run_made_of_a_relations_end_goes_with_the_relation(
@@ -1566,3 +2369,72 @@ def test_a_generic_word_an_older_run_made_a_term_of_goes_when_judged_generic_aga
     assert report["extracted"] == 1
     assert not generic & {i["name"] for i in graph.list_items(kinds=["Term"])}
     assert report["refused"].get("generic word", 0) >= len(generic)
+
+
+def test_a_removed_file_leaves_and_is_read_again_only_once_added_again(
+    world, sales
+) -> None:
+    """The wwi handbook is removed from its directory's entry: the next run
+    takes its passages and its statements out, as the dry run of the same
+    removal said, keeps the rule a person certified, and no later run reads
+    it until it is added again."""
+    import copy
+
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.hopsworks.config import DocumentsEntry
+    from auto_ontology.hopsworks.ontology_yaml import readded, without_files
+    from auto_ontology.jobs.documents import extract_and_write
+    from auto_ontology.store.context import graph_transaction
+
+    world.run(ENTRIES)
+    extract_and_write(world.last, oracle_model())
+    handbook = f"{ROOT}/wwi_handbook.md"
+    gone = document_id(handbook)
+    assert world.store().passages(gone)
+    stated = graph.stated_by([gone])
+    rule = next(i for i in stated if i["kind"] == "BusinessRule")
+    graph.certify("BusinessRule", rule["id"], by="anna")
+    stated = graph.stated_by([gone])
+
+    class Discarded(Exception):
+        pass
+
+    dry: list[graph.Removal] = []
+    with pytest.raises(Discarded):
+        with graph_transaction():
+            dry.append(graph.take_out([gone]))
+            raise Discarded
+    assert graph.stated_by([gone]) == stated
+    document = {"documents": copy.deepcopy(ENTRIES)}
+    dropped, refused = without_files(document, [handbook])
+    assert (dropped, refused) == (set(), {})
+    removed = document["documents"]
+    assert removed[0] == {
+        **ENTRIES[0],
+        "exclude": ["wwi_handbook.md"],
+        "removed": ["wwi_handbook.md"],
+    }
+
+    report = world.run(removed)
+    extraction = extract_and_write(world.last, oracle_model())
+
+    assert handbook not in world.files.reads
+    assert (report.removed, extraction["documents_removed"]) == (1, 1)
+    assert world.store().passages(gone) == []
+    assert gone not in world.store().documents()
+    assert graph.removal(stated, [gone]) == dry[0]
+    assert dry[0].certified >= 1 and sum(dry[0].removed.values()) > 0
+    (kept,) = [i for i in graph.list_items() if i["id"] == rule["id"]]
+    assert (kept["state"], kept["source_lost"]) == ("certified", True)
+
+    world.run(removed)
+    assert handbook not in world.files.reads
+
+    added_again = [
+        readded(entry, [DocumentsEntry(handbook, ("guide",))]) for entry in removed
+    ]
+    assert added_again == ENTRIES
+    world.run(added_again)
+    assert handbook in world.files.reads
+    assert world.store().passages(gone)

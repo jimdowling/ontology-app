@@ -14,18 +14,26 @@ import { SkeletonTable } from '@/common/Skeleton';
 import { Table } from '@/common/Table';
 import { Toast } from '@/common/Toast';
 import { analyticsApi } from '@/api/analytics';
-import { formatDate } from '@/common/date';
+import { formatDate, monthStamp } from '@/common/date';
 import { usePagination } from '@/hooks/usePagination';
+import { t } from '@/lib/i18n';
 import type { ConversationAnalytics } from '@/types/analytics';
 import type { TableColumn } from '@/types/table';
 
-const CSV_HEADERS = ['Timestamp', 'User', 'Source', 'Question', 'Reasoning', 'SQL'];
+const csvHeaders = () => [
+	t('analytics.columns.timestamp'),
+	t('analytics.columns.user'),
+	t('analytics.columns.source'),
+	t('analytics.columns.question'),
+	t('analytics.columns.reasoning'),
+	t('analytics.columns.sql'),
+];
 const escapeCsv = (value: string) => `"${value.replace(/"/g, '""')}"`;
 
-const COLUMNS: TableColumn<ConversationAnalytics>[] = [
+const columns = (): TableColumn<ConversationAnalytics>[] => [
 	{
 		key: 'question_timestamp',
-		header: 'Timestamp',
+		header: t('analytics.columns.timestamp'),
 		width: 'w-44',
 		nowrap: true,
 		className: 'text-foreground',
@@ -33,7 +41,7 @@ const COLUMNS: TableColumn<ConversationAnalytics>[] = [
 	},
 	{
 		key: 'user',
-		header: 'User',
+		header: t('analytics.columns.user'),
 		width: 'w-40',
 		nowrap: true,
 		truncate: true,
@@ -43,7 +51,7 @@ const COLUMNS: TableColumn<ConversationAnalytics>[] = [
 	},
 	{
 		key: 'source',
-		header: 'Source',
+		header: t('analytics.columns.source'),
 		width: 'w-24',
 		nowrap: true,
 		className: 'text-foreground uppercase',
@@ -52,7 +60,7 @@ const COLUMNS: TableColumn<ConversationAnalytics>[] = [
 	},
 	{
 		key: 'question',
-		header: 'Question',
+		header: t('analytics.columns.question'),
 		truncate: true,
 		className: 'text-foreground',
 		cell: (row) => row.question,
@@ -60,7 +68,7 @@ const COLUMNS: TableColumn<ConversationAnalytics>[] = [
 	},
 	{
 		key: 'response',
-		header: 'Reasoning',
+		header: t('analytics.columns.reasoning'),
 		truncate: true,
 		className: 'text-foreground',
 		cell: (row) => row.response,
@@ -68,7 +76,7 @@ const COLUMNS: TableColumn<ConversationAnalytics>[] = [
 	},
 	{
 		key: 'sql',
-		header: 'SQL',
+		header: t('analytics.columns.sql'),
 		truncate: true,
 		cell: (row) => row.sql,
 		title: (row) => row.sql ?? '',
@@ -97,7 +105,7 @@ export const AnalyticsView = () => {
 				// The page already on screen is left alone: dropping the total
 				// would collapse the pager to page one and send the request for
 				// it, so a single failed request would cost two.
-				setError(res.message ?? 'Failed to load analytics');
+				setError(res.message ?? t('analytics.errors.loadFailed'));
 			} else {
 				setError(null);
 				setRows(res.data ?? []);
@@ -113,7 +121,7 @@ export const AnalyticsView = () => {
 
 	const downloadRows = (analytics: ConversationAnalytics[]) => {
 		const lines = [
-			CSV_HEADERS.join(','),
+			csvHeaders().map(escapeCsv).join(','),
 			...analytics.map((row) =>
 				[
 					formatDate(row.question_timestamp),
@@ -131,7 +139,7 @@ export const AnalyticsView = () => {
 
 		const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
 		const url = URL.createObjectURL(blob);
-		const filename = `ontology-analytics-${formatDate(Date.now(), 'YYYY-MM')}.csv`;
+		const filename = `ontology-analytics-${monthStamp(Date.now())}.csv`;
 		const anchor = document.createElement('a');
 		anchor.href = url;
 		anchor.download = filename;
@@ -147,7 +155,7 @@ export const AnalyticsView = () => {
 		const res = await analyticsApi.list();
 		setDownloading(false);
 		if (res.error) {
-			setDownloadError(res.message ?? 'Failed to download analytics');
+			setDownloadError(res.message ?? t('analytics.errors.downloadFailed'));
 			return;
 		}
 		downloadRows(res.data ?? []);
@@ -156,9 +164,9 @@ export const AnalyticsView = () => {
 	return (
 		<div className="flex h-full w-full flex-col bg-background">
 			<PageHeader
-				title="Analytics"
+				title={t('analytics.page.title')}
 				icon={IconName.ChartLine}
-				description="Every question asked in the chat, with its reasoning and SQL."
+				description={t('analytics.page.description')}
 				actions={
 					<Button
 						theme={ButtonTheme.Secondary}
@@ -169,14 +177,14 @@ export const AnalyticsView = () => {
 						disabled={total === 0}
 					>
 						<Icon name={IconName.Download} />
-						Download CSV
+						{t('analytics.page.downloadCsv')}
 					</Button>
 				}
 			/>
 
 			<div className="flex-1 overflow-y-auto px-6 py-6">
 				{loading && (
-					<div role="status" aria-label="Loading analytics">
+					<div role="status" aria-label={t('analytics.page.loading')}>
 						<SkeletonTable columns={6} rows={10} />
 					</div>
 				)}
@@ -184,14 +192,14 @@ export const AnalyticsView = () => {
 				{!loading && error == null && total === 0 && (
 					<EmptyState
 						icon={IconName.ChartLine}
-						title="No Analytics Recorded Yet"
-						description="Analytics are captured automatically when you send messages in a conversation."
+						title={t('analytics.empty.title')}
+						description={t('analytics.empty.description')}
 					/>
 				)}
 
 				{!loading && error == null && rows.length > 0 && (
 					<Table
-						columns={COLUMNS}
+						columns={columns()}
 						rows={rows}
 						rowKey={(row) => row.id}
 						pagination={pagination}
@@ -202,7 +210,7 @@ export const AnalyticsView = () => {
 			<Toast
 				open={error !== null}
 				message={error ?? ''}
-				title="Couldn't load analytics"
+				title={t('analytics.errors.loadTitle')}
 				variant={ToastVariant.Error}
 				onClose={() => setError(null)}
 			/>
@@ -210,7 +218,7 @@ export const AnalyticsView = () => {
 			<Toast
 				open={downloadError !== null}
 				message={downloadError ?? ''}
-				title="Couldn't download analytics"
+				title={t('analytics.errors.downloadTitle')}
 				variant={ToastVariant.Error}
 				onClose={() => setDownloadError(null)}
 			/>

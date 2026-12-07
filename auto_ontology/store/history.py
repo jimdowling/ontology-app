@@ -156,6 +156,25 @@ def state(checkpoint_id: str) -> str | None:
     return found["state"] if found else None
 
 
+def accepted_generations(
+    store_name: str, operation_ids: Collection[str]
+) -> dict[str, int]:
+    """The generation the store's history accepted each of
+    ``operation_ids``' writes as, by operation id; one it never accepted is
+    not in it, whatever became of the generation since."""
+    if not operation_ids:
+        return {}
+    checkpoint = s.ontology_checkpoint
+    found = store().query_read(
+        select(checkpoint.c.operation_id, checkpoint.c.generation).where(
+            checkpoint.c.store == store_name,
+            checkpoint.c.operation_id.in_(sorted(operation_ids)),
+            checkpoint.c.state.in_((ACCEPTED, RETIRED, LOST)),
+        )
+    )
+    return {row["operation_id"]: row["generation"] for row in found}
+
+
 def rows(store_name: str) -> list[Row]:
     """Every row of the store, oldest registration first."""
     checkpoint = s.ontology_checkpoint

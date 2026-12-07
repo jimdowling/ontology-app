@@ -16,6 +16,7 @@ import { BreadcrumbProvider } from '@/contexts/BreadcrumbContext';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import { useMe } from '@/hooks/useMe';
 import { tagQueries } from '@/lib/queries/tags';
+import { t } from '@/lib/i18n';
 
 const CenteredSpinner = ({ label }: { label: string }) => (
 	<div className="flex h-full flex-1 items-center justify-center">
@@ -42,13 +43,13 @@ export const AppShell = () => {
 				<EmptyState
 					variant={EmptyStateVariant.Welcome}
 					illustration={<Icon name={IconName.Logo} className="h-10 w-10 text-primary" />}
-					title="No access to this ontology"
+					title={t('common.shell.noAccess')}
 					description={error.message}
 				/>
 			</div>
 		);
 	}
-	if (me == null) return <CenteredSpinner label="Loading" />;
+	if (me == null) return <CenteredSpinner label={t('common.spinner.loading')} />;
 
 	return (
 		<BreadcrumbProvider>
@@ -56,7 +57,7 @@ export const AppShell = () => {
 			<div className="flex min-h-0 flex-1">
 				<NavRail />
 				<div className="min-w-0 flex-1">
-					<Suspense fallback={<CenteredSpinner label="Loading page" />}>
+					<Suspense fallback={<CenteredSpinner label={t('common.shell.loadingPage')} />}>
 						<Outlet />
 					</Suspense>
 				</div>

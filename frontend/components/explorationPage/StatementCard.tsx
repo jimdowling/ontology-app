@@ -11,6 +11,7 @@ import { ReviewStateChip } from '@/components/documents/ReviewStateChip';
 import { ButtonTheme, Size } from '@/enums/button';
 import type { ReviewState } from '@/enums/documents';
 import { TextVariant } from '@/enums/text';
+import { midSentence, t } from '@/lib/i18n';
 import type { DocumentItem } from '@/types/documents';
 
 /** The card's place: over the canvas, or beside a view's own content. */
@@ -46,7 +47,7 @@ type StatementListProps = {
 /** Statements of documents, each with its quote, file, state and an owner's decision. */
 export const StatementList = ({ items, ownId, canDecide, onDecided }: StatementListProps) =>
 	items.length === 0 ? null : (
-		<ul aria-label="Statements" className="space-y-3">
+		<ul aria-label={t('exploration.statementCard.statements')} className="space-y-3">
 			{items.map((item) => (
 				<li key={`${item.kind}-${item.id}`} className="rounded-lg border border-border p-3">
 					<DocumentItemView
@@ -80,12 +81,12 @@ export const StatementCard = ({
 	children,
 }: StatementCardProps) => (
 	<section
-		aria-label={`${kindLabel} ${title}`}
+		aria-label={t('exploration.statementCard.label', { kind: kindLabel, title })}
 		className={`flex flex-col overflow-hidden rounded-lg border border-border bg-card shadow-xl ${className}`}
 	>
 		<header className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2.5">
 			<p className="text-xs font-semibold text-foreground">
-				Showing info on this {kindLabel}
+				{t('exploration.statementCard.showing', { kind: kindLabel })}
 			</p>
 			<Button
 				theme={ButtonTheme.IconNeutral}
@@ -93,7 +94,7 @@ export const StatementCard = ({
 				iconOnly
 				type="button"
 				onClick={onClose}
-				aria-label={`Close ${kindLabel.toLowerCase()} details`}
+				aria-label={t('exploration.statementCard.close', { kind: midSentence(kindLabel) })}
 			>
 				<Icon name={IconName.Close} className="h-4 w-4" />
 			</Button>

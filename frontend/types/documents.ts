@@ -3,7 +3,12 @@
 
 /** Mirrors the document models of `auto_ontology/server/models.py`. Times are ISO 8601 UTC. */
 
-import type { ReviewState } from '@/enums/documents';
+import type {
+	AppClassificationState,
+	DocumentState,
+	FileChange,
+	ReviewState,
+} from '@/enums/documents';
 
 /** Where a document states something, and the link that opens the file there. */
 export type DocumentCitation = {
@@ -56,6 +61,14 @@ export type DocumentItem = {
 };
 
 /** A document of the system, as `GET api/documents` lists it. */
+/** What the app made of a documents entry whose kinds say `auto`; `kinds` are what its files are read as. */
+export type AppClassification = {
+	state: AppClassificationState;
+	kinds: string[];
+	reason?: string | null;
+	classified_at?: string | null;
+};
+
 export type DocumentSummary = {
 	id: string;
 	path: string;
@@ -63,6 +76,8 @@ export type DocumentSummary = {
 	kinds: string[];
 	/** Who set the kinds; null when they are the `documents` entry's. */
 	kinds_set_by: string | null;
+	/** Set when its entry's kinds say `auto` and no one chose its kinds. */
+	app_classification?: AppClassification | null;
 	status: string | null;
 	error: string | null;
 	format: string | null;
@@ -79,6 +94,159 @@ export type DocumentSummary = {
 	scan_requested_at: string | null;
 	/** Statements by state; `rejected` only for a caller who may decide. */
 	items: Partial<Record<ReviewState, number>>;
+	/** Null when the documents feature group cannot be read. */
+	state?: DocumentState | null;
+	extracted_at?: string | null;
+	extraction_version?: number | null;
+	/** Opens the file in the Hopsworks file browser; null when the project is not known. */
+	link?: string | null;
+};
+
+/** A file or directory of the project, as `GET api/project-files` lists it. */
+export type ProjectFile = {
+	path: string;
+	name: string;
+	dir: boolean;
+	size: number;
+	modified: string | null;
+};
+
+/** One page of a directory of the project, as `GET api/project-files` answers it. */
+export type ProjectFileList = {
+	data: ProjectFile[];
+	/** How many items the directory shows; null when the app stopped reading it after the page. */
+	count: number | null;
+	/** Whether items follow the page. */
+	has_more: boolean;
+};
+
+/**
+ * A file, or a directory read with its subdirectories unless not `recursive`,
+ * and the shell patterns matched against a file's path below it (`*` also
+ * matches `/`).
+ */
+export type FileSelection = {
+	path: string;
+	recursive: boolean;
+	include: string[];
+	exclude: string[];
+};
+
+/** What a selection takes, as `POST api/documents/files/count` says. */
+export type FileCount = {
+	path: string;
+	files: number;
+	matched: number;
+	readable: number;
+	bytes: number;
+	passages_estimate: number;
+	by_extension: Record<string, number>;
+	matched_sample: string[];
+	left_out_sample: string[];
+	/** The listing stopped at 10,000 files. */
+	truncated: boolean;
+};
+
+/** What the system's fast model says a file is. */
+export type FileClass = {
+	path: string;
+	kinds: string[];
+	reason: string;
+	/** Whether it was judged by the beginning of its text rather than its name alone. */
+	read: boolean;
+};
+
+/** Patterns the fast model made of a description in words, with what they select. */
+export type FilePatterns = {
+	include: string[];
+	exclude: string[];
+	explanation: string;
+	count: FileCount;
+};
+
+/** A `documents` entry of `ontology.yaml`. */
+export type DocumentsEntry = FileSelection & {
+	kinds: string[];
+	scan: boolean;
+	language: string | null;
+	role_addresses: string[];
+};
+
+/** A file an entry selects that the documents job reads on its next run. */
+export type AvailableFile = {
+	path: string;
+	size: number;
+	modified: string | null;
+	change: FileChange;
+};
+
+/** An entry, the documents it owns, and what waits to be indexed under it. */
+export type DocumentsEntryView = DocumentsEntry & {
+	document_ids: string[];
+	available: AvailableFile[];
+	/** Files listed now; null when the entry could not be listed (`error` says why). */
+	files: number | null;
+	truncated: boolean;
+	error: string | null;
+	/** Whether its path is a directory, as its listing found it, else as its name says. */
+	directory: boolean;
+	/** Set when its kinds say `auto`. */
+	app_classification?: AppClassification | null;
+};
+
+/** The files an entry shows as its own, and those of what its directory lists that other entries show. */
+export type EntryFileCounts = {
+	own: number;
+	elsewhere: number;
+};
+
+/** The system's documents job. */
+export type DocumentsJob = {
+	name: string;
+	exists: boolean;
+	created: boolean;
+	started: boolean;
+	/** Whether a run of it is queued or under way. */
+	running: boolean;
+	/** Quartz cron; null when it is not scheduled. */
+	schedule: string | null;
+	next_run: string | null;
+	error: string | null;
+};
+
+/**
+ * One document asked for by `POST documents/remove`, by its id or path (`asked`): whether it
+ * `leaves`, no entry selecting it from then on, and why not; with a dry run, its passages.
+ */
+export type FileRemoval = {
+	asked: string;
+	id: string | null;
+	path: string | null;
+	leaves: boolean;
+	reason: string | null;
+	passages: number | null;
+};
+
+/**
+ * What removing documents takes out, from a dry run: their passages, and the statements that
+ * leave the graph by kind; `certified` ones stay without their only source, `shared` ones stay
+ * with a source fewer, `kept` ones stay, a person having rejected or edited them.
+ */
+export type RemovalCounts = {
+	files: number;
+	passages: number;
+	removed: Record<string, number>;
+	statements: number;
+	certified: number;
+	shared: number;
+	kept: number;
+};
+
+export type DocumentRemoval = {
+	dry_run: boolean;
+	files: FileRemoval[];
+	/** With a dry run only. */
+	counts: RemovalCounts | null;
 };
 
 export type DocumentGraphNode = {
@@ -128,6 +296,8 @@ export type DocumentProcessStep = {
 	item: DocumentItem;
 	roles: DocumentProcessActor[];
 	systems: DocumentProcessActor[];
+	/** The steps a `NEXT` leads to. */
+	next?: string[];
 };
 
 export type DocumentProcess = {

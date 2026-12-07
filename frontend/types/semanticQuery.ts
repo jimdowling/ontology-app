@@ -41,6 +41,30 @@ export type MetricDraft = {
 	build_id: number | null;
 };
 
+/** An item a name of a graph query was taken for. */
+export type GraphItem = { id: string; type: string; name: string };
+
+/**
+ * A graph answer's query. Mirrors `Answer.record()` in
+ * `auto_ontology/retrieval/semantic_chat/graph_queries.py`.
+ */
+export type GraphRecord = {
+	/** `count`, `list`, `neighbours`, `process`, `path` or `gaps`. */
+	query: string;
+	parameters: Record<string, string | number | string[]>;
+	/** What each name of the query was taken for, and what fit as well. */
+	resolved: Record<
+		string,
+		{ asked: string; item: GraphItem | null; how: string | null; others: GraphItem[] }
+	>;
+	rows: number;
+	/** How many a list, the gaps, or a process's steps and rules hold in all. */
+	total: number | null;
+	cut: boolean;
+	/** False when a name fit nothing and no query ran. */
+	ran: boolean;
+};
+
 /**
  * What an answer asked of the system's semantic project, and what the
  * gateway said of the run. Mirrors `SourceSemanticQuery` in
@@ -52,7 +76,7 @@ export type SemanticQuery = {
 	build: number | null;
 	/**
 	 * `metric_query`, `listing`, `draft`, `no_metric_fits`, `no_dimension`, `information`,
-	 * `document`, `redraw`, `about_result`, `no_earlier_turn` or `refused`.
+	 * `document`, `redraw`, `about_result`, `no_earlier_turn`, `graph` or `refused`.
 	 */
 	kind?: string | null;
 	request?: SemanticRequest | null;
@@ -80,6 +104,8 @@ export type SemanticQuery = {
 	documents_left_out?: string | null;
 	/** The earlier turn of the conversation the answer is about, or its query was built from. */
 	refers_to?: { turn: number; message_id: string | null; question: string } | null;
+	/** A graph answer's query, and a redraw's of one. */
+	graph?: GraphRecord | null;
 };
 
 /** A question answered through the semantic layer, as a confirmed draft answers it. */

@@ -9,6 +9,7 @@ import { Button } from '@/common/Button';
 import { CodeBlock } from '@/common/CodeBlock';
 import { BadgeVariant } from '@/enums/badge';
 import { Size } from '@/enums/button';
+import { t, type TextKey } from '@/lib/i18n';
 import { parseSqlResponse } from '@/lib/parseSqlResponse';
 import type { MetricDraft, MetricDraftState, SemanticAnswer } from '@/types/semanticQuery';
 import { DynamicTable } from './DynamicTable';
@@ -23,12 +24,12 @@ const STATE_BADGE: Record<MetricDraftState, BadgeVariant> = {
 	failed: BadgeVariant.Fail,
 };
 
-const STATES: Record<MetricDraftState, string> = {
-	pending_confirmation: 'Waiting for your confirmation',
-	confirming: 'Being added to the semantic layer',
-	completed: 'Added to the semantic layer',
-	pending_promotion: 'Valid, waiting for a Data owner to promote its build',
-	failed: 'Not added',
+const STATES: Record<MetricDraftState, TextKey> = {
+	pending_confirmation: 'chat.draft.state.pendingConfirmation',
+	confirming: 'chat.draft.state.confirming',
+	completed: 'chat.draft.state.completed',
+	pending_promotion: 'chat.draft.state.pendingPromotion',
+	failed: 'chat.draft.state.failed',
 };
 
 type DraftMetricCardProps = {
@@ -66,7 +67,7 @@ export const DraftMetricCard = ({ draft: offered, className }: DraftMetricCardPr
 		const response = await metricDrafts.confirm(draft.id, draft.hash);
 		setConfirming(false);
 		if (response.error || !response.data) {
-			setProblem(response.message ?? 'The drafted metric could not be confirmed.');
+			setProblem(response.message ?? t('chat.draft.confirmFailed'));
 			return;
 		}
 		setDraft(response.data.draft);
@@ -84,31 +85,36 @@ export const DraftMetricCard = ({ draft: offered, className }: DraftMetricCardPr
 	// waiting on the user: ringed in green, with what to do in its first line.
 	return (
 		<section
-			aria-label="Drafted metric"
+			aria-label={t('chat.draft.label')}
 			className={`flex flex-col gap-3 rounded-lg bg-card p-3 text-sm ${
 				waiting ? 'border-2 border-primary ring-4 ring-primary/10' : 'border border-border'
 			} ${className ?? ''}`}
 		>
 			{waiting && (
 				<p className="rounded-md bg-primary/10 px-3 py-2 font-medium text-primary-strong">
-					No metric answers this question, so one was drafted. Confirm it to add it to the
-					semantic layer and get the answer.
+					{t('chat.draft.waiting')}
 				</p>
 			)}
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<span className="font-medium text-foreground">
-					<span className="font-normal text-muted-foreground">Drafted metric: </span>
+					<span className="font-normal text-muted-foreground">
+						{t('chat.draft.label')}:{' '}
+					</span>
 					{draft.label}
 				</span>
 				<span
 					role="status"
 					className={badgeClass(STATE_BADGE[draft.state] ?? BadgeVariant.Secondary)}
 				>
-					{STATES[draft.state] ?? draft.state}
+					{draft.state in STATES ? t(STATES[draft.state]) : draft.state}
 				</span>
 			</div>
 			<p className="text-foreground">{draft.words}</p>
-			<CodeBlock code={draft.definition} title={`models/drafted/${draft.name}.yml`} />
+			<CodeBlock
+				code={draft.definition}
+				// eslint-disable-next-line i18n/no-literal-ui-text -- the file's path in the semantic project
+				title={`models/drafted/${draft.name}.yml`}
+			/>
 			{draft.message && (
 				<p
 					className={`text-xs wrap-anywhere ${failed ? 'text-destructive-foreground' : 'text-muted-foreground'}`}
@@ -124,7 +130,7 @@ export const DraftMetricCard = ({ draft: offered, className }: DraftMetricCardPr
 			{waiting && (
 				<div>
 					<Button size={Size.SMALL} loading={confirming} onClick={confirm}>
-						Confirm and add to the semantic layer
+						{t('chat.draft.confirm')}
 					</Button>
 				</div>
 			)}

@@ -122,12 +122,18 @@ def get_semantic_compilation() -> dict[str, bool]:
 
 @router.put("/configurations/semantic-compilation")
 def put_semantic_compilation(body: Toggle) -> dict[str, bool]:
-    """Switch compilation on or off; switching it on starts a compile run now."""
+    """Switch compilation on or off; switching it on starts a compile run now.
+    409, with compilation switched on all the same, when the job
+    ``ontology.yaml`` names for compile is not this system's, which is not
+    started; the detail says what it runs."""
     result = _flag(SEMANTIC_COMPILATION_ENABLED_KEY, body.enabled)
     if body.enabled:
-        from auto_ontology.hopsworks.jobs import start_pipeline_job
+        from auto_ontology.hopsworks.jobs import SetupError, start_pipeline_job
 
-        start_pipeline_job("compile")
+        try:
+            start_pipeline_job("compile")
+        except SetupError as refused:
+            raise HTTPException(status_code=409, detail=str(refused)) from refused
     return result
 
 

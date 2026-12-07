@@ -11,6 +11,7 @@ dictionary reader of HWORKS-3942 P2 work on that shape alone.
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import re
 from dataclasses import dataclass
@@ -74,6 +75,23 @@ class Block:
     rows: tuple[tuple[str, ...], ...] = ()
     row_numbers: tuple[int, ...] = ()
     columns: tuple[str, str] | None = None
+
+
+@dataclass(frozen=True)
+class EntryKinds:
+    """What the app made of a documents entry whose kinds say ``auto``
+    (:func:`~auto_ontology.documents.classify.classify_entry`): the kinds
+    its files are read as and the reason; ``kinds`` is ``None`` when the
+    model gave none, and the entry is read as ``other``."""
+
+    kinds: tuple[str, ...] | None
+    reason: str
+    classified_at: datetime.datetime | None = None
+
+    @property
+    def read_as(self) -> tuple[str, ...]:
+        """The kinds the entry's files are read as."""
+        return self.kinds or ("other",)
 
 
 @dataclass(frozen=True)

@@ -6,8 +6,10 @@ import { useMemo, type ReactNode } from 'react';
 import type { ChatMessage } from '@/types/chat';
 import { CodeBlock } from '@/common/CodeBlock';
 import { formatDate } from '@/common/date';
+import { GRAPH_LINK_COLUMNS, graphItemHref } from '@/lib/graphItems';
 import { parseSqlResponse, type ParsedTable } from '@/lib/parseSqlResponse';
 import { IconName } from '@/common/icons';
+import { t } from '@/lib/i18n';
 import { SqlBlock } from '@/common/SqlBlock';
 import { AnswerCard } from './AnswerCard';
 import { AnswerCitations } from './AnswerCitations';
@@ -23,27 +25,32 @@ type QueryResultsSectionProps = {
 	sqlResponse: string | undefined;
 	parsedTable: ParsedTable | null;
 	singleCell: SingleCellResult | null;
+	graphItems: boolean;
 };
 
 const QueryResultsSection = ({
 	sqlResponse,
 	parsedTable,
 	singleCell,
+	graphItems,
 }: QueryResultsSectionProps) => {
 	const rows = parsedTable?.rows.length;
 	return (
 		<AnswerCard
-			label="Query results"
+			label={t('chat.results.label')}
 			icon={IconName.Table}
 			meta={
 				rows != null && !singleCell ? (
 					<span className="shrink-0 text-muted-foreground">
-						{rows === 1 ? '1 row' : `${rows.toLocaleString()} rows`}
+						{t('chat.results.rows', { count: rows })}
 					</span>
 				) : undefined
 			}
 		>
-			{!sqlResponse && <p className="text-muted-foreground italic">null</p>}
+			{!sqlResponse && (
+				// eslint-disable-next-line i18n/no-literal-ui-text -- the JSON value the query returned
+				<p className="text-muted-foreground italic">null</p>
+			)}
 			{sqlResponse && singleCell && (
 				<p className="flex flex-wrap items-baseline gap-x-2">
 					<span className="text-muted-foreground">{singleCell.column}</span>
@@ -52,8 +59,16 @@ const QueryResultsSection = ({
 					</span>
 				</p>
 			)}
-			{sqlResponse && parsedTable && !singleCell && <DynamicTable table={parsedTable} />}
-			{sqlResponse && !parsedTable && <CodeBlock code={sqlResponse} title="Raw" />}
+			{sqlResponse && parsedTable && !singleCell && (
+				<DynamicTable
+					table={parsedTable}
+					hidden={graphItems ? GRAPH_LINK_COLUMNS : undefined}
+					linkOf={graphItems ? graphItemHref : undefined}
+				/>
+			)}
+			{sqlResponse && !parsedTable && (
+				<CodeBlock code={sqlResponse} title={t('chat.results.raw')} />
+			)}
 		</AnswerCard>
 	);
 };
@@ -64,6 +79,8 @@ type MessageBubbleProps = {
 	footer?: ReactNode;
 	/** The message a link led to, which is marked. */
 	highlighted?: boolean;
+	/** Its rows are a graph query's, each naming an item that links to its page. */
+	graphItems?: boolean;
 };
 
 /** The id of the element of the message the server keeps under `persistedId`. */
@@ -75,7 +92,12 @@ const HIGHLIGHT_CLASS = 'rounded-md outline-2 outline-offset-8 outline-primary/5
 const hasEmbeddedChart = (content: string): boolean =>
 	/(^|\n)```(?:chart|chart-carousel)\b/.test(content);
 
-export const MessageBubble = ({ message, footer, highlighted = false }: MessageBubbleProps) => {
+export const MessageBubble = ({
+	message,
+	footer,
+	highlighted = false,
+	graphItems = false,
+}: MessageBubbleProps) => {
 	const isUser = message.role === 'user';
 	const elementId =
 		message.persistedId != null ? messageElementId(message.persistedId) : undefined;
@@ -103,7 +125,7 @@ export const MessageBubble = ({ message, footer, highlighted = false }: MessageB
 
 	const time = (
 		<time className="block text-[11px] text-muted-foreground">
-			{formatDate(message.timestamp, 'HH:mm')}
+			{formatDate(message.timestamp, 'time')}
 		</time>
 	);
 
@@ -115,6 +137,9 @@ export const MessageBubble = ({ message, footer, highlighted = false }: MessageB
 				<div className="max-w-full rounded-lg bg-primary/10 px-3 py-2 text-sm whitespace-pre-wrap text-foreground wrap-anywhere">
 					{message.content}
 				</div>
+				{message.stopped && (
+					<p className="text-xs text-muted-foreground">{t('chat.message.stopped')}</p>
+				)}
 				{time}
 			</div>
 		);
@@ -137,6 +162,7 @@ export const MessageBubble = ({ message, footer, highlighted = false }: MessageB
 					sqlResponse={message.sqlResponse}
 					parsedTable={parsedTable}
 					singleCell={singleCellResult}
+					graphItems={graphItems}
 				/>
 			)}
 			{sources?.passages && sources.passages.length > 0 && (

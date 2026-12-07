@@ -32,34 +32,34 @@ export type EmptyStateProps = {
 type VariantStyle = {
 	container: string;
 	icon: string;
-	title: string;
-	description: string;
+	titleClass: string;
+	descriptionClass: string;
 };
 
 const variantStyles: Record<EmptyStateVariant, VariantStyle> = {
 	[EmptyStateVariant.Dashed]: {
 		container: 'min-h-[40dvh] rounded-lg border border-dashed border-border p-12',
 		icon: 'h-8 w-8',
-		title: 'text-sm font-medium text-foreground',
-		description: 'text-xs text-muted-foreground',
+		titleClass: 'text-sm font-medium text-foreground',
+		descriptionClass: 'text-xs text-muted-foreground',
 	},
 	[EmptyStateVariant.Borderless]: {
 		container: 'h-full flex-1 p-8',
 		icon: 'h-8 w-8',
-		title: 'text-sm font-medium text-foreground',
-		description: 'text-xs text-muted-foreground',
+		titleClass: 'text-sm font-medium text-foreground',
+		descriptionClass: 'text-xs text-muted-foreground',
 	},
 	[EmptyStateVariant.Inline]: {
 		container: 'px-6 py-8',
 		icon: 'h-6 w-6',
-		title: 'text-xs font-medium text-muted-foreground',
-		description: 'text-xs text-muted-foreground',
+		titleClass: 'text-xs font-medium text-muted-foreground',
+		descriptionClass: 'text-xs text-muted-foreground',
 	},
 	[EmptyStateVariant.Welcome]: {
 		container: 'h-full flex-1 px-4 py-10',
 		icon: 'h-8 w-8',
-		title: 'text-lg font-medium text-foreground',
-		description: 'text-sm text-muted-foreground',
+		titleClass: 'text-lg font-medium text-foreground',
+		descriptionClass: 'text-sm text-muted-foreground',
 	},
 };
 
@@ -94,9 +94,11 @@ export const EmptyState = ({
 				(icon && (
 					<Icon name={icon} className={`${styles.icon} text-muted-foreground/60`} />
 				))}
-			<p className={styles.title}>{title}</p>
+			<p className={styles.titleClass}>{title}</p>
 			{description && (
-				<p className={`max-w-sm leading-relaxed ${styles.description}`}>{description}</p>
+				<p className={`max-w-sm leading-relaxed ${styles.descriptionClass}`}>
+					{description}
+				</p>
 			)}
 			{action && (
 				<Button

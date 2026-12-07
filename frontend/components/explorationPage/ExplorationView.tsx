@@ -30,6 +30,7 @@ import { Permission } from '@/enums/auth';
 import { ExplorationLayer } from '@/enums/exploration';
 import { useMe } from '@/hooks/useMe';
 import { itemTitle } from '@/lib/documents';
+import { t, type TextKey } from '@/lib/i18n';
 import type {
 	DocumentGraph,
 	DocumentGraphNode,
@@ -62,6 +63,7 @@ import { DocumentLegend } from './DocumentLegend';
 import { ActiveExpansionCard } from './ActiveExpansionCard';
 import { HoverNodeCard } from './HoverNodeCard';
 import { ActiveDataCard, buildDataGraph } from './ExplorationData';
+import { IndexedFilesSection } from './IndexedFilesSection';
 import { ExplorationLoader } from './ExplorationLoader';
 import { ActiveTermCard, buildSemanticGraph, mergeDocumentGraph } from './ExplorationSemantic';
 import { ProcessesView } from './ProcessesView';
@@ -73,6 +75,7 @@ import { ViewTabs } from './graph/ViewTabs';
 
 const EMPTY_GRAPH: ExplorationGraph = { nodes: [], links: [] };
 const NO_PROCESSES: DocumentProcesses = { processes: [], rules: [] };
+const NO_DOCUMENT_GRAPH: DocumentGraph = { nodes: [], links: [] };
 
 // Prefix for the "origin" id under which a clicked semantic edge's
 // transient Table/Column/ColumnAttribute hop nodes are grafted onto the
@@ -147,6 +150,12 @@ const COLUMN_ATTRIBUTE_COLUMN_EXPAND_LIMIT = 40;
 // canvas specifically.
 const COLUMN_REFERENCING_EXPAND_LIMIT = 20;
 
+const TABLE_TYPE_LEGEND: { type: TableType; labelKey: TextKey }[] = [
+	{ type: TableType.BASE_TABLE, labelKey: 'exploration.legendItem.tables' },
+	{ type: TableType.VIEW, labelKey: 'exploration.legendItem.views' },
+	{ type: TableType.MATERIALIZED_VIEW, labelKey: 'exploration.legendItem.materialized' },
+];
+
 /**
  * One entry in the bottom-right "Viewing: ..." legend — a dot/icon pair
  * tinted with `kind`'s own `NODE_TYPE_ACCENT_COLOR` (the exact same accent
@@ -195,24 +204,31 @@ export const ExplorationView = () => {
 	const { can } = useMe();
 	const canDecide = can(Permission.CatalogEdit);
 	// What documents state; null (and the page as it was before documents)
-	// when there is none or it cannot be read.
-	const { data: documentGraph = null } = useQuery({
+	// when there is none, undefined until it is first read.
+	const { data: documentGraphRead } = useQuery({
 		queryKey: ['document-graph'],
 		queryFn: async (): Promise<DocumentGraph | null> => {
 			const res = await documentsApi.graph();
-			return res.error || res.data == null || res.data.nodes.length === 0 ? null : res.data;
+			if (res.error) throw new Error(res.message ?? 'Failed to read what documents state.');
+			return res.data == null || res.data.nodes.length === 0 ? null : res.data;
 		},
 	});
-	const { data: processes = NO_PROCESSES } = useQuery({
+	const documentGraph = documentGraphRead ?? null;
+	const { data: processesRead } = useQuery({
 		queryKey: ['document-processes'],
 		queryFn: async (): Promise<DocumentProcesses> => {
 			const res = await documentsApi.processes();
-			return res.error ? NO_PROCESSES : { processes: res.data ?? [], rules: res.rules ?? [] };
+			if (res.error) throw new Error(res.message ?? 'Failed to read the processes.');
+			return { processes: res.data ?? [], rules: res.rules ?? [] };
 		},
 	});
+	const processes = processesRead ?? NO_PROCESSES;
+	// Only once both are read: an empty view states that nothing is there.
+	const editableViews =
+		canDecide && documentGraphRead !== undefined && processesRead !== undefined;
 	const offeredViews = useMemo(
-		() => documentViews(documentGraph, processes.processes),
-		[documentGraph, processes],
+		() => documentViews(documentGraph, processes.processes, editableViews),
+		[documentGraph, processes, editableViews],
 	);
 	const viewParam = searchParams.get('view');
 	let layer: ExplorationLayer = ExplorationLayer.Semantic;
@@ -372,6 +388,14 @@ export const ExplorationView = () => {
 		[queryClient],
 	);
 
+	/** A command wrote the ontology: the page reads it again, its own decisions with it. */
+	const handleCommandApplied = useCallback(() => {
+		setDecided(new Map());
+		['document-graph', 'document-processes', 'document-items', 'documents'].forEach((key) =>
+			queryClient.invalidateQueries({ queryKey: [key] }),
+		);
+	}, [queryClient]);
+
 	const loadedSemanticDatabaseIdRef = useRef<string | null | undefined>(undefined);
 
 	useEffect(() => {
@@ -393,7 +417,7 @@ export const ExplorationView = () => {
 			if (cancelled) return;
 
 			if (response.error) {
-				setSemanticError(response.message ?? 'Failed to load terms');
+				setSemanticError(response.message ?? t('exploration.view.loadTermsFailed'));
 				setSemanticLoading(false);
 				return;
 			}
@@ -432,7 +456,7 @@ export const ExplorationView = () => {
 				);
 				if (cancelled) return;
 				if (response.error) {
-					throw new Error(response.message ?? 'Failed to load data objects');
+					throw new Error(response.message ?? t('exploration.view.loadDataFailed'));
 				}
 				const nextGraph = buildDataGraph(response.data ?? { nodes: [], links: [] });
 				if (cancelled) return;
@@ -441,7 +465,9 @@ export const ExplorationView = () => {
 			} catch (loadError) {
 				if (cancelled) return;
 				setDataError(
-					loadError instanceof Error ? loadError.message : 'Failed to load data objects',
+					loadError instanceof Error
+						? loadError.message
+						: t('exploration.view.loadDataFailed'),
 				);
 			} finally {
 				if (!cancelled) {
@@ -1853,9 +1879,9 @@ export const ExplorationView = () => {
 	const graphBackground =
 		'bg-[radial-gradient(circle,var(--input)_1px,transparent_1px)] bg-[size:8px_8px]';
 
-	return (
+	const view = (
 		<main
-			className={`relative h-full min-h-0 w-full overflow-hidden bg-background ${graphBackground}`}
+			className={`relative h-full min-h-0 w-full flex-1 overflow-hidden bg-background ${graphBackground}`}
 		>
 			{/* `pointer-events-none` on the row (re-enabled per child below) so the
 			empty space `justify-between` leaves in the middle of this strip lets
@@ -1871,13 +1897,13 @@ export const ExplorationView = () => {
 								onChange={setSearch}
 								placeholder={
 									layer === ExplorationLayer.Semantic
-										? 'Search terms…'
-										: 'Search data objects…'
+										? t('exploration.view.searchTerms')
+										: t('exploration.view.searchData')
 								}
 								aria-label={
 									layer === ExplorationLayer.Semantic
-										? 'Search terms in exploration'
-										: 'Search data objects in exploration'
+										? t('exploration.view.searchTermsLabel')
+										: t('exploration.view.searchDataLabel')
 								}
 							/>
 							{filteredNodes.length > 0 && (
@@ -1914,7 +1940,7 @@ export const ExplorationView = () => {
 							)}
 						</div>
 					)}
-					{documentGraph == null ? (
+					{documentGraph == null && offeredViews.length === 0 ? (
 						<ViewToggle layer={layer} onToggle={handleToggleLayer} />
 					) : (
 						<ViewTabs
@@ -1937,13 +1963,14 @@ export const ExplorationView = () => {
 				)}
 			</div>
 
-			{layer === ExplorationLayer.Taxonomy && documentGraph != null && (
+			{layer === ExplorationLayer.Taxonomy && (
 				<TaxonomyView
-					graph={documentGraph}
+					graph={documentGraph ?? NO_DOCUMENT_GRAPH}
 					resolve={current}
 					canDecide={canDecide}
 					onDecided={handleDecided}
 					onOpenTerm={(termId) => navigate(`/terms?focus=${encodeURIComponent(termId)}`)}
+					onChanged={handleCommandApplied}
 				/>
 			)}
 
@@ -1955,6 +1982,7 @@ export const ExplorationView = () => {
 					resolve={current}
 					canDecide={canDecide}
 					onDecided={handleDecided}
+					onChanged={handleCommandApplied}
 				/>
 			)}
 
@@ -1963,7 +1991,7 @@ export const ExplorationView = () => {
 			{!loading && error != null && (
 				<div className="flex h-full items-center justify-center px-6 text-center">
 					<div className="rounded-lg border border-destructive/30 bg-card px-8 py-6 text-sm text-destructive-foreground shadow-lg">
-						Couldn&apos;t load exploration: {error}
+						{t('exploration.view.loadFailed', { error })}
 					</div>
 				</div>
 			)}
@@ -1975,11 +2003,11 @@ export const ExplorationView = () => {
 					title={
 						layer === ExplorationLayer.Semantic
 							? selectedDatabaseId !== null
-								? 'No Terms Match This Filter'
-								: 'No Terms Created Yet'
+								? t('exploration.view.noTermsMatch')
+								: t('exploration.view.noTerms')
 							: selectedDatabaseId !== null
-								? 'No Data Objects Match This Filter'
-								: 'No Data Objects Found'
+								? t('exploration.view.noDataMatch')
+								: t('exploration.view.noData')
 					}
 				/>
 			)}
@@ -2010,7 +2038,7 @@ export const ExplorationView = () => {
 			{activeNode?.layer === ExplorationLayer.Semantic && activeNode.nodeType !== 'term' && (
 				<StatementCard
 					key={activeNode.id}
-					kindLabel={STATED_KIND_INFO[activeNode.nodeType].title}
+					kindLabel={t(STATED_KIND_INFO[activeNode.nodeType].titleKey)}
 					icon={STATED_KIND_INFO[activeNode.nodeType].icon}
 					title={activeNode.name}
 					state={ownState(activeNode.statement)}
@@ -2026,7 +2054,7 @@ export const ExplorationView = () => {
 			{selectedStatementLink?.statements != null && (
 				<StatementCard
 					key={`${selectedStatementLink.source}:${selectedStatementLink.target}`}
-					kindLabel="Relationship"
+					kindLabel={t('exploration.kind.relationship')}
 					icon={IconName.Connection}
 					title={
 						selectedStatementLink.statements[0]?.item != null
@@ -2057,7 +2085,9 @@ export const ExplorationView = () => {
 				>
 					{activeNode.statement != null && activeNode.statement.items.length > 0 && (
 						<div className="space-y-2">
-							<p className="text-xs font-semibold text-foreground">From documents</p>
+							<p className="text-xs font-semibold text-foreground">
+								{t('exploration.termCard.fromDocuments')}
+							</p>
 							<StatementList
 								items={activeNode.statement.items.map(current)}
 								ownId={activeNode.id}
@@ -2124,8 +2154,13 @@ export const ExplorationView = () => {
 					}`}
 				>
 					<p className="text-xs text-muted-foreground">
-						Viewing:{' '}
-						{layer === ExplorationLayer.Semantic ? 'Semantic objects' : 'Data objects'}
+						{t('exploration.view.viewing', {
+							view: t(
+								layer === ExplorationLayer.Semantic
+									? 'exploration.views.semantic'
+									: 'exploration.views.data',
+							),
+						})}
 					</p>
 					{layer === ExplorationLayer.Semantic && documentGraph != null ? (
 						<div className="mt-2">
@@ -2144,13 +2179,13 @@ export const ExplorationView = () => {
 							<LegendItem
 								kind="term"
 								icon={IconName.Terms}
-								label="Terms"
+								label={t('exploration.legendItem.terms')}
 								count={graph.nodes.length}
 							/>
 							<LegendItem
 								kind="columnAttribute"
 								icon={IconName.Key}
-								label="Column Attribute"
+								label={t('exploration.kind.columnAttribute')}
 							/>
 							{/* A Term's own expansion (see `expandTermNode`) grafts on Data
 						objects too: its Tables directly, and (via a Table/
@@ -2158,31 +2193,47 @@ export const ExplorationView = () => {
 						covers those same three Data-layer kinds here as well, same as
 						the Data-layer section below. */}
 							<div className="flex items-center gap-3">
-								<LegendItem kind="table" icon={IconName.Table} label="Table" />
-								<LegendItem kind="schema" icon={IconName.Schema} label="Schema" />
-								<LegendItem kind="column" icon={IconName.Column} label="Column" />
+								<LegendItem
+									kind="table"
+									icon={IconName.Table}
+									label={t('exploration.kind.table')}
+								/>
+								<LegendItem
+									kind="schema"
+									icon={IconName.Schema}
+									label={t('exploration.kind.schema')}
+								/>
+								<LegendItem
+									kind="column"
+									icon={IconName.Column}
+									label={t('exploration.kind.column')}
+								/>
 							</div>
 						</div>
 					) : (
 						<div className="mt-2 flex flex-col gap-1.5">
 							<div className="flex items-center gap-3">
-								{[
-									{ type: TableType.BASE_TABLE, label: 'Tables' },
-									{ type: TableType.VIEW, label: 'Views' },
-									{ type: TableType.MATERIALIZED_VIEW, label: 'Materialized' },
-								].map((item) => (
+								{TABLE_TYPE_LEGEND.map((item) => (
 									<LegendItem
 										key={item.type}
 										kind="table"
 										icon={catalogNodeInfo[item.type].icon}
-										label={item.label}
+										label={t(item.labelKey)}
 										count={dataLayerTableTypeCounts?.[item.type] ?? 0}
 									/>
 								))}
 							</div>
 							<div className="flex items-center gap-3">
-								<LegendItem kind="schema" icon={IconName.Schema} label="Schema" />
-								<LegendItem kind="column" icon={IconName.Column} label="Column" />
+								<LegendItem
+									kind="schema"
+									icon={IconName.Schema}
+									label={t('exploration.kind.schema')}
+								/>
+								<LegendItem
+									kind="column"
+									icon={IconName.Column}
+									label={t('exploration.kind.column')}
+								/>
 							</div>
 							{/* A Table's own expansion (see `expandTableNode`) grafts on
 						Semantic objects too: its linked Terms directly, and (via a
@@ -2190,11 +2241,15 @@ export const ExplorationView = () => {
 						those same two Semantic-layer kinds here as well, same as the
 						Semantic-layer section above. */}
 							<div className="flex items-center gap-3">
-								<LegendItem kind="term" icon={IconName.Terms} label="Term" />
+								<LegendItem
+									kind="term"
+									icon={IconName.Terms}
+									label={t('exploration.kind.term')}
+								/>
 								<LegendItem
 									kind="columnAttribute"
 									icon={IconName.Key}
-									label="Column Attribute"
+									label={t('exploration.kind.columnAttribute')}
 								/>
 							</div>
 						</div>
@@ -2235,5 +2290,11 @@ export const ExplorationView = () => {
 				onClose={() => setColumnAttributesNodeId(null)}
 			/>
 		</main>
+	);
+	return (
+		<div className="flex h-full min-h-0 w-full flex-col">
+			{view}
+			{layer === ExplorationLayer.Data && <IndexedFilesSection />}
+		</div>
 	);
 };

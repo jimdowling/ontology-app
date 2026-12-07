@@ -121,6 +121,7 @@ def reply(kind: str = "metric_query", **fields: Any) -> SemanticPlan:
         "limit": None,
         "time_start": None,
         "time_end": None,
+        "period": None,
         "every_row": False,
         "draft": None,
         "missing": None,
@@ -128,6 +129,7 @@ def reply(kind: str = "metric_query", **fields: Any) -> SemanticPlan:
         "counts": None,
         "refers_to": None,
         "chart": None,
+        "graph": None,
         "explanation": "",
     }
     values.update(fields)

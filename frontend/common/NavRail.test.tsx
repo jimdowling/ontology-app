@@ -5,6 +5,7 @@
 import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { Permission } from '@/enums/auth';
 import { ADMIN, EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
 import { NavRail } from './NavRail';
 
@@ -29,24 +30,26 @@ describe('NavRail', () => {
 		]);
 	});
 
-	it('hides Analytics from an editor, and keeps Settings for its Documents page', () => {
+	it('hides Analytics and Settings from an editor, whose documents are under Data', () => {
 		renderWithMe(<NavRail />, EDITOR);
 		expect(visibleLinks()).not.toContain('Analytics');
-		expect(visibleLinks()).toContain('Settings');
+		expect(visibleLinks()).not.toContain('Settings');
+		expect(visibleLinks()).toContain('Data');
 		expect(visibleLinks()).toContain('Chat');
 		expect(visibleLinks()).toContain('Dashboard');
 	});
 
+	it('shows Settings to a member who may run Cypher there', () => {
+		renderWithMe(<NavRail />, {
+			...EDITOR,
+			permissions: [...EDITOR.permissions, Permission.CypherQuery],
+		});
+		expect(visibleLinks()).toContain('Settings');
+	});
+
 	it('gives a reader no chat, and no dashboard of its answers', () => {
 		renderWithMe(<NavRail />, READER);
-		expect(visibleLinks()).toEqual([
-			'Discovery',
-			'Terms',
-			'Analysis',
-			'Exploration',
-			'Data',
-			'Settings',
-		]);
+		expect(visibleLinks()).toEqual(['Discovery', 'Terms', 'Analysis', 'Exploration', 'Data']);
 	});
 });
 

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { SkeletonRows } from '@/common/Skeleton';
+import { t } from '@/lib/i18n';
 
 /** Placeholder for a settings form whose stored values have not arrived. */
 export const SettingsLoading = ({ error }: { error: Error | null }) => (
@@ -12,7 +13,7 @@ export const SettingsLoading = ({ error }: { error: Error | null }) => (
 				<SkeletonRows rows={3} />
 			) : (
 				<p className="text-sm text-destructive-foreground">
-					Failed to load settings: {error.message}
+					{t('common.settings.loadFailed', { error: error.message })}
 				</p>
 			)}
 		</div>

@@ -18,6 +18,7 @@ from auto_ontology.hopsworks.config import (
     FeatureGroupRef,
     FeatureGroupsEntry,
     SemanticProjectConfig,
+    kinds_problem,
     parse,
 )
 
@@ -376,6 +377,8 @@ def test_documents_entries_say_what_their_files_are() -> None:
                     "language": "sv",
                     "scan": True,
                     "role_addresses": ["Planering", "order-lgr"],
+                    "removed": ["wwi_old.pdf"],
+                    "added_by": " curator ",
                 },
                 {"path": "Resources/codes.xlsx", "kinds": ["glossary"]},
             ],
@@ -391,6 +394,8 @@ def test_documents_entries_say_what_their_files_are() -> None:
             "sv",
             True,
             ("planering", "order-lgr"),
+            removed=("wwi_old.pdf",),
+            added_by="curator",
         ),
         DocumentsEntry("Resources/codes.xlsx", ("glossary",)),
     )
@@ -409,8 +414,94 @@ def test_documents_entries_say_what_their_files_are() -> None:
     ],
 )
 def test_a_documents_entry_without_its_kinds_names_both(entry: dict) -> None:
-    with pytest.raises(ConfigError, match="glossary, guide or both"):
+    with pytest.raises(ConfigError, match="glossary, guide, both or other"):
         parse(_with_documents([entry]))
+
+
+def test_other_stands_alone_and_an_entry_may_leave_its_subdirectories() -> None:
+    config = parse(
+        _with_documents(
+            [
+                {"path": "Resources/wwi/notices", "kinds": ["other"]},
+                {
+                    "path": "Resources/wwi/handbooks",
+                    "kinds": ["guide"],
+                    "recursive": False,
+                },
+            ]
+        )
+    )
+    notices, handbooks = config.documents
+    assert (notices.kinds, notices.recursive) == (("other",), True)
+    assert (handbooks.kinds, handbooks.recursive) == (("guide",), False)
+    with pytest.raises(ConfigError, match="other stands alone"):
+        parse(_with_documents([{"path": "Resources/x", "kinds": ["other", "guide"]}]))
+    with pytest.raises(ConfigError, match="recursive must be true or false"):
+        parse(
+            _with_documents(
+                [{"path": "Resources/x", "kinds": ["guide"], "recursive": "no"}]
+            )
+        )
+
+
+def test_auto_stands_alone_in_an_entry_and_only_there() -> None:
+    (entry,) = parse(
+        _with_documents([{"path": "Resources/wwi/onboarding", "kinds": ["auto"]}])
+    ).documents
+    assert entry.kinds == ("auto",)
+    with pytest.raises(ConfigError, match="auto stands alone"):
+        parse(_with_documents([{"path": "Resources/x", "kinds": ["auto", "guide"]}]))
+    assert kinds_problem(["auto"], auto=True) is None
+    assert "glossary, guide, both or other" in (kinds_problem(["auto"]) or "")
+
+
+def test_an_adopted_semantic_project_names_its_root() -> None:
+    document = copy.deepcopy(DOCUMENT)
+    document["semantic_project"] = {
+        "name": "orders_semantic",
+        "root": "/Resources/semantic/orders/",
+        "adopted": True,
+    }
+    project = parse(document).semantic_project
+    assert (project.name, project.root, project.adopted) == (
+        "orders_semantic",
+        "Resources/semantic/orders",
+        True,
+    )
+    own = parse(copy.deepcopy(DOCUMENT)).semantic_project
+    assert (own.root, own.adopted) == (None, False)
+    document["semantic_project"]["root"] = (
+        "hdfs:///Projects/sales/Resources/semantic/orders/"
+    )
+    assert parse(document).semantic_project.root == "Resources/semantic/orders"
+
+
+@pytest.mark.parametrize(
+    ("block", "message"),
+    [
+        ({"name": "s", "root": "Resources/s"}, "root and adopted: true go together"),
+        ({"name": "s", "adopted": True}, "root and adopted: true go together"),
+        ({"root": "Resources/s", "adopted": True}, "must name the adopted project"),
+        ({"name": "s", "root": "Users/meb10000/s", "adopted": True}, "member's home"),
+        (
+            {"name": "s", "root": "/Projects/p/Users/u/s", "adopted": True},
+            "member's home",
+        ),
+        ({"name": "s", "root": "/Projects/p/", "adopted": True}, "root path"),
+        (
+            {"name": "s", "root": "Resources/../Users", "adopted": True},
+            "in the project",
+        ),
+        ({"name": "s", "root": "Resources/s", "adopted": "yes"}, "true or false"),
+    ],
+)
+def test_an_adopted_semantic_project_outside_the_shared_project_is_refused(
+    block: dict, message: str
+) -> None:
+    document = copy.deepcopy(DOCUMENT)
+    document["semantic_project"] = block
+    with pytest.raises(ConfigError, match=message):
+        parse(document)
 
 
 @pytest.mark.parametrize(
@@ -436,8 +527,20 @@ def test_a_documents_entry_without_its_kinds_names_both(entry: dict) -> None:
             "role_addresses must be a list of words",
         ),
         (
+            [{"path": "Resources/docs", "kinds": ["guide"], "removed": "a.pdf"}],
+            "removed must be a list of patterns",
+        ),
+        (
             [{"path": "Resources/docs", "kinds": ["guide"], "role_addresses": ["*"]}],
             "role_addresses must be a list of words",
+        ),
+        (
+            [{"path": "Resources/docs", "kinds": ["guide"], "added_by": " "}],
+            "added_by must name a member of the project",
+        ),
+        (
+            [{"path": "Resources/docs", "kinds": ["guide"], "added_by": ["curator"]}],
+            "added_by must name a member of the project",
         ),
         (
             [
@@ -463,6 +566,79 @@ def test_a_documents_mismatch_is_a_config_error(entries, message: str) -> None:
         parse(_with_documents(entries))
 
 
+@pytest.mark.parametrize(
+    ("key", "pattern", "problem"),
+    [
+        ("include", "", "A pattern is empty."),
+        ("exclude", "   ", "A pattern is empty."),
+        ("include", "x" * 201, "A pattern is longer than 200 characters."),
+        ("exclude", "📦" * 201, "A pattern is longer than 200 characters."),
+        ("exclude", "drafts/\x00*", "holds a control character"),
+        ("include", "notes\u0085*", "holds a control character"),
+        ("include", "/Resources/*.pdf", "is absolute"),
+        ("exclude", "../*", "leaves the directory with .."),
+        ("include", "orders/../*.pdf", "leaves the directory with .."),
+        ("include", "orders/..", "leaves the directory with .."),
+        ("include", " \u00a0\t", "A pattern is empty."),
+        ("exclude", "drafts/\t*", "holds a control character"),
+    ],
+)
+def test_a_pattern_the_factory_refuses_names_its_entry(
+    key: str, pattern: str, problem: str
+) -> None:
+    entry = {"path": "Resources/wwi_documents", "kinds": ["guide"], key: [pattern]}
+    with pytest.raises(ConfigError) as refused:
+        parse(_with_documents([entry]))
+    assert "documents entry 'Resources/wwi_documents'" in str(refused.value)
+    assert f"{key}: " in str(refused.value)
+    assert problem in str(refused.value)
+
+
+def test_saved_patterns_are_read_without_whitespace_at_their_ends() -> None:
+    """No client saves a pattern with whitespace at an end now, and the
+    loader stripped one before it checked patterns as written, so an older
+    ontology.yaml's " *.md " keeps selecting the wwi Markdown files; one
+    inside a pattern is part of it. An empty list restricts nothing."""
+    from auto_ontology.documents.sources import selects
+
+    longest = "*" + "x" * 199
+    (entry,) = parse(
+        _with_documents(
+            [
+                {
+                    "path": "Resources/wwi_documents",
+                    "kinds": ["guide"],
+                    "include": [
+                        f" {longest}",
+                        " orders/..notes* ",
+                        "\u00a0*.md\t",
+                        "wwi order?guide*",
+                    ],
+                    "exclude": ["drafts/*\n", "📦" * 200],
+                }
+            ]
+        )
+    ).documents
+    assert entry.include == (longest, "orders/..notes*", "*.md", "wwi order?guide*")
+    assert entry.exclude == ("drafts/*", "📦" * 200)
+    assert selects(entry, "Resources/wwi_documents/wwi_handbook.md")
+    assert not selects(entry, "Resources/wwi_documents/drafts/wwi_handbook.md")
+
+    (every,) = parse(
+        _with_documents(
+            [
+                {
+                    "path": "Resources/wwi_documents",
+                    "kinds": ["guide"],
+                    "include": [],
+                    "exclude": [],
+                }
+            ]
+        )
+    ).documents
+    assert (every.include, every.exclude) == ((), ())
+
+
 def test_a_vision_model_is_a_name() -> None:
     with pytest.raises(ConfigError, match="llm.vision_model must name a model"):
         parse(_with_documents([], vision_model=""))
@@ -473,3 +649,26 @@ def test_the_systems_language_is_a_code() -> None:
     assert parse({**copy.deepcopy(DOCUMENT), "language": " SV "}).language == "sv"
     with pytest.raises(ConfigError, match="ISO 639-1"):
         parse({**copy.deepcopy(DOCUMENT), "language": "Swedish"})
+
+
+def test_the_apps_text_is_english_unless_ui_names_another_language() -> None:
+    assert parse(copy.deepcopy(DOCUMENT)).ui_language == "en"
+    for language in ("en", "fr", "es", "de", "it"):
+        document = {**copy.deepcopy(DOCUMENT), "ui": {"language": language}}
+        assert parse(document).ui_language == language
+
+
+@pytest.mark.parametrize(
+    ("ui", "message"),
+    [
+        ({"language": "sv"}, "ui.language must be en, fr, es, de or it, not 'sv'"),
+        ({"language": "French"}, "ui.language must be"),
+        ("fr", "ui must be a mapping"),
+        ({"language": "fr", "theme": "dark"}, "ui must be a mapping"),
+    ],
+)
+def test_a_ui_language_the_app_has_no_catalog_for_is_refused(
+    ui: object, message: str
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        parse({**copy.deepcopy(DOCUMENT), "ui": ui})

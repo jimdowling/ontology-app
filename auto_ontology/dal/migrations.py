@@ -61,16 +61,31 @@ class Step:
     sql: str
 
 
-def _added_name(constraint: Constraint) -> str:
+def _constraint_name(constraint: Constraint) -> str:
     """A constraint's name in the database: the schema's naming convention
     applied, the table prefix included."""
     return _DIALECT.identifier_preparer.format_constraint(constraint)
 
 
+def _constraint_of(table: Table, key: str, step_id: str) -> Constraint:
+    [constraint] = [c for c in table.constraints if c.info.get(key) == step_id]
+    return constraint
+
+
+def _replace_check(table: Table, step_id: str) -> str:
+    """``DROP CHECK`` of the check ``step_id`` drops and ``ADD`` of the one it
+    adds, named as the create names them, the table prefix included."""
+    dropped = _constraint_of(table, s.DROPPED_BY, step_id)
+    added = _constraint_of(table, s.ADDED_BY, step_id)
+    clause = _DIALECT.ddl_compiler(_DIALECT, None).process(added)
+    return f"DROP CHECK {_constraint_name(dropped)}, ADD {clause}"
+
+
 #: Schema changes after the first release, appended in order and never edited.
 #: A column or constraint one of them adds carries the step's id in its
 #: ``info`` in :mod:`~auto_ontology.dal.schema`, which keeps it out of its
-#: table's create.
+#: table's create, and a constraint one drops carries it too: an alteration
+#: names a constraint from the schema, since the name holds the table prefix.
 #:
 #: Three were retired with the tables they altered, when the ontology moved
 #: to the relate store (plan D30): ``alter:catalog_column:distinct_ratio``,
@@ -93,6 +108,16 @@ ALTERATIONS: list[Step] = [
         sql=(
             "ADD COLUMN `token` VARCHAR(64) CHARACTER SET utf8mb4 "
             "COLLATE utf8mb4_bin NULL"
+        ),
+    ),
+    Step(
+        id=s.COMMAND_APPLYING_STEP,
+        table=s.command_history.name,
+        kind="alter",
+        sql=(
+            "ADD COLUMN `operation_id` VARCHAR(64) CHARACTER SET utf8mb4 "
+            "COLLATE utf8mb4_bin NULL, "
+            + _replace_check(s.command_history, s.COMMAND_APPLYING_STEP)
         ),
     ),
 ]
@@ -210,7 +235,7 @@ def table_definition(table: Table) -> str:
     ddl = str(create.compile(dialect=_DIALECT)).strip()
     body = ddl[ddl.index("(") + 1 : ddl.rindex(")")]
     added = tuple(
-        f"CONSTRAINT {_added_name(constraint)} "
+        f"CONSTRAINT {_constraint_name(constraint)} "
         for constraint in table.constraints
         if s.ADDED_BY in constraint.info
     )

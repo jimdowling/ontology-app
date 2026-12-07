@@ -7,18 +7,16 @@ name = "auto-ontology-server"
 version = "1.3.0"
 requires-python = ">=3.12,<3.14"
 dependencies = [
-    # Keep every floor at or below the version the python-app-pipeline image
-    # ships (dev_tools/constraints/python-app-pipeline.txt), or installing this
-    # package replaces the image's copy. CI resolves against that file.
-    # The images built on python-feature-pipeline carry it too:
-    # rl-post-training runs fastapi 0.136.3, as vLLM 0.33 needs <0.137.0.
+    # Keep every floor at or below the version the python-agent-pipeline image
+    # ships (dev_tools/constraints/python-agent-pipeline.txt), or installing
+    # this package replaces the image's copy. CI resolves against that file.
     "fastapi>=0.133.0",
     "httpx>=0.28.1",
     # Releases after 1.3.4 need openai>=2.45.0; the openai range lets either install.
     "langchain-openai>=1.3.0",
     "pydantic>=2.13.5",
-    # Capped by the hopsworks client, which shares the cloned
-    # python-feature-pipeline environment with this package.
+    # Capped by the hopsworks client, which shares the python-agent-pipeline
+    # environment, or its clone, with this package.
     "pandas>=2.3.3,<2.4.0",
     "pyyaml>=6.0.3",
     # The hopsworks SDK caps it: hopsworks-aiomysql[sa]==0.2.4 requires <=2.0.41.
@@ -37,24 +35,26 @@ dependencies = [
     "relate-db==1.5.0",
     "regex>=2026.7.19",
     "rapidfuzz>=3.14.6",
-    # Without `[standard]`: python-app-pipeline has no uvloop or httptools, and
-    # uvicorn falls back to asyncio and h11. dlthub-ingestion-pipeline pins
-    # uvicorn[standard]==0.40.0.
+    # Without `[standard]`: python-agent-pipeline installs uvloop and httptools
+    # at its own pins, and uvicorn uses them where they are installed.
+    # dlthub-ingestion-pipeline pins uvicorn[standard]==0.40.0.
     "uvicorn>=0.40.0",
     "sqlglot>=30.17.0",
     # The document reader (auto_ontology/documents). None is in the images, so
-    # the app's pins are what python-feature-pipeline installs; pypdf at its
-    # newest for the limits it puts on hostile files.
+    # the app's pins are what python-agent-pipeline installs with the app;
+    # pypdf at its newest for the limits it puts on hostile files.
     "pypdf==7.2.0",
     "python-docx==1.2.0",
     "openpyxl==3.1.5",
     "pypdfium2==5.15.2",
+    "python-pptx==1.0.2",
 ]
 
 [project.optional-dependencies]
 # embedding.mode cpu (auto_ontology/hopsworks/embedding_cpu.py), for
-# development and its tests: python-feature-pipeline carries these versions,
-# and the app imports them only in that mode.
+# development and its tests: python-agent-pipeline ships these versions (torch
+# 2.14.0 from the CPU index is its 2.14.0+cpu on Linux), and the app imports
+# them only in that mode.
 cpu = [
     "sentence-transformers==5.7.0",
     "torch==2.14.0",

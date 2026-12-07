@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatNumber } from '@/lib/i18n';
+
 import type { ValueFormat } from './types';
 
 /**
@@ -46,26 +48,24 @@ export function ticks(min: number, max: number, count = 4): number[] {
 }
 
 function localeNumber(value: number, maxFractionDigits = 2): string {
-	return value.toLocaleString('en-US', {
+	return formatNumber(value, {
 		maximumFractionDigits: Number.isInteger(value) ? 0 : maxFractionDigits,
 	});
 }
 
-/** One decimal place, with a trailing ".0" stripped (11.5 -> "11.5", 11.0 -> "11"). */
-function oneDecimal(value: number): string {
-	const text = value.toFixed(1);
-	return text.endsWith('.0') ? text.slice(0, -2) : text;
+/**
+ * Below 1000 a plain number; above, the language's short form with one
+ * decimal at most: 11463 -> "11.5K", 1_200_000 -> "1.2M", 2e9 -> "2B" in English.
+ */
+function compactOptions(value: number): Intl.NumberFormatOptions {
+	return Math.abs(value) >= 1e3
+		? { notation: 'compact', maximumFractionDigits: 1 }
+		: { maximumFractionDigits: Number.isInteger(value) ? 0 : 2 };
 }
 
-/** 11463 -> "11.5K", 1_200_000 -> "1.2M", 2e9 -> "2B"; < 1000 falls back to a plain number. */
 export function compactNumber(value: number): string {
 	if (!Number.isFinite(value)) return '–';
-	const abs = Math.abs(value);
-	const sign = value < 0 ? '-' : '';
-	if (abs >= 1e9) return `${sign}${oneDecimal(abs / 1e9)}B`;
-	if (abs >= 1e6) return `${sign}${oneDecimal(abs / 1e6)}M`;
-	if (abs >= 1e3) return `${sign}${oneDecimal(abs / 1e3)}K`;
-	return localeNumber(value);
+	return formatNumber(value, compactOptions(value));
 }
 
 /** Format a value for an axis tick / label, per the spec's `y.format` (compact for space). */
@@ -73,13 +73,21 @@ export function formatValue(value: number, format: ValueFormat = 'number'): stri
 	if (!Number.isFinite(value)) return '–';
 	switch (format) {
 		case 'percent': {
-			const pct = value * 100;
-			return `${Number.isInteger(pct) ? pct.toFixed(0) : pct.toFixed(1)}%`;
+			const digits = Number.isInteger(value * 100) ? 0 : 1;
+			return formatNumber(value, {
+				style: 'percent',
+				minimumFractionDigits: digits,
+				maximumFractionDigits: digits,
+			});
 		}
 		case 'compact':
 			return compactNumber(value);
 		case 'currency':
-			return `$${compactNumber(value)}`;
+			return formatNumber(value, {
+				style: 'currency',
+				currency: 'USD',
+				...compactOptions(value),
+			});
 		default:
 			return localeNumber(value);
 	}
@@ -99,12 +107,10 @@ export function formatTick(value: number, format: ValueFormat = 'number'): strin
 export function formatValueFull(value: number, format: ValueFormat = 'number'): string {
 	if (!Number.isFinite(value)) return '–';
 	switch (format) {
-		case 'percent': {
-			const pct = value * 100;
-			return `${pct.toLocaleString('en-US', { maximumFractionDigits: 2 })}%`;
-		}
+		case 'percent':
+			return formatNumber(value, { style: 'percent', maximumFractionDigits: 2 });
 		case 'currency':
-			return value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+			return formatNumber(value, { style: 'currency', currency: 'USD' });
 		default:
 			return localeNumber(value);
 	}

@@ -6,12 +6,13 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query';
 
 import { ownersApi } from '@/api/owners';
 import type { Owner } from '@/types/owners';
+import { t } from '@/lib/i18n';
 
 const ALL_KEY = ['owners'] as const;
 
 const readOwners = async (): Promise<Owner[]> => {
 	const res = await ownersApi.list();
-	if (res.error) throw new Error(res.message ?? 'Failed to load owners.');
+	if (res.error) throw new Error(res.message ?? t('common.queries.ownersLoadFailed'));
 	return res.data ?? [];
 };
 

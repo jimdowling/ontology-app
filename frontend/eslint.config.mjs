@@ -8,6 +8,8 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
+import i18n from './eslint/no-literal-ui-text.mjs';
+
 export default defineConfig([
 	globalIgnores(['node_modules/**', 'coverage/**', '.cache/**']),
 	js.configs.recommended,
@@ -18,6 +20,12 @@ export default defineConfig([
 			ecmaVersion: 2022,
 			globals: { ...globals.browser },
 		},
+	},
+	{
+		files: ['**/*.{ts,tsx}'],
+		ignores: ['**/*.test.{ts,tsx}', '**/*.d.ts', 'test/**', 'lib/i18n/**', 'vite.config.ts'],
+		plugins: { i18n },
+		rules: { 'i18n/no-literal-ui-text': 'error' },
 	},
 	{
 		files: ['vite.config.ts', 'eslint.config.mjs'],

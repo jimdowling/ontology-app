@@ -5,6 +5,7 @@
 import { useCallback, useState, type ReactNode } from 'react';
 import { Button } from '@/common/Button';
 import { Size, ButtonTheme } from '@/enums/button';
+import { t } from '@/lib/i18n';
 
 export type BackPanelLayoutProps = {
 	panel: ReactNode;
@@ -91,8 +92,8 @@ export const BackPanelLayout = ({
 	panel,
 	children,
 	panelAriaLabel,
-	expandAriaLabel = 'Expand panel',
-	collapseAriaLabel = 'Collapse panel',
+	expandAriaLabel = t('common.panel.expand'),
+	collapseAriaLabel = t('common.panel.collapse'),
 	className = '',
 	defaultCollapsed = false,
 	expandedWidthClass = 'w-[296px]',

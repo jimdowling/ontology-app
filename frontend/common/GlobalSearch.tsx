@@ -33,6 +33,7 @@ import { TextMatchOption } from '@/enums/search';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useMe } from '@/hooks/useMe';
 import type { GlobalSearchItem, GlobalSearchRequest } from '@/types/search';
+import { t, tx } from '@/lib/i18n';
 
 // Widened past names on both counts, and not yet a choice on screen: the panel
 // offers no toggles, so these are what every search here runs with — and what
@@ -84,8 +85,7 @@ const GlobalSearchTabsBar = ({
 
 const GlobalSearchLimitBanner = () => (
 	<p className="shrink-0 px-3 py-2 text-sm text-muted-foreground">
-		Viewing top {GLOBAL_SEARCH_LIST_LIMIT} results - Try filtering to get a more accurate search
-		results
+		{t('common.globalSearch.limitBanner', { limit: GLOBAL_SEARCH_LIST_LIMIT })}
 	</p>
 );
 
@@ -124,16 +124,16 @@ const GlobalSearchBody = ({
 		{error !== null ? (
 			<EmptyState
 				variant={EmptyStateVariant.Borderless}
-				title="Search Is Unavailable"
+				title={t('common.globalSearch.unavailable')}
 				description={error}
-				action={{ label: 'Try Again', onClick: onRetry }}
+				action={{ label: t('common.globalSearch.tryAgain'), onClick: onRetry }}
 			/>
 		) : null}
 		{showEmpty ? (
 			<EmptyState
 				variant={EmptyStateVariant.Borderless}
 				illustration={<Placeholders.NoResults />}
-				title="No Results Match Your Search"
+				title={t('common.globalSearch.noResults')}
 			/>
 		) : null}
 	</div>
@@ -187,7 +187,11 @@ export const GlobalSearchModal = ({ open, onClose }: GlobalSearchModalProps) => 
 			.globalSearch(globalSearchRequest(trimmedQuery, selectedTab), abort)
 			.then((response) => {
 				if (abort.signal.aborted) return;
-				setListError(response.error ? (response.message ?? 'Request failed') : null);
+				setListError(
+					response.error
+						? (response.message ?? t('common.globalSearch.requestFailed'))
+						: null,
+				);
 				setItems(globalSearchItemsFromResponse(response));
 				setResultKey(`${trimmedQuery}::${selectedTab}`);
 			});
@@ -340,8 +344,8 @@ export const GlobalSearchModal = ({ open, onClose }: GlobalSearchModalProps) => 
 					<SearchInput
 						value={query}
 						onChange={handleQueryChange}
-						placeholder="Search terms, analyses, tables and columns"
-						aria-label="Search Ontology"
+						placeholder={t('common.globalSearch.placeholder')}
+						aria-label={t('common.globalSearch.label')}
 						autoFocus
 						className="h-9 w-full"
 					/>
@@ -358,7 +362,9 @@ export const GlobalSearchModal = ({ open, onClose }: GlobalSearchModalProps) => 
 						className="size-4 shrink-0 text-primary-strong"
 					/>
 					<span className="min-w-0 truncate">
-						Ask the chat: <span className="font-medium">{liveQuery}</span>
+						{tx('common.globalSearch.ask', {
+							question: <span className="font-medium">{liveQuery}</span>,
+						})}
 					</span>
 				</button>
 			) : null}
@@ -393,7 +399,7 @@ export const GlobalSearchModal = ({ open, onClose }: GlobalSearchModalProps) => 
 				className="flex shrink-0 cursor-pointer items-center gap-2 border-t border-border px-4 py-2.5 text-sm text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent"
 			>
 				<Icon name={IconName.Filter} className="size-4 shrink-0 text-muted-foreground" />
-				Advanced search on the Discovery page
+				{t('common.globalSearch.advanced')}
 			</button>
 		</Modal>
 	);
@@ -411,11 +417,11 @@ export const GlobalSearch = () => {
 			<button
 				type="button"
 				onClick={() => setOpen(true)}
-				aria-label="Search Ontology"
+				aria-label={t('common.globalSearch.label')}
 				className="flex size-8 shrink-0 items-center justify-center gap-2 rounded-md border border-input bg-muted text-sm text-muted-foreground transition-colors outline-none hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:h-9 md:w-56 md:justify-start md:px-2.5 lg:w-72 dark:bg-input/30 dark:hover:bg-input/50"
 			>
 				<Icon name={IconName.Search} className="size-4 shrink-0" />
-				<span className="hidden truncate md:inline">Search the ontology</span>
+				<span className="hidden truncate md:inline">{t('common.globalSearch.open')}</span>
 			</button>
 			<GlobalSearchModal open={open} onClose={() => setOpen(false)} />
 		</>

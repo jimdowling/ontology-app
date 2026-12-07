@@ -9,6 +9,7 @@ worker's own generation (P1b exit 2, on the wired system)."""
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -171,6 +172,72 @@ def test_vectors_a_job_publishes_are_followed(
     _until(
         lambda: vectors._writer.head is not None and vectors._writer.head.id == head.id
     )
+
+
+def test_vectors_of_a_graph_not_served_yet_wait_for_it_and_are_not_reconciled(
+    app_graph: AppGraph,
+    vectors: VectorsService,
+    lineage: Lineage,
+    tmp_path: Path,
+    embedder: FakeEmbedder,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A job publishes a graph generation, then the vectors built for it, and
+    the app follows the vectors before its graph service serves that
+    generation (round 20: an ERROR at a removal run). The vectors are never
+    reconciled with the older graph served, and are current for the job's
+    generation once the graph serves it, with nothing embedded again."""
+    _until(vectors.ready)
+    with leases.held(
+        app_graph.lease_name, "job", wait_seconds=5, **support.QUICK
+    ) as lease:
+        graph_job = Writer(app_graph.lineage, lease, tmp_path / "graph-job")
+        try:
+            graph_job.reset()
+            with context.job(graph_job, "documents"):
+                support.node("Term", name="Backorder", description="Waits for stock.")
+            graph_head = graph_job.publish()
+        finally:
+            graph_job.close()
+        job = Writer(lineage, lease, tmp_path / "job")
+        try:
+            job.reset()
+            store = VectorsStore.on(job)
+            store.prepare(SPACE)
+            store.built_for(graph_head)
+            job.publish()
+        finally:
+            job.close()
+    vectors_head = history.head(VECTORS_STORE)
+    served = app_graph.service.head
+    assert served.generation < graph_head.generation
+    embedded = len(embedder.calls)
+
+    with caplog.at_level(logging.INFO, logger="auto_ontology.vectors.serving"):
+        _until(
+            lambda: (
+                vectors._writer.head is not None
+                and vectors._writer.head.id == vectors_head.id
+            )
+        )
+        # Turns of the service, which follows every 0.05 s, while the graph
+        # served is still the older one.
+        time.sleep(0.5)
+        assert app_graph.service.head == served
+        assert [
+            r.getMessage() for r in caplog.records if r.levelno > logging.INFO
+        ] == []
+        assert vectors._store.state().graph.checkpoint == graph_head.id
+
+        app_graph.service.catch_up()
+        _until(
+            lambda: (
+                vectors._through is not None and vectors._through.id == graph_head.id
+            )
+        )
+
+    assert len(embedder.calls) == embedded
+    assert not any("Reconciled the vectors" in r.getMessage() for r in caplog.records)
 
 
 def test_the_stop_publishes_what_the_debounce_had_not(

@@ -2,7 +2,6 @@
 // All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
 
 import { Button } from '@/common/Button';
@@ -11,46 +10,54 @@ import { Tooltip } from '@/common/Tooltip';
 import { ButtonTheme, Size } from '@/enums/button';
 import { Permission } from '@/enums/auth';
 import { useMe } from '@/hooks/useMe';
+import { useRememberedFlag } from '@/hooks/useRememberedFlag';
+import { t, type TextKey } from '@/lib/i18n';
 
 type NavItem = {
 	icon: IconName;
 	href: string;
-	label: string;
+	labelKey: TextKey;
 	adminOnly?: boolean;
 	permission?: Permission;
 };
 
 const navItems: NavItem[] = [
-	{ icon: IconName.ChatBubble, href: '/chat', label: 'Chat', permission: Permission.ChatUse },
+	{
+		icon: IconName.ChatBubble,
+		href: '/chat',
+		labelKey: 'common.nav.chat',
+		permission: Permission.ChatUse,
+	},
 	// Tiles show data, as chat answers do: for the members who may chat.
 	{
 		icon: IconName.Dashboard,
 		href: '/dashboard',
-		label: 'Dashboard',
+		labelKey: 'common.nav.dashboard',
 		permission: Permission.ChatUse,
 	},
-	{ icon: IconName.Discovery, href: '/discovery', label: 'Discovery' },
-	{ icon: IconName.Terms, href: '/terms', label: 'Terms' },
-	{ icon: IconName.ChartBar, href: '/analysis', label: 'Analysis' },
-	{ icon: IconName.Exploration, href: '/exploration', label: 'Exploration' },
-	{ icon: IconName.Database, href: '/data', label: 'Data' },
-	{ icon: IconName.ChartLine, href: '/analytics', label: 'Analytics', adminOnly: true },
-	{ icon: IconName.Settings, href: '/settings', label: 'Settings' },
+	{ icon: IconName.Discovery, href: '/discovery', labelKey: 'common.nav.discovery' },
+	{ icon: IconName.Terms, href: '/terms', labelKey: 'common.nav.terms' },
+	{ icon: IconName.ChartBar, href: '/analysis', labelKey: 'common.nav.analysis' },
+	{ icon: IconName.Exploration, href: '/exploration', labelKey: 'common.nav.exploration' },
+	{ icon: IconName.Database, href: '/data', labelKey: 'common.nav.data' },
+	{
+		icon: IconName.ChartLine,
+		href: '/analytics',
+		labelKey: 'common.nav.analytics',
+		adminOnly: true,
+	},
+	// A member who is not an admin has only the Cypher tab there, if that.
+	{
+		icon: IconName.Settings,
+		href: '/settings',
+		labelKey: 'common.nav.settings',
+		permission: Permission.CypherQuery,
+	},
 ];
 
 const COLLAPSED_KEY = 'ontology.nav.collapsed';
 // Below this width the navigation starts as icons, leaving the page the room.
 const WIDE_PX = 1024;
-
-const initiallyCollapsed = (): boolean => {
-	try {
-		const stored = window.localStorage.getItem(COLLAPSED_KEY);
-		if (stored != null) return stored === 'true';
-	} catch {
-		// Without storage the width decides.
-	}
-	return window.innerWidth < WIDE_PX;
-};
 
 /**
  * The app's sections, as the Hopsworks side navigation lists them: icon and
@@ -60,25 +67,14 @@ const initiallyCollapsed = (): boolean => {
 export const NavRail = () => {
 	const { pathname } = useLocation();
 	const { isAdmin, can } = useMe();
-	const [collapsed, setCollapsed] = useState(initiallyCollapsed);
+	const [collapsed, toggle] = useRememberedFlag(COLLAPSED_KEY, () => window.innerWidth < WIDE_PX);
 	const visibleItems = navItems.filter(
 		(item) => (!item.adminOnly || isAdmin) && (item.permission == null || can(item.permission)),
 	);
 
-	const toggle = () => {
-		setCollapsed((value) => {
-			try {
-				window.localStorage.setItem(COLLAPSED_KEY, String(!value));
-			} catch {
-				// The choice lasts until the page is reloaded.
-			}
-			return !value;
-		});
-	};
-
 	return (
 		<nav
-			aria-label="Sections"
+			aria-label={t('common.nav.label')}
 			className={`flex h-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 ease-out ${
 				collapsed ? 'w-12' : 'w-52'
 			}`}
@@ -91,7 +87,7 @@ export const NavRail = () => {
 					size={Size.SMALL}
 					iconOnly
 					onClick={toggle}
-					aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+					aria-label={collapsed ? t('common.nav.expand') : t('common.nav.collapse')}
 				>
 					<Icon name={IconName.PanelLeft} />
 				</Button>
@@ -114,13 +110,15 @@ export const NavRail = () => {
 							}`}
 						>
 							<Icon name={item.icon} className="size-4 shrink-0" />
-							<span className={collapsed ? 'sr-only' : 'truncate'}>{item.label}</span>
+							<span className={collapsed ? 'sr-only' : 'truncate'}>
+								{t(item.labelKey)}
+							</span>
 						</Link>
 					);
 					return (
 						<li key={item.href} className={collapsed ? undefined : 'w-full'}>
 							{collapsed ? (
-								<Tooltip content={item.label} side="right">
+								<Tooltip content={t(item.labelKey)} side="right">
 									{link}
 								</Tooltip>
 							) : (

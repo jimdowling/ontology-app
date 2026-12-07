@@ -8,6 +8,8 @@ import type { DashboardTile } from '@/types/dashboard';
 import { Icon, IconName } from '@/common/icons';
 import { SkeletonBlock } from '@/common/Skeleton';
 import { tileAnswerId } from '@/lib/answerMessages';
+import { showsGraphItems } from '@/lib/graphItems';
+import { t } from '@/lib/i18n';
 import { AddToDashboard } from './AddToDashboard';
 import { MessageBubble, messageElementId } from './MessageBubble';
 import { ThinkingMessage } from './ThinkingMessage';
@@ -72,7 +74,7 @@ export const MessageList = ({
 			<div
 				className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-6"
 				role="status"
-				aria-label="Loading messages"
+				aria-label={t('chat.messages.loading')}
 			>
 				<SkeletonBlock className="ml-auto h-10 w-1/2" />
 				<SkeletonBlock className="h-16 w-4/5" />
@@ -87,11 +89,11 @@ export const MessageList = ({
 				<div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-6 px-4 py-10">
 					<div className="flex flex-col gap-2">
 						<Icon name={IconName.Logo} className="size-8 text-primary" aria-hidden />
-						<h1 className="text-lg font-medium text-foreground">Ask the ontology</h1>
+						<h1 className="text-lg font-medium text-foreground">
+							{t('chat.messages.emptyTitle')}
+						</h1>
 						<p className="max-w-xl text-sm text-muted-foreground">
-							Ask in your own words. The answer comes from the semantic layer&apos;s
-							metrics over your data and from what your documents state, with the
-							query it ran and the passages it cites.
+							{t('chat.messages.emptyDescription')}
 						</p>
 					</div>
 					{starter}
@@ -112,6 +114,7 @@ export const MessageList = ({
 							highlighted={
 								focusMessageId != null && msg.persistedId === focusMessageId
 							}
+							graphItems={showsGraphItems(messages, index)}
 							footer={
 								dashboard != null && answerId != null ? (
 									<AddToDashboard

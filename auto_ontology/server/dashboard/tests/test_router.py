@@ -166,6 +166,7 @@ def _orders_by_status(fake: FakeSemanticProject, user: str = SCIENTIST) -> tuple
             group_by=["order__status"],
             time_start="2025-03-01",
             time_end="2025-03-31",
+            period="March 2025",
         ),
         MARCH,
         BARS,

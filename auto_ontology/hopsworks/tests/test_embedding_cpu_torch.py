@@ -8,7 +8,7 @@ sentence-transformers directory where a Model Registry version keeps its
 files, found, copied, loaded and embedded with as on a cluster.
 
 Skipped where torch or sentence-transformers is not installed: the ``cpu``
-extra installs them (``uv sync --extra cpu``), and CI's python-app-pipeline
+extra installs them (``uv sync --extra cpu``), and CI's python-agent-pipeline
 leg does.
 """
 

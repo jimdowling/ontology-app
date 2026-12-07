@@ -3,13 +3,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { cleanup, screen } from '@testing-library/react';
-import { Route, Routes } from 'react-router';
+import { Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { Permission } from '@/enums/auth';
 import { ADMIN, EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
 import type { Me } from '@/types/auth';
-import { RequireAdmin, RequirePermission } from './routes';
+import {
+	RequireAdmin,
+	RequirePermission,
+	SettingsDocumentsRedirect,
+	SettingsIndex,
+} from './routes';
 
 const renderAt = (path: string, me: Me) =>
 	renderWithMe(
@@ -58,5 +63,57 @@ describe('route guards', () => {
 		renderAt('/chat', READER);
 		expect(screen.queryByText('chat')).toBeNull();
 		expect(screen.getByText('home')).toBeTruthy();
+	});
+});
+
+const Where = () => {
+	const { pathname, search } = useLocation();
+	return <p>{`at ${pathname}${search}`}</p>;
+};
+
+const landing = (path: string, me: Me = READER) => {
+	renderWithMe(
+		<Routes>
+			<Route path="/settings">
+				<Route index element={<SettingsIndex />} />
+				<Route path="sources" element={<Where />} />
+				<Route path="cypher" element={<Where />} />
+				<Route path="documents" element={<SettingsDocumentsRedirect />} />
+				<Route path="documents/:documentId" element={<SettingsDocumentsRedirect />} />
+			</Route>
+			<Route path="/data" element={<Where />} />
+		</Routes>,
+		me,
+		path,
+	);
+	return screen.getByText(/^at /).textContent;
+};
+
+describe('Settings > Documents, moved to Data > Documents', () => {
+	it('sends its links to the same place under Data', () => {
+		expect(landing('/settings/documents')).toBe('at /data?view=documents');
+		cleanup();
+		expect(landing('/settings/documents?tab=items')).toBe('at /data?view=documents&tab=items');
+		cleanup();
+		expect(landing('/settings/documents?document=doc-glossary')).toBe(
+			'at /data?view=documents&tab=files&file=doc-glossary',
+		);
+		cleanup();
+		expect(landing('/settings/documents/doc-glossary?kind=glossary')).toBe(
+			'at /data?view=documents&tab=files&kind=glossary&file=doc-glossary',
+		);
+	});
+
+	it('opens Settings on what a member may see there, else on Data > Documents', () => {
+		expect(landing('/settings', ADMIN)).toBe('at /settings/sources');
+		cleanup();
+		expect(
+			landing('/settings', {
+				...EDITOR,
+				permissions: [...EDITOR.permissions, Permission.CypherQuery],
+			}),
+		).toBe('at /settings/cypher');
+		cleanup();
+		expect(landing('/settings', EDITOR)).toBe('at /data?view=documents');
 	});
 });

@@ -9,6 +9,7 @@ import { notify } from '@/common/notifier';
 import { ButtonTheme, Size } from '@/enums/button';
 import { ReviewState } from '@/enums/documents';
 import { itemTitle } from '@/lib/documents';
+import { t } from '@/lib/i18n';
 import type { DocumentItem } from '@/types/documents';
 
 type ReviewActionsProps = {
@@ -28,7 +29,7 @@ export const ReviewActions = ({ item, onDecided }: ReviewActionsProps) => {
 		const res = await call(item);
 		setBusy(false);
 		if (res.error || res.data == null) {
-			setError(res.message ?? 'The decision was not saved.');
+			setError(res.message ?? t('documents.review.notSaved'));
 			return;
 		}
 		setError(null);
@@ -45,10 +46,12 @@ export const ReviewActions = ({ item, onDecided }: ReviewActionsProps) => {
 						size={Size.SMALL}
 						type="button"
 						disabled={busy}
-						aria-label={`Certify ${title}`}
-						onClick={() => decide(documentsApi.certify, 'Certified')}
+						aria-label={t('documents.review.certifyItem', { title })}
+						onClick={() =>
+							decide(documentsApi.certify, t('documents.review.certifiedDone'))
+						}
 					>
-						Certify
+						{t('documents.review.certify')}
 					</Button>
 				)}
 				{item.state !== ReviewState.Rejected && (
@@ -57,10 +60,12 @@ export const ReviewActions = ({ item, onDecided }: ReviewActionsProps) => {
 						size={Size.SMALL}
 						type="button"
 						disabled={busy}
-						aria-label={`Reject ${title}`}
-						onClick={() => decide(documentsApi.reject, 'Rejected')}
+						aria-label={t('documents.review.rejectItem', { title })}
+						onClick={() =>
+							decide(documentsApi.reject, t('documents.review.rejectedDone'))
+						}
 					>
-						Reject
+						{t('documents.review.reject')}
 					</Button>
 				)}
 			</div>

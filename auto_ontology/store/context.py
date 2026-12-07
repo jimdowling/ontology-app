@@ -101,6 +101,13 @@ class Graph(Protocol):
         """Run one Cypher statement that writes and return its rows."""
         ...
 
+    def call(self, work: Callable[[Any], T]) -> T:
+        """Run ``work`` with the bound store's relate connection, on the
+        thread that owns it, and return its result: for a caller that has to
+        set the connection's ``statement_timeout``. The connection must not
+        leave ``work``, and ``work`` must neither commit nor roll back."""
+        ...
+
 
 @dataclass(frozen=True)
 class Refusals:
@@ -195,6 +202,10 @@ class _ReadingRequest:
         self.read = view.read
         self.head = view.head
         self.vectors = vectors
+        self._view = view
+
+    def call(self, work: Callable[[Any], T]) -> T:
+        return self._view.call(work)
 
     def write(self, query: str, parameters: dict[str, Any] | None = None) -> NoReturn:
         raise self._read_only()
@@ -227,6 +238,7 @@ class _WritingRequest:
     ) -> None:
         self.read = write.read
         self.write = write.write
+        self._write = write
         self.after_commit = effects.add
         self.confirm_writer = write.lease.confirm
         self.vectors = vectors
@@ -237,6 +249,9 @@ class _WritingRequest:
     def transaction(self) -> AbstractContextManager[None]:
         # The request is one transaction already.
         return nullcontext()
+
+    def call(self, work: Callable[[Any], T]) -> T:
+        return self._write.call(work)
 
     def origin(self) -> Origin:
         return self._origin
@@ -257,6 +272,9 @@ class _Job:
 
     def after_commit(self, effect: Effect) -> None:
         effect()
+
+    def call(self, work: Callable[[Any], T]) -> T:
+        return self._writer.call(work)
 
     def confirm_writer(self) -> None:
         self._writer.lease.confirm()

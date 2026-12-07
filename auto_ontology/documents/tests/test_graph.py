@@ -366,6 +366,52 @@ def test_a_cycle_in_is_a_or_part_of_is_refused_at_write(shop: Shop) -> None:
     }
 
 
+def test_a_rejected_part_of_is_not_certified_again_while_it_closes_a_cycle(
+    shop: Shop,
+) -> None:
+    shop.write(
+        Extraction(
+            terms=[
+                TermItem(n, f"What {n} is.", (), cite(f"What {n} is."))
+                for n in ("Order line", "Shipment")
+            ],
+            relations=[
+                RelationItem(
+                    "PART_OF",
+                    "Order line",
+                    "Shipment",
+                    cite("An order line is part of a shipment."),
+                )
+            ],
+        )
+    )
+    first = items()[("PART_OF", "Order line PART_OF Shipment")]["id"]
+    graph.reject("PART_OF", first, by="anna")
+    counts = shop.write(
+        Extraction(
+            relations=[
+                RelationItem(
+                    "PART_OF",
+                    "Shipment",
+                    "Order line",
+                    cite("A shipment is part of an order line."),
+                )
+            ]
+        ),
+        path="Resources/docs/other.md",
+    )
+    assert counts.cycles == 0
+    reverse = items()[("PART_OF", "Shipment PART_OF Order line")]["id"]
+
+    with pytest.raises(graph.ClosesCycle, match="cycle of PART_OF"):
+        graph.certify("PART_OF", first, by="anna")
+
+    assert items()[("PART_OF", "Order line PART_OF Shipment")]["state"] == REJECTED
+    graph.reject("PART_OF", reverse, by="anna")
+    certified = graph.certify("PART_OF", first, by="anna")
+    assert certified is not None and certified["state"] == CERTIFIED
+
+
 def test_a_relation_cites_a_term_a_document_defines_and_makes_none(shop: Shop) -> None:
     """A second document relates a Term the first defines and cites it
     without defining it. A name no document defines is no end, and a Term
@@ -991,3 +1037,106 @@ def test_a_decision_on_an_older_addition_holds_for_what_it_quotes(shop: Shop) ->
     found = graph.list_items(kinds=["addition"])
     assert [(a["id"], a["state"]) for a in found] == [(older.id, REJECTED)]
     assert get_full_term_by_id(shop.order_term)["description"] == "Generated: an order."
+
+
+class _RolledBack(Exception):
+    def __init__(self, found: graph.Removal) -> None:
+        super().__init__("rolled back")
+        self.found = found
+
+
+def dry_run(document_ids: list[str]) -> graph.Removal:
+    """:func:`graph.take_out` in a transaction that is rolled back."""
+    from auto_ontology.store.context import graph_transaction
+
+    try:
+        with graph_transaction():
+            raise _RolledBack(graph.take_out(document_ids))
+    except _RolledBack as rolled:
+        return rolled.found
+
+
+def test_taking_a_document_out_says_what_left_and_what_stayed(shop: Shop) -> None:
+    """The wwi desk's guide goes; its other handbook states Backorder too,
+    and a person certified the guide's rule: the rest of what the guide
+    alone stated leaves."""
+    shop.write(first_version())
+    other = "Resources/docs/other.md"
+    shop.write(
+        Extraction(
+            terms=[
+                TermItem(
+                    "Backorder",
+                    "An order line that waits for stock.",
+                    (),
+                    cite("A backorder waits for stock."),
+                )
+            ]
+        ),
+        path=other,
+    )
+    rule = "A month is closed on the third working day."
+    graph.certify("BusinessRule", items()[("BusinessRule", rule)]["id"], by="anna")
+    before = items()
+    guide = shop.info().id
+
+    dry = dry_run([guide])
+
+    assert items() == before
+    found = graph.take_out([guide])
+    assert found == dry
+    assert (found.certified, found.shared, found.kept) == (1, 1, 0)
+    assert found.removed == {
+        "Term": 2,
+        "Acronym": 1,
+        "IS_A": 1,
+        "RELATED_TO": 1,
+        "Process": 1,
+        "Step": 2,
+        "Role": 2,
+        "System": 1,
+        "PERFORMS": 2,
+        "USES": 1,
+        "ABOUT": 2,
+    }
+    after = items()
+    assert set(after) == {("BusinessRule", rule), ("Term", "Backorder")}
+    assert after[("Term", "Backorder")]["documents"] == [document_id(other)]
+    kept = after[("BusinessRule", rule)]
+    assert (kept["state"], kept["source_lost"], kept["citations"]) == (
+        CERTIFIED,
+        True,
+        [],
+    )
+
+
+def test_a_certified_addition_stays_on_its_term_when_its_document_goes(
+    shop: Shop,
+) -> None:
+    """What the guide added to the system's Order, certified by a person,
+    is the Term's own once the guide goes; an addition nobody decided goes
+    with it."""
+    terms = [
+        TermItem(
+            "Order",
+            "A customer's request for goods.",
+            (Synonym("kundorder", "sv"),),
+            cite("Order: a customer's request for goods."),
+            match=shop.order_term,
+            matched_by="name",
+        )
+    ]
+    graph.write_document(
+        build(shop.info(), Extraction(terms=terms), graph.snapshot()), 1
+    )
+    (addition,) = graph.list_items(kinds=["addition"])
+    graph.certify("addition", addition["id"], by="anna")
+
+    found = graph.take_out([shop.info().id])
+
+    assert (found.certified, sum(found.removed.values())) == (1, 0)
+    term = get_full_term_by_id(shop.order_term)
+    assert term["description"] == "A customer's request for goods."
+    assert term["description_certified"] is True
+    assert "kundorder" in term["synonyms"]
+    assert graph.list_items(kinds=["addition"]) == []

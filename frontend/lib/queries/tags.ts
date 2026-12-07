@@ -15,6 +15,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query';
 
 import { tagsApi } from '@/api/tags';
 import type { TagChip } from '@/types/tags';
+import { t } from '@/lib/i18n';
 
 /** Under `['tags']`, so a write can invalidate the whole family by prefix. */
 const VOCABULARY_KEY = ['tags', 'vocabulary'] as const;
@@ -36,7 +37,7 @@ const byName = (left: TagChip, right: TagChip): number =>
  */
 const readVocabulary = async (): Promise<TagChip[]> => {
 	const res = await tagsApi.getAll();
-	if (res.error) throw new Error(res.message ?? 'Failed to load tags.');
+	if (res.error) throw new Error(res.message ?? t('common.queries.tagsLoadFailed'));
 	return (res.data ?? []).map((tag) => ({ id: tag.id, name: tag.name })).sort(byName);
 };
 

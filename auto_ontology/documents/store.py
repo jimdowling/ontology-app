@@ -41,6 +41,7 @@ from typing import Any
 from auto_ontology.documents.scan import PageRecord
 from auto_ontology.entities.aliases import BATCH, group_stem
 from auto_ontology.hopsworks.mount import DESCRIPTION_LIMIT
+from auto_ontology.utils.plural import plural
 
 logger = logging.getLogger(__name__)
 
@@ -248,6 +249,20 @@ def _time(value: Any) -> datetime | None:
     if isinstance(value, datetime):
         return value if value.tzinfo else value.replace(tzinfo=UTC)
     return None
+
+
+def same_modified(stored: Any, listed: Any) -> bool:
+    """Whether a documents row's ``modified_at`` is the modification time a
+    listing gives, as the online ``timestamp`` column keeps it: whole
+    seconds, the fraction cut (ClusterJ's ``packTimestamp2``), and a value
+    without a zone in UTC. ``False`` when either is missing."""
+    kept = _second(stored)
+    return kept is not None and kept == _second(listed)
+
+
+def _second(value: Any) -> datetime | None:
+    moment = _time(value)
+    return None if moment is None else moment.astimezone(UTC).replace(microsecond=0)
 
 
 def _row(cls: type, record: dict[str, Any]) -> Any:
@@ -472,12 +487,14 @@ class DocumentStore:
     def write_documents(self, rows: Sequence[DocumentRow]) -> None:
         self._insert("documents", [_record(row) for row in rows], DOCUMENT_COLUMNS)
 
-    def delete_document(self, document_id: str) -> int:
+    def delete_document(self, document_id: str, *, dry_run: bool = False) -> int:
         """Remove a document: its passages, its ledger rows and its row.
-        Returns how many passages were removed."""
-        removed = self.delete_passages(
-            [row.passage_id for row in self.passages(document_id)]
-        )
+        Returns how many passages were removed; with ``dry_run``, how many
+        would be, removing nothing."""
+        passage_ids = {row.passage_id for row in self.passages(document_id)}
+        if dry_run:
+            return len(passage_ids)
+        removed = self.delete_passages(passage_ids)
         self.delete_pages(document_id, [r.page for r in self.pages(document_id)])
         self._remove("documents", ("document_id",), [document_id])
         return removed
@@ -533,7 +550,8 @@ class DocumentStore:
             while have < target:
                 if self._clock() - started > self._count_timeout:
                     raise IngestionError(
-                        f"{group.name}: the vector database counts {have} rows "
+                        f"{group.name}: the vector database counts "
+                        f"{plural(have, 'row')} "
                         f"{self._count_timeout:.0f} s after a write that "
                         f"should make {target}"
                     )

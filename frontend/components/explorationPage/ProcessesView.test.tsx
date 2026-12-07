@@ -1,12 +1,19 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { renderInRouter } from '@/test/renderWithMe';
+import { commandsApi } from '@/api/commands';
 import { ReviewState } from '@/enums/documents';
 import { item } from '@/test/documents';
-import type { DocumentProcess, DocumentProcessActor, DocumentProcessStep } from '@/types/documents';
+import type {
+	DocumentItem,
+	DocumentProcess,
+	DocumentProcessActor,
+	DocumentProcessStep,
+} from '@/types/documents';
 import {
 	COL_W,
 	LANE_H,
@@ -81,7 +88,15 @@ const cancelled = rule('b-1', 'An order with status Cancelled is left out of rev
 	'd-guide',
 ]);
 
-afterEach(cleanup);
+// The command panel a member who may decide is given reads the history.
+beforeEach(() => {
+	vi.spyOn(commandsApi, 'history').mockResolvedValue({ data: [], count: 0, total: 0 });
+});
+
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+});
 
 describe('the process layout', () => {
 	it('puts each step in its role lane and its own column, in order', () => {
@@ -102,13 +117,48 @@ describe('the process layout', () => {
 		expect(layout.height).toBe(3 * LANE_H);
 	});
 
-	it('draws an arrow from each step to the next, turning between columns across lanes', () => {
+	it('draws an arrow from each step to the following one when no step carries next, turning between columns across lanes', () => {
 		const { arrows, steps } = processLayout(taking);
 		expect(arrows).toHaveLength(3);
 		expect(arrows[0]).toMatch(/^M \S+ \S+ H \S+ V \S+ H \S+$/);
 		const sameLane = processLayout({ ...taking, steps: [taking.steps[1], taking.steps[2]] });
 		expect(sameLane.arrows[0]).toMatch(/^M \S+ \S+ H \S+$/);
 		expect(steps[0].y).toBe(steps[2].y);
+	});
+
+	it('draws a forward arrow only for a NEXT to the following step', () => {
+		const [first, second, third, fourth] = [...taking.steps].sort(
+			(a, b) => a.position - b.position,
+		);
+		const positional = processLayout(taking).arrows;
+		const { arrows } = processLayout({
+			...taking,
+			steps: [
+				{ ...first, next: [second.id] },
+				{ ...second, next: [] },
+				{ ...third, next: [fourth.id] },
+				{ ...fourth, next: [] },
+			],
+		});
+		expect(arrows).toEqual([positional[0], positional[2]]);
+	});
+
+	it('arches a NEXT that loops back or skips a step above the steps, and no other', () => {
+		const [first, second, third, fourth] = [...taking.steps].sort(
+			(a, b) => a.position - b.position,
+		);
+		const { jumps } = processLayout({
+			...taking,
+			steps: [
+				{ ...first, next: [second.id] },
+				{ ...second, next: [third.id] },
+				third,
+				{ ...fourth, next: [second.id] },
+			],
+		});
+		expect(jumps).toHaveLength(1);
+		expect(jumps[0]).toMatch(/^M \S+ \S+ C \S+ \S+ \S+ \S+ \S+ \S+$/);
+		expect(processLayout(taking).jumps).toEqual([]);
 	});
 });
 
@@ -134,7 +184,7 @@ describe('the process groups', () => {
 
 describe('the Processes view', () => {
 	it('shows each process with its steps, systems and rules, read-only for a member', () => {
-		render(
+		renderInRouter(
 			<ProcessesView
 				processes={[taking]}
 				rules={[cancelled]}
@@ -159,7 +209,7 @@ describe('the Processes view', () => {
 	it('gives an owner certify and reject, and shows the decision at once', () => {
 		const resolve = (found: typeof taking.item) =>
 			found.id === 's1' ? { ...found, state: ReviewState.Rejected } : found;
-		render(
+		renderInRouter(
 			<ProcessesView
 				processes={[taking]}
 				rules={[cancelled]}
@@ -194,7 +244,7 @@ describe('the Processes view', () => {
 			item: { ...taking.item, id: 'p-close', name: 'Closing a month' },
 		};
 		const closed = rule('b-2', 'A month is closed on its third working day.', ['d-handbook']);
-		render(
+		renderInRouter(
 			<ProcessesView
 				processes={[taking, returning, closing]}
 				rules={[cancelled, closed]}
@@ -212,7 +262,7 @@ describe('the Processes view', () => {
 	});
 
 	it("draws each lane's header as wide as the layout's header column, by its class", () => {
-		render(
+		renderInRouter(
 			<ProcessesView
 				processes={[taking]}
 				rules={[]}
@@ -227,17 +277,51 @@ describe('the Processes view', () => {
 		expect(header.classList).toContain(`w-[${LANE_HEADER_W}px]`);
 	});
 
-	it('is not offered without processes', () => {
-		const { container } = render(
-			<ProcessesView
-				processes={[]}
-				rules={[]}
-				graph={null}
-				resolve={(f) => f}
-				canDecide
-				onDecided={vi.fn()}
-			/>,
+	it('shows the open statement as the processes read after a command state it', () => {
+		const props = {
+			rules: [cancelled],
+			graph: null,
+			resolve: (found: typeof taking.item) => found,
+			canDecide: false,
+			onDecided: vi.fn(),
+		};
+		const { rerender } = renderInRouter(<ProcessesView processes={[taking]} {...props} />);
+		fireEvent.click(screen.getByRole('button', { name: /The order system checks/ }));
+
+		const renamed: DocumentProcess = {
+			...taking,
+			name: 'Entering a sales order',
+			steps: taking.steps.map((s) =>
+				s.id === 's2' ? { ...s, text: 'The order system checks the credit terms.' } : s,
+			),
+		};
+		rerender(<ProcessesView processes={[renamed]} {...props} />);
+		const card = screen.getByRole('region', { name: 'Step Entering a sales order, step 2' });
+		expect(card.textContent).toContain('The order system checks the credit terms.');
+
+		const without = { ...renamed, steps: renamed.steps.filter((s) => s.id !== 's2') };
+		rerender(<ProcessesView processes={[without]} {...props} />);
+		expect(screen.queryByRole('region', { name: /^Step / })).toBeNull();
+	});
+
+	it('says there is no process yet and where processes come from', () => {
+		const props = { processes: [], rules: [], graph: null, resolve: (f: DocumentItem) => f };
+		const { container } = renderInRouter(
+			<ProcessesView {...props} canDecide onDecided={vi.fn()} />,
 		);
 		expect(container.querySelectorAll('section')).toHaveLength(0);
+		expect(
+			screen.getByText(
+				'No process yet: the documents job adds the processes your documents describe, and you change them in Commands.',
+			),
+		).toBeTruthy();
+		cleanup();
+
+		renderInRouter(<ProcessesView {...props} canDecide={false} onDecided={vi.fn()} />);
+		expect(
+			screen.getByText(
+				'No process yet: the documents job adds the processes your documents describe.',
+			),
+		).toBeTruthy();
 	});
 });

@@ -9,6 +9,7 @@ import { Button } from '@/common/Button';
 import { Icon, IconName } from '@/common/icons';
 import { notify } from '@/common/notifier';
 import { ButtonTheme, Size } from '@/enums/button';
+import { t } from '@/lib/i18n';
 import type { DashboardTile } from '@/types/dashboard';
 
 export type AddToDashboardProps = {
@@ -36,12 +37,12 @@ export const AddToDashboard = ({
 		return (
 			<p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
 				<Icon name={IconName.Check} className="size-3.5 text-primary-strong" aria-hidden />
-				On the dashboard.
+				{t('chat.addToDashboard.added')}
 				<Link
 					to="/dashboard"
 					className="text-primary-strong underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
 				>
-					Open dashboard
+					{t('chat.addToDashboard.open')}
 				</Link>
 			</p>
 		);
@@ -52,11 +53,11 @@ export const AddToDashboard = ({
 		const res = await dashboardApi.addTile(conversationId, messageId);
 		setAdding(false);
 		if (res.error) {
-			notify.error('Could not add to the dashboard', res.message);
+			notify.error(t('chat.addToDashboard.failed'), res.message);
 			return;
 		}
 		onAdded(res.data);
-		notify.success('Added to the dashboard', res.data.title);
+		notify.success(t('chat.addToDashboard.done'), res.data.title);
 	};
 
 	return (
@@ -68,7 +69,7 @@ export const AddToDashboard = ({
 				onClick={() => void add()}
 			>
 				{!adding && <Icon name={IconName.Dashboard} />}
-				Add to dashboard
+				{t('chat.addToDashboard.add')}
 			</Button>
 		</div>
 	);

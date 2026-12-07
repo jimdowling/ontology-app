@@ -50,6 +50,7 @@ MESSAGE_FIELDS = [
     "created_at",
     "sources",
     "semantic_query",
+    "stops",
 ]
 #: A UTC instant as the routes answer it.
 INSTANT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$")
@@ -266,6 +267,64 @@ def test_a_turns_cited_passages_are_read_back_by_its_owner_alone(
     assert client.get(path, headers=_signed(ADMIN)).status_code == 404
     assert client.get(path, headers=_signed(READER)).status_code == 403
     assert client.get("/api/conversations", headers=_signed(READER)).status_code == 403
+
+
+def test_an_answer_is_read_back_without_a_document_the_guard_refuses_now(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An answer cited the wwi order guide and another member's wwi notes
+    before the guard refused the notes' entry: it is read back with its
+    text and the guide's passage, and nothing of the notes."""
+    import copy
+
+    from auto_ontology.documents import guard
+    from auto_ontology.hopsworks import config
+    from auto_ontology.hopsworks.tests.test_config import DOCUMENT
+    from auto_ontology.server.chat import conversation_dal as dal
+
+    guide = "Resources/wwi/wwi_order_guide.md"
+    notes = "Users/colleague/private/wwi_notes.md"
+    conversation_id = uuid.uuid4()
+    prepared = dal.prepare_conversation(
+        conversation_id=conversation_id,
+        user_id=OWNER,
+        question="What is a backorder?",
+        source="app",
+    )
+    response = "An order line that waits for stock [1] [2]."
+    dal.persist_assistant_result(
+        conversation_id=conversation_id,
+        user_id=OWNER,
+        analytics_id=prepared.analytics_id,
+        response=response,
+        sql_code=None,
+        sources={
+            "question": "What is a backorder?",
+            "passages": [
+                {"number": 1, "path": guide, "quote": "wwi guide passage 1."},
+                {"number": 2, "path": notes, "quote": "wwi notes passage 7."},
+            ],
+        },
+    )
+    configured = copy.deepcopy(DOCUMENT)
+    configured["documents"] = [
+        {"path": "Resources/wwi", "kinds": ["glossary"]},
+        {"path": "Users/colleague/private", "kinds": ["glossary"]},
+    ]
+    monkeypatch.setattr(config, "current", lambda: config.parse(configured))
+    monkeypatch.setattr(
+        guard,
+        "configured",
+        lambda: guard.Guard("Users/meb10000/sales-ontology", "meb10000"),
+    )
+
+    read = client.get(f"/api/conversations/{conversation_id}", headers=_signed(OWNER))
+
+    assert read.status_code == 200, read.text
+    answer = read.json()["messages"][-1]
+    assert answer["content"] == response
+    assert [p["path"] for p in answer["sources"]["passages"]] == [guide]
+    assert notes not in read.text and "wwi notes passage" not in read.text
 
 
 def test_a_deleted_conversation_s_messages_are_gone(client: TestClient) -> None:

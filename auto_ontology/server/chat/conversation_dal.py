@@ -50,6 +50,10 @@ _MAX_QUESTION_CHARS = 2_000
 _MAX_RESPONSE_CHARS = 4_000
 _MAX_SQL_CHARS = 6_000
 
+#: The role of the message that says its asker stopped a question, the one
+#: its ``stops`` names.
+STOPPED = "stopped"
+
 _CONVERSATION_COLUMNS = (
     s.conversations.c.id,
     s.conversations.c.user_id,
@@ -98,6 +102,8 @@ class PreparedConversation:
 
     history: list[ConversationTurn]
     analytics_id: str
+    #: The id of the question's message.
+    question_id: str
 
 
 def _is_context_assistant(row: dict) -> bool:
@@ -184,13 +190,13 @@ def _shown(row: Mapping[str, Any], semantic_query: Any) -> ShownResult | None:
 
 
 def _request_of(semantic_query: Any) -> dict[str, Any] | None:
-    """What a turn's semantic query asked, without what the gateway said of
-    the run."""
+    """What a turn's semantic query, or its graph query, asked, without what
+    the gateway said of the run."""
     if not isinstance(semantic_query, dict):
         return None
     kept = {
         key: semantic_query.get(key)
-        for key in ("kind", "request", "missing", "refers_to")
+        for key in ("kind", "request", "graph", "missing", "refers_to")
         if semantic_query.get(key) is not None
     }
     return kept or None
@@ -327,7 +333,7 @@ def prepare_conversation(
         analytics_id = files.record_question(
             user_id=user_id, source=source, question=question
         )
-        _append(conversation_str, user_id, role="user", content=question)
+        asked = _append(conversation_str, user_id, role="user", content=question)
     except Exception:
         if created:
             try:
@@ -339,7 +345,9 @@ def prepare_conversation(
                 )
         raise
 
-    return PreparedConversation(history=history, analytics_id=analytics_id)
+    return PreparedConversation(
+        history=history, analytics_id=analytics_id, question_id=str(asked["id"])
+    )
 
 
 def persist_assistant_result(
@@ -403,6 +411,22 @@ def persist_result_message(
         content=content,
         sql_response=sql_response,
     )
+
+
+def persist_stopped(
+    *, conversation_id: uuid.UUID, user_id: str, question_id: str
+) -> None:
+    """Mark the question whose message is ``question_id`` as stopped by its
+    asker: a :data:`STOPPED` message whose ``stops`` names it, with no
+    content. Another question of the conversation may be kept between the
+    two, since a Stop frees the conversation before its mark is written. A
+    stopped question is no turn of :func:`_turns`, and its analytics keep
+    no answer.
+
+    Raises :class:`ConversationAccessError` when the user owns no such
+    conversation, and what writing the message raises.
+    """
+    _append(str(conversation_id), user_id, role=STOPPED, stops=question_id)
 
 
 def _complete_analytics(
@@ -550,6 +574,7 @@ def owned(conversation_ids: Iterable[str], user_id: str) -> set[str]:
 
 
 __all__ = [
+    "STOPPED",
     "ConversationAccessError",
     "ConversationTurn",
     "PreparedConversation",
@@ -565,6 +590,7 @@ __all__ = [
     "persist_analytics_result",
     "persist_assistant_result",
     "persist_result_message",
+    "persist_stopped",
     "prepare_conversation",
     "rename_conversation",
 ]

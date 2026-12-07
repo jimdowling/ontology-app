@@ -7,8 +7,8 @@ import { Link } from 'react-router';
 import { CertificationBadge } from '@/common/CertificationBadge';
 import {
 	SEARCH_TYPE_ICON,
-	SEARCH_TYPE_LABEL,
 	searchObjectTypeFromHit,
+	searchTypeLabel,
 } from '@/common/globalSearchMeta';
 import { badgeClass } from '@/common/Badge';
 import { Icon, IconName } from '@/common/icons';
@@ -24,6 +24,7 @@ import { tagPath } from '@/pages/settings/tags/tags-path';
 import { catalogPathFromFocusId } from '@/lib/data/data-catalog-path';
 import { searchTokens, synonymWordTokens } from '@/lib/searchTokens';
 import type { GlobalSearchItem } from '@/types/search';
+import { t } from '@/lib/i18n';
 
 const parentTermName = (item: GlobalSearchItem): string | null => {
 	const termCrumb =
@@ -222,9 +223,9 @@ export const GlobalSearchResults = ({
 			const typeLabel =
 				kind === SearchObjectType.Term && item.glossary != null
 					? item.glossary
-						? 'Glossary term'
-						: 'Term from data'
-					: (SEARCH_TYPE_LABEL[kind] ?? kind);
+						? t('common.globalSearch.glossaryTerm')
+						: t('common.globalSearch.termFromData')
+					: searchTypeLabel(kind);
 
 			return (
 				<li key={`${item.type}:${item.id}`}>
@@ -252,7 +253,9 @@ export const GlobalSearchResults = ({
 						</div>
 						{item.synonyms && item.synonyms.length > 0 ? (
 							<p className="min-w-0 truncate pl-6 text-xs text-muted-foreground">
-								<span className="text-muted-foreground">Synonyms: </span>
+								<span className="text-muted-foreground">
+									{t('common.globalSearch.synonyms')}{' '}
+								</span>
 								{item.synonyms.map((synonym, index) => (
 									<span key={`${item.id}-${synonym}`}>
 										{index > 0 ? ', ' : null}
@@ -287,7 +290,9 @@ export const GlobalSearchResults = ({
 									name={SEARCH_TYPE_ICON[SearchObjectType.Term]}
 									className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
 								/>
-								<span className="shrink-0 text-muted-foreground">Term: </span>
+								<span className="shrink-0 text-muted-foreground">
+									{t('common.globalSearch.term')}{' '}
+								</span>
 								<span className="min-w-0 truncate">{termName}</span>
 							</p>
 						) : null}

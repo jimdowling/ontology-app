@@ -13,6 +13,7 @@ import {
 	type KeyboardEvent,
 } from 'react';
 import { Text } from '@/common/Text';
+import { t } from '@/lib/i18n';
 
 export type TagInputHandle = {
 	/** Forces any pending text in the input to be committed as a tag. */
@@ -49,11 +50,11 @@ const normalize = (raw: string): string => raw.trim();
 const dedup = (tags: string[]): string[] => {
 	const seen = new Set<string>();
 	const out: string[] = [];
-	for (const t of tags) {
-		const key = t.toLowerCase();
+	for (const tag of tags) {
+		const key = tag.toLowerCase();
 		if (seen.has(key)) continue;
 		seen.add(key);
-		out.push(t);
+		out.push(tag);
 	}
 	return out;
 };
@@ -62,7 +63,7 @@ export const TagInput = forwardRef<TagInputHandle, TagInputProps>(function TagIn
 	{
 		value,
 		onChange,
-		placeholder = 'Type and press Enter',
+		placeholder = t('common.tagInput.placeholder'),
 		commitKeys = DEFAULT_COMMIT_KEYS,
 		splitPattern = DEFAULT_SPLIT,
 		id,
@@ -190,7 +191,7 @@ export const TagInput = forwardRef<TagInputHandle, TagInputProps>(function TagIn
 								ev.stopPropagation();
 								removeAt(idx);
 							}}
-							aria-label={`Remove ${tag}`}
+							aria-label={t('common.tagInput.remove', { tag })}
 							className="-mr-1 flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-primary-strong transition-colors hover:bg-primary/25 hover:text-primary-strong"
 						>
 							<svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden>
@@ -217,7 +218,7 @@ export const TagInput = forwardRef<TagInputHandle, TagInputProps>(function TagIn
 				onPaste={handlePaste}
 				onBlur={handleBlur}
 				placeholder={value.length === 0 ? placeholder : ''}
-				aria-label={ariaLabel ?? 'Add tag'}
+				aria-label={ariaLabel ?? t('common.tagInput.add')}
 				className="min-w-[6rem] flex-1 border-0 bg-transparent px-1 py-0.5 text-sm text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
 			/>
 		</div>

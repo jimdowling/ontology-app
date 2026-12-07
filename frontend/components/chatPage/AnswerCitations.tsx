@@ -5,6 +5,7 @@ import { IconName } from '@/common/icons';
 import { PassageCitation } from '@/components/documents/PassageCitation';
 import { ReviewStateChip } from '@/components/documents/ReviewStateChip';
 import { statementText } from '@/lib/documents';
+import { t } from '@/lib/i18n';
 import type { SourcePassage } from '@/types/answerSources';
 import { AnswerCard } from './AnswerCard';
 
@@ -12,6 +13,7 @@ const Passage = ({ passage }: { passage: SourcePassage }) => (
 	<li>
 		<PassageCitation
 			name={passage.name}
+			documentId={passage.document_id}
 			page={passage.page}
 			heading={passage.heading}
 			sheet={passage.sheet}
@@ -26,7 +28,10 @@ const Passage = ({ passage }: { passage: SourcePassage }) => (
 			}
 		>
 			{passage.items.length > 0 && (
-				<ul aria-label="Statements" className="flex flex-wrap gap-x-3 gap-y-1">
+				<ul
+					aria-label={t('chat.citations.statements')}
+					className="flex flex-wrap gap-x-3 gap-y-1"
+				>
 					{passage.items.map((item) => (
 						<li
 							key={`${item.kind}-${item.id}-${item.used_for}`}
@@ -60,11 +65,11 @@ export const AnswerCitations = ({ passages, className }: AnswerCitationsProps) =
 	if (cited.length === 0 && planned.length === 0) return null;
 	return (
 		<AnswerCard
-			label="Citations"
+			label={t('chat.citations.label')}
 			icon={IconName.Document}
 			meta={
 				<span className="shrink-0 text-muted-foreground">
-					{passages.length === 1 ? '1 passage' : `${passages.length} passages`}
+					{t('chat.citations.passages', { count: passages.length })}
 				</span>
 			}
 			className={className}
@@ -79,7 +84,7 @@ export const AnswerCitations = ({ passages, className }: AnswerCitationsProps) =
 			{planned.length > 0 && (
 				<div className={cited.length > 0 ? 'border-t border-border pt-2' : undefined}>
 					<div className="mb-1.5 font-medium text-muted-foreground">
-						Documents the query was planned with
+						{t('chat.citations.planned')}
 					</div>
 					<ul className="space-y-3">
 						{planned.map((passage) => (

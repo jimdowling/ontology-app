@@ -9,8 +9,9 @@ import { formatDate } from '@/common/date';
 import { Icon, IconName } from '@/common/icons';
 import { Label } from '@/common/Label';
 import { Modal } from '@/common/modal';
-import { SEARCH_TYPE_TAB_LABEL } from '@/common/globalSearchMeta';
+import { searchTypeTabLabel } from '@/common/globalSearchMeta';
 import { ButtonTheme, Size } from '@/enums/button';
+import { t } from '@/lib/i18n';
 import type { Rule } from '@/types/rules';
 
 import { RuleAuthor } from './RuleAuthor';
@@ -25,14 +26,16 @@ import { RuleAuthor } from './RuleAuthor';
  */
 export const scopeLabel = (rule: Rule): string => {
 	const objects = rule.filters.objects;
-	if (objects == null || objects.length === 0) return 'All types';
-	return objects.map((type) => SEARCH_TYPE_TAB_LABEL[type] ?? type).join(', ');
+	if (objects == null || objects.length === 0) return t('settings.rules.allTypes');
+	return objects.map(searchTypeTabLabel).join(', ');
 };
 
 const Row = ({ icon, label, children }: { icon: IconName; label: string; children: ReactNode }) => (
 	<div className="flex items-start gap-2 text-sm">
 		<Icon name={icon} className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-		<span className="font-semibold text-foreground">{label}:</span>
+		<span className="font-semibold text-foreground">
+			{t('settings.rules.rowLabel', { label })}
+		</span>
 		<span className="min-w-0 text-foreground">{children}</span>
 	</div>
 );
@@ -75,7 +78,7 @@ export const RuleInformationModal = ({
 				iconOnly
 				type="button"
 				onClick={onClose}
-				aria-label="Close rule information"
+				aria-label={t('settings.rules.closeInformation')}
 			>
 				<Icon name={IconName.Close} className="h-4 w-4" />
 			</Button>
@@ -90,7 +93,9 @@ export const RuleInformationModal = ({
 							className="h-4 w-4 shrink-0 text-muted-foreground"
 							aria-hidden
 						/>
-						<span className="font-semibold text-foreground">Created By</span>
+						<span className="font-semibold text-foreground">
+							{t('settings.common.createdBy')}
+						</span>
 						<RuleAuthor author={rule.created_by_user} />
 					</div>
 
@@ -104,7 +109,9 @@ export const RuleInformationModal = ({
 								className="h-4 w-4 shrink-0 text-muted-foreground"
 								aria-hidden
 							/>
-							<span className="font-semibold text-foreground">Renamed By</span>
+							<span className="font-semibold text-foreground">
+								{t('settings.rules.renamedBy')}
+							</span>
 							<RuleAuthor author={rule.modified_by_user} />
 							<span className="ml-auto shrink-0 text-xs text-muted-foreground">
 								{formatDate(rule.modified)}
@@ -114,7 +121,7 @@ export const RuleInformationModal = ({
 				</div>
 
 				<div className="px-5 py-4">
-					<Row icon={IconName.Tag} label="Tags">
+					<Row icon={IconName.Tag} label={t('settings.rules.tags')}>
 						<span className="flex flex-wrap gap-1.5">
 							{rule.tags.map((tag) => (
 								<Label key={tag.id} label={tag.name} />
@@ -130,10 +137,10 @@ export const RuleInformationModal = ({
 				    anything about this rule, and reading it changes no decision
 				    anyone makes here. */}
 				<div className="space-y-2 px-5 py-4">
-					<Row icon={IconName.Exploration} label="Searched Word">
-						{`'${rule.search_term}'`}
+					<Row icon={IconName.Exploration} label={t('settings.rules.searchedWord')}>
+						{t('settings.rules.searchTerm', { term: rule.search_term })}
 					</Row>
-					<Row icon={IconName.Column} label="Applies To">
+					<Row icon={IconName.Column} label={t('settings.rules.appliesTo')}>
 						{scopeLabel(rule)}
 					</Row>
 				</div>

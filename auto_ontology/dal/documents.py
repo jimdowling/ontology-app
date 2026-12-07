@@ -23,7 +23,8 @@ since its last one:
   at the end of the run, with the relations to it, unless a document of
   the run a failed model call left unwritten defines it
   (:func:`drop_undefined`);
-* an ``IS_A`` or ``PART_OF`` that would close a cycle is not written;
+* an ``IS_A`` or ``PART_OF`` that would close a cycle is not written, nor
+  certified again once rejected (:func:`closing`);
 * what a document adds to a Term of the semantic layer, a table or a column
   is a ``CITES`` of its own, with a state, one per term of the document
   for a Term; the node's description is the first addition's while it has
@@ -39,8 +40,10 @@ since its last one:
   compile writes back to the feature group (HWORKS-3744 D44).
 
 :func:`remove_documents` takes a document out: its extracted statements go,
-the ones a person decided stay, marked ``source_lost``. The review is
-:func:`list_items`, :func:`certify` and :func:`reject`.
+the ones a person decided stay, marked ``source_lost``, and what a certified
+addition gave its node stays as the node's own. :func:`take_out` does what a
+documents run does for a document whose file left every entry and says what
+it did. The review is :func:`list_items`, :func:`certify` and :func:`reject`.
 
 Provenance: what the job writes is the document's (``src`` ``document``,
 ``src_ref`` its path); a decision is the person's.
@@ -96,6 +99,11 @@ _DOCUMENT = graph_schema.node(graph_schema.DOCUMENT)
 _TEXT = {w.STEP: "text", w.BUSINESS_RULE: "text"}
 #: Its state as stored, ``extracted`` when a document wrote it without one.
 _STATE = "coalesce({}.state, 'extracted')"
+#: A relationship ``r`` a document states, or a person stated through a
+#: command (:mod:`auto_ontology.dal.commands`), which no document holds.
+_STATED = "(r.document_id IS NOT NULL OR r.decided_by IS NOT NULL)"
+#: The kinds that may not close a cycle.
+_HIERARCHY = (graph_schema.IS_A, graph_schema.PART_OF)
 
 
 @dataclass
@@ -412,6 +420,7 @@ def _document_values(document: w.DocumentInfo, version: int | None) -> dict[str,
             else document.extraction_key or document.content_hash
         ),
         "extraction_version": version,
+        "extracted_at": None if version is None else utcnow(),
     }
 
 
@@ -695,20 +704,11 @@ def _links(
             counts.skipped["an end was rejected"] += 1
         else:
             pending.append((link, source, target))
-    for kind in (graph_schema.IS_A, graph_schema.PART_OF):
+    for kind in _HIERARCHY:
         mine = [entry for entry in pending if entry[0].kind == kind]
         if not mine:
             continue
-        existing = [
-            (row["a"], row["b"])
-            for row in cypher.read(
-                f"MATCH (a:Term)-[r:{kind}]->(b:Term)\n"
-                f"WHERE {_STATE.format('r')} <> $rejected AND NOT r.id IN $mine\n"
-                "RETURN a.id AS a, b.id AS b",
-                rejected=REJECTED,
-                mine=[link.id for link, _, _ in mine],
-            )
-        ]
+        existing = _held(kind, [link.id for link, _, _ in mine])
         allowed = kept(existing, [(s[1], t[1]) for _, s, t in mine])
         refused = {
             link.id for (link, _, _), ok in zip(mine, allowed, strict=True) if not ok
@@ -747,6 +747,44 @@ def _links(
             counts.written[link.kind] += 1
         else:
             counts.skipped["an end is not in the graph"] += 1
+
+
+def _held(kind: str, leaving: Sequence[str] = ()) -> list[tuple[str, str]]:
+    """The Term ids, narrower first, of every ``kind`` the graph holds that
+    is not rejected, but those of ids ``leaving``."""
+    return [
+        (row["a"], row["b"])
+        for row in cypher.read(
+            f"MATCH (a:Term)-[r:{kind}]->(b:Term)\n"
+            f"WHERE {_STATE.format('r')} <> $rejected AND NOT r.id IN $leaving\n"
+            "RETURN a.id AS a, b.id AS b",
+            rejected=REJECTED,
+            leaving=list(leaving),
+        )
+    ]
+
+
+def closing(kind: str, ids: Iterable[str]) -> set[str]:
+    """The rejected ``kind`` statements among ``ids`` that certifying would
+    make stated again and that would close a cycle with what the graph
+    holds, taken in the order of ``ids``; empty for a kind other than
+    ``IS_A`` and ``PART_OF``."""
+    if kind not in _HIERARCHY:
+        return set()
+    ids = list(dict.fromkeys(ids))
+    found = {
+        row["id"]: row
+        for row in cypher.read(
+            f"MATCH (a:Term)-[r:{kind}]->(b:Term)\n"
+            "WHERE r.id IN $ids AND r.state = $rejected\n"
+            "RETURN r.id AS id, a.id AS a, b.id AS b",
+            ids=ids,
+            rejected=REJECTED,
+        )
+    }
+    again = [found[link] for link in ids if link in found]
+    allowed = kept(_held(kind), [(row["a"], row["b"]) for row in again])
+    return {row["id"] for row, ok in zip(again, allowed, strict=True) if not ok}
 
 
 def _additions(
@@ -825,16 +863,24 @@ def _settle(nodes: Iterable[tuple[str, str]]) -> None:
     for label, node_id in sorted(set(nodes)):
         if _settle_one(label, node_id):
             changed.setdefault(label, []).append(node_id)
-    if changed:
-        from auto_ontology.vectors import bound as bound_vectors
-        from auto_ontology.vectors import render
+    _redescribed(changed)
 
-        kinds = {
-            render.TERM: changed.get(w.TERM, []),
-            render.TABLE: changed.get(w.TABLE, []),
-            render.COLUMN: changed.get(w.COLUMN, []),
-        }
-        after_commit(lambda: bound_vectors.refresh(kinds, dependents=True))
+
+def _redescribed(changed: Mapping[str, Sequence[str]]) -> None:
+    """Refresh the vectors of the Terms, tables and columns whose
+    description or synonyms ``changed``, by label, once the write is
+    accepted."""
+    if not changed:
+        return
+    from auto_ontology.vectors import bound as bound_vectors
+    from auto_ontology.vectors import render
+
+    kinds = {
+        render.TERM: list(changed.get(w.TERM, [])),
+        render.TABLE: list(changed.get(w.TABLE, [])),
+        render.COLUMN: list(changed.get(w.COLUMN, [])),
+    }
+    after_commit(lambda: bound_vectors.refresh(kinds, dependents=True))
 
 
 def _settle_one(label: str, node_id: str) -> bool:
@@ -945,10 +991,67 @@ def _synonyms(
 # region Removing a document
 
 
+@dataclass
+class Removal:
+    """What :func:`take_out` did to what the documents stated: the
+    statements that left the graph, by kind (:data:`KINDS`); the certified
+    ones that stay, though only those documents stated them; those that
+    stay because other documents state them too; and the others that stay,
+    a person having rejected or edited them."""
+
+    removed: Counter[str] = field(default_factory=Counter)
+    certified: int = 0
+    shared: int = 0
+    kept: int = 0
+
+
+def take_out(document_ids: Iterable[str]) -> Removal:
+    """Take the documents out of the graph as a documents run takes out one
+    whose file left every entry, :func:`remove_documents` and then
+    :func:`drop_undefined`, and say what that did to what they stated."""
+    ids = set(document_ids)
+    before = stated_by(ids)
+    remove_documents(ids)
+    drop_undefined()
+    return removal(before, ids)
+
+
+def stated_by(document_ids: Iterable[str]) -> list[dict[str, Any]]:
+    """The statements any of the documents makes, as :func:`list_items`
+    gives them: what :func:`removal` compares the graph with."""
+    ids = set(document_ids)
+    return [item for item in list_items() if ids & set(item["documents"])]
+
+
+def removal(
+    stated: Iterable[Mapping[str, Any]], document_ids: Iterable[str]
+) -> Removal:
+    """What taking the documents out did to ``stated``, their statements as
+    :func:`stated_by` read them before, from the graph as it is now. A
+    certified addition counts as staying: its node keeps what it gave."""
+    ids = set(document_ids)
+    after = {(item["kind"], item["id"]) for item in list_items()}
+    found = Removal()
+    for item in stated:
+        stays = (item["kind"], item["id"]) in after
+        sole = set(item["documents"]) <= ids
+        if stays and not sole:
+            found.shared += 1
+        elif item["state"] == CERTIFIED and (stays or item["kind"] == ADDITION):
+            found.certified += 1
+        elif stays:
+            found.kept += 1
+        else:
+            found.removed[item["kind"]] += 1
+    return found
+
+
 def remove_documents(document_ids: Iterable[str]) -> WriteCounts:
     """Take the documents out of the graph: their extracted statements go,
     the ones a person decided stay, marked ``source_lost``, and so do the
-    shared nodes a person decided that no document cites any more."""
+    shared nodes a person decided that no document cites any more. A node
+    keeps the description and synonyms a certified addition of the
+    documents gave it as its own."""
     counts = WriteCounts()
     for document_id in sorted(set(document_ids)):
         with graph_transaction():
@@ -993,11 +1096,15 @@ def _remove_one(document_id: str, counts: WriteCounts) -> None:
         )
     added = cypher.read(
         "MATCH (d:Document {id: $id})\nMATCH (n)-[c:CITES]->(d)\n"
-        "WHERE c.state IS NOT NULL\nRETURN labels(n)[0] AS label, n.id AS id",
+        "WHERE c.state IS NOT NULL\nRETURN labels(n)[0] AS label, n.id AS id,\n"
+        "  c.state AS state, c.text AS text, c.synonyms AS synonyms",
         id=document_id,
     )
     cypher.delete_nodes(graph_schema.DOCUMENT, [document_id])
     _settle({(row["label"], row["id"]) for row in added})
+    for row in added:
+        if row["state"] == CERTIFIED:
+            _keep_certified(row)
     counts.removed += _orphans()
     for label in w.SHARED:
         rows = cypher.read(
@@ -1007,6 +1114,39 @@ def _remove_one(document_id: str, counts: WriteCounts) -> None:
             decided=[CERTIFIED, REJECTED],
         )
         _lose(label, [row["id"] for row in rows])
+
+
+def _keep_certified(addition: Mapping[str, Any]) -> None:
+    """Give the node of a certified addition whose document went its
+    description, certified, and its synonyms, as the node's own, which no
+    later addition replaces."""
+    label = addition["label"]
+    values: dict[str, Any] = {}
+    if addition["text"]:
+        values.update(
+            description=addition["text"],
+            description_certified=True,
+            description_origin=None,
+            replaced_description=None,
+        )
+    rows = cypher.read(
+        f"MATCH (n:{label} {{id: $id}}) RETURN n.synonyms AS synonyms",
+        id=addition["id"],
+    )
+    if label == w.TERM and rows:
+        own = list(rows[0]["synonyms"] or [])
+        seen = {name_key(synonym) for synonym in own}
+        own += [s for s in addition["synonyms"] or [] if name_key(s) not in seen]
+        values["synonyms"] = own
+    values = graph_schema.node(label).stored(values)
+    if values:
+        cypher.write(
+            f"MATCH (n:{label} {{id: $id}})\n"
+            + cypher.changing("n", "SET n += $values"),
+            id=addition["id"],
+            values=values,
+        )
+        _redescribed({label: [addition["id"]]})
 
 
 def _lose(label: str, ids: Sequence[str]) -> None:
@@ -1088,6 +1228,33 @@ def rejected_passages(passage_ids: Iterable[str]) -> set[str]:
             )
         }
     return found
+
+
+def cited_passages(document_ids: Iterable[str]) -> set[str]:
+    """The passages the statements of the documents ``document_ids`` cite."""
+    ids = sorted(set(document_ids))
+    if not ids:
+        return set()
+    found = {
+        row["passage"]
+        for row in cypher.read(
+            "MATCH (d:Document) WHERE d.id IN $ids\n"
+            "MATCH (n)-[c:CITES]->(d)\n"
+            "RETURN DISTINCT c.passage_id AS passage",
+            ids=ids,
+        )
+    }
+    for kind in LINK_KINDS:
+        found |= {
+            row["passage"]
+            for row in cypher.read(
+                f"MATCH ()-[r:{kind}]->()\n"
+                "WHERE r.document_id IN $ids\n"
+                "RETURN DISTINCT r.passage_id AS passage",
+                ids=ids,
+            )
+        }
+    return found - {None}
 
 
 def _terms(where: str, **parameters: Any) -> list[dict[str, Any]]:
@@ -1226,7 +1393,7 @@ def broader_and_narrower(term_ids: Iterable[str]) -> list[dict[str, Any]]:
         return []
     rows = cypher.read(
         "MATCH (a:Term)-[r:IS_A]->(b:Term)\n"
-        "WHERE (a.id IN $ids OR b.id IN $ids) AND r.document_id IS NOT NULL\n"
+        f"WHERE (a.id IN $ids OR b.id IN $ids) AND {_STATED}\n"
         f"  AND coalesce(r.state, '{EXTRACTED}') <> $rejected\n"
         "RETURN r.id AS id, r.state AS state, r.passage_id AS passage,\n"
         "  a.id AS source_id, a.name AS source, b.id AS target_id, b.name AS target\n"
@@ -1356,6 +1523,12 @@ def documents() -> list[dict[str, Any]]:
     return rows
 
 
+def document_paths() -> dict[str, str | None]:
+    """The path of each document the graph holds, by id."""
+    rows = cypher.read("MATCH (d:Document) RETURN d.id AS id, d.path AS path")
+    return {row["id"]: row["path"] for row in rows}
+
+
 def _citations(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
@@ -1382,11 +1555,14 @@ def list_items(
     states: Iterable[str] | None = None,
     kinds: Iterable[str] | None = None,
     node_id: str | None = None,
+    hidden: Iterable[str] = (),
 ) -> list[dict[str, Any]]:
     """The statements documents made, of ``kinds`` (all of :data:`KINDS`),
     in ``states`` (all), cited by ``document_id`` (any), about ``node_id``
     (any: a statement whose own id, ``source`` or ``target`` it is), ordered
-    by kind, then name and id.
+    by kind, then name and id. A document of ``hidden`` is in no
+    statement's ``documents`` or ``citations``, and a statement only such
+    documents make is left out.
 
     Each row has ``kind``, ``id``, ``name`` (the name or text), ``state``,
     ``decided_by``, ``decided_at``, ``source_lost``, ``source`` and
@@ -1409,6 +1585,7 @@ def list_items(
             found += _addition_items(allowed)
         else:
             found += _link_items(kind, allowed)
+    found = _without(found, set(hidden))
     if document_id is not None:
         found = [item for item in found if document_id in item["documents"]]
     if node_id is not None:
@@ -1427,6 +1604,22 @@ def list_items(
     )
 
 
+def _without(items: list[dict[str, Any]], hidden: set[str]) -> list[dict[str, Any]]:
+    if not hidden:
+        return items
+    kept = []
+    for item in items:
+        stating = [d for d in item["documents"] if d not in hidden]
+        if item["documents"] and not stating:
+            continue
+        item["documents"] = stating
+        item["citations"] = [
+            c for c in item["citations"] if c["document_id"] not in hidden
+        ]
+        kept.append(item)
+    return kept
+
+
 def _node_items(label: str, states: list[str]) -> list[dict[str, Any]]:
     name = _TEXT.get(label, "name")
     rows = cypher.read(
@@ -1434,7 +1627,7 @@ def _node_items(label: str, states: list[str]) -> list[dict[str, Any]]:
         f"RETURN n.id AS id, n.{name} AS name, n.state AS state,\n"
         "  n.decided_by AS decided_by, n.decided_at AS decided_at,\n"
         "  coalesce(n.source_lost, false) AS source_lost,\n"
-        "  n.description AS text, n.synonyms AS synonyms,\n"
+        "  n.description AS text, n.synonyms AS synonyms, n.document_id AS document,\n"
         "  n.synonym_languages AS languages, n.codes AS codes,\n"
         "  [(n)-[c:CITES]->(d:Document) | {document_id: d.id, path: d.path,\n"
         "    passage_id: c.passage_id, quote: c.quote}] AS citations",
@@ -1455,7 +1648,10 @@ def _node_items(label: str, states: list[str]) -> list[dict[str, Any]]:
             "synonyms": list(row["synonyms"] or []),
             "languages": _languages(row["languages"]),
             "codes": list(row["codes"] or []) if label == w.TERM else [],
-            "documents": sorted({c["document_id"] for c in row["citations"]}),
+            "documents": sorted(
+                {c["document_id"] for c in row["citations"]}
+                | ({row["document"]} if row["document"] else set())
+            ),
             "citations": _citations(row["citations"]),
         }
         for row in rows
@@ -1473,7 +1669,7 @@ def _end(kind: str | None, node: Mapping[str, Any]) -> dict[str, Any]:
 def _link_items(kind: str, states: list[str]) -> list[dict[str, Any]]:
     rows = cypher.read(
         f"MATCH (a)-[r:{kind}]->(b)\nWHERE {_STATE.format('r')} IN $states\n"
-        "  AND r.document_id IS NOT NULL\n"
+        f"  AND {_STATED}\n"
         "OPTIONAL MATCH (d:Document {id: r.document_id})\n"
         "RETURN labels(a)[0] AS a_kind, properties(a) AS a,\n"
         "  labels(b)[0] AS b_kind, properties(b) AS b, properties(r) AS r,\n"
@@ -1499,7 +1695,7 @@ def _link_items(kind: str, states: list[str]) -> list[dict[str, Any]]:
                 "synonyms": [],
                 "languages": {},
                 "codes": [],
-                "documents": [r["document_id"]],
+                "documents": [r["document_id"]] if r.get("document_id") else [],
                 "citations": _citations(
                     [{**r, "path": row["path"]}] if r.get("quote") else []
                 ),
@@ -1539,32 +1735,81 @@ def _addition_items(states: list[str]) -> list[dict[str, Any]]:
     ]
 
 
-def certify(kind: str, item_id: str, *, by: str | None) -> dict[str, Any] | None:
-    """Certify a statement as person ``by``; returns it, ``None`` when no
-    statement of ``kind`` has the id. A certified Term of a document is
-    certified in name and description too, and so is the description an
-    addition gave its node. Raises ``ValueError`` for an unknown kind."""
-    return _decide(kind, item_id, CERTIFIED, by)
+class ClosesCycle(Exception):
+    """Certifying a rejected ``IS_A`` or ``PART_OF`` would close a cycle of
+    its kind."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(f"It would close a cycle of {kind}.")
 
 
-def reject(kind: str, item_id: str, *, by: str | None) -> dict[str, Any] | None:
-    """Reject a statement as person ``by``; returns it, ``None`` when no
-    statement of ``kind`` has the id. It is kept, so it is not taken from
-    its document again; a rejected addition no longer gives its node a
-    description or synonyms. Raises ``ValueError`` for an unknown kind."""
-    return _decide(kind, item_id, REJECTED, by)
+def certify(
+    kind: str, item_id: str, *, by: str | None, hidden: Iterable[str] = ()
+) -> dict[str, Any] | None:
+    """Certify a statement as person ``by``; returns it as
+    :func:`list_items` gives it with ``hidden``, ``None``, writing nothing,
+    when no statement of ``kind`` has the id or only documents of
+    ``hidden`` make it. A certified Term of a document is certified in name
+    and description too, and so is the description an addition gave its
+    node. Raises ``ValueError`` for an unknown kind and
+    :class:`ClosesCycle`, writing nothing, for a rejected ``IS_A`` or
+    ``PART_OF`` that would close a cycle (:func:`closing`)."""
+    return _decide(kind, item_id, CERTIFIED, by, set(hidden))
+
+
+def reject(
+    kind: str, item_id: str, *, by: str | None, hidden: Iterable[str] = ()
+) -> dict[str, Any] | None:
+    """Reject a statement as person ``by``; returns it as :func:`list_items`
+    gives it with ``hidden``, ``None``, writing nothing, when no statement
+    of ``kind`` has the id or only documents of ``hidden`` make it. It is
+    kept, so it is not taken from its document again; a rejected addition
+    no longer gives its node a description or synonyms. Raises
+    ``ValueError`` for an unknown kind."""
+    return _decide(kind, item_id, REJECTED, by, set(hidden))
+
+
+def decide_terms(term_ids: Iterable[str], state: str, *, by: str | None) -> list[str]:
+    """Certify or reject, as :func:`certify` and :func:`reject` do one, each
+    Term a document made among ``term_ids``, in one statement a batch;
+    returns the ids decided. Raises ``ValueError`` for a state other than
+    ``certified`` or ``rejected``."""
+    if state not in (CERTIFIED, REJECTED):
+        raise ValueError(f"cannot decide a Term {state!r}")
+    with graph_transaction(), provenance.source(Source.PERSON, by):
+        rows = cypher.write_rows(
+            f"UNWIND $rows AS term_id\nMATCH (n:{w.TERM} {{id: term_id}})"
+            " WHERE n.source = $document\n"
+            + cypher.changing("n", "SET n += $values")
+            + "\nRETURN n.id AS id",
+            list(dict.fromkeys(term_ids)),
+            values=_decision(w.TERM, state, by),
+            document=graph_schema.DOCUMENT_SOURCE,
+        )
+    return [row["id"] for row in rows]
+
+
+def _decision(kind: str, state: str, by: str | None) -> dict[str, Any]:
+    decided = {"state": state, "decided_by": by, "decided_at": utcnow()}
+    if state == CERTIFIED and kind == w.TERM:
+        decided.update(name_certified=True, description_certified=True)
+    return decided
 
 
 def _decide(
-    kind: str, item_id: str, state: str, by: str | None
+    kind: str, item_id: str, state: str, by: str | None, hidden: set[str]
 ) -> dict[str, Any] | None:
     if kind not in KINDS:
         raise ValueError(f"unknown kind {kind!r}")
-    decided = {"state": state, "decided_by": by, "decided_at": utcnow()}
+    if hidden and not any(
+        item["id"] == item_id for item in list_items(kinds=[kind], hidden=hidden)
+    ):
+        return None
+    if state == CERTIFIED and closing(kind, [item_id]):
+        raise ClosesCycle(kind)
+    decided = _decision(kind, state, by)
     with graph_transaction(), provenance.source(Source.PERSON, by):
         if kind in NODE_KINDS:
-            if state == CERTIFIED and kind == w.TERM:
-                decided.update(name_certified=True, description_certified=True)
             rows = cypher.write(
                 f"MATCH (n:{kind} {{id: $id}}) WHERE n.state IS NOT NULL\n"
                 + cypher.changing("n", "SET n += $values")
@@ -1601,7 +1846,12 @@ def _decide(
     if not rows:
         return None
     return next(
-        (item for item in list_items(kinds=[kind]) if item["id"] == item_id), None
+        (
+            item
+            for item in list_items(kinds=[kind], hidden=hidden)
+            if item["id"] == item_id
+        ),
+        None,
     )
 
 
@@ -1639,7 +1889,9 @@ def _visible(items: list[dict[str, Any]], rejected: bool) -> list[dict[str, Any]
     ]
 
 
-def document_graph(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]:
+def document_graph(
+    *, rejected: bool = False, hidden: Iterable[str] = ()
+) -> dict[str, list[dict[str, Any]]]:
     """What documents state, as the Exploration page's Semantic layer draws
     it (plan D13).
 
@@ -1661,9 +1913,14 @@ def document_graph(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]
     states it or adds to it (``item`` null).
 
     Rejected statements, and what only they made, are left out unless
-    ``rejected``."""
+    ``rejected``. A document of ``hidden`` is drawn nowhere, as
+    :func:`list_items` leaves it out of the statements."""
+    hidden = set(hidden)
     items = _visible(
-        list_items(kinds=[*GRAPH_NODE_KINDS, *GRAPH_LINK_KINDS, ADDITION]), rejected
+        list_items(
+            kinds=[*GRAPH_NODE_KINDS, *GRAPH_LINK_KINDS, ADDITION], hidden=hidden
+        ),
+        rejected,
     )
     nodes: dict[str, dict[str, Any]] = {}
 
@@ -1685,6 +1942,8 @@ def document_graph(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]
         "MATCH (d:Document) RETURN d.id AS id, d.path AS path, d.name AS name\n"
         "ORDER BY path, id"
     ):
+        if row["id"] in hidden:
+            continue
         node(graph_schema.DOCUMENT, row["id"], row["name"] or row["path"])["text"] = (
             row["path"]
         )
@@ -1764,7 +2023,9 @@ def document_graph(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]
     }
 
 
-def process_view(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]:
+def process_view(
+    *, rejected: bool = False, hidden: Iterable[str] = ()
+) -> dict[str, list[dict[str, Any]]]:
     """The processes documents state, as the Exploration page's Processes
     view draws them (plan D13), and the business rules of their documents.
 
@@ -1773,10 +2034,13 @@ def process_view(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]:
     ``id``, ``position``, ``text``, ``state``, ``item``, the ``roles`` that
     perform it and the ``systems`` it uses (each ``id``, ``name``, ``state``
     of the role or system, and ``via``, the ``PERFORMS`` or ``USES``
-    statement). ``rules``, as :func:`list_items` orders them: each business
+    statement), and ``next``, the ids of the steps a ``NEXT`` none rejected
+    leads to. ``rules``, as :func:`list_items` orders them: each business
     rule a document of a process states, once, whatever the number of
     processes; its ``documents`` say which. Rejected statements, and what
-    hangs on them, are left out unless ``rejected``."""
+    hangs on them, are left out unless ``rejected``, and so is what only
+    documents of ``hidden`` state, which are in no statement's
+    ``documents`` or citations (:func:`list_items`)."""
     items = _visible(
         list_items(
             kinds=[
@@ -1787,7 +2051,8 @@ def process_view(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]:
                 w.BUSINESS_RULE,
                 w.PERFORMS,
                 w.USES,
-            ]
+            ],
+            hidden=hidden,
         ),
         rejected,
     )
@@ -1820,6 +2085,14 @@ def process_view(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]:
     for via in by_kind.get(w.USES, []):
         if (system := actor(via["target"], via)) is not None:
             systems.setdefault(via["source"]["id"], []).append(system)
+    following: dict[str, list[str]] = {}
+    for row in cypher.read(
+        f"MATCH (a:Step)-[r:{w.NEXT}]->(b:Step)\n"
+        f"WHERE {_STATE.format('r')} <> $rejected\n"
+        "RETURN a.id AS step, b.id AS next ORDER BY next",
+        rejected=REJECTED,
+    ):
+        following.setdefault(row["step"], []).append(row["next"])
     ordered: dict[str, list[dict[str, Any]]] = {}
     for row in cypher.read(
         "MATCH (p:Process)-[:HAS_STEP]->(s:Step)\n"
@@ -1838,6 +2111,7 @@ def process_view(*, rejected: bool = False) -> dict[str, list[dict[str, Any]]]:
                 "item": step,
                 "roles": sorted(roles.get(step["id"], []), key=lambda r: r["name"]),
                 "systems": sorted(systems.get(step["id"], []), key=lambda s: s["name"]),
+                "next": following.get(step["id"], []),
             }
         )
     processes = by_kind.get(w.PROCESS, [])

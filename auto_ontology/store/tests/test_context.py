@@ -352,6 +352,24 @@ def test_a_snapshot_this_process_opens_is_bound_read_only_until_the_block_ends(
     ]
 
 
+def test_a_snapshot_lends_its_read_only_connection_to_work_on_its_thread(
+    tmp_path: Path,
+) -> None:
+    path = _closed_store(tmp_path / "generation", "orders")
+
+    def work(db: relate.Connection) -> tuple[str, list[str]]:
+        db.statement_timeout = 2.5
+        rows = db.execute("MATCH (t:Table) RETURN t.name AS name")
+        return threading.current_thread().name, [row["name"] for row in rows]
+
+    with context.reading_snapshot(path):
+        thread, names = graph().call(work)
+        timeout = graph().call(lambda db: db.statement_timeout)
+
+    assert thread.startswith("snapshot-reader") and names == ["orders"]
+    assert timeout == 2.5
+
+
 @pytest.mark.database
 def test_a_job_runs_an_effect_at_once(started: Lineage, tmp_path: Path) -> None:
     seen: list[list[str]] = []

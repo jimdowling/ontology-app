@@ -21,7 +21,7 @@ from typing import Any
 import pandas as pd
 
 from auto_ontology.hopsworks.semantic_project import QueryRequest
-from auto_ontology.retrieval.semantic_chat import plan
+from auto_ontology.retrieval.semantic_chat import graph_queries, plan
 from auto_ontology.retrieval.visualization.chart_specs import build_chart_spec
 from auto_ontology.retrieval.visualization.helpers import (
     clean_and_convert,
@@ -29,6 +29,7 @@ from auto_ontology.retrieval.visualization.helpers import (
     parse_sql_response_to_dataframe,
 )
 from auto_ontology.retrieval.visualization.prompts import PlotRecommendation
+from auto_ontology.utils.plural import plural
 
 #: The answer to a question that refers to an earlier turn of a
 #: conversation that has none.
@@ -64,8 +65,8 @@ _SCALE = {
 def turns(history: Sequence[Mapping[str, Any]]) -> list[plan.Earlier]:
     """The earlier turns of ``history``, oldest first, as the router hands
     them to the chat (``question``, ``response``, ``semantic_query`` with its
-    ``kind`` and ``request``, ``message_id`` and ``shown``), each numbered
-    from 1."""
+    ``kind`` and ``request``, or ``graph`` for a graph answer, ``message_id``
+    and ``shown``), each numbered from 1."""
     found = []
     for number, turn in enumerate(history, start=1):
         semantic = turn.get("semantic_query") or {}
@@ -78,6 +79,7 @@ def turns(history: Sequence[Mapping[str, Any]]) -> list[plan.Earlier]:
         source = (
             semantic.get("refers_to") if semantic.get("kind") == plan.REDRAW else None
         )
+        graph = semantic.get("graph")
         found.append(
             plan.Earlier(
                 number=number,
@@ -93,17 +95,39 @@ def turns(history: Sequence[Mapping[str, Any]]) -> list[plan.Earlier]:
                 answers=str(source["question"])
                 if isinstance(source, Mapping)
                 else None,
+                graph=graph if isinstance(graph, Mapping) else None,
             )
         )
     return found
+
+
+#: What a graph answer asked for as a chart says when its rows hold no
+#: quantity (:data:`~.graph_queries.NUMBERS`).
+NOTHING_TO_CHART = "There is nothing to chart: these rows hold no number to draw."
 
 
 def drawn(turn: plan.Earlier, shown: str) -> str:
     """The text of a redraw of ``turn`` as ``shown``."""
     return (
         f'Here is the result of "{turn.subject}" again, as {plan.shown_as(shown)}, '
-        f"drawn from the {len(turn.rows)} rows it showed; no query was run."
+        f"drawn from the {plural(len(turn.rows), 'row')} it showed; no query was run."
     )
+
+
+def nothing_to_chart(turn: plan.Earlier) -> str:
+    """The text of a redraw as a chart of a graph answer whose rows hold no
+    quantity: its rows again as a table."""
+    return (
+        f'There is nothing to chart in the result of "{turn.subject}", which holds '
+        "no number, so here it is again as a table; no query was run."
+    )
+
+
+def charted(turn: plan.Earlier) -> bool:
+    """Whether a chart of ``turn``'s rows has a number to draw: always for
+    a query's result, for a graph answer only a quantity
+    (:data:`~.graph_queries.NUMBERS`), not a position or a depth."""
+    return turn.graph is None or any(c in graph_queries.NUMBERS for c in turn.columns)
 
 
 def _clip(text: str, limit: int) -> str:
@@ -134,6 +158,10 @@ def chart(turn: plan.Earlier, asked: plan.ChartAsked) -> dict[str, Any] | str:
         if not _time(c) and bool(pd.to_numeric(frame[c], errors="coerce").notna().all())
     ]
     measures = metrics or numeric[-1:]
+    if turn.graph is not None:
+        measures = [c for c in columns if c in graph_queries.NUMBERS]
+        if not measures:
+            return "its rows hold no number to draw"
     dimensions = [c for c in columns if c not in measures]
 
     def named(name: str | None, role: str) -> str | None:
@@ -254,6 +282,8 @@ def explanation_prompt(
     query = (
         f"Its query ({turn.kind}): {plan.request_text(turn.request)}\n"
         if turn.request is not None
+        else f"Its graph query: {graph_queries.prompt_text(turn.graph)}\n"
+        if turn.graph is not None
         else ""
     )
     return (

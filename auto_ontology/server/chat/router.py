@@ -99,10 +99,12 @@ from auto_ontology.server.chat.helpers import (
 from auto_ontology.server.chat.conversation_dal import (
     ConversationAccessError,
     ConversationTurn,
+    conversation_owner,
     create_stateless_analytics,
     persist_analytics_result,
     persist_assistant_result,
     persist_result_message,
+    persist_stopped,
     prepare_conversation,
 )
 from auto_ontology.server.chat import sources
@@ -239,6 +241,16 @@ class _Slot:
     # The answer sources' fields the worker read in its own generation: the
     # first phase's and the data source of each database.
     worker_sources: dict[str, Any] = field(default_factory=dict)
+    # Decides between a Stop and the run's end: a Stop counts only until the
+    # run's ``result`` or ``error`` is taken, and nothing of the run is taken
+    # into the buffer or kept after a Stop counted.
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    # Whether the run's ``result`` or ``error`` was taken; guarded by ``lock``.
+    answered: bool = False
+    # Whether the question was kept in its conversation; guarded by ``lock``.
+    prepared: bool = False
+    # The id of the question's message, once it was kept in its conversation.
+    question_id: str | None = None
 
 
 # Keyed by authenticated user + conversation_id (or a per-request unique key
@@ -361,7 +373,9 @@ def _build_charts_event(slot: _Slot, answer: dict[str, Any]) -> dict[str, Any] |
     ask for it. Returns the SSE event to buffer (so any live/reattached
     consumer renders it immediately), or ``None`` when there's nothing to
     show (no executed result). An answer that shows an earlier result again
-    (``redrawn``) brings its chart, or none for a table, and asks no model.
+    (``redrawn``) brings its chart, or none for a table, and asks no model;
+    so does a graph query's answer (``as_table``), whose rows are a table
+    unless it brings the chart its question asked for (``charts``).
     """
 
     # Stateless calls (no ``conversation_id``) have nowhere to persist a
@@ -378,6 +392,8 @@ def _build_charts_event(slot: _Slot, answer: dict[str, Any]) -> dict[str, Any] |
     redrawn = answer.get("redrawn")
     if isinstance(redrawn, dict):
         charts = redrawn.get("charts") or None
+    elif answer.get("as_table"):
+        charts = answer.get("charts") or None
     elif llm is not None:
         try:
             if is_visualization_enabled():
@@ -463,6 +479,10 @@ def _pump(slot: _Slot) -> None:
     worker read and what the worker read in it. A ``result`` kept in a
     conversation goes out with ``message_id``, the id its message is kept
     under, which is what names the answer to the dashboard.
+
+    Once a Stop counted (:func:`chat_cancel`), nothing more of the run goes
+    out or is kept, an event the worker queued before it was killed
+    included.
     """
 
     persisted = False
@@ -518,6 +538,24 @@ def _pump(slot: _Slot) -> None:
         except Exception:  # noqa: BLE001 — persistence must not break SSE
             logger.exception("Failed to persist assistant conversation turn")
 
+    def taken(event: dict) -> bool:
+        """Whether ``event`` still belongs to the run, a Stop not having
+        counted; the run's ``result`` or ``error`` makes any later Stop too
+        late."""
+        with slot.lock:
+            if slot.cancelled.is_set():
+                return False
+            if event.get("type") in ("result", "error"):
+                slot.answered = True
+            return True
+
+    def buffered(event: dict) -> None:
+        with slot.lock:
+            if slot.cancelled.is_set() and not slot.answered:
+                return
+            with slot.buffer_lock:
+                slot.buffer.append(event)
+
     try:
         for item in slot.worker.events():
             if item is None:
@@ -539,9 +577,10 @@ def _pump(slot: _Slot) -> None:
                 slot.last_semantic_query = event.get("semantic_query")
             elif event.get("type") in ("result", "error"):
                 event = _with_sources(slot, event, generation)
+            if not taken(event):
+                break
             persist_event(event)
-            with slot.buffer_lock:
-                slot.buffer.append(event)
+            buffered(event)
             if event.get("type") == "result" and not slot.cancelled.is_set():
                 try:
                     charts_event = _build_charts_event(slot, event.get("answer") or {})
@@ -558,9 +597,9 @@ def _pump(slot: _Slot) -> None:
             {"type": "error", "message": f"Agent stream failed: {exc}"},
             generation,
         )
-        persist_event(error_event)
-        with slot.buffer_lock:
-            slot.buffer.append(error_event)
+        if taken(error_event):
+            persist_event(error_event)
+            buffered(error_event)
     finally:
         slot.finished.set()
         _release(slot)
@@ -647,6 +686,17 @@ async def chat_completions(
     rows and the served definitions; ``no_earlier_turn`` says that the
     conversation has no earlier turn to refer to. Each, and a query built
     from an earlier one, names that turn in ``semantic_query.refers_to``.
+
+    A question about the ontology's structure, a count, a complete list, a
+    process's steps, what an item is related to, a path between two items
+    or the items missing a definition or a source, is answered by one of
+    the app's fixed read-only graph queries (``semantic_query.kind``
+    ``graph``), which the model names with its parameters and never writes
+    as Cypher. It reads the generation the chat reads, within 10 s, and
+    shows at most 200 rows, as a table with no model call; a rejected
+    statement, or one only documents the path guard refuses state, is never
+    shown. ``semantic_query.graph`` keeps the query, its parameters, what
+    each name was taken for, the rows' count and whether they were cut.
 
     A system whose ``ontology.yaml`` names documents also answers from them:
     a question the documents alone answer gets an answer with numbered
@@ -745,6 +795,7 @@ async def chat_completions(
             ) from exc
 
         slot.analytics_id = prepared.analytics_id
+        slot.question_id = prepared.question_id
         conversation_history = history_of(prepared.history)
     elif user_id is not None:
         try:
@@ -756,6 +807,19 @@ async def chat_completions(
             )
         except Exception:  # noqa: BLE001 — analytics is best-effort
             logger.exception("Failed to create stateless conversation analytics")
+
+    with slot.lock:
+        slot.prepared = True
+        stopped = slot.cancelled.is_set()
+    if stopped:
+        # The Stop came before its question was kept, so it could not mark it.
+        await asyncio.to_thread(_keep_stopped, slot)
+        slot.finished.set()
+        return StreamingResponse(
+            _stream_slot(slot),
+            media_type="text/event-stream",
+            headers=_SSE_HEADERS,
+        )
 
     worker.submit(
         request.question,
@@ -819,19 +883,37 @@ async def chat_watch(conversation_id: UUID, request: Request) -> StreamingRespon
     )
 
 
+def _keep_stopped(slot: _Slot) -> None:
+    """Mark the slot's question stopped in its conversation."""
+    if slot.conversation_id is None or slot.user_id is None or not slot.question_id:
+        return
+    try:
+        persist_stopped(
+            conversation_id=slot.conversation_id,
+            user_id=slot.user_id,
+            question_id=slot.question_id,
+        )
+    except Exception:  # noqa: BLE001 (the run is stopped whether or not it is marked)
+        logger.exception("Could not mark a stopped question in its conversation")
+
+
 @router.post("/chat/cancel", response_model=ChatCancelResponse)
 async def chat_cancel(conversation_id: UUID, request: Request) -> dict[str, bool]:
-    """Abort the in-flight run for ``conversation_id``, if any.
+    """Stop the caller's question in flight in ``conversation_id``: the
+    chat UI's Stop.
 
-    Backs the chat UI's Stop button. Without this, stopping only detached
-    the browser while the agent kept running and holding the slot, so the
-    very next question in the same conversation was rejected with 409.
+    Its worker is killed, so it makes no further model call or query, and
+    nothing of the run is kept as an answer or sent on: the stream sends a
+    ``stopped`` event and closes with ``[DONE]``. The conversation keeps the
+    question, and after it a ``stopped`` message whose ``stops`` is the id
+    of the question's message, since the next question may be asked at once
+    and kept before it. The conversation's history leaves a stopped
+    question out of the turns a later question is planned with.
 
-    Killing the worker makes ``PrewarmedWorker.events()`` return rather
-    than raise, so ``_pump`` appends no error event: the run's buffer ends
-    with whatever steps completed and the stream closes with ``[DONE]``.
-    Consumers therefore see a run that stopped without an answer, and the
-    conversation keeps its user turn with no assistant reply.
+    ``cancelled`` is false, and nothing changes, when no question of the
+    caller runs there, or its answer or error was already kept: a Stop that
+    comes after the answer. 403 when the conversation is another member's:
+    only the member who asked stops a question.
     """
 
     user_id = resolve_internal_user(request, required=True)
@@ -840,8 +922,22 @@ async def chat_cancel(conversation_id: UUID, request: Request) -> dict[str, bool
         slot = _active_slots.get(key)
 
     if slot is None:
+        owner = await asyncio.to_thread(conversation_owner, str(conversation_id))
+        if owner is not None and owner != user_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Only the member who asked a question can stop it",
+            )
         return {"cancelled": False}
 
-    slot.cancelled.set()
-    _release(slot)
+    with slot.lock:
+        if slot.answered or slot.finished.is_set() or slot.cancelled.is_set():
+            return {"cancelled": False}
+        slot.cancelled.set()
+        prepared = slot.prepared
+        with slot.buffer_lock:
+            slot.buffer.append({"type": "stopped"})
+    await asyncio.to_thread(_release, slot)
+    if prepared:
+        await asyncio.to_thread(_keep_stopped, slot)
     return {"cancelled": True}

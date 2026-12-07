@@ -29,6 +29,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from auto_ontology.utils.plural import plural
+
 GRAINS = frozenset(
     {
         "nanosecond",
@@ -327,7 +329,10 @@ def asked(history: Iterable[Mapping[str, Any]]) -> list[Asked]:
                     question=question[:1].upper() + question[1:],
                     metrics=metrics,
                     group_by=group_by,
-                    why=f"Asked {times} times by {len(users)} members.",
+                    why=(
+                        f"Asked {plural(times, 'time')} by "
+                        f"{plural(len(users), 'member')}."
+                    ),
                 ),
                 times,
                 len(users),

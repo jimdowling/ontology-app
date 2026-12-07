@@ -7,13 +7,14 @@ import { queryOptions, useQuery } from '@tanstack/react-query';
 import { meApi } from '@/api/me';
 import { Permission, Role } from '@/enums/auth';
 import type { Me } from '@/types/auth';
+import { t } from '@/lib/i18n';
 
 export const meQuery = () =>
 	queryOptions({
 		queryKey: ['me'],
 		queryFn: async (): Promise<Me> => {
 			const res = await meApi.get();
-			if (res.error) throw new Error(res.message ?? 'Failed to load your role.');
+			if (res.error) throw new Error(res.message ?? t('common.queries.roleLoadFailed'));
 			return res;
 		},
 		// The backend caches project roles for a minute; a role change shows up on reload.

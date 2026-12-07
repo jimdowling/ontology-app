@@ -20,6 +20,7 @@ import { Text } from '@/common/Text';
 import { TextVariant } from '@/enums/text';
 import { usePagination } from '@/hooks/usePagination';
 import { Modal } from './Modal';
+import { t } from '@/lib/i18n';
 
 type RelationshipsModalProps = {
 	node: ExplorationNode | null;
@@ -75,7 +76,7 @@ export const RelationshipsModal = ({
 			});
 			if (cancelled) return;
 			if (response.error) {
-				setError(response.message ?? 'Failed to load related entities');
+				setError(response.message ?? t('common.relationships.loadFailed'));
 			} else {
 				setRows(response.data ?? []);
 				setTotal(response.total ?? 0);
@@ -92,7 +93,7 @@ export const RelationshipsModal = ({
 	const columns: TableColumn<ExplorationNode>[] = [
 		{
 			key: 'type',
-			header: 'Type',
+			header: t('common.relationships.type'),
 			width: 'w-24',
 			cell: (row) => (
 				<div className="flex items-center gap-1.5 capitalize">
@@ -105,21 +106,21 @@ export const RelationshipsModal = ({
 						className="h-4 w-4 text-foreground"
 					/>
 					{row.layer === ExplorationLayer.Semantic
-						? 'Term'
+						? t('common.relationships.term')
 						: catalogNodeInfo[row.nodeType].title}
 				</div>
 			),
 		},
 		{
 			key: 'name',
-			header: 'Name',
+			header: t('common.fields.name'),
 			cell: (row) => row.name,
 			title: (row) => row.name,
 			truncate: true,
 		},
 		{
 			key: 'relationships',
-			header: 'Relationships',
+			header: t('common.relationships.relationships'),
 			width: 'w-32',
 			cell: (row) => row.relationshipCount,
 		},
@@ -133,7 +134,7 @@ export const RelationshipsModal = ({
 					return (
 						<span
 							className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground/60"
-							title={`${row.name} has no catalog location to open`}
+							title={t('common.relationships.noLocation', { name: row.name })}
 						>
 							<Icon name={IconName.ExternalLink} className="h-3.5 w-3.5" />
 						</span>
@@ -143,8 +144,8 @@ export const RelationshipsModal = ({
 					<Link
 						to={href}
 						className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
-						aria-label={`Open ${row.name}`}
-						title={`Open ${row.name}`}
+						aria-label={t('common.relationships.open', { name: row.name })}
+						title={t('common.relationships.open', { name: row.name })}
 					>
 						<Icon name={IconName.ExternalLink} className="h-3.5 w-3.5" />
 					</Link>
@@ -153,7 +154,7 @@ export const RelationshipsModal = ({
 		},
 		{
 			key: 'focus',
-			header: 'Focus',
+			header: t('common.relationships.focus'),
 			width: 'w-20',
 			cell: (row) => {
 				// The graph is capped at a fixed number of nodes, so a related
@@ -169,11 +170,11 @@ export const RelationshipsModal = ({
 						disabled={!focusable}
 						title={
 							focusable
-								? `Focus ${row.name} on the graph`
-								: `${row.name} is not shown on the current graph`
+								? t('common.relationships.focusOnGraph', { name: row.name })
+								: t('common.relationships.notOnGraph', { name: row.name })
 						}
 					>
-						Focus
+						{t('common.relationships.focus')}
 					</Button>
 				);
 			},
@@ -186,7 +187,7 @@ export const RelationshipsModal = ({
 				<div className="flex min-w-0 items-center gap-2">
 					<Icon name={IconName.Link} className="size-4 shrink-0 text-muted-foreground" />
 					<Text as="h2" variant={TextVariant.Heading}>
-						{node?.name} — Related Entities ({total})
+						{t('common.relationships.heading', { name: node?.name ?? '', total })}
 					</Text>
 				</div>
 				<Button
@@ -195,14 +196,14 @@ export const RelationshipsModal = ({
 					iconOnly
 					type="button"
 					onClick={onClose}
-					aria-label="Close related entities"
+					aria-label={t('common.relationships.close')}
 				>
 					<Icon name={IconName.Close} className="h-4 w-4" />
 				</Button>
 			</header>
 			<div className="max-h-[70dvh] overflow-y-auto p-5">
 				{loading ? (
-					<div role="status" aria-label="Loading related entities">
+					<div role="status" aria-label={t('common.relationships.loading')}>
 						<SkeletonTable columns={columns.length} rows={pageRowCount} />
 					</div>
 				) : error != null ? (
@@ -214,7 +215,7 @@ export const RelationshipsModal = ({
 						rowKey={(row) => row.id}
 						pagination={pagination}
 						containerClassName="overflow-hidden rounded-lg border border-border"
-						emptyMessage="No Related Entities"
+						emptyMessage={t('common.relationships.empty')}
 					/>
 				)}
 			</div>

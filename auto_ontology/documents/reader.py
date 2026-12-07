@@ -16,9 +16,19 @@
 * XLSX (openpyxl, read-only, cached values): each sheet a table whose first
   non-empty row is the header, its columns trimmed to the ones that hold a
   value.
+* PPTX (python-pptx): each slide in order under the heading ``Slide <n>``
+  with its title, then its text frames, a block each, and its tables, in
+  the order the slide stores them, shapes in groups included, and last its
+  speaker notes under ``Speaker notes``. Hidden slides are read; charts,
+  pictures and SmartArt are not.
 * Markdown: ATX and setext headings, paragraphs, lists, pipe tables and
   fenced code; HTML comments and lines of bare HTML tags are dropped.
 * Plain text: paragraphs between blank lines.
+
+A DOCX, XLSX or PPTX file is a zip archive, refused before it is parsed
+when its directory declares more than :data:`MAX_MEMBERS` members, one
+larger than :data:`MAX_MEMBER_BYTES` or expanding more than
+:data:`MAX_RATIO` times, or more than :data:`MAX_EXPANDED_BYTES` in all.
 
 :func:`read` raises :class:`~auto_ontology.documents.model.DocumentError` for
 one file that cannot be read; nothing else escapes it for a broken file.
@@ -30,6 +40,7 @@ import datetime
 import hashlib
 import io
 import re
+import zipfile
 from collections.abc import Iterator
 from pathlib import PurePosixPath
 from typing import Any
@@ -53,10 +64,27 @@ MAX_BYTES = 64 * 1024 * 1024
 #: worth reading, such as a scanned page with a stamped page number.
 MIN_PAGE_TEXT = 40
 
+#: Bounds on the zip archive of a DOCX, XLSX or PPTX file, checked on its
+#: directory before a parser opens it. Python's zipfile reads a member no
+#: further than the uncompressed size the directory declares, so these bound
+#: what the parsers hold: python-docx and python-pptx load every part into
+#: memory, and an XML part parses to several times its size. A deck of a
+#: thousand slides stores about four members a slide; a sheet of a million
+#: short rows is about 256 MiB of XML; the total is twice that, eight times
+#: MAX_BYTES; and a member past 1 MiB that expands more than 100 times is
+#: refused, the bound Apache POI's ZipSecureFile uses, well above the few
+#: tens of times Office XML expands.
+MAX_MEMBERS = 10_000
+MAX_MEMBER_BYTES = 256 * 1024 * 1024
+MAX_EXPANDED_BYTES = 512 * 1024 * 1024
+MAX_RATIO = 100
+RATIO_FROM = 1024 * 1024
+
 FORMATS = {
     ".pdf": "pdf",
     ".docx": "docx",
     ".xlsx": "xlsx",
+    ".pptx": "pptx",
     ".md": "markdown",
     ".markdown": "markdown",
     ".txt": "text",
@@ -75,22 +103,26 @@ def read(name: str, data: bytes, *, max_bytes: int = MAX_BYTES) -> ReadDocument:
     """The file ``name`` holding ``data``, read by its format.
 
     Raises :class:`DocumentError` for a format the reader does not take, a
-    file larger than ``max_bytes``, an encrypted PDF and a file its parser
-    cannot read.
+    file larger than ``max_bytes``, an Office archive past the bounds, an
+    encrypted PDF and a file its parser cannot read.
     """
     found = format_of(name)
     if found is None:
         raise DocumentError(f"{PurePosixPath(name).suffix or 'no suffix'} is not read")
     if len(data) > max_bytes:
         raise too_large(max_bytes, len(data))
+    archived = found in ("docx", "xlsx", "pptx")
     reader = {
         "pdf": _pdf,
         "docx": _docx,
         "xlsx": _xlsx,
+        "pptx": _pptx,
         "markdown": _markdown,
         "text": _text,
     }[found]
     try:
+        if archived:
+            _check_archive(data)
         return reader(data)
     except DocumentError:
         raise
@@ -98,6 +130,38 @@ def read(name: str, data: bytes, *, max_bytes: int = MAX_BYTES) -> ReadDocument:
         raise DocumentError(
             f"the {found} file cannot be read: {type(error).__name__}: {error}"
         ) from error
+
+
+def _check_archive(data: bytes) -> None:
+    """Raise :class:`DocumentError` for an archive whose directory declares
+    more members, or larger or more compressed ones, than the bounds allow."""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        members = archive.infolist()
+    if len(members) > MAX_MEMBERS:
+        raise DocumentError(
+            f"the archive holds {len(members)} members, more than the "
+            f"{MAX_MEMBERS} read"
+        )
+    total = 0
+    for member in members:
+        size = member.file_size
+        if size > MAX_MEMBER_BYTES:
+            raise DocumentError(
+                f"{member.filename} expands to {size} bytes, more than the "
+                f"{MAX_MEMBER_BYTES} read"
+            )
+        if size > RATIO_FROM and size > MAX_RATIO * member.compress_size:
+            raise DocumentError(
+                f"{member.filename} expands "
+                f"{size // max(member.compress_size, 1)} times its compressed "
+                f"size, more than {MAX_RATIO}"
+            )
+        total += size
+    if total > MAX_EXPANDED_BYTES:
+        raise DocumentError(
+            f"the archive expands to {total} bytes, more than the "
+            f"{MAX_EXPANDED_BYTES} read"
+        )
 
 
 def _clean(text: str) -> str:
@@ -418,6 +482,82 @@ def _xlsx(data: bytes) -> ReadDocument:
     finally:
         workbook.close()
     return ReadDocument("xlsx", tuple(blocks))
+
+
+# endregion
+# region PPTX
+
+
+def _line(text: str) -> str:
+    """``text`` on one line: python-pptx gives a line break inside a
+    paragraph as a vertical tab."""
+    return _clean(text.replace("\v", " ")).replace("\n", " ")
+
+
+def _frame_text(frame: Any) -> str:
+    """A text frame's paragraphs, one line each, empty ones left out."""
+    lines = (_line(paragraph.text) for paragraph in frame.paragraphs)
+    return "\n".join(line for line in lines if line)
+
+
+def _shapes(shapes: Any) -> Iterator[Any]:
+    """``shapes`` in the order the slide stores them, a group's shapes in
+    its place."""
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+    for shape in shapes:
+        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+            yield from _shapes(shape.shapes)
+        else:
+            yield shape
+
+
+def _pptx(data: bytes) -> ReadDocument:
+    from pptx import Presentation
+
+    deck = Presentation(io.BytesIO(data))
+    blocks: list[Block] = []
+    for number, slide in enumerate(deck.slides, start=1):
+        title_shape = slide.shapes.title
+        title = "" if title_shape is None else _frame_text(title_shape.text_frame)
+        heading = f"Slide {number}: {' '.join(title.splitlines())}".removesuffix(": ")
+        for shape in _shapes(slide.shapes):
+            if title_shape is not None and shape.shape_id == title_shape.shape_id:
+                continue
+            if shape.has_table:
+                rows = [
+                    tuple(_line(cell.text) for cell in row.cells if not cell.is_spanned)
+                    for row in shape.table.rows
+                ]
+                rows = [row for row in rows if any(row)]
+                if rows:
+                    blocks.append(
+                        Block(
+                            TABLE,
+                            headings=(heading,),
+                            offset=len(blocks),
+                            header=rows[0],
+                            rows=tuple(rows[1:]),
+                        )
+                    )
+            elif shape.has_text_frame:
+                text = _frame_text(shape.text_frame)
+                if text:
+                    blocks.append(
+                        Block(PARAGRAPH, text, (heading,), offset=len(blocks))
+                    )
+        if slide.has_notes_slide and slide.notes_slide.notes_text_frame is not None:
+            notes = _frame_text(slide.notes_slide.notes_text_frame)
+            if notes:
+                blocks.append(
+                    Block(
+                        PARAGRAPH,
+                        notes,
+                        (heading, "Speaker notes"),
+                        offset=len(blocks),
+                    )
+                )
+    return ReadDocument("pptx", tuple(blocks))
 
 
 # endregion

@@ -23,6 +23,7 @@ import {
 } from '@/api/conversations';
 import { semanticCompilationApi } from '@/api/settings';
 import { useMe } from '@/hooks/useMe';
+import { t } from '@/lib/i18n';
 import {
 	chooseConversation,
 	NEW_CHAT,
@@ -42,7 +43,9 @@ const savedQueryAnswer = async (question: CustomAnalysis): Promise<ChatMessage> 
 	if (res.error) {
 		return {
 			...base,
-			content: `The semantic layer did not answer: ${res.message ?? 'unknown error'}`,
+			content: t('chat.savedQuery.failed', {
+				reason: res.message ?? t('chat.savedQuery.unknownError'),
+			}),
 			timestamp: Date.now(),
 		};
 	}
@@ -50,10 +53,10 @@ const savedQueryAnswer = async (question: CustomAnalysis): Promise<ChatMessage> 
 	return {
 		...base,
 		content:
-			`Answered by the saved query \`${saved_query}\` of the semantic project ` +
-			`\`${semantic_project}\`` +
-			(rows.length === 0 ? ', which returned no rows.' : '.') +
-			(truncated ? ` Only the first ${rows.length} rows are shown.` : ''),
+			t(rows.length === 0 ? 'chat.savedQuery.answeredNoRows' : 'chat.savedQuery.answered', {
+				query: saved_query,
+				project: semantic_project,
+			}) + (truncated ? ` ${t('chat.savedQuery.truncated', { count: rows.length })}` : ''),
 		sqlResponse: rows.length > 0 ? JSON.stringify(rows) : undefined,
 		sources,
 		timestamp: Date.now(),
@@ -133,7 +136,7 @@ export const ChatView = () => {
 			setConversations(
 				summaries.map((s: ConversationSummary) => ({
 					id: s.id,
-					title: s.title || 'New conversation',
+					title: s.title || t('chat.conversation.untitled'),
 					messages: [],
 					createdAt: new Date(s.created_at).getTime(),
 				})),
@@ -286,10 +289,10 @@ export const ChatView = () => {
 		async (id: string, title: string) => {
 			try {
 				await conversationsApi.rename(id, title);
-				notify.success('Conversation renamed', title);
+				notify.success(t('chat.conversation.renamed'), title);
 				await refreshConversations();
 			} catch {
-				notify.error('Could not rename the conversation');
+				notify.error(t('chat.conversation.renameFailed'));
 			}
 		},
 		[refreshConversations],
@@ -299,7 +302,7 @@ export const ChatView = () => {
 		async (id: string) => {
 			try {
 				await conversationsApi.delete(id);
-				notify.success('Conversation deleted');
+				notify.success(t('chat.conversation.deleted'));
 				if (activeConvId === id) {
 					clearConversation();
 					setActiveConvId(null);
@@ -308,7 +311,7 @@ export const ChatView = () => {
 				}
 				await refreshConversations();
 			} catch {
-				notify.error('Could not delete the conversation');
+				notify.error(t('chat.conversation.deleteFailed'));
 			}
 		},
 		[activeConvId, clearConversation, refreshConversations, updateFocusInUrl],
@@ -319,7 +322,7 @@ export const ChatView = () => {
 			let convId = activeConvId;
 			if (!convId) {
 				try {
-					const title = text.slice(0, 50) || 'New conversation';
+					const title = text.slice(0, 50) || t('chat.conversation.untitled');
 					const created = await conversationsApi.create(title);
 					convId = created.id;
 					if (member != null) rememberConversation(member, convId);
@@ -402,17 +405,17 @@ export const ChatView = () => {
 						aria-expanded={sidebarOpen}
 					>
 						<Icon name={IconName.ChatBubble} />
-						Conversations
+						{t('chat.sidebar.conversations')}
 					</Button>
 					<Button theme={ButtonTheme.Secondary} size={Size.SMALL} onClick={handleNewChat}>
 						<Icon name={IconName.Plus} />
-						New chat
+						{t('chat.sidebar.newChat')}
 					</Button>
 				</div>
 				{semanticReady == null ? (
 					<div className="flex flex-1 items-center justify-center">
 						<Spinner
-							aria-label="Checking semantic layer"
+							aria-label={t('chat.view.checkingSemantic')}
 							className="size-6 text-primary"
 						/>
 					</div>

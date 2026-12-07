@@ -13,6 +13,7 @@ import { SkeletonRows } from '@/common/Skeleton';
 import { ConfirmModal } from '@/common/modal';
 import { PopoverMenu, type PopoverMenuItem } from '@/common/PopoverMenu';
 import { Text } from '@/common/Text';
+import { t, tx } from '@/lib/i18n';
 
 type ChatSidebarProps = {
 	conversations: Conversation[];
@@ -78,7 +79,7 @@ function ConversationItem({
 							}
 						}}
 						className={INPUT_CLASS}
-						aria-label="Conversation name"
+						aria-label={t('chat.sidebar.nameLabel')}
 					/>
 				</form>
 			</li>
@@ -94,7 +95,7 @@ function ConversationItem({
 			>
 				<Text text={conv.title} />
 				<span className="mt-0.5 block text-xs font-normal text-muted-foreground">
-					{formatDate(conv.createdAt, 'MMM D, YYYY')}
+					{formatDate(conv.createdAt)}
 				</span>
 			</SelectButton>
 
@@ -102,7 +103,7 @@ function ConversationItem({
 				className="absolute top-1 right-1"
 				items={[
 					{
-						label: 'Rename',
+						label: t('common.actions.rename'),
 						icon: <Icon name={IconName.Pencil} />,
 						onClick: () => {
 							setEditValue(conv.title);
@@ -110,7 +111,7 @@ function ConversationItem({
 						},
 					},
 					{
-						label: 'Delete',
+						label: t('common.actions.delete'),
 						icon: <Icon name={IconName.Trash} />,
 						onClick: () => setConfirmDelete(true),
 						danger: true,
@@ -123,7 +124,7 @@ function ConversationItem({
 						iconOnly
 						type="button"
 						onClick={toggle}
-						aria-label="Conversation options"
+						aria-label={t('chat.sidebar.options')}
 					>
 						<Icon name={IconName.DotsVertical} />
 					</Button>
@@ -132,14 +133,10 @@ function ConversationItem({
 
 			<ConfirmModal
 				open={confirmDelete}
-				title="Delete conversation"
-				message={
-					<>
-						This deletes{' '}
-						<span className="font-medium text-foreground">{conv.title}</span> and its
-						messages. It cannot be undone.
-					</>
-				}
+				title={t('chat.sidebar.deleteTitle')}
+				message={tx('chat.sidebar.deleteMessage', {
+					title: <span className="font-medium text-foreground">{conv.title}</span>,
+				})}
 				onConfirm={() => {
 					setConfirmDelete(false);
 					onDelete();
@@ -174,7 +171,7 @@ export const ChatSidebar = ({
 			{/* The conversations, as the Hopsworks side navigation lists items: a
 			    panel beside the chat on a wide window, a drawer on a narrow one. */}
 			<aside
-				aria-label="Conversations"
+				aria-label={t('chat.sidebar.conversations')}
 				className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-sidebar-border bg-sidebar transition-transform duration-200 lg:static lg:z-auto lg:w-64 lg:translate-x-0 ${
 					isOpen ? 'translate-x-0' : '-translate-x-full'
 				}`}
@@ -188,21 +185,23 @@ export const ChatSidebar = ({
 						full
 					>
 						<Icon name={IconName.Plus} />
-						New chat
+						{t('chat.sidebar.newChat')}
 					</Button>
 				</div>
-				<p className="px-4 pb-1 text-xs font-medium text-muted-foreground">Conversations</p>
+				<p className="px-4 pb-1 text-xs font-medium text-muted-foreground">
+					{t('chat.sidebar.conversations')}
+				</p>
 				<nav
 					className="min-h-0 flex-1 overflow-y-auto px-2 pb-3"
-					aria-label="Conversation list"
+					aria-label={t('chat.sidebar.list')}
 				>
 					{sidebarLoading ? (
-						<div className="py-2" role="status" aria-label="Loading conversations">
+						<div className="py-2" role="status" aria-label={t('chat.sidebar.loading')}>
 							<SkeletonRows rows={8} />
 						</div>
 					) : conversations.length === 0 ? (
 						<p className="px-2 py-2 text-xs text-muted-foreground">
-							No conversations yet. Ask a question to start one.
+							{t('chat.sidebar.empty')}
 						</p>
 					) : (
 						<ul className="flex flex-col gap-0.5">

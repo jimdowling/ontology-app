@@ -26,15 +26,29 @@ OUTPUT = ROOT / "auto_ontology" / "server" / "route_permissions.json"
 #: Routes added on Hopsworks, or that only the backend served upstream.
 EXTRA: dict[str, list[str]] = {
     "GET /api/me": [],
+    # The UI's own text, which every member's UI reads before it renders.
+    "GET /api/ui/messages": ["catalog:read"],
     "GET /api/sources": ["connection:read"],
     "POST /api/semantic-compilation/trigger": ["semanticCompilation:manage"],
     "GET /api/graph": ["catalog:read"],
     "GET /api/graph/history": ["checkpoint:read"],
     "POST /api/graph/restore": ["checkpoint:restore"],
+    # Data owners and the system's owner: relate 1.5.0 cannot bound a statement's memory.
+    "GET /api/graph/stores": ["cypher:query"],
+    "POST /api/graph/query": ["cypher:query"],
+    "POST /api/terms/bulk": ["catalog:edit"],
+    "POST /api/commands/interpret": ["catalog:edit"],
+    "POST /api/commands/apply": ["catalog:edit"],
+    "POST /api/commands/cancel": ["catalog:edit"],
+    "POST /api/commands/stop": ["catalog:edit"],
+    # A member's own commands only: the routes read and clear the caller's.
+    "GET /api/commands/history": ["catalog:edit"],
+    "DELETE /api/commands/history": ["catalog:edit"],
     "GET /api/custom-analyses/suggestions": ["chat:use"],
     "POST /api/custom-analyses/{}/run": ["chat:use"],
     "POST /api/custom-analyses/{}/certify": ["analysis:manage"],
     "POST /api/custom-analyses/{}/reject": ["analysis:manage"],
+    "POST /api/custom-analyses/bulk": ["analysis:manage"],
     # A member deletes their own conversations; the route lets a holder of
     # conversation:delete delete anyone's.
     "DELETE /api/conversations/{}": ["conversation:write"],
@@ -61,6 +75,7 @@ EXTRA: dict[str, list[str]] = {
     "POST /api/terms/{}/entities/merge": ["catalog:read"],
     "POST /api/terms/{}/entities/{}/split": ["catalog:read"],
     "GET /api/documents": ["catalog:read"],
+    "GET /api/documents/count": ["catalog:read"],
     "GET /api/documents/items": ["catalog:read"],
     "GET /api/documents/graph": ["catalog:read"],
     "GET /api/documents/processes": ["catalog:read"],
@@ -68,6 +83,17 @@ EXTRA: dict[str, list[str]] = {
     "POST /api/documents/items/{}/{}/reject": ["catalog:edit"],
     "POST /api/documents/{}/scan": ["catalog:edit"],
     "PUT /api/documents/{}/kinds": ["catalog:edit"],
+    # Adding documents has the owner's job read and index them, with the
+    # system's models: a Data owner's, as document:manage.
+    "GET /api/documents/entries": ["catalog:read"],
+    "POST /api/documents/entries": ["document:manage"],
+    "DELETE /api/documents/entries": ["document:manage"],
+    "POST /api/documents/run": ["document:manage"],
+    "POST /api/documents/remove": ["document:manage"],
+    "POST /api/documents/files/count": ["document:manage"],
+    "POST /api/documents/classify": ["document:manage"],
+    "POST /api/documents/patterns": ["document:manage"],
+    "GET /api/project-files": ["document:manage"],
 }
 
 #: Routes upstream had that the Hopsworks app does not serve.

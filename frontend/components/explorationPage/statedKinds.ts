@@ -2,20 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { IconName } from '@/common/icons';
+import type { TextKey } from '@/lib/i18n';
 import type { ExplorationStatedNode } from '@/types/exploration';
 
 /** The icon and name of each kind of node documents add to the Semantic layer. */
 export const STATED_KIND_INFO: Record<
 	ExplorationStatedNode['nodeType'],
-	{ icon: IconName; title: string }
+	{ icon: IconName; titleKey: TextKey }
 > = {
-	role: { icon: IconName.User, title: 'Role' },
-	system: { icon: IconName.Connection, title: 'System' },
-	businessRule: { icon: IconName.Lightning, title: 'Business rule' },
-	document: { icon: IconName.Copy, title: 'Document' },
-	table: { icon: IconName.Table, title: 'Table' },
-	column: { icon: IconName.Column, title: 'Column' },
-	schema: { icon: IconName.Schema, title: 'Schema' },
+	role: { icon: IconName.User, titleKey: 'exploration.kind.role' },
+	system: { icon: IconName.Connection, titleKey: 'exploration.kind.system' },
+	businessRule: { icon: IconName.Lightning, titleKey: 'exploration.kind.businessRule' },
+	document: { icon: IconName.Copy, titleKey: 'exploration.kind.document' },
+	table: { icon: IconName.Table, titleKey: 'exploration.kind.table' },
+	column: { icon: IconName.Column, titleKey: 'exploration.kind.column' },
+	schema: { icon: IconName.Schema, titleKey: 'exploration.kind.schema' },
 };
 
 /** A document graph node's label as the Semantic layer's node type. */

@@ -82,6 +82,15 @@ describe('SemanticCompilationForm status', () => {
 		expect(screen.getByText('Running for 3m 5s')).toBeTruthy();
 	});
 
+	it('says one table in the singular', async () => {
+		vi.spyOn(semanticCompilationApi, 'getStatus').mockResolvedValue(
+			status({ run: run({ tables_done: 0, tables_total: 1 }) }),
+		);
+		await renderForm();
+
+		expect(screen.getByText('0 of 1 table')).toBeTruthy();
+	});
+
 	it('shows a stage that is not per table without a progress bar', async () => {
 		vi.spyOn(semanticCompilationApi, 'getStatus').mockResolvedValue(
 			status({
@@ -103,7 +112,7 @@ describe('SemanticCompilationForm status', () => {
 		expect(screen.getByText('Semantic compilation is running')).toBeTruthy();
 		expect(
 			screen.getByText(
-				`Last semantic compilation: ${formatDate(LAST_SUCCESS, 'MMM DD YYYY, HH:mm Z')}`,
+				`Last semantic compilation: ${formatDate(LAST_SUCCESS, 'dateTimeZone')}`,
 			),
 		).toBeTruthy();
 		expect(screen.queryByText(/Running for/)).toBeNull();
@@ -122,7 +131,7 @@ describe('SemanticCompilationForm status', () => {
 
 		expect(screen.getByText('Semantic compilation failed')).toBeTruthy();
 		expect(
-			screen.getByText(`Last attempt: ${formatDate(FINISHED, 'MMM DD YYYY, HH:mm Z')}`),
+			screen.getByText(`Last attempt: ${formatDate(FINISHED, 'dateTimeZone')}`),
 		).toBeTruthy();
 		expect(progressBar()).toBeNull();
 	});
@@ -157,9 +166,7 @@ describe('SemanticCompilationForm status', () => {
 		expect(getStatus).toHaveBeenCalledTimes(3);
 		expect(screen.getByText('Semantic compilation is ready')).toBeTruthy();
 		expect(
-			screen.getByText(
-				`Last semantic compilation: ${formatDate(FINISHED, 'MMM DD YYYY, HH:mm Z')}`,
-			),
+			screen.getByText(`Last semantic compilation: ${formatDate(FINISHED, 'dateTimeZone')}`),
 		).toBeTruthy();
 		expect(progressBar()).toBeNull();
 

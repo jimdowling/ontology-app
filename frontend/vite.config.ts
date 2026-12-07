@@ -8,7 +8,12 @@ import react from '@vitejs/plugin-react';
 import svgr from 'vite-plugin-svgr';
 import { defineConfig } from 'vitest/config';
 
+import { en } from './lib/i18n/catalog.ts';
+
 const root = fileURLToPath(new URL('.', import.meta.url));
+
+const sortedCatalog = () =>
+	Object.fromEntries(Object.entries(en).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 
 export default defineConfig({
 	// Relative asset URLs: the app is served under the Hopsworks app proxy at
@@ -18,6 +23,18 @@ export default defineConfig({
 		react(),
 		tailwindcss(),
 		svgr({ include: '**/*.svg', svgrOptions: { exportType: 'default' } }),
+		{
+			// The English catalog, for the translate job and GET api/ui/messages,
+			// which read it from the installed package.
+			name: 'ui-catalog',
+			generateBundle() {
+				this.emitFile({
+					type: 'asset',
+					fileName: 'i18n/en.json',
+					source: `${JSON.stringify(sortedCatalog(), null, '\t')}\n`,
+				});
+			},
+		},
 	],
 	resolve: {
 		alias: { '@': root },

@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState, type ButtonHTMLAttributes } from 'react';
 
 import { Icon, IconName } from '@/common/icons';
+import { t } from '@/lib/i18n';
 
 const COPIED_RESET_MS = 2000;
 
@@ -68,14 +69,14 @@ export const CopyButton = ({ text, className = '', ...props }: CopyButtonProps) 
 			{...props}
 			type="button"
 			onClick={handleCopy}
-			aria-label={copied ? 'Copied to clipboard' : 'Copy to clipboard'}
+			aria-label={copied ? t('common.copy.copiedToClipboard') : t('common.copy.toClipboard')}
 			className={`inline-flex shrink-0 items-center gap-1 rounded-sm text-xs text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed ${className}`}
 		>
 			<Icon
 				name={copied ? IconName.Check : IconName.Copy}
 				className={`size-3.5 ${copied ? 'text-primary' : ''}`}
 			/>
-			{copied ? 'Copied' : 'Copy'}
+			{copied ? t('common.actions.copied') : t('common.actions.copy')}
 		</button>
 	);
 };

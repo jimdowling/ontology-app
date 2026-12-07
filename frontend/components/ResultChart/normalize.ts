@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from '@/lib/i18n';
+
 import { toNumber } from './parse';
 import { formatValue } from './scale';
 import type { ChartKpi, ChartSpec, ChartType } from './types';
@@ -75,7 +77,7 @@ export function degenerateKpis(spec: ChartSpec): ChartKpi[] | null {
 				{
 					label: spec.title,
 					value: `≈ ${formatValue(max, fmt)}`,
-					sub: `across all ${values.length}`,
+					sub: t('chart.kpi.acrossAll', { count: values.length }),
 					tone: 'accent',
 				},
 			];

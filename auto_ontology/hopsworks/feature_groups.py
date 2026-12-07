@@ -29,13 +29,15 @@ EXTERNAL = "external"
 CACHED = "cached"
 STREAM = "stream"
 
-#: The backend's error code for a Platform Intelligence model that is not
-#: configured (``hsfs/core/data_source_api.py``).
-_LLM_NOT_CONFIGURED = 520012
+#: The backend's error codes for Platform Intelligence the project cannot
+#: use: no model on a cluster without the LLM gateway (520012), no usable
+#: project default (520018), or a member the gateway does not admit (520020).
+#: A gateway state it could not read (520019) passes for any other failure.
+_PLATFORM_INTELLIGENCE_OFF = frozenset({520012, 520018, 520020})
 
 
 class PlatformIntelligenceOff(RuntimeError):
-    """The cluster's Platform Intelligence model is not configured."""
+    """Platform Intelligence is not available to the project."""
 
 
 class CatalogRefused(RuntimeError):
@@ -370,7 +372,7 @@ class HopsworksFeatureStore:
     ) -> dict[str, Any]:
         """The Platform Intelligence model's answer for ``columns``
         (``{name, type, values}``). Raises :class:`PlatformIntelligenceOff`
-        when the model is not configured."""
+        when the project cannot use it."""
         try:
             return _rest(
                 "POST",
@@ -378,7 +380,7 @@ class HopsworksFeatureStore:
                 body={"columns": columns},
             )
         except Exception as err:
-            if getattr(err, "error_code", None) == _LLM_NOT_CONFIGURED:
+            if getattr(err, "error_code", None) in _PLATFORM_INTELLIGENCE_OFF:
                 raise PlatformIntelligenceOff(str(err)) from err
             raise
 

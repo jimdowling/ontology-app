@@ -8,12 +8,13 @@ import { ProgressBar } from '@/common/ProgressBar';
 import { Spinner } from '@/common/Spinner';
 import { Size } from '@/enums/button';
 import { useNow } from '@/hooks/useNow';
+import { t } from '@/lib/i18n';
 import type { SemanticCompilationStatus } from '@/types/semanticCompilation';
 
-const DATE_FORMAT = 'MMM DD YYYY, HH:mm Z';
-
 const lastCompilation = (lastSuccessAt: string | null) =>
-	`Last semantic compilation: ${lastSuccessAt ? formatDate(lastSuccessAt, DATE_FORMAT) : '—'}`;
+	t('settings.semanticCompilation.lastCompilation', {
+		date: lastSuccessAt ? formatDate(lastSuccessAt, 'dateTimeZone') : '—',
+	});
 
 export const SemanticCompilationStatusCard = ({
 	status,
@@ -36,42 +37,46 @@ export const SemanticCompilationStatusCard = ({
 			<div className="flex items-center justify-between">
 				<div className="flex flex-col">
 					<span className="text-sm font-medium text-foreground">
-						{running && 'Semantic compilation is running'}
-						{!running && failed && 'Semantic compilation failed'}
-						{!running && !failed && 'Semantic compilation is ready'}
+						{running && t('settings.semanticCompilation.running')}
+						{!running && failed && t('settings.semanticCompilation.failed')}
+						{!running && !failed && t('settings.semanticCompilation.ready')}
 					</span>
 					{run ? (
 						<>
 							<span className="text-xs text-muted-foreground first-letter:uppercase">
-								{run.stage ?? 'starting'}
+								{run.stage ?? t('settings.semanticCompilation.starting')}
 							</span>
 							<span className="text-xs text-muted-foreground">
-								{`Running for ${formatElapsed(now - Date.parse(run.started_at))}`}
+								{t('settings.semanticCompilation.runningFor', {
+									elapsed: formatElapsed(now - Date.parse(run.started_at)),
+								})}
 							</span>
 						</>
 					) : (
 						<span className="text-xs text-muted-foreground">
 							{failed
-								? `Last attempt: ${formatDate(lastFailureAt as string, DATE_FORMAT)}`
+								? t('settings.semanticCompilation.lastAttempt', {
+										date: formatDate(lastFailureAt as string, 'dateTimeZone'),
+									})
 								: lastCompilation(lastSuccessAt)}
 						</span>
 					)}
 				</div>
 				{running ? (
-					<span title="Semantic Compilation Is Running">
+					<span title={t('settings.semanticCompilation.runningTitle')}>
 						<Spinner className="h-4 w-4 shrink-0 text-primary" />
 					</span>
 				) : failed ? (
 					<span
 						className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-destructive/15 text-destructive-foreground"
-						title="Semantic Compilation Failed"
+						title={t('settings.semanticCompilation.failedTitle')}
 					>
 						<Icon name={IconName.Close} className="h-3 w-3" />
 					</span>
 				) : (
 					<span
 						className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary"
-						title="Semantic Compilation Is Ready"
+						title={t('settings.semanticCompilation.readyTitle')}
 					>
 						<Icon name={IconName.Check} className="h-3 w-3" />
 					</span>
@@ -80,11 +85,14 @@ export const SemanticCompilationStatusCard = ({
 			{tablesTotal > 0 && (
 				<ProgressBar
 					value={(tablesDone / tablesTotal) * 100}
-					label={`${tablesDone} of ${tablesTotal} tables`}
+					label={t('settings.semanticCompilation.tablesProgress', {
+						count: tablesTotal,
+						done: tablesDone,
+					})}
 					showValue
 					size={Size.SMALL}
 					className="mt-3"
-					aria-label="Tables compiled"
+					aria-label={t('settings.semanticCompilation.tablesCompiled')}
 				/>
 			)}
 		</div>

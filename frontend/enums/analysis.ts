@@ -16,3 +16,9 @@ export enum SuggestionPublication {
 	JobActive = 'job_active',
 	NotStarted = 'not_started',
 }
+
+/** What `POST custom-analyses/bulk` does to each question asked. */
+export enum AnalysisBulkAction {
+	Certify = 'certify',
+	Reject = 'reject',
+}

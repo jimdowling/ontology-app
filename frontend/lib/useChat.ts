@@ -5,12 +5,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cancelChat, streamChat, watchChat } from '@/api/chat';
 import { conversationsApi, toConversation } from '@/api/conversations';
-import { GENERIC_ANSWER_ERROR, buildSqlAnswerMessage, isResultMessage } from '@/lib/answerMessages';
+import { buildSqlAnswerMessage, genericAnswerError, isResultMessage } from '@/lib/answerMessages';
+import { t } from '@/lib/i18n';
 import type { ChartsEvent, ChatMessage, GraphStep, ResultEvent, StepEvent } from '@/types/chat';
 
 let nextId = 0;
 const uid = () => `msg-${Date.now()}-${nextId++}`;
 
+// eslint-disable-next-line i18n/no-literal-ui-text -- the chat route's 409 detail, compared, never shown
 const CONVERSATION_IN_PROGRESS = 'Conversation in progress';
 
 const REFETCH_DELAY_MS = 1000;
@@ -48,6 +50,15 @@ const applyStepEvent = (prev: GraphStep[], event: StepEvent): GraphStep[] => {
 			status: 'active' as const,
 		},
 	];
+};
+
+/** `messages` with the last question marked stopped, or no longer marked. */
+const markLastQuestion = (messages: ChatMessage[], stopped: boolean): ChatMessage[] => {
+	const index = messages.findLastIndex((message) => message.role === 'user');
+	if (index < 0 || Boolean(messages[index].stopped) === stopped) return messages;
+	const next = [...messages];
+	next[index] = { ...messages[index], stopped: stopped || undefined };
+	return next;
 };
 
 export const useChat = () => {
@@ -206,10 +217,14 @@ export const useChat = () => {
 		[],
 	);
 
-	// Detaches this tab from the run. `cancel` additionally aborts the run
-	// server-side, which is what the Stop button wants: the agent holds the
-	// conversation's slot until it finishes, so merely dropping the stream
-	// would leave the next question rejected with 409.
+	// Set to `resumeIfRunning` once it is made, for a Stop that came too late.
+	const resumeRef = useRef<((conversationId: string) => void) | null>(null);
+
+	// Detaches this tab from the run. `cancel` is the Stop button: it also
+	// stops the run server-side, which keeps nothing of it and frees the
+	// conversation for the next question, and marks the question stopped. A
+	// Stop the server says came after the answer was kept takes the mark
+	// back and picks the answer up.
 	const stopGeneration = useCallback((cancel = true) => {
 		requestIdRef.current += 1;
 		controllerRef.current?.abort();
@@ -220,7 +235,15 @@ export const useChat = () => {
 		const conversationId = activeRunConvIdRef.current;
 		activeRunConvIdRef.current = null;
 		if (cancel && conversationId) {
-			const pending = cancelChat(conversationId).catch(() => {});
+			setMessages((prev) => markLastQuestion(prev, true));
+			const pending = cancelChat(conversationId).then(
+				(stopped) => {
+					if (stopped) return;
+					setMessages((prev) => markLastQuestion(prev, false));
+					resumeRef.current?.(conversationId);
+				},
+				() => {},
+			);
 			cancelInFlightRef.current = pending;
 			void pending.finally(() => {
 				if (cancelInFlightRef.current === pending) {
@@ -306,7 +329,11 @@ export const useChat = () => {
 
 					setSteps((prev) => [
 						...prev.map((s) => ({ ...s, status: 'completed' as const })),
-						{ node: 'visualize', label: 'Building charts', status: 'active' as const },
+						{
+							node: 'visualize',
+							label: t('chat.steps.buildingCharts'),
+							status: 'active' as const,
+						},
 					]);
 				},
 
@@ -339,7 +366,7 @@ export const useChat = () => {
 					if (requestId !== requestIdRef.current) {
 						return;
 					}
-					const message = event.message.trim() || GENERIC_ANSWER_ERROR;
+					const message = event.message.trim() || genericAnswerError();
 					// Keep the query that failed attached to the error bubble —
 					// the backend persists it the same way, so a reload shows the
 					// same thing.
@@ -347,6 +374,18 @@ export const useChat = () => {
 						sql: liveSqlRef.current ?? undefined,
 						sources: event.sources,
 					});
+					updateLiveSql(null);
+					setSteps((prev) => prev.map((s) => ({ ...s, status: 'completed' as const })));
+					setIsLoading(false);
+				},
+
+				onStopped() {
+					if (resumeControllerRef.current === controller) {
+						activeRunConvIdRef.current = null;
+						resumeControllerRef.current = null;
+					}
+					if (requestId !== requestIdRef.current) return;
+					setMessages((prev) => markLastQuestion(prev, true));
 					updateLiveSql(null);
 					setSteps((prev) => prev.map((s) => ({ ...s, status: 'completed' as const })));
 					setIsLoading(false);
@@ -394,6 +433,9 @@ export const useChat = () => {
 			updateLiveSql,
 		],
 	);
+	useEffect(() => {
+		resumeRef.current = resumeIfRunning;
+	}, [resumeIfRunning]);
 
 	// Resolves true once the backend accepted the question, false if it was
 	// refused before the stream started — the caller uses that to decide
@@ -476,7 +518,7 @@ export const useChat = () => {
 							...prev.map((s) => ({ ...s, status: 'completed' as const })),
 							{
 								node: 'visualize',
-								label: 'Building charts',
+								label: t('chat.steps.buildingCharts'),
 								status: 'active' as const,
 							},
 						]);
@@ -496,8 +538,16 @@ export const useChat = () => {
 						if (requestId === requestIdRef.current) finishRun();
 					},
 
+					// Stopped from another tab of the member's.
+					onStopped() {
+						if (requestId !== requestIdRef.current) return;
+						setMessages((prev) => markLastQuestion(prev, true));
+						updateLiveSql(null);
+						finishRun();
+					},
+
 					onError(event) {
-						const message = event.message.trim() || GENERIC_ANSWER_ERROR;
+						const message = event.message.trim() || genericAnswerError();
 						finishRun();
 
 						// Another stream already owns this conversation (a second tab,

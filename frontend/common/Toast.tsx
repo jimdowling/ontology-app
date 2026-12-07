@@ -7,6 +7,7 @@ import { Button } from '@/common/Button';
 import { Spinner } from '@/common/Spinner';
 import { Size, ButtonTheme } from '@/enums/button';
 import { ToastVariant } from '@/enums/toast';
+import { t, type TextKey } from '@/lib/i18n';
 
 type ToastProps = {
 	open: boolean;
@@ -73,8 +74,8 @@ const VariantIcon = ({ variant }: { variant: ToastVariant }) => {
 	);
 };
 
-const defaultTitle: Record<ToastVariant, string | undefined> = {
-	[ToastVariant.Error]: 'Error',
+const defaultTitle: Record<ToastVariant, TextKey | undefined> = {
+	[ToastVariant.Error]: 'common.toast.error',
 	[ToastVariant.Success]: undefined,
 	[ToastVariant.Info]: undefined,
 	[ToastVariant.Loading]: undefined,
@@ -92,7 +93,8 @@ export const Toast = ({
 }: ToastProps) => {
 	if (!open) return null;
 
-	const resolvedTitle = title ?? defaultTitle[variant];
+	const titleKey = defaultTitle[variant];
+	const resolvedTitle = title ?? (titleKey ? t(titleKey) : undefined);
 
 	return createPortal(
 		<div
@@ -119,7 +121,7 @@ export const Toast = ({
 						iconOnly
 						type="button"
 						onClick={onClose}
-						aria-label="Dismiss notification"
+						aria-label={t('common.toast.dismiss')}
 					>
 						<svg
 							viewBox="0 0 24 24"

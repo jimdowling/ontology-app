@@ -11,22 +11,54 @@ page due (:func:`scans_done`); asking again changes nothing a scan has
 done, since the ledger never sends a scanned page twice. The kinds stay
 the document's until an owner sets others, or none, which gives it its
 entry's again.
+
+A run of the documents job asked for after the app changed the
+``documents`` entries is counted in the ``configurations`` row
+:data:`RUNS_KEY`, with whether a run is open, and who holds it: a caller
+that claimed the start of one, or the run itself once it started. The
+app asks (:func:`ask_run`); a caller that finds no run open claims its
+start and alone starts one, even while Hopsworks still reports the last
+execution active, and gives the claim back when it cannot
+(:func:`release`). A run opens before it reads ``ontology.yaml``
+(:func:`run_started`), taking the run over from the claim, and closes
+only when nothing was asked for since (:func:`run_ended`), else it runs
+again. A run whose execution ended without closing it, or a claim older
+than :data:`CLAIM_SECONDS` whose start never ran, is taken over by the
+next caller that finds no execution active (:func:`take_over`). Each
+step locks the row, so every request is read by the run open when it is
+made or by the one it starts, and two callers never both start one.
 """
 
 from __future__ import annotations
 
+import json
+import time
+import uuid
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select
 
 from auto_ontology.dal import ops
 from auto_ontology.dal import schema as s
-from auto_ontology.dal.session import store
+from auto_ontology.dal.session import store, write_transaction
 from auto_ontology.dal.types import utcnow
 from auto_ontology.store import _db
 
 _TABLE = s.document_requests
+#: The ``configurations`` key of the runs asked for, ``{"asked": <count>,
+#: "open": <bool>, "holder": <token>, "claimed": <epoch seconds>}``:
+#: ``holder`` names the claim or the run that holds the open run,
+#: ``claimed`` when a caller claimed its start, ``None`` once it started.
+RUNS_KEY = "documents.runs"
+_NO_RUNS = {"asked": 0, "open": False, "holder": None, "claimed": None}
+_CLOSED = {"open": False, "holder": None, "claimed": None}
+#: Seconds a claim to start a run is its caller's alone: longer than a
+#: Hopsworks job submission takes, after which the execution it made shows
+#: active and keeps the run from being taken over.
+CLAIM_SECONDS = 120
+_clock = time.time
 
 
 def requests() -> dict[str, dict[str, Any]]:
@@ -102,3 +134,119 @@ def scans_done(document_ids: Iterable[str]) -> int:
         .where(_TABLE.c.document_id.in_(ids), _TABLE.c.scan.is_(True))
         .values(scan=False, updated_at=utcnow())
     )
+
+
+def _runs() -> dict[str, Any]:
+    """The runs row, locked until the transaction ends, made first when
+    there is none."""
+    table = s.configurations
+    ops.upsert(table, {"key": RUNS_KEY, "value": json.dumps(_NO_RUNS)}, key=["key"])
+    rows = store().query_read(
+        select(table.c.value).where(table.c.key == RUNS_KEY).with_for_update()
+    )
+    return {**_NO_RUNS, **json.loads(rows[0]["value"])}
+
+
+def _write_runs(runs: dict[str, Any]) -> None:
+    table = s.configurations
+    store().query_write(
+        table.update()
+        .where(table.c.key == RUNS_KEY)
+        .values(value=json.dumps(runs), updated_at=utcnow())
+    )
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What :func:`ask_run` answered: ``claim``, the token of the start of
+    a run the caller now holds, which they alone make, or give back
+    (:func:`release`); else, when ``stale``, the open run's ``holder`` may
+    be taken over (:func:`take_over`) once Hopsworks shows no execution of
+    the job active. Neither while another caller's claim is fresh."""
+
+    claim: str | None = None
+    stale: bool = False
+    holder: str | None = None
+
+
+def _claimed(runs: dict[str, Any]) -> str:
+    claim = uuid.uuid4().hex
+    _write_runs({**runs, "open": True, "holder": claim, "claimed": _clock()})
+    return claim
+
+
+def _fresh(runs: dict[str, Any]) -> bool:
+    claimed = runs["claimed"]
+    return claimed is not None and _clock() - claimed < CLAIM_SECONDS
+
+
+def ask_run() -> Asked:
+    """Ask for a run of the documents job that reads the entries as
+    ``ontology.yaml`` holds them now, written before this: the caller
+    claims its start when no run is open to read them."""
+    with write_transaction():
+        runs = _runs()
+        runs = {**runs, "asked": runs["asked"] + 1}
+        if not runs["open"]:
+            return Asked(claim=_claimed(runs))
+        _write_runs(runs)
+    if _fresh(runs):
+        return Asked()
+    return Asked(stale=True, holder=runs["holder"])
+
+
+def take_over(holder: str | None) -> str | None:
+    """Claim the start of a run in place of ``holder``, which
+    :func:`ask_run` found holding a run whose execution is no longer
+    active, or a claim it let lapse; the claim, or ``None`` when another
+    caller or a run took the row since. Starts one too when the run
+    closed since."""
+    with write_transaction():
+        runs = _runs()
+        if runs["open"] and (runs["holder"] != holder or _fresh(runs)):
+            return None
+        return _claimed(runs)
+
+
+def release(claim: str) -> None:
+    """Give back ``claim``, whose run could not be started: the run closes,
+    and the next caller to ask starts one."""
+    with write_transaction():
+        runs = _runs()
+        if runs["holder"] == claim:
+            _write_runs({**runs, **_CLOSED})
+
+
+def runs_asked() -> int:
+    """How many runs were asked for so far."""
+    table = s.configurations
+    rows = store().query_read(select(table.c.value).where(table.c.key == RUNS_KEY))
+    return int(json.loads(rows[0]["value"])["asked"]) if rows else 0
+
+
+def run_started() -> int:
+    """Open a run of the documents job, which reads ``ontology.yaml`` after
+    this, held by the run from now on; returns how many runs were asked
+    for so far, which it answers."""
+    with write_transaction():
+        runs = _runs()
+        _write_runs({**runs, "open": True, "holder": uuid.uuid4().hex, "claimed": None})
+    return int(runs["asked"])
+
+
+def run_ended(answered: int, *, again: bool = False) -> bool:
+    """Whether a run that answered ``answered`` runs asked for must run
+    again: ``again``, or another was asked for since. When not, the run
+    closes, and the next asked for is started (:func:`ask_run`)."""
+    with write_transaction():
+        runs = _runs()
+        if again or runs["asked"] != answered:
+            return True
+        _write_runs({**runs, **_CLOSED})
+    return False
+
+
+def close_runs() -> None:
+    """Close the open run, so that the next asked for is started."""
+    with write_transaction():
+        _write_runs({**_runs(), **_CLOSED})

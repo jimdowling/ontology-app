@@ -9,6 +9,7 @@ import { ConfirmModal } from '@/common/modal';
 import { Toast } from '@/common/Toast';
 import { Toggle } from '@/common/Toggle';
 import { ToastVariant } from '@/enums/toast';
+import { t } from '@/lib/i18n';
 import type { SemanticCompilationStatus } from '@/types/semanticCompilation';
 import { SemanticCompilationStatusCard } from './SemanticCompilationStatusCard';
 
@@ -60,8 +61,8 @@ export const SemanticCompilationForm = ({
 			setEnabled(result.enabled);
 			setMessage(
 				result.enabled
-					? 'Semantic compilation enabled — a compilation run has been triggered.'
-					: 'Semantic compilation disabled.',
+					? t('settings.semanticCompilation.enabledToast')
+					: t('settings.semanticCompilation.disabledToast'),
 			);
 			if (result.enabled) {
 				// Enabling triggers a run immediately (see the PUT route), so by the
@@ -71,7 +72,7 @@ export const SemanticCompilationForm = ({
 			}
 		} catch {
 			setEnabled(!next); // roll back the optimistic update
-			setError('Failed to update semantic compilation. Please try again.');
+			setError(t('settings.semanticCompilation.updateFailed'));
 		} finally {
 			setSaving(false);
 		}
@@ -92,12 +93,12 @@ export const SemanticCompilationForm = ({
 			// say when it takes effect rather than implying something happened now.
 			setMessage(
 				result.enabled
-					? 'Distinct value scanning enabled — applies from the next compilation run.'
-					: 'Distinct value scanning disabled — applies from the next compilation run.',
+					? t('settings.semanticCompilation.probingEnabledToast')
+					: t('settings.semanticCompilation.probingDisabledToast'),
 			);
 		} catch {
 			setProbingEnabled(!next); // roll back the optimistic update
-			setError('Failed to update distinct value scanning. Please try again.');
+			setError(t('settings.semanticCompilation.probingUpdateFailed'));
 		} finally {
 			setSavingProbing(false);
 		}
@@ -109,10 +110,10 @@ export const SemanticCompilationForm = ({
 		// The ingestion service deletes in the background and answers 202, so the
 		// request only starts the reset. Nothing here depends on the response, so
 		// it is left unawaited and only a failure to reach the API is surfaced.
-		setMessage('Semantic layer reset started — it runs in the background.');
+		setMessage(t('settings.semanticCompilation.resetStarted'));
 		semanticCompilationApi.reset().catch(() => {
 			setMessage(null);
-			setError('Failed to reset the semantic layer. Please try again.');
+			setError(t('settings.semanticCompilation.resetFailed'));
 		});
 	};
 
@@ -120,18 +121,16 @@ export const SemanticCompilationForm = ({
 		<div className="h-full overflow-auto p-6">
 			<div className="w-full max-w-5xl">
 				<h2 className="mb-1 text-base font-semibold text-foreground">
-					Semantic Compilation
+					{t('settings.semanticCompilation.title')}
 				</h2>
 				<p className="mb-4 text-sm text-muted-foreground">
-					When enabled, the ingestion service compiles the semantic layer for every
-					connected database on startup and once every 24 hours. Enabling it also triggers
-					a compilation run immediately.
+					{t('settings.semanticCompilation.intro')}
 				</p>
 
 				{!hasDatabases && (
 					<div className="mb-3 flex items-center rounded-lg border border-border px-4 py-3">
 						<span className="text-sm font-medium text-foreground">
-							Add a data source on the Sources page first
+							{t('settings.semanticCompilation.noSources')}
 						</span>
 					</div>
 				)}
@@ -148,7 +147,7 @@ export const SemanticCompilationForm = ({
 						{!enabled && (
 							<div className="mb-3 flex items-center rounded-lg border border-border px-4 py-3">
 								<span className="text-sm font-medium text-foreground">
-									You can enable the semantic compilation
+									{t('settings.semanticCompilation.canEnable')}
 								</span>
 							</div>
 						)}
@@ -159,17 +158,17 @@ export const SemanticCompilationForm = ({
 						<div className="mb-3 flex items-center justify-between rounded-lg border border-border px-4 py-3">
 							<div className="flex flex-col pr-4">
 								<span className="text-sm font-medium text-foreground">
-									Distinct Value Scanning
+									{t('settings.semanticCompilation.probing')}
 								</span>
 								<span className="text-xs text-muted-foreground">
 									{probingEnabled
-										? 'Scans low-cardinality text columns for their full value set, so rare categories are captured too.'
-										: 'Off — columns keep only the values seen in each table’s row sample.'}
+										? t('settings.semanticCompilation.probingOn')
+										: t('settings.semanticCompilation.probingOff')}
 								</span>
 							</div>
 							<Toggle
 								checked={probingEnabled}
-								aria-label="Distinct Value Scanning"
+								aria-label={t('settings.semanticCompilation.probing')}
 								disabled={savingProbing}
 								onChange={handleProbingToggle}
 							/>
@@ -178,17 +177,17 @@ export const SemanticCompilationForm = ({
 						<div className="flex items-center justify-between rounded-lg border border-border px-4 py-3">
 							<div className="flex flex-col">
 								<span className="text-sm font-medium text-foreground">
-									Enable Semantic Compilation
+									{t('settings.semanticCompilation.enable')}
 								</span>
 								<span className="text-xs text-muted-foreground">
 									{enabled
-										? "Runs on the compile job's schedule."
-										: 'Currently off.'}
+										? t('settings.semanticCompilation.enabledHelp')
+										: t('settings.semanticCompilation.disabledHelp')}
 								</span>
 							</div>
 							<Toggle
 								checked={enabled}
-								aria-label="Enable Semantic Compilation"
+								aria-label={t('settings.semanticCompilation.enable')}
 								disabled={saving}
 								onChange={handleToggle}
 							/>
@@ -198,11 +197,10 @@ export const SemanticCompilationForm = ({
 							<div className="mt-3 flex items-center justify-between rounded-lg border border-border px-4 py-3">
 								<div className="flex flex-col">
 									<span className="text-sm font-medium text-foreground">
-										Reset Semantic Layer
+										{t('settings.semanticCompilation.reset')}
 									</span>
 									<span className="text-xs text-muted-foreground">
-										Deletes the semantic layer for every database, and rebuild
-										it from scratch.
+										{t('settings.semanticCompilation.resetHelp')}
 									</span>
 								</div>
 								<button
@@ -211,7 +209,7 @@ export const SemanticCompilationForm = ({
 									onClick={() => setConfirmModalOpen(true)}
 									className="cursor-pointer rounded-lg border border-destructive/30 px-3 py-1.5 text-sm font-medium text-destructive-foreground transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
 								>
-									Reset
+									{t('settings.semanticCompilation.resetButton')}
 								</button>
 							</div>
 						)}
@@ -221,9 +219,9 @@ export const SemanticCompilationForm = ({
 
 			<ConfirmModal
 				open={confirmModalOpen}
-				title="Reset Semantic Layer"
-				message="This deletes the semantic layer and a rebuild will be triggered."
-				confirmLabel="Reset"
+				title={t('settings.semanticCompilation.reset')}
+				message={t('settings.semanticCompilation.resetConfirm')}
+				confirmLabel={t('settings.semanticCompilation.resetButton')}
 				onConfirm={handleReset}
 				onCancel={() => setConfirmModalOpen(false)}
 			/>

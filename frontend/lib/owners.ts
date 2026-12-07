@@ -5,6 +5,7 @@
 import { ComposerSectionKind } from '@/enums/datasources';
 import type { ComposerOwnerSection } from '@/types/composer-section';
 import type { Owner } from '@/types/owners';
+import { t } from '@/lib/i18n';
 
 /** Section id a save reads the chosen owner from. It is the column name. */
 export const OWNER_SECTION_ID = 'owner_id';
@@ -68,7 +69,7 @@ export const entityOwnerSection = (
 	owners: Owner[],
 	permission: string,
 	editable = true,
-	title = 'Owner',
+	title = t('common.owners.owner'),
 ): ComposerOwnerSection => ({
 	type: ComposerSectionKind.OWNER,
 	id: OWNER_SECTION_ID,

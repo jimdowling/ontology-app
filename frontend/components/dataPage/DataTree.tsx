@@ -14,6 +14,7 @@ import { catalogPathFromFocusId } from '@/lib/data/data-catalog-path';
 import { splitId } from '@/lib/data/catalog-ids';
 import { Text } from '@/common/Text';
 import { TextVariant } from '@/enums/text';
+import { t } from '@/lib/i18n';
 import {
 	catalogStructureFingerprint,
 	mergeColumnsIntoTable,
@@ -579,7 +580,7 @@ export function DataTree({
 	return (
 		<nav
 			className={`flex min-h-0 flex-1 flex-col gap-y-1 overflow-y-auto px-3 py-2 sm:px-4 ${className}`}
-			aria-label="Datasource tree"
+			aria-label={t('data.tree.ariaLabel')}
 		>
 			{databases.map((database) => (
 				<DatabaseBlock

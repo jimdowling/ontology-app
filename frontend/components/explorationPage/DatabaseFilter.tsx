@@ -12,6 +12,7 @@ import { Icon, IconName } from '@/common/icons';
 import { Popover } from '@/common/Popover';
 import { ButtonTheme, SelectButtonTheme, Size } from '@/enums/button';
 import { PopoverAlign } from '@/enums/popover';
+import { t } from '@/lib/i18n';
 import type { Database } from '@/types/datasources';
 
 const DATABASE_SELECTION_NAME = 'exploration-database';
@@ -55,14 +56,17 @@ export const DatabaseFilter = ({ selected, onChange }: DatabaseFilterProps) => {
 	);
 
 	const selectedName = databases.find((database) => database.id === selected)?.name;
-	const summary = selected === null ? 'All' : (selectedName ?? 'Filtered');
+	const summary =
+		selected === null
+			? t('exploration.databaseFilter.all')
+			: (selectedName ?? t('exploration.databaseFilter.filtered'));
 
 	const emptyMessage = failed
-		? 'Could not load databases'
+		? t('exploration.databaseFilter.loadFailed')
 		: loading
-			? 'Loading databases…'
+			? t('exploration.databaseFilter.loading')
 			: databases.length === 0
-				? 'No databases are connected'
+				? t('exploration.databaseFilter.none')
 				: null;
 
 	return (
@@ -76,7 +80,7 @@ export const DatabaseFilter = ({ selected, onChange }: DatabaseFilterProps) => {
 						theme={SelectButtonTheme.SelectField}
 						onClick={togglePanel}
 						aria-expanded={open}
-						aria-label="Filter by database"
+						aria-label={t('exploration.databaseFilter.label')}
 					>
 						<span className="flex min-w-0 items-center gap-2">
 							<Icon
@@ -102,7 +106,9 @@ export const DatabaseFilter = ({ selected, onChange }: DatabaseFilterProps) => {
 			{({ close }) => (
 				<div className="flex flex-col">
 					<div className="flex items-center justify-between gap-2 px-2 py-1">
-						<span className="text-xs font-medium text-muted-foreground">Filter By</span>
+						<span className="text-xs font-medium text-muted-foreground">
+							{t('exploration.databaseFilter.filterBy')}
+						</span>
 						<Button
 							theme={ButtonTheme.Minimal}
 							size={Size.SMALL}
@@ -113,7 +119,7 @@ export const DatabaseFilter = ({ selected, onChange }: DatabaseFilterProps) => {
 							}}
 							disabled={emptyMessage !== null || selected === null}
 						>
-							Select All
+							{t('exploration.databaseFilter.selectAll')}
 						</Button>
 					</div>
 					{emptyMessage !== null ? (
@@ -140,7 +146,7 @@ export const DatabaseFilter = ({ selected, onChange }: DatabaseFilterProps) => {
 										className="h-4 w-4 text-muted-foreground"
 									/>
 								</span>
-								All databases
+								{t('exploration.databaseFilter.allDatabases')}
 							</label>
 							<DataTreeSelect
 								databases={databases}

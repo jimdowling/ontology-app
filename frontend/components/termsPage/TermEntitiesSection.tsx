@@ -10,18 +10,21 @@ import { CHECKBOX_CLASS, SELECT_CLASS } from '@/common/fieldClasses';
 import { notify } from '@/common/notifier';
 import { ButtonTheme, Size } from '@/enums/button';
 import { EntityColumnState } from '@/enums/entities';
+import { formatNumber, t, tx, type TextKey } from '@/lib/i18n';
 import type { EntityColumn, EntitySpelling, ResolvedEntity } from '@/types/entities';
 
 /** Entities per page. */
 export const ENTITY_PAGE_SIZE = 25;
 
-const METHODS: Record<string, string> = {
-	normalised: 'same normalised form',
-	rule: 'rule',
-	embedding: 'embedding',
-	model: 'model',
-	person: 'a person',
+const METHODS: Record<string, TextKey> = {
+	normalised: 'terms.entities.method.normalised',
+	rule: 'terms.entities.method.rule',
+	embedding: 'terms.entities.method.embedding',
+	model: 'terms.entities.method.model',
+	person: 'terms.entities.method.person',
 };
+
+const methodLabel = (method: string): string => (method in METHODS ? t(METHODS[method]) : method);
 
 const columnPath = (column: EntityColumn): string =>
 	[column.database_name, column.schema_name, column.table_name, column.column_name]
@@ -33,7 +36,16 @@ const spellingPath = (spelling: EntitySpelling): string =>
 		.filter(Boolean)
 		.join('.');
 
-const entityLabel = (entity: ResolvedEntity): string => entity.name ?? 'Name withheld';
+const entityLabel = (entity: ResolvedEntity): string =>
+	entity.name ?? t('terms.entities.nameWithheld');
+
+const spellingValue = (spelling: EntitySpelling) => (
+	<span className="font-medium text-foreground">{spelling.raw_value}</span>
+);
+
+const spellingPathNode = (spelling: EntitySpelling) => (
+	<span className="font-mono">{spellingPath(spelling)}</span>
+);
 
 const Heading = ({ children }: { children: ReactNode }) => (
 	<h3 className="mb-2 text-sm font-semibold text-foreground">{children}</h3>
@@ -62,14 +74,18 @@ const ColumnList = ({ label, columns, empty, actions }: ColumnListProps) =>
 							{columnPath(column)}
 							{column.pii && (
 								<span className="ml-2 rounded bg-warning/15 px-1.5 py-0.5 font-sans text-xs text-warning-foreground">
-									personal data
+									{t('terms.entities.personalData')}
 								</span>
 							)}
 						</p>
 						<p className="text-xs text-muted-foreground">
 							{column.state === EntityColumnState.Proposed
-								? `Proposed by ${column.proposer ?? column.proposed_by}`
-								: `Certified by ${column.decided_by ?? 'unknown'}`}
+								? t('terms.entities.proposedBy', {
+										who: column.proposer ?? column.proposed_by,
+									})
+								: t('terms.entities.certifiedBy', {
+										who: column.decided_by ?? t('terms.entities.unknownPerson'),
+									})}
 							{column.reason ? `: ${column.reason}` : ''}
 						</p>
 					</div>
@@ -95,7 +111,7 @@ const EntityRow = ({ entity, canEdit, selected, busy, onSelect, onSplit }: Entit
 				<input
 					type="checkbox"
 					className={CHECKBOX_CLASS}
-					aria-label={`Select ${entityLabel(entity)}`}
+					aria-label={t('terms.compact.selectNamed', { name: entityLabel(entity) })}
 					checked={selected}
 					onChange={(event) => onSelect(entity.id, event.target.checked)}
 				/>
@@ -108,8 +124,12 @@ const EntityRow = ({ entity, canEdit, selected, busy, onSelect, onSplit }: Entit
 				{entityLabel(entity)}
 			</span>
 			<span className="text-xs text-muted-foreground">
-				{entity.spelling_count} {entity.spelling_count === 1 ? 'spelling' : 'spellings'}
-				{entity.withheld > 0 ? `, ${entity.withheld} withheld` : ''}
+				{entity.withheld > 0
+					? t('terms.entities.spellingsWithheld', {
+							count: entity.spelling_count,
+							withheld: entity.withheld,
+						})
+					: t('terms.entities.spellings', { count: entity.spelling_count })}
 			</span>
 		</div>
 		{entity.spellings.length > 0 && (
@@ -120,14 +140,22 @@ const EntityRow = ({ entity, canEdit, selected, busy, onSelect, onSplit }: Entit
 						className="flex items-center justify-between gap-4 text-xs text-foreground"
 					>
 						<span className="min-w-0">
-							<span className="font-medium text-foreground">
-								{spelling.raw_value}
-							</span>{' '}
-							in <span className="font-mono">{spellingPath(spelling)}</span>, by{' '}
-							{METHODS[spelling.method] ?? spelling.method}
 							{spelling.method === 'person'
-								? ` (${spelling.decided_by})`
-								: `, score ${spelling.score.toFixed(2)}`}
+								? tx('terms.entities.spellingByPerson', {
+										value: spellingValue(spelling),
+										path: spellingPathNode(spelling),
+										method: methodLabel(spelling.method),
+										person: spelling.decided_by,
+									})
+								: tx('terms.entities.spellingScored', {
+										value: spellingValue(spelling),
+										path: spellingPathNode(spelling),
+										method: methodLabel(spelling.method),
+										score: formatNumber(spelling.score, {
+											minimumFractionDigits: 2,
+											maximumFractionDigits: 2,
+										}),
+									})}
 						</span>
 						{canEdit && entity.spelling_count > 1 && (
 							<Button
@@ -135,10 +163,12 @@ const EntityRow = ({ entity, canEdit, selected, busy, onSelect, onSplit }: Entit
 								size={Size.SMALL}
 								type="button"
 								disabled={busy}
-								aria-label={`Split ${spelling.raw_value} off`}
+								aria-label={t('terms.entities.splitNamed', {
+									value: spelling.raw_value,
+								})}
 								onClick={() => onSplit(entity, spelling)}
 							>
-								Split off
+								{t('terms.entities.split')}
 							</Button>
 						)}
 					</li>
@@ -195,7 +225,7 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 		const res = await call();
 		setBusy(false);
 		if (res.error) {
-			setError(res.message ?? 'The change was not saved.');
+			setError(res.message ?? t('terms.entities.notSaved'));
 			return;
 		}
 		setError(null);
@@ -217,15 +247,14 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 
 	return (
 		<section
-			aria-label="Entities"
+			aria-label={t('terms.entities.title')}
 			className="mx-6 mb-8 space-y-6 rounded-lg border border-border p-5"
 		>
 			<header>
-				<h2 className="text-base font-semibold text-foreground">Entities</h2>
-				<p className="text-sm text-muted-foreground">
-					The columns whose values name this Term&apos;s entities, and the entities
-					resolved from them. Only certified columns are resolved.
-				</p>
+				<h2 className="text-base font-semibold text-foreground">
+					{t('terms.entities.title')}
+				</h2>
+				<p className="text-sm text-muted-foreground">{t('terms.entities.help')}</p>
 			</header>
 
 			{error && (
@@ -238,11 +267,11 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 			)}
 
 			<div>
-				<Heading>Proposed columns</Heading>
+				<Heading>{t('terms.entities.proposed')}</Heading>
 				<ColumnList
-					label="Proposed columns"
+					label={t('terms.entities.proposed')}
 					columns={proposed}
-					empty="No column is waiting for a decision."
+					empty={t('terms.entities.proposedEmpty')}
 					actions={
 						canEdit
 							? (column) => (
@@ -252,7 +281,9 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 											size={Size.SMALL}
 											type="button"
 											disabled={busy}
-											aria-label={`Certify ${columnPath(column)}`}
+											aria-label={t('terms.entities.certifyNamed', {
+												path: columnPath(column),
+											})}
 											onClick={() =>
 												act(
 													() =>
@@ -260,18 +291,20 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 															termId,
 															column.column_id,
 														),
-													'Column certified',
+													t('terms.entities.columnCertified'),
 												)
 											}
 										>
-											Certify
+											{t('terms.compact.certify')}
 										</Button>
 										<Button
 											theme={ButtonTheme.DangerSubtle}
 											size={Size.SMALL}
 											type="button"
 											disabled={busy}
-											aria-label={`Reject ${columnPath(column)}`}
+											aria-label={t('terms.entities.rejectNamed', {
+												path: columnPath(column),
+											})}
 											onClick={() =>
 												act(
 													() =>
@@ -279,11 +312,11 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 															termId,
 															column.column_id,
 														),
-													'Column rejected',
+													t('terms.entities.columnRejected'),
 												)
 											}
 										>
-											Reject
+											{t('terms.entities.reject')}
 										</Button>
 									</>
 								)
@@ -293,20 +326,20 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 			</div>
 
 			<div>
-				<Heading>Certified columns</Heading>
+				<Heading>{t('terms.entities.certified')}</Heading>
 				<ColumnList
-					label="Certified columns"
+					label={t('terms.entities.certified')}
 					columns={certified}
-					empty="No column is certified, so no entity is resolved."
+					empty={t('terms.entities.certifiedEmpty')}
 				/>
 			</div>
 
 			<div>
-				<Heading>Entities ({total})</Heading>
+				<Heading>{t('terms.entities.countTitle', { count: total })}</Heading>
 				{canEdit && selected.length >= 2 && keep != null && (
 					<div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-sm">
 						<label htmlFor={`merge-into-${termId}`}>
-							Merge {selected.length} entities into
+							{t('terms.entities.mergeInto', { count: selected.length })}
 						</label>
 						<select
 							id={`merge-into-${termId}`}
@@ -333,18 +366,21 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 											keep,
 											selected.filter((id) => id !== keep),
 										),
-									'Entities merged',
+									t('terms.entities.merged'),
 								)
 							}
 						>
-							Merge
+							{t('terms.entities.merge')}
 						</Button>
 					</div>
 				)}
 				{entities.length === 0 ? (
-					<Empty>No entity has been resolved yet.</Empty>
+					<Empty>{t('terms.entities.resolvedEmpty')}</Empty>
 				) : (
-					<ul aria-label="Resolved entities" className="divide-y divide-border">
+					<ul
+						aria-label={t('terms.entities.resolved')}
+						className="divide-y divide-border"
+					>
 						{entities.map((entity) => (
 							<EntityRow
 								key={entity.id}
@@ -362,7 +398,7 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 												column_name: spelling.column_name,
 												raw_value: spelling.raw_value,
 											}),
-										'Spelling split off into an entity of its own',
+										t('terms.entities.splitDone'),
 									)
 								}
 							/>
@@ -378,10 +414,14 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 							disabled={skip === 0}
 							onClick={() => setSkip(Math.max(0, skip - ENTITY_PAGE_SIZE))}
 						>
-							Previous
+							{t('terms.entities.previous')}
 						</Button>
 						<span>
-							{skip + 1}-{Math.min(skip + ENTITY_PAGE_SIZE, total)} of {total}
+							{t('terms.entities.range', {
+								from: skip + 1,
+								to: Math.min(skip + ENTITY_PAGE_SIZE, total),
+								total,
+							})}
 						</span>
 						<Button
 							theme={ButtonTheme.Secondary}
@@ -390,7 +430,7 @@ export const TermEntitiesSection = ({ termId, canEdit }: TermEntitiesSectionProp
 							disabled={skip + ENTITY_PAGE_SIZE >= total}
 							onClick={() => setSkip(skip + ENTITY_PAGE_SIZE)}
 						>
-							Next
+							{t('terms.entities.next')}
 						</Button>
 					</div>
 				)}

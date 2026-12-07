@@ -23,6 +23,14 @@ served, and then the service reconciles them in the background. It does
 the same once the graph serves a generation of a new epoch, which only a
 restore publishes.
 
+A job publishes its graph generation and then the vectors built for it,
+and the two services follow each history on their own: the vectors may be
+checked out before the graph service serves the generation they were built
+for. They are then ahead of the graph served, which they are never
+reconciled with, since that would take them back to an older graph: the
+service waits until the graph serves their generation, and they are
+current for it, or a later one, and they are reconciled with that.
+
 **Threads.** The candidate is a :class:`~auto_ontology.store.writer.Writer`
 of the vectors lineage, whose connection lives on its owner thread. Writes
 (refresh, reconcile, publish, follow) run one at a time, so a reconciliation
@@ -64,6 +72,7 @@ from auto_ontology.vectors import reconcile as reconciling
 from auto_ontology.vectors.documents import EmbeddingSpace
 from auto_ontology.vectors.reconcile import Embedder, Reconciled
 from auto_ontology.vectors.store import (
+    GraphPosition,
     Hit,
     StaleGraphError,
     Stored,
@@ -139,6 +148,9 @@ class VectorsService:
         #: out or followed a restore.
         self._epoch: int | None = None
         self._reconcile_due = False
+        #: The newer graph generation the candidate was built for, while the
+        #: graph service does not serve it yet.
+        self._ahead: GraphPosition | None = None
         self._retry_at = 0.0
         self._stopping = threading.Event()
         self._worker: threading.Thread | None = None
@@ -302,7 +314,12 @@ class VectorsService:
                 )
                 self._check_out()
             self._follow_restore()
-            due = self._reconcile_due and time.monotonic() >= self._retry_at
+            self._await_graph()
+            due = (
+                self._reconcile_due
+                and self._ahead is None
+                and time.monotonic() >= self._retry_at
+            )
             quiet = (
                 self._dirty_since is not None
                 and time.monotonic() - self._changed_at >= self._debounce
@@ -320,15 +337,23 @@ class VectorsService:
         with context.reading(self._graph, vectors=self) as view:
             try:
                 found = self.reconcile()
-            except StaleGraphError:
-                logger.exception("The vectors are of a newer graph than the one served")
-                found = None
+            except StaleGraphError as stale:
+                with self._writing:
+                    self._ahead = self._store.state().graph
+                logger.info(
+                    "The vectors were not reconciled with graph generation %d, "
+                    "which the app serves: %s; they are current once it serves "
+                    "theirs",
+                    view.head.generation,
+                    stale,
+                )
+                return
             logger.info(
                 "Reconciled the vectors with graph generation %d: %s",
                 view.head.generation,
                 found,
             )
-        if found is None or found.failed:
+        if found.failed:
             with self._writing:
                 self._retry_at = time.monotonic() + RETRY_SECONDS
 
@@ -358,13 +383,40 @@ class VectorsService:
         built = self._store.state().graph
         served = self._graph.head
         self._epoch = served.epoch
+        self._ahead = None
         if built is not None and built.checkpoint == served.id:
             self._through = served
             self._reconcile_due = False
+        elif built is not None and built.position > served.position:
+            self._through = None
+            self._ahead = built
+            self._reconcile_due = False
+            logger.info(
+                "The vectors are of graph generation %d, which the app serves "
+                "once it follows it: they are current for it then",
+                built.generation,
+            )
         else:
             self._through = None
             self._reconcile_due = True
             self._retry_at = 0.0
+
+    def _await_graph(self) -> None:
+        """Once the graph serves the generation the candidate is ahead of it
+        with, record the candidate as current for it; once it serves a later
+        one, have the candidate reconciled with that."""
+        ahead = self._ahead
+        if ahead is None:
+            return
+        served = self._graph.head
+        if served.id == ahead.checkpoint:
+            self._through = served
+        elif served.position > ahead.position:
+            self._reconcile_due = True
+            self._retry_at = 0.0
+        else:
+            return
+        self._ahead = None
 
     def _follow_restore(self) -> None:
         """Make the vectors due for a reconciliation when the graph served

@@ -6,6 +6,7 @@ them, the labelled items of ``expected.yaml``, and a fake strong model."""
 
 from __future__ import annotations
 
+import io
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -301,3 +302,46 @@ def desk_glossary() -> bytes:
         "**Backorder**: An order line that waits for stock.\n\n"
         f"{notes('stock')}\n"
     ).encode()
+
+
+def returns_deck() -> bytes:
+    """A PowerPoint deck of the wwi order desk on returns: a title slide, a
+    slide of steps with speaker notes, a slide with a table and a group
+    holding a definition, and an untitled slide."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    deck = Presentation()
+    title, content, title_only, blank = (deck.slide_layouts[i] for i in (0, 1, 5, 6))
+
+    first = deck.slides.add_slide(title)
+    first.shapes.title.text = "Wide World Importers: returns"
+    first.placeholders[1].text = "Order desk training"
+
+    steps = deck.slides.add_slide(content)
+    steps.shapes.title.text = "Returning stock"
+    steps.placeholders[1].text = "Check the order line\nBook the return within 14 days"
+    steps.notes_slide.notes_text_frame.text = "Ask the customer for the invoice number."
+
+    codes = deck.slides.add_slide(title_only)
+    codes.shapes.title.text = "Return codes"
+    table = codes.shapes.add_table(3, 2, Inches(1), Inches(2), Inches(6), Inches(1.5))
+    for r, row in enumerate(
+        [("Code", "Meaning"), ("RET", "Return"), ("BO", "Backorder")]
+    ):
+        for c, value in enumerate(row):
+            table.table.cell(r, c).text = value
+    group = codes.shapes.add_group_shape()
+    box = group.shapes.add_textbox(Inches(1), Inches(4), Inches(6), Inches(1))
+    box.text_frame.text = "Backorder: an order line that waits for stock."
+
+    last = deck.slides.add_slide(blank)
+    note = last.shapes.add_textbox(Inches(1), Inches(1), Inches(6), Inches(1))
+    line = note.text_frame.paragraphs[0]
+    line.text = "Questions go to"
+    line.add_line_break()
+    line.add_run().text = "the order desk."
+
+    out = io.BytesIO()
+    deck.save(out)
+    return out.getvalue()

@@ -17,7 +17,8 @@ export type ConversationDetail = ConversationSummary & {
 	messages: Array<{
 		id: string;
 		conversation_id: string;
-		role: 'user' | 'assistant';
+		/** `stopped` marks the question `stops` names as stopped by its asker. */
+		role: 'user' | 'assistant' | 'stopped';
 		content: string;
 		sql_code: string | null;
 		sql_response: string | null;
@@ -26,6 +27,12 @@ export type ConversationDetail = ConversationSummary & {
 		sources?: AnswerSources | null;
 		/** What an answer asked of the semantic layer; absent from older answers. */
 		semantic_query?: SemanticQuery | null;
+		/**
+		 * On a `stopped` message, the id of the question it stops, which another
+		 * question may follow before it. Absent from older marks, which follow
+		 * their question at once.
+		 */
+		stops?: string | null;
 	}>;
 };
 
@@ -80,20 +87,35 @@ export const conversationsApi = {
 		}),
 };
 
+/** The conversation as the chat shows it: a `stopped` message marks the question it stops. */
 export function toConversation(detail: ConversationDetail): Conversation {
+	const stopped = new Set(
+		detail.messages.flatMap((msg) => (msg.role === 'stopped' && msg.stops ? [msg.stops] : [])),
+	);
+	const messages: ChatMessage[] = [];
+	for (const msg of detail.messages) {
+		const asked = messages.at(-1);
+		if (msg.role !== 'stopped')
+			messages.push(
+				stopped.has(msg.id) ? { ...toMessage(msg), stopped: true } : toMessage(msg),
+			);
+		else if (!msg.stops && asked?.role === 'user')
+			messages[messages.length - 1] = { ...asked, stopped: true };
+	}
 	return {
 		id: detail.id,
 		title: detail.title,
 		createdAt: new Date(detail.created_at).getTime(),
-		messages: detail.messages.map(toMessage),
+		messages,
 	};
 }
 
+/** A question or an answer as the chat shows it; `toConversation` folds a `stopped` message. */
 export function toMessage(msg: ConversationDetail['messages'][number]): ChatMessage {
 	return {
 		id: msg.id,
 		persistedId: msg.id,
-		role: msg.role,
+		role: msg.role === 'user' ? 'user' : 'assistant',
 		content: msg.content,
 		sql: msg.sql_code ?? undefined,
 		sqlResponse: msg.sql_response ?? undefined,

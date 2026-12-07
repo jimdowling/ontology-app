@@ -6,6 +6,7 @@ import type { GraphStep } from '@/types/chat';
 import { Icon, IconName } from '@/common/icons';
 import { SqlBlock } from '@/common/SqlBlock';
 import { Spinner } from '@/common/Spinner';
+import { t } from '@/lib/i18n';
 
 type ThinkingMessageProps = {
 	steps: GraphStep[];
@@ -27,7 +28,11 @@ export const ThinkingMessage = ({ steps, liveSql }: ThinkingMessageProps) => {
 	const completedSteps = steps.filter((s) => s.status === 'completed');
 
 	return (
-		<div className="flex min-w-0 flex-col gap-2" role="status" aria-label="Answering">
+		<div
+			className="flex min-w-0 flex-col gap-2"
+			role="status"
+			aria-label={t('chat.input.answering')}
+		>
 			{completedSteps.map((step, i) => (
 				<StepCard key={`${step.node}-${i}`} step={step} done />
 			))}
@@ -35,11 +40,11 @@ export const ThinkingMessage = ({ steps, liveSql }: ThinkingMessageProps) => {
 			{/* Below the active step, not above it: the query is cleared for
 			    execution by the step currently showing, so rendering it higher
 			    up would read as having happened first. */}
-			{liveSql && <SqlBlock sql={liveSql} label="SQL being run" />}
+			{liveSql && <SqlBlock sql={liveSql} label={t('chat.thinking.sqlRunning')} />}
 			{activeStep == null && (
 				<p className="flex items-center gap-2 text-xs text-muted-foreground">
 					<Spinner className="size-3.5 text-primary" />
-					Working
+					{t('chat.thinking.working')}
 				</p>
 			)}
 		</div>

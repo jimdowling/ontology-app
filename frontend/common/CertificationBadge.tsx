@@ -6,12 +6,13 @@ import { Icon, IconName } from '@/common/icons';
 import { badgeClass } from '@/common/Badge';
 import { BadgeVariant } from '@/enums/badge';
 import { CertificationStatus } from '@/enums/certification';
+import { t, type TextKey } from '@/lib/i18n';
 
 /** Status text the badge shows, which a control wrapping one names itself with. */
-export const CERTIFICATION_LABEL: Record<CertificationStatus, string> = {
-	[CertificationStatus.Pending]: 'Pending Approval',
-	[CertificationStatus.Partial]: 'Partially Certified',
-	[CertificationStatus.Certified]: 'Certified',
+export const CERTIFICATION_LABEL: Record<CertificationStatus, TextKey> = {
+	[CertificationStatus.Pending]: 'common.certification.pending',
+	[CertificationStatus.Partial]: 'common.certification.partial',
+	[CertificationStatus.Certified]: 'common.certification.certified',
 };
 
 const VARIANT: Record<CertificationStatus, BadgeVariant> = {
@@ -52,7 +53,7 @@ export const CertificationBadge = ({
 	focusable = true,
 	className = '',
 }: CertificationBadgeProps) => {
-	const title = CERTIFICATION_LABEL[status];
+	const title = t(CERTIFICATION_LABEL[status]);
 
 	if (iconOnly) {
 		if (decorative) {

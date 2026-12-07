@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Icon, IconName } from '@/common/icons';
+import { t, type TextKey } from '@/lib/i18n';
 import type { ExplorationGraph } from '@/types/exploration';
 import { nodeKind, TermSource, termSource } from './documentViews';
 import {
@@ -11,20 +12,25 @@ import {
 	type NodeType,
 } from './graph/nodeTypeColors';
 
-const KINDS: { kind: NodeType; icon: IconName; label: string }[] = [
-	{ kind: 'term', icon: IconName.Terms, label: 'Terms' },
-	{ kind: 'role', icon: IconName.User, label: 'Roles' },
-	{ kind: 'system', icon: IconName.Connection, label: 'Systems' },
-	{ kind: 'businessRule', icon: IconName.Lightning, label: 'Business rules' },
-	{ kind: 'document', icon: IconName.Copy, label: 'Documents' },
-	{ kind: 'table', icon: IconName.Table, label: 'Tables' },
-	{ kind: 'column', icon: IconName.Column, label: 'Columns' },
-	{ kind: 'schema', icon: IconName.Schema, label: 'Schemas' },
+/** Each kind's legend entry, a label and its `{count}`. */
+const KINDS: { kind: NodeType; icon: IconName; labelKey: TextKey }[] = [
+	{ kind: 'term', icon: IconName.Terms, labelKey: 'exploration.legend.terms' },
+	{ kind: 'role', icon: IconName.User, labelKey: 'exploration.legend.roles' },
+	{ kind: 'system', icon: IconName.Connection, labelKey: 'exploration.legend.systems' },
+	{
+		kind: 'businessRule',
+		icon: IconName.Lightning,
+		labelKey: 'exploration.legend.businessRules',
+	},
+	{ kind: 'document', icon: IconName.Copy, labelKey: 'exploration.legend.documents' },
+	{ kind: 'table', icon: IconName.Table, labelKey: 'exploration.legend.tables' },
+	{ kind: 'column', icon: IconName.Column, labelKey: 'exploration.legend.columns' },
+	{ kind: 'schema', icon: IconName.Schema, labelKey: 'exploration.legend.schemas' },
 ];
 
-const SOURCES: { source: TermSource; label: string }[] = [
-	{ source: TermSource.Glossary, label: 'Glossary terms' },
-	{ source: TermSource.Data, label: 'Terms from data' },
+const SOURCES: { source: TermSource; labelKey: TextKey }[] = [
+	{ source: TermSource.Glossary, labelKey: 'exploration.legend.glossaryTerms' },
+	{ source: TermSource.Data, labelKey: 'exploration.legend.termsFromData' },
 ];
 
 const toggled = <T,>(set: ReadonlySet<T>, value: T): Set<T> => {
@@ -70,8 +76,12 @@ export const DocumentLegend = ({
 	});
 	return (
 		<div className="flex flex-col gap-2">
-			<div role="group" aria-label="Node types" className="grid grid-cols-2 gap-x-3 gap-y-1">
-				{KINDS.filter(({ kind }) => kinds.has(kind)).map(({ kind, icon, label }) => {
+			<div
+				role="group"
+				aria-label={t('exploration.legend.nodeTypes')}
+				className="grid grid-cols-2 gap-x-3 gap-y-1"
+			>
+				{KINDS.filter(({ kind }) => kinds.has(kind)).map(({ kind, icon, labelKey }) => {
 					const color = NODE_TYPE_ACCENT_COLOR[kind];
 					const hidden = hiddenKinds.has(kind);
 					return (
@@ -87,13 +97,17 @@ export const DocumentLegend = ({
 								style={{ borderColor: color, backgroundColor: nodeTint(color) }}
 							/>
 							<Icon name={icon} className="h-4 w-4" style={{ color }} />
-							{label} {kinds.get(kind)}
+							{t(labelKey, { count: kinds.get(kind) ?? 0 })}
 						</button>
 					);
 				})}
 			</div>
-			<div role="group" aria-label="Term sources" className="flex flex-col gap-1">
-				{SOURCES.filter(({ source }) => sources.has(source)).map(({ source, label }) => {
+			<div
+				role="group"
+				aria-label={t('exploration.legend.termSources')}
+				className="flex flex-col gap-1"
+			>
+				{SOURCES.filter(({ source }) => sources.has(source)).map(({ source, labelKey }) => {
 					const hidden = hiddenSources.has(source);
 					const term = NODE_TYPE_ACCENT_COLOR.term;
 					return (
@@ -115,7 +129,7 @@ export const DocumentLegend = ({
 											: undefined,
 								}}
 							/>
-							{label} {sources.get(source)}
+							{t(labelKey, { count: sources.get(source) ?? 0 })}
 						</button>
 					);
 				})}
@@ -127,7 +141,7 @@ export const DocumentLegend = ({
 					onChange={(event) => onShowCitesChange(event.target.checked)}
 					className="h-3.5 w-3.5 accent-primary"
 				/>
-				Show citations of documents
+				{t('exploration.legend.showCitations')}
 			</label>
 		</div>
 	);

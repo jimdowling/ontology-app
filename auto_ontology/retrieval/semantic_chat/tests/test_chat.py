@@ -32,7 +32,12 @@ DELIVERED = "{{ Dimension('order__status') }} = 'Delivered'"
 #: gateway is asked for it.
 FIVE: dict[str, tuple[dict[str, Any], dict[str, Any], list[str]]] = {
     "How many orders were placed in March 2025?": (
-        dict(metrics=["order_count"], time_start="2025-03-01", time_end="2025-03-31"),
+        dict(
+            metrics=["order_count"],
+            time_start="2025-03-01",
+            time_end="2025-03-31",
+            period="March 2025",
+        ),
         {
             "metrics": ["order_count"],
             "time_range": {"start": "2025-03-01", "end": "2025-03-31"},
@@ -177,6 +182,26 @@ def test_an_answer_carries_the_rows_and_what_the_gateway_said_of_the_run() -> No
         ("semantic_query", "start"),
         ("semantic_query", "end"),
     ]
+
+
+def test_one_row_is_said_in_the_singular() -> None:
+    fake, _ = wwi_system()
+    fake.rows = lambda request: [{"order__status": "Delivered", "order_count": 930}]
+    ask = FakeAsk(
+        [
+            reply(
+                metrics=["order_count"],
+                group_by=["order__status"],
+                filters=[("order__status", "=", '"Delivered"')],
+            )
+        ]
+    )
+
+    found = events(chat(fake, ask), "How many delivered orders are there by status?")
+
+    assert result(found)["response"] == "Here is the result, 1 row."
+    thoughts = [e["thought"] for e in found if e["type"] == "step" and e["thought"]]
+    assert "1 row from build 100" in thoughts
 
 
 def test_an_answer_keeps_at_most_a_thousand_rows_and_says_it_was_cut() -> None:
@@ -445,6 +470,138 @@ def test_an_entity_grouped_beside_its_name_is_not_questioned() -> None:
 
     assert len(ask.asked) == 1
     assert _executed(fake) == [both]
+
+
+def test_the_plan_is_told_a_time_range_is_only_for_a_period_the_question_names() -> (
+    None
+):
+    fake, _ = wwi_system()
+    ask = FakeAsk([reply(metrics=["order_count"], where=[DELIVERED])])
+
+    events(chat(fake, ask), "How many orders were delivered?")
+
+    system = str(ask.asked[0][0].content)
+    assert ask.prompt().startswith("Today: 2026-12-01\nQuestion: ")
+    assert "only for a period the question names, relative" in system
+    assert "A question that names no period has no time range and period null" in (
+        system
+    )
+    assert "today's date is given to resolve a relative period, never to add one" in (
+        system
+    )
+
+
+@pytest.mark.parametrize("period", [None, "", "today", "the date asked"])
+def test_a_time_range_for_a_question_that_names_no_period_is_dropped(
+    period: str | None,
+) -> None:
+    """Shown today's date, the model may bound a question that names no
+    period to it; the query then runs over every order."""
+    fake, _ = wwi_system()
+    ask = FakeAsk(
+        [
+            reply(
+                metrics=["order_count"],
+                where=[DELIVERED],
+                time_start="2026-12-01",
+                time_end="2026-12-01",
+                period=period,
+            )
+        ]
+    )
+
+    answer = result(events(chat(fake, ask), "How many orders were delivered?"))
+
+    assert _executed(fake) == [{"metrics": ["order_count"], "where": [DELIVERED]}]
+    assert answer["semantic_query"]["request"]["time_range"] is None
+    assert len(ask.asked) == 1, "dropped, not repaired"
+
+
+@pytest.mark.parametrize(
+    ("question", "period", "start", "end"),
+    [
+        ("How many orders were placed today?", "today", "2026-12-01", "2026-12-01"),
+        (
+            "How many orders were placed this month?",
+            "this month",
+            "2026-12-01",
+            "2026-12-31",
+        ),
+        (
+            "How many orders were placed last year?",
+            "Last year",
+            "2025-01-01",
+            "2025-12-31",
+        ),
+        (
+            "How many orders were placed in March, 2025?",
+            "March 2025",
+            "2025-03-01",
+            "2025-03-31",
+        ),
+    ],
+)
+def test_a_time_range_for_a_period_the_question_names_is_kept(
+    question: str, period: str, start: str, end: str
+) -> None:
+    fake, _ = wwi_system()
+    ask = FakeAsk(
+        [
+            reply(
+                metrics=["order_count"],
+                time_start=start,
+                time_end=end,
+                period=period,
+            )
+        ]
+    )
+
+    answer = result(events(chat(fake, ask), question))
+
+    bounds = {"start": start, "end": end}
+    assert _executed(fake) == [{"metrics": ["order_count"], "time_range": bounds}]
+    assert answer["semantic_query"]["request"]["time_range"] == bounds
+
+
+def test_a_period_quoted_from_the_standalone_question_keeps_its_range() -> None:
+    fake, _ = wwi_system()
+    ask = FakeAsk(
+        [
+            reply(
+                metrics=["order_count"],
+                time_start="2025-01-01",
+                time_end="2025-12-31",
+                period="in 2025",
+            )
+        ]
+    )
+
+    events(
+        chat(fake, ask),
+        "and the orders?",
+        processing_question="How many orders were placed in 2025?",
+    )
+
+    bounds = {"start": "2025-01-01", "end": "2025-12-31"}
+    assert _executed(fake) == [{"metrics": ["order_count"], "time_range": bounds}]
+
+
+def test_a_period_is_a_whole_word_of_the_question() -> None:
+    fake, _ = wwi_system()
+    ask = FakeAsk(
+        [
+            reply(
+                metrics=["order_count"],
+                time_start="2026-01-01",
+                time_end="2026-12-31",
+                period="year",
+            )
+        ]
+    )
+
+    events(chat(fake, ask), "How many orders are there per yearly contract?")
+
+    assert _executed(fake) == [{"metrics": ["order_count"]}]
 
 
 def test_a_refusal_of_the_plan_is_given_back_and_the_repair_runs() -> None:

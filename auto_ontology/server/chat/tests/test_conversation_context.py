@@ -234,3 +234,121 @@ def test_a_redrawn_answer_is_kept_as_its_chart_with_no_model_call(
         [turn] = conversation_dal._history(str(conversation_id))[-1:]
         assert turn.shown is not None
         assert (turn.shown.shown, list(turn.shown.rows)) == ("table", ROWS)
+
+
+GRAPH_ROWS = [
+    {"name": "Closing a month", "type": "Process", "state": "extracted", "id": "p1"},
+    {"name": "Handling a return", "type": "Process", "state": "extracted", "id": "p2"},
+]
+GRAPH = {
+    "query": "list",
+    "parameters": {"type": "Process", "offset": 0, "page_size": 50},
+    "resolved": {},
+    "rows": 2,
+    "total": 2,
+    "cut": False,
+    "ran": True,
+}
+
+
+def test_a_graph_answer_asked_as_a_chart_is_kept_as_its_chart_with_no_model_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_model(**_kwargs: Any) -> None:
+        raise AssertionError("a graph answer asks no model for its chart")
+
+    monkeypatch.setattr(chat, "analyze_and_visualize", no_model)
+    monkeypatch.setattr(chat, "is_visualization_enabled", lambda: True)
+    monkeypatch.setattr(chat, "_non_reasoning_llm", object())
+    conversation_id = uuid.uuid4()
+    prepared = conversation_dal.prepare_conversation(
+        conversation_id=conversation_id,
+        user_id=MEMBER,
+        question="How many Terms and Roles? As a bar chart.",
+        source="app",
+    )
+    conversation_dal.persist_assistant_result(
+        conversation_id=conversation_id,
+        user_id=MEMBER,
+        analytics_id=prepared.analytics_id,
+        response="There are 16 Terms and 4 roles.",
+        sql_code=None,
+        semantic_query={"kind": "graph", "graph": GRAPH, "rows": 2, "cut": False},
+    )
+    counted = [{"type": "Term", "count": 16}, {"type": "Role", "count": 4}]
+    answer = {
+        "response": "There are 16 Terms and 4 roles.",
+        "sql_response_from_db": [json.dumps(counted)],
+        "as_table": True,
+        "charts": [SPEC],
+    }
+
+    event = chat._build_charts_event(_slot(conversation_id), answer)
+
+    assert event is not None
+    assert chart_in(event["content"]) == SPEC
+    kept = conversation_dal.get_conversation(str(conversation_id), MEMBER)
+    assert kept is not None
+    assert chart_in(kept["messages"][-1]["content"]) == SPEC
+
+
+def test_a_graph_answer_is_kept_as_its_table_and_handed_back_with_its_query(
+    monkeypatch: pytest.MonkeyPatch, client: TestClient
+) -> None:
+    charted: list[Any] = []
+    monkeypatch.setattr(
+        chat, "analyze_and_visualize", lambda **kwargs: charted.append(kwargs)
+    )
+    monkeypatch.setattr(chat, "is_visualization_enabled", lambda: True)
+    monkeypatch.setattr(chat, "_non_reasoning_llm", object())
+    conversation_id = uuid.uuid4()
+    prepared = conversation_dal.prepare_conversation(
+        conversation_id=conversation_id,
+        user_id=MEMBER,
+        question="List the processes",
+        source="app",
+    )
+    message_id = conversation_dal.persist_assistant_result(
+        conversation_id=conversation_id,
+        user_id=MEMBER,
+        analytics_id=prepared.analytics_id,
+        response="There are 2 processes:",
+        sql_code=None,
+        semantic_query={"kind": "graph", "graph": GRAPH, "rows": 2, "cut": False},
+    )
+    answer = {
+        "response": "There are 2 processes:",
+        "sql_response_from_db": [json.dumps(GRAPH_ROWS)],
+        "as_table": True,
+    }
+
+    event = chat._build_charts_event(_slot(conversation_id), answer)
+    response = client.post(
+        "/api/chat/completions",
+        json={
+            "question": "and the next page?",
+            "conversation_id": str(conversation_id),
+        },
+        headers=_signed(MEMBER),
+    )
+
+    assert charted == []
+    assert event is not None and event["content"] == ""
+    assert json.loads(json.loads(event["sql_response"])[0]) == GRAPH_ROWS
+    assert response.status_code == 200
+    [(_, kwargs)] = Worker.submitted
+    assert kwargs["conversation_history"] == [
+        {
+            "question": "List the processes",
+            "response": "There are 2 processes:",
+            "sql_code": None,
+            "semantic_query": {"kind": "graph", "graph": GRAPH},
+            "message_id": message_id,
+            "shown": {
+                "shown": "table",
+                "columns": ["name", "type", "state", "id"],
+                "rows": GRAPH_ROWS,
+                "title": None,
+            },
+        }
+    ]

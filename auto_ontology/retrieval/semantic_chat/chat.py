@@ -26,6 +26,18 @@ data half is refused (no metric fits, no dimension, a drafted metric or a
 query refused after the repairs) is answered with what they state and
 which part the data could not answer, and why.
 
+A question about the ontology's structure (``graph``) is answered by one of
+the app's fixed graph queries (:mod:`.graph_queries`) on the generation the
+chat reads, which the reply names with its parameters: the answer's text is
+the app's sentence above the rows, which the router keeps as its table with
+no model call (``as_table``), or as the chart the question asks for
+(``charts``) when the rows hold a quantity; ``semantic_query.graph`` keeps
+the query, its parameters and what each name it gives was taken for. A
+question for the steps of a process the graph holds is answered by its
+process query even when the plan answered it from the documents, which
+pass over steps their passages do not show; the passages it cited stay the
+answer's sources.
+
 In a conversation the plan is shown its earlier turns (:mod:`.earlier`),
 and a reply about what one of them showed runs no query: a ``redraw``
 answer carries the turn's rows and ``redrawn``, the chart the router keeps
@@ -51,6 +63,7 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
@@ -66,7 +79,13 @@ from auto_ontology.hopsworks.semantic_project import (
     Project,
     QueryRequest,
 )
-from auto_ontology.retrieval.semantic_chat import citations, drafts, earlier, plan
+from auto_ontology.retrieval.semantic_chat import (
+    citations,
+    drafts,
+    earlier,
+    graph_queries,
+    plan,
+)
 from auto_ontology.retrieval.semantic_chat.documents import (
     DocumentRetriever,
     Offered,
@@ -76,6 +95,7 @@ from auto_ontology.retrieval.semantic_chat.documents import (
 from auto_ontology.retrieval.semantic_chat.gateway import ServedNames
 from auto_ontology.retrieval.semantic_chat.retrieve import Retrieved, Retriever
 from auto_ontology.store.context import GraphContextError
+from auto_ontology.utils.plural import plural
 
 logger = logging.getLogger(__name__)
 
@@ -83,15 +103,29 @@ RETRIEVE = "semantic_retrieve"
 PLAN = "semantic_plan"
 QUERY = "semantic_query"
 EXPLAIN = "semantic_explain"
+GRAPH = "semantic_graph"
 #: Labels of the steps, for the UI.
 NODE_LABELS = {
     RETRIEVE: "Finding metrics and dimensions",
     PLAN: "Writing the semantic query",
     QUERY: "Running the semantic query",
     EXPLAIN: "Answering from the result shown",
+    GRAPH: "Querying the ontology graph",
 }
 #: Repairs of a refused reply, at most (plan D42 step 6, D43 step 1).
 REPAIRS = 3
+#: A question for the steps of a process, and the words that name it. A
+#: ``document`` reply to one about a process the graph holds is answered by
+#: the graph's process query, which has every step in order.
+_STEPS_OF = re.compile(
+    r"\bsteps?\s+(?:of|in|for)\s+(?P<name>.+?)[\s?.!]*$", re.IGNORECASE
+)
+#: The explanation such an answer records.
+STEPS_FROM_THE_GRAPH = (
+    "The question asks for the steps of a process the graph holds: they are read "
+    "from the graph, complete and in order, and the passages that describe them "
+    "are kept as the answer's sources."
+)
 #: Rows an answer keeps, at most (plan D50).
 MAX_ROWS = 1000
 #: Rows the answer's text is written from, at most.
@@ -277,6 +311,9 @@ class SemanticChat:
     draft_turn: Callable[[], AbstractContextManager[Any]] = _default_lease
     documents: DocumentRetriever | None = None
     cite: Cite | None = _default_cite
+    graph: graph_queries.GraphQueries = field(
+        default_factory=graph_queries.GraphQueries
+    )
     _project: Project | None = field(default=None, init=False, repr=False)
 
     # -- the question -------------------------------------------------------
@@ -289,14 +326,14 @@ class SemanticChat:
             yield _step(RETRIEVE, "start")
             turn = self._gather(question)
             found = (
-                f"{len(turn.offer.metrics)} candidate metrics and "
-                f"{len(turn.offer.listing)} group-bys for listings from build "
-                f"{turn.build} of {turn.project.name}"
+                f"{plural(len(turn.offer.metrics), 'candidate metric')} and "
+                f"{plural(len(turn.offer.listing), 'group-by')} for listings from "
+                f"build {turn.build} of {turn.project.name}"
             )
             if turn.offered is not None:
                 found += (
-                    f"; {len(turn.offered.passages)} passages and "
-                    f"{len(turn.offered.items)} statements of documents"
+                    f"; {plural(len(turn.offered.passages), 'passage')} and "
+                    f"{plural(len(turn.offered.items), 'statement')} of documents"
                 )
                 if turn.offered.skipped:
                     found += f" ({'; '.join(turn.offered.skipped)})"
@@ -447,6 +484,15 @@ class SemanticChat:
             reply = self.ask(asked, schema)
             if reply is None:
                 raise _Stop("The model gave no answer to the question.")
+            if not plan.period_asked(reply, turn.offer):
+                logger.info(
+                    "Dropped the time range %s to %s: the question names no period",
+                    reply.time_start,
+                    reply.time_end,
+                )
+                reply = reply.model_copy(
+                    update={"time_start": None, "time_end": None, "period": None}
+                )
             with_documents |= bool(getattr(reply, "with_documents", False))
             with_documents |= bool((reply.counts or "").strip())
             counting |= bool((reply.counts or "").strip())
@@ -506,6 +552,25 @@ class SemanticChat:
                     "what is asked."
                 )
                 reason = drawn
+            elif (
+                offered
+                and reply.kind == plan.DOCUMENT
+                and (steps := self._steps_asked(question)) is not None
+            ):
+                assert isinstance(reply, plan.DocumentPlan)
+                yield _step(
+                    PLAN,
+                    "end",
+                    f'the steps of the process "{steps.name}", which the graph '
+                    "holds: a process query of the ontology graph",
+                )
+                yield from self._graph(
+                    turn,
+                    reply.model_copy(update={"explanation": STEPS_FROM_THE_GRAPH}),
+                    steps,
+                    self._cited(reply, offered),
+                )
+                return
             elif offered and reply.kind == plan.DOCUMENT:
                 assert isinstance(reply, plan.DocumentPlan)
                 reason = citations.check(reply.statements, offered, data=False)
@@ -528,6 +593,21 @@ class SemanticChat:
                     return
                 citing = True
                 uncited = reason
+            elif reply.kind == plan.GRAPH:
+                checked = graph_queries.check(reply.graph)
+                if isinstance(checked, str):
+                    reason = checked
+                    told = (
+                        f"The graph query cannot run: {checked}.\n"
+                        "Answer again with a graph query and parameters as the "
+                        "instructions give them, or choose another kind."
+                    )
+                else:
+                    yield _step(
+                        PLAN, "end", f"a {checked.query} query of the ontology graph"
+                    )
+                    yield from self._graph(turn, reply, checked)
+                    return
             elif reply.kind == plan.INFORMATION:
                 yield _step(PLAN, "end", "answered from the ontology")
                 yield self._result(turn, reply, response=reply.answer or "")
@@ -684,6 +764,116 @@ class SemanticChat:
             question, turn, reply, with_documents, response=response, kind="refused"
         )
 
+    # -- a graph query --------------------------------------------------------
+
+    def _steps_asked(self, question: Question) -> graph_queries.Asked | None:
+        """The graph's process query for a question that asks for the steps
+        of a process the graph holds, found by the graph's name lookup;
+        ``None`` for another question, a process it does not hold, or a
+        lookup past its time limit."""
+        for text in dict.fromkeys([question.question.strip(), question.text]):
+            found = _STEPS_OF.search(text)
+            if found is None:
+                continue
+            try:
+                process = self.graph.process_named(found.group("name"))
+            except graph_queries.TimedOut:
+                logger.info("The lookup of a process named in the question timed out")
+                return None
+            if process is not None:
+                values: dict[str, Any] = dict.fromkeys(plan.GraphAsked.model_fields)
+                values.update(query=graph_queries.PROCESS, name=process.name)
+                checked = graph_queries.check(plan.GraphAsked(**values))
+                return checked if isinstance(checked, graph_queries.Asked) else None
+        return None
+
+    def _cited(
+        self, reply: plan.DocumentPlan, offered: Offered
+    ) -> list[dict[str, Any]]:
+        """The passages ``reply`` cites, when its citations check out and
+        it states something; otherwise none."""
+        if citations.check(reply.statements, offered, data=False) is not None:
+            return []
+        if citations.states_nothing(reply.statements):
+            return []
+        return citations.compose(reply.statements, offered).passages
+
+    def _graph(
+        self,
+        turn: _Turn,
+        reply: plan.SemanticPlan,
+        asked: graph_queries.Asked,
+        passages: Sequence[Mapping[str, Any]] = (),
+    ) -> Iterator[dict[str, Any]]:
+        """The answer of a graph query: the sentence the app composes, and
+        its rows, which the router keeps as the answer's table with no
+        model call (``as_table``), or as the chart ``reply`` asks for
+        (``charts``) when they hold a number to draw; otherwise the sentence
+        says there is nothing to chart. A name that fits nothing ends the
+        answer with no query and no rows. ``passages`` are the documents'
+        passages that describe what the graph answered, kept as its
+        sources."""
+        yield _step(GRAPH, "start")
+        try:
+            found = self.graph.answer(asked)
+        except graph_queries.TimedOut as error:
+            raise _Stop(
+                "The graph query ran past "
+                f"{graph_queries.TIMEOUT_SECONDS:g} s and was stopped: {error}"
+            ) from error
+        yield _step(
+            GRAPH,
+            "end",
+            f"{plural(len(found.rows), 'row')} from the graph"
+            if found.ran
+            else "a name fits nothing in the graph, so no query ran",
+        )
+        text, charts = found.text, None
+        asked_chart = reply.chart
+        if found.rows and asked_chart and asked_chart.type.strip().lower() != "table":
+            shown = plan.Earlier(
+                number=0,
+                question=turn.offer.asked or turn.offer.question,
+                answer=found.text,
+                kind=plan.GRAPH,
+                columns=tuple(found.columns),
+                rows=tuple(found.rows),
+                graph=found.record(),
+            )
+            spec = (
+                earlier.chart(
+                    shown,
+                    asked_chart.model_copy(
+                        update={"type": asked_chart.type.strip().lower()}
+                    ),
+                )
+                if earlier.charted(shown)
+                else None
+            )
+            if isinstance(spec, dict):
+                charts = [spec]
+            elif spec is None:
+                text = f"{text} {earlier.NOTHING_TO_CHART}"
+            else:
+                text = f"{text} It is shown as a table: {spec}."
+        result = self._result(turn, reply, kind=plan.GRAPH, response=text)
+        answer = result["answer"]
+        record = answer["semantic_query"]
+        record["graph"] = found.record()
+        record["refers_to"] = self._reference(turn, reply)
+        if found.ran:
+            record["rows"] = len(found.rows)
+            record["cut"] = found.cut
+        if found.rows:
+            answer["sql_columns"] = found.columns
+            answer["sql_response_from_db"] = [json.dumps(found.rows, default=str)]
+            answer["as_table"] = True
+            if charts:
+                answer["charts"] = charts
+        if passages:
+            answer["passages"] = [dict(p, number=None) for p in passages]
+        yield result
+
     # -- a reply about an earlier turn ---------------------------------------
 
     def _unreferred(self, turn: _Turn, reply: plan.SemanticPlan) -> str | None:
@@ -729,6 +919,8 @@ class SemanticChat:
         result = self._result(turn, reply, kind=kind, response=response)
         record = result["answer"]["semantic_query"]
         record["request"] = before.request.record() if before.request else None
+        if before.graph is not None:
+            record["graph"] = dict(before.graph)
         record["refers_to"] = before.reference()
         return result
 
@@ -744,6 +936,9 @@ class SemanticChat:
         if shown not in plan.REDRAW_TYPES:
             return f"{asked.type} is none of {', '.join(plan.REDRAW_TYPES)}"
         charts = None
+        text = None
+        if shown != "table" and not earlier.charted(before):
+            shown, text = "table", earlier.nothing_to_chart(before)
         if shown != "table":
             spec = earlier.chart(before, asked.model_copy(update={"type": shown}))
             if isinstance(spec, str):
@@ -751,7 +946,7 @@ class SemanticChat:
             charts = [spec]
             shown = str(spec.get("type") or "kpi")
         result = self._about_earlier(
-            turn, reply, before, plan.REDRAW, earlier.drawn(before, shown)
+            turn, reply, before, plan.REDRAW, text or earlier.drawn(before, shown)
         )
         answer = result["answer"]
         answer["semantic_query"]["rows"] = len(before.rows)
@@ -812,7 +1007,9 @@ class SemanticChat:
                 continue
             missing = earlier.unstated(text, before.rows, defined)
             if not missing:
-                yield _step(EXPLAIN, "end", f"from the {len(before.rows)} rows shown")
+                yield _step(
+                    EXPLAIN, "end", f"from the {plural(len(before.rows), 'row')} shown"
+                )
                 yield self._about_earlier(turn, reply, before, plan.ABOUT_RESULT, text)
                 return
             reason = (
@@ -1057,7 +1254,9 @@ class SemanticChat:
             if used and offered:
                 answer["passages"] = citations.compose([], offered, used).passages
         yield _step(
-            QUERY, "end", f"{len(execution.rows)} rows from build {execution.build_id}"
+            QUERY,
+            "end",
+            f"{plural(len(execution.rows), 'row')} from build {execution.build_id}",
         )
         yield {"type": "result", "answer": answer}
 
@@ -1552,7 +1751,7 @@ def _plain(rows: Sequence[Mapping[str, Any]], record: Mapping[str, Any]) -> str:
     if len(rows) == 1 and len(rows[0]) == 1:
         [(column, value)] = rows[0].items()
         return f"{column}: {value}."
-    shown = f"{len(rows)} rows"
+    shown = plural(len(rows), "row")
     if record.get("cut"):
         shown = f"the first {len(rows)} of {record['rows']} rows"
     return f"Here is the result, {shown}."

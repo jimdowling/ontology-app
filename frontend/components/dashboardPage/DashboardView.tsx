@@ -13,6 +13,7 @@ import { PageHeader } from '@/common/PageHeader';
 import { SkeletonCard } from '@/common/Skeleton';
 import { ButtonTheme, Size } from '@/enums/button';
 import { EmptyStateVariant } from '@/enums/emptyState';
+import { t } from '@/lib/i18n';
 import type { Dashboard, DashboardTile } from '@/types/dashboard';
 import { TileCard } from './TileCard';
 import { TileQueryModal } from './TileQueryModal';
@@ -40,7 +41,7 @@ export const DashboardView = () => {
 		void dashboardApi.get().then((res) => {
 			if (!active) return;
 			if (res.error) {
-				setError(res.message ?? 'Failed to load the dashboard');
+				setError(res.message ?? t('dashboard.errors.loadFailed'));
 				return;
 			}
 			setDashboard(res.data);
@@ -58,11 +59,16 @@ export const DashboardView = () => {
 	const putTile = (tile: DashboardTile) =>
 		setDashboard(
 			(prev) =>
-				prev && { ...prev, tiles: prev.tiles.map((t) => (t.id === tile.id ? tile : t)) },
+				prev && {
+					...prev,
+					tiles: prev.tiles.map((each) => (each.id === tile.id ? tile : each)),
+				},
 		);
 
 	const dropTile = (id: string) =>
-		setDashboard((prev) => prev && { ...prev, tiles: prev.tiles.filter((t) => t.id !== id) });
+		setDashboard(
+			(prev) => prev && { ...prev, tiles: prev.tiles.filter((each) => each.id !== id) },
+		);
 
 	/** Runs one tile's query; resolves to the tile as it is now, or why it could not be asked. */
 	const refresh = async (id: string): Promise<{ tile: DashboardTile } | { failure: string }> => {
@@ -73,7 +79,7 @@ export const DashboardView = () => {
 			next.delete(id);
 			return next;
 		});
-		if (res.error) return { failure: res.message ?? 'The refresh failed' };
+		if (res.error) return { failure: res.message ?? t('dashboard.errors.refreshFailed') };
 		putTile(res.data);
 		return { tile: res.data };
 	};
@@ -81,11 +87,11 @@ export const DashboardView = () => {
 	const refreshOne = async (tile: DashboardTile) => {
 		const outcome = await refresh(tile.id);
 		if ('failure' in outcome) {
-			notify.error('Could not refresh the tile', outcome.failure);
+			notify.error(t('dashboard.notify.refreshFailed'), outcome.failure);
 		} else if (outcome.tile.refresh_error) {
-			notify.error('The tile is not current', outcome.tile.refresh_error.message);
+			notify.error(t('dashboard.notify.notCurrent'), outcome.tile.refresh_error.message);
 		} else {
-			notify.success('Tile refreshed', outcome.tile.title);
+			notify.success(t('dashboard.notify.refreshed'), outcome.tile.title);
 		}
 	};
 
@@ -107,11 +113,17 @@ export const DashboardView = () => {
 		await Promise.all(Array.from({ length: workers }, worker));
 		setRefreshingAll(false);
 		if (stale === 0) {
-			notify.success('Dashboard refreshed', `${current} of ${current} tiles are current`);
+			notify.success(
+				t('dashboard.notify.allRefreshed'),
+				t('dashboard.notify.allCurrent', { count: current }),
+			);
 		} else {
 			notify.error(
-				'Some tiles are not current',
-				`${current} of ${current + stale} tiles were refreshed`,
+				t('dashboard.notify.someNotCurrent'),
+				t('dashboard.notify.someRefreshed', {
+					count: current,
+					tiles: t('dashboard.tiles.count', { count: current + stale }),
+				}),
 			);
 		}
 	};
@@ -119,7 +131,7 @@ export const DashboardView = () => {
 	const rename = async (tile: DashboardTile, title: string) => {
 		const res = await dashboardApi.renameTile(tile.id, title);
 		if (res.error) {
-			notify.error('Could not rename the tile', res.message);
+			notify.error(t('dashboard.notify.renameFailed'), res.message);
 			return;
 		}
 		// A rename answers without the result, which the tile goes on showing.
@@ -127,22 +139,22 @@ export const DashboardView = () => {
 			(prev) =>
 				prev && {
 					...prev,
-					tiles: prev.tiles.map((t) =>
-						t.id === tile.id ? { ...t, title: res.data.title } : t,
+					tiles: prev.tiles.map((each) =>
+						each.id === tile.id ? { ...each, title: res.data.title } : each,
 					),
 				},
 		);
-		notify.success('Tile renamed', res.data.title);
+		notify.success(t('dashboard.notify.renamed'), res.data.title);
 	};
 
 	const remove = async (tile: DashboardTile) => {
 		const res = await dashboardApi.removeTile(tile.id);
 		if (res.error) {
-			notify.error('Could not remove the tile', res.message);
+			notify.error(t('dashboard.notify.removeFailed'), res.message);
 			return;
 		}
 		dropTile(tile.id);
-		notify.success('Tile removed', tile.title);
+		notify.success(t('dashboard.notify.removed'), tile.title);
 	};
 
 	const tiles = dashboard?.tiles ?? [];
@@ -151,14 +163,17 @@ export const DashboardView = () => {
 	return (
 		<div className="flex h-full w-full flex-col bg-background">
 			<PageHeader
-				title="Dashboard"
+				title={t('dashboard.page.title')}
 				icon={IconName.Dashboard}
-				description="Answers from the chat, kept as tiles for every member who may chat and refreshed from the semantic layer."
+				description={t('dashboard.page.description')}
 				actions={
 					tiles.length > 0 && dashboard != null ? (
 						<>
 							<span className="text-xs text-muted-foreground">
-								{tiles.length} of {dashboard.limits.tiles} tiles
+								{t('dashboard.page.tileCount', {
+									count: tiles.length,
+									limit: dashboard.limits.tiles,
+								})}
 							</span>
 							<Button
 								theme={ButtonTheme.Secondary}
@@ -168,7 +183,7 @@ export const DashboardView = () => {
 								disabled={busy}
 							>
 								{!refreshingAll && <Icon name={IconName.Refresh} />}
-								Refresh all
+								{t('dashboard.page.refreshAll')}
 							</Button>
 						</>
 					) : undefined
@@ -177,7 +192,11 @@ export const DashboardView = () => {
 
 			<div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
 				{dashboard == null && error == null && (
-					<div className={GRID_CLASS} role="status" aria-label="Loading the dashboard">
+					<div
+						className={GRID_CLASS}
+						role="status"
+						aria-label={t('dashboard.page.loading')}
+					>
 						<SkeletonCard rows={5} />
 						<SkeletonCard rows={5} />
 					</div>
@@ -187,10 +206,10 @@ export const DashboardView = () => {
 					<EmptyState
 						variant={EmptyStateVariant.Borderless}
 						icon={IconName.Warning}
-						title="Could not load the dashboard"
+						title={t('dashboard.errors.loadTitle')}
 						description={error}
 						action={{
-							label: 'Retry',
+							label: t('common.actions.retry'),
 							onClick: retry,
 							theme: ButtonTheme.Secondary,
 						}}
@@ -201,10 +220,10 @@ export const DashboardView = () => {
 					<EmptyState
 						variant={EmptyStateVariant.Dashed}
 						icon={IconName.Dashboard}
-						title="No tiles yet"
-						description="Ask a question in the chat. When its answer has a chart or a table, choose Add to dashboard under it, and it is kept here for every member who may chat."
+						title={t('dashboard.empty.title')}
+						description={t('dashboard.empty.description')}
 						action={{
-							label: 'Open the chat',
+							label: t('dashboard.empty.openChat'),
 							icon: IconName.ChatBubble,
 							onClick: () => navigate('/chat'),
 						}}

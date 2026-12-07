@@ -9,7 +9,11 @@ The factory copies two-line launchers into the system directory; each calls
 rest of Auto Ontology, because the schema and the model clients read their
 environment at import time:
 
-1. find and load ``ontology.yaml`` (``--config``, ``ONTOLOGY_CONFIG``, or ``./ontology.yaml``);
+1. find and load ``ontology.yaml`` (``--config``, ``ONTOLOGY_CONFIG``, or
+   ``./ontology.yaml``); arguments that name ``--config`` more than once are
+   refused (:func:`launch_arguments`), and a step of :data:`CONFIG_REQUIRED`
+   starts only from one ``--config`` that is not blank, as the app refuses
+   a documents job whose default arguments do otherwise;
 2. log in to Hopsworks and set ``ONTOLOGY_TABLE_PREFIX`` from the app's table prefix;
 3. for a job, set ``MYSQL_*`` from the member's online storage connector (the
    app gets them from the platform);
@@ -28,8 +32,9 @@ import multiprocessing
 import os
 import re
 import sys
+from collections.abc import Sequence
 from importlib import import_module
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 from urllib.parse import urlparse
 
 if TYPE_CHECKING:
@@ -47,10 +52,17 @@ JOB_MODULES = {
     "reset": "reset",
     "resolve": "resolve",
     "documents": "documents",
+    "translate": "translate_ui",
 }
 #: Steps whose cpu-mode embedding model loads on the first text they embed,
-#: not at start: a documents run that finds nothing changed embeds nothing.
-EMBED_WHEN_NEEDED = frozenset({"documents"})
+#: not at start: a documents run that finds nothing changed embeds nothing,
+#: and a translate run embeds nothing at all.
+EMBED_WHEN_NEEDED = frozenset({"documents", "translate"})
+#: Steps that never fall back to ``ONTOLOGY_CONFIG`` or ``./ontology.yaml``:
+#: a documents run reads the files its entries name as the member who runs
+#: it, so it reads only the entries of the system its job was made for, and
+#: a translate run writes beside the one ``ontology.yaml`` it is given.
+CONFIG_REQUIRED = frozenset({"documents", "translate"})
 
 
 def _arguments(value: Any) -> dict[str, str]:
@@ -102,18 +114,63 @@ def own_tables(config: OntologyConfig, table_prefix: str) -> str:
     return f"^(?:{'|'.join(alternatives)})"
 
 
-def bootstrap(argv: list[str], *, job: bool, embed_at_start: bool = True) -> list[str]:
-    """Prepare the process environment; returns the arguments left for the
-    step. Without ``embed_at_start`` the cpu mode's model loads when the
-    step first embeds."""
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--config")
+class ArgumentsRefused(ValueError):
+    """A launcher's arguments that do not name one ``ontology.yaml``."""
+
+
+class _Parser(argparse.ArgumentParser):
+    # argparse exits the process on an error; the app reads a job's
+    # arguments in a request.
+    def error(self, message: str) -> NoReturn:
+        raise ArgumentsRefused(message)
+
+
+def launch_arguments(
+    argv: Sequence[str], *, required: bool = False
+) -> tuple[str | None, list[str]]:
+    """The ``--config`` of a launcher's arguments, ``None`` when they name
+    none, and the arguments left for the step, as :func:`bootstrap` reads
+    them at start. Raises :class:`ArgumentsRefused` for more than one
+    ``--config`` (an abbreviation such as ``--conf`` is one), for arguments
+    it cannot read, such as a ``--config`` without a value, and, when
+    ``required``, for none or one that is blank."""
+    parser = _Parser(add_help=False)
+    parser.add_argument("--config", action="append")
     # Appended by Hopsworks to every scheduled run; no step uses them.
     parser.add_argument("-start_time")
     parser.add_argument("-end_time")
-    known, rest = parser.parse_known_args(argv)
-    if known.config:
-        os.environ["ONTOLOGY_CONFIG"] = known.config
+    known, rest = parser.parse_known_args(list(argv))
+    found = known.config or []
+    if len(found) > 1:
+        raise ArgumentsRefused(
+            f"--config is given {len(found)} times ({', '.join(found)}); "
+            "name one ontology.yaml"
+        )
+    if required and not found:
+        raise ArgumentsRefused("--config is not given; name the system's ontology.yaml")
+    if required and not found[0].strip():
+        raise ArgumentsRefused("--config is blank; name the system's ontology.yaml")
+    return (found[0] if found else None), rest
+
+
+def bootstrap(
+    argv: list[str],
+    *,
+    job: bool,
+    embed_at_start: bool = True,
+    config_required: bool = False,
+) -> list[str]:
+    """Prepare the process environment; returns the arguments left for the
+    step. Without ``embed_at_start`` the cpu mode's model loads when the
+    step first embeds. Exits with the reason for arguments
+    :func:`launch_arguments` refuses, ``required`` as
+    ``config_required`` says."""
+    try:
+        config_path, rest = launch_arguments(argv, required=config_required)
+    except ArgumentsRefused as refused:
+        sys.exit(f"Not started: {refused}")
+    if config_path:
+        os.environ["ONTOLOGY_CONFIG"] = config_path
 
     from auto_ontology.hopsworks import models
     from auto_ontology.hopsworks.client import feature_store, login
@@ -193,7 +250,10 @@ def job(step: str) -> None:
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     rest = bootstrap(
-        sys.argv[1:], job=True, embed_at_start=step not in EMBED_WHEN_NEEDED
+        sys.argv[1:],
+        job=True,
+        embed_at_start=step not in EMBED_WHEN_NEEDED,
+        config_required=step in CONFIG_REQUIRED,
     )
     module = import_module(f"auto_ontology.jobs.{JOB_MODULES[step]}")
     sys.exit(module.main(rest))

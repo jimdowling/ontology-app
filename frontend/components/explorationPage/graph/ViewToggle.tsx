@@ -6,6 +6,7 @@ import { Button } from '@/common/Button';
 import { Size, ButtonTheme } from '@/enums/button';
 import { Icon, IconName } from '@/common/icons';
 import { ExplorationLayer } from '@/enums/exploration';
+import { t } from '@/lib/i18n';
 
 type ViewToggleProps = {
 	layer: ExplorationLayer;
@@ -18,7 +19,7 @@ export const ViewToggle = ({ layer, onToggle }: ViewToggleProps) => {
 	return (
 		<Button theme={ButtonTheme.Secondary} size={Size.REGULAR} type="button" onClick={onToggle}>
 			<Icon name={isSemantic ? IconName.Database : IconName.Terms} />
-			Switch to {isSemantic ? 'data objects' : 'semantic objects'}
+			{t(isSemantic ? 'exploration.viewToggle.toData' : 'exploration.viewToggle.toSemantic')}
 		</Button>
 	);
 };

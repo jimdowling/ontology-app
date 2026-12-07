@@ -12,6 +12,7 @@ import { Popover } from '@/common/Popover';
 import { ButtonTheme, SelectButtonTheme, Size } from '@/enums/button';
 import { PopoverAlign } from '@/enums/popover';
 import { mergeSchemasIntoDatabase } from '@/lib/data/datasource-tree-merge';
+import { t } from '@/lib/i18n';
 import type { Database } from '@/types/datasources';
 
 export type DataFilterProps = {
@@ -129,14 +130,19 @@ export const DataFilter = ({ selected, onChange }: DataFilterProps) => {
 	// count here is of databases and schemas mixed, stored at whichever level
 	// describes the selection, so "Selected (2)" could mean two schemas or two
 	// whole databases.
-	const summary = selected === null ? 'All' : selected.length === 0 ? 'None' : 'Filtered';
+	const summary =
+		selected === null
+			? t('discovery.filter.all')
+			: selected.length === 0
+				? t('discovery.filter.none')
+				: t('discovery.filter.filtered');
 
 	const emptyMessage = failed
-		? 'Could not load databases'
+		? t('discovery.data.loadFailed')
 		: loading
-			? 'Loading databases…'
+			? t('discovery.data.loading')
 			: databases.length === 0
-				? 'No databases are connected'
+				? t('discovery.data.empty')
 				: null;
 
 	return (
@@ -152,7 +158,7 @@ export const DataFilter = ({ selected, onChange }: DataFilterProps) => {
 					theme={SelectButtonTheme.SelectField}
 					onClick={togglePanel}
 					aria-expanded={open}
-					aria-label="Filter by database or schema"
+					aria-label={t('discovery.data.label')}
 				>
 					<span className="truncate">{summary}</span>
 					<Icon
@@ -165,7 +171,9 @@ export const DataFilter = ({ selected, onChange }: DataFilterProps) => {
 			{() => (
 				<div className="flex flex-col">
 					<div className="flex items-center justify-between gap-2 px-2 py-1">
-						<span className="text-xs font-medium text-muted-foreground">Filter By</span>
+						<span className="text-xs font-medium text-muted-foreground">
+							{t('discovery.filter.filterBy')}
+						</span>
 						<Button
 							theme={ButtonTheme.Minimal}
 							size={Size.SMALL}
@@ -173,7 +181,9 @@ export const DataFilter = ({ selected, onChange }: DataFilterProps) => {
 							onClick={() => onChange(selected === null ? [] : null)}
 							disabled={emptyMessage !== null}
 						>
-							{selected === null ? 'Deselect All' : 'Select All'}
+							{selected === null
+								? t('discovery.filter.deselectAll')
+								: t('discovery.filter.selectAll')}
 						</Button>
 					</div>
 					{emptyMessage !== null ? (

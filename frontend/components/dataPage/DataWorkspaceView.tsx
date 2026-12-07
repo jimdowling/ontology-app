@@ -2,17 +2,23 @@
 // All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
-import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BackPanelLayout } from '@/common/BackPanelLayout';
 import type { NodePatch } from '@/api/types';
 import type { BreadcrumbItem } from '@/common/Breadcrumbs';
 import { EmptyState } from '@/common/EmptyState';
 import { IconName } from '@/common/icons';
+import { PageHeader } from '@/common/PageHeader';
+import { tabClass } from '@/common/Tabs';
+import { DocumentsDataView } from '@/components/documents/DocumentsDataView';
+import { DOCUMENTS_VIEW, documentsHref, indexedCount, kindFilterOf } from '@/lib/documents';
+import { documentQueries } from '@/lib/queries/documents';
 import { useBreadcrumbTrail } from '@/contexts/BreadcrumbContext';
 import { SkeletonBlock, SkeletonCard, SkeletonRows } from '@/common/Skeleton';
 import { DataModels } from '@/enums/datasources';
+import type { KindFilter } from '@/enums/documents';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import { TagItemType } from '@/enums/tags';
 import { ToastVariant } from '@/enums/toast';
@@ -35,8 +41,55 @@ import {
 	patchNodeInTree,
 } from '@/lib/data/datasource-tree-merge';
 import { datasources } from '@/api/datasources';
+import { t } from '@/lib/i18n';
 
 export type DataWorkspaceViewProps = Record<string, never>;
+
+/**
+ * The Data page's two views, as tabs at its head: the catalog, and the
+ * documents with how many files are indexed. The link to the documents keeps
+ * their kind filter while they are open. The count comes from the list the
+ * documents view reads anyway, and on the catalog from a count of its own,
+ * so a catalog visit never reads every document.
+ */
+const DataTabs = ({ documentsView, kind }: { documentsView: boolean; kind: KindFilter | null }) => {
+	const documents = useQuery({ ...documentQueries.list(), enabled: documentsView });
+	const counted = useQuery({ ...documentQueries.indexedCount(), enabled: !documentsView });
+	const listed = documents.data != null ? indexedCount(documents.data) : undefined;
+	const indexed = documentsView ? listed : (counted.data ?? undefined);
+	const tabs = [
+		{
+			label: t('data.tabs.catalog'),
+			href: '/data',
+			selected: !documentsView,
+			count: undefined,
+		},
+		{
+			label: t('data.tabs.documents'),
+			href: documentsHref({ kind }),
+			selected: documentsView,
+			count: indexed,
+		},
+	];
+	return (
+		<nav
+			aria-label={t('data.tabs.ariaLabel')}
+			className="flex flex-wrap items-center gap-x-1 gap-y-1"
+		>
+			{tabs.map(({ label, href, selected, count }) => (
+				<Link
+					key={label}
+					to={href}
+					aria-current={selected ? 'page' : undefined}
+					className={tabClass(selected)}
+				>
+					{label}
+					{count != null && <span className="text-muted-foreground">{count}</span>}
+				</Link>
+			))}
+		</nav>
+	);
+};
 
 type CatalogNodePatch = Partial<Database> & Partial<Schema> & Partial<Table> & Partial<Column>;
 
@@ -105,6 +158,7 @@ export function DataWorkspaceView() {
 	const navigate = useNavigate();
 	const [searchParams] = useSearchParams();
 	const rawFocus = searchParams.get('focus');
+	const documentsView = searchParams.get('view') === 'documents';
 	const treeFocusId = rawFocus != null && rawFocus.trim() !== '' ? rawFocus.trim() : null;
 
 	const [databases, setDatabases] = useState<Database[]>([]);
@@ -128,7 +182,7 @@ export function DataWorkspaceView() {
 		try {
 			const res = await datasources.getDBs();
 			if (res.error) {
-				setLoadError(res.message ?? 'Failed to load databases');
+				setLoadError(res.message ?? t('data.workspace.loadFailed'));
 				return;
 			}
 			const next = res.data ?? [];
@@ -279,7 +333,11 @@ export function DataWorkspaceView() {
 
 	// Breadcrumbs live in the top bar, so the workspace names the catalog node
 	// it has open rather than drawing a second trail of its own.
-	useBreadcrumbTrail(catalogTrail(treeFocusId, treeDatabases));
+	useBreadcrumbTrail(
+		documentsView
+			? [{ label: t('data.tabs.documents'), href: DOCUMENTS_VIEW }]
+			: catalogTrail(treeFocusId, treeDatabases),
+	);
 
 	// Merges a patch into the matching catalog node anywhere in the tree and
 	// bumps the epoch so the detail page rebuilds with the new values.
@@ -308,7 +366,7 @@ export function DataWorkspaceView() {
 	const handleSave = useCallback(
 		async (edits: Record<string, ComposerEditValue>) => {
 			if (focusedEntityId == null) {
-				return { error: true, message: 'No catalog node is selected' };
+				return { error: true, message: t('data.workspace.noNodeSelected') };
 			}
 			const { [TAGS_SECTION_ID]: tagEdit, ...nodeEdits } = edits;
 
@@ -317,7 +375,7 @@ export function DataWorkspaceView() {
 				if (nodePatch.owner_id === '') nodePatch.owner_id = null;
 				const res = await datasources.updateNode(focusedEntityId, nodePatch);
 				if (res.error) {
-					return { error: true, message: res.message ?? 'Failed to save changes' };
+					return { error: true, message: res.message ?? t('data.workspace.saveFailed') };
 				}
 				applyNodePatch(focusedEntityId, nodePatch as CatalogNodePatch);
 			}
@@ -361,7 +419,7 @@ export function DataWorkspaceView() {
 				description_certified: certified,
 			});
 			if (res.error) {
-				setCertError(res.message ?? 'Failed to update certification');
+				setCertError(res.message ?? t('data.workspace.certificationFailed'));
 				return;
 			}
 			setCertError(null);
@@ -376,7 +434,7 @@ export function DataWorkspaceView() {
 				description_certified: certified,
 			});
 			if (res.error) {
-				setCertError(res.message ?? 'Failed to update certification');
+				setCertError(res.message ?? t('data.workspace.certificationFailed'));
 				return;
 			}
 			setCertError(null);
@@ -387,8 +445,32 @@ export function DataWorkspaceView() {
 
 	const canEditFocusedCatalog = can(Permission.CatalogEdit);
 
+	const page = (body: ReactNode) => (
+		<div className="flex h-full w-full flex-col bg-background">
+			<PageHeader
+				title={t('data.page.title')}
+				icon={IconName.Database}
+				tabs={
+					<DataTabs
+						documentsView={documentsView}
+						kind={kindFilterOf(searchParams.get('kind'))}
+					/>
+				}
+			/>
+			<div className="flex min-h-0 flex-1">{body}</div>
+		</div>
+	);
+
+	if (documentsView) {
+		return page(
+			<main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+				<DocumentsDataView />
+			</main>,
+		);
+	}
+
 	if (loadError) {
-		return (
+		return page(
 			<div className="mx-auto flex w-full max-w-lg flex-1 flex-col items-center justify-center px-4 py-16 text-center">
 				<div className="rounded-lg border border-destructive/30 bg-card px-8 py-10 shadow-xl dark:shadow-none">
 					<div
@@ -398,19 +480,23 @@ export function DataWorkspaceView() {
 						⚠
 					</div>
 					<h2 className="text-lg font-semibold tracking-tight text-destructive-foreground">
-						Couldn&apos;t load databases
+						{t('data.workspace.loadErrorTitle')}
 					</h2>
 					<pre className="mt-4 max-w-full overflow-x-auto rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-left text-xs text-destructive-foreground/80">
 						{loadError}
 					</pre>
 				</div>
-			</div>
+			</div>,
 		);
 	}
 
 	if (loading && databases.length === 0) {
-		return (
-			<div className="flex h-full flex-1" role="status" aria-label="Loading databases">
+		return page(
+			<div
+				className="flex h-full flex-1"
+				role="status"
+				aria-label={t('data.workspace.loading')}
+			>
 				<aside className="w-72 border-r border-border p-4">
 					<SkeletonBlock className="mb-5 h-6 w-24" />
 					<SkeletonRows rows={8} />
@@ -419,25 +505,27 @@ export function DataWorkspaceView() {
 					<SkeletonCard rows={4} />
 					<SkeletonCard rows={4} />
 				</main>
-			</div>
+			</div>,
 		);
 	}
 
 	if (!workspaceDb) {
-		return (
-			<EmptyState
-				variant={EmptyStateVariant.Borderless}
-				icon={IconName.Database}
-				title="No Databases Found"
-			/>
+		return page(
+			<div className="flex flex-1 flex-col">
+				<EmptyState
+					variant={EmptyStateVariant.Borderless}
+					icon={IconName.Database}
+					title={t('data.workspace.empty')}
+				/>
+			</div>,
 		);
 	}
 
-	return (
+	return page(
 		<BackPanelLayout
-			panelAriaLabel="Datasource tree"
-			expandAriaLabel="Expand explorer"
-			collapseAriaLabel="Collapse explorer"
+			panelAriaLabel={t('data.tree.ariaLabel')}
+			expandAriaLabel={t('data.workspace.expandExplorer')}
+			collapseAriaLabel={t('data.workspace.collapseExplorer')}
 			panel={
 				<DataTree
 					key="data-catalog-tree"
@@ -468,6 +556,6 @@ export function DataWorkspaceView() {
 				variant={ToastVariant.Error}
 				onClose={() => setCertError(null)}
 			/>
-		</BackPanelLayout>
+		</BackPanelLayout>,
 	);
 }

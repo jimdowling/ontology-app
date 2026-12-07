@@ -22,6 +22,7 @@ import { ComposerSectionKind } from '@/enums/datasources';
 import type { TagItemType } from '@/enums/tags';
 import type { ComposerEntityTagsSection } from '@/types/composer-section';
 import type { TagChip } from '@/types/tags';
+import { t } from '@/lib/i18n';
 
 /**
  * Section id the tags card stages its edit under, and so the key
@@ -80,7 +81,7 @@ export const entityTagsSection = (
 ): ComposerEntityTagsSection => ({
 	type: ComposerSectionKind.ENTITY_TAGS,
 	id: TAGS_SECTION_ID,
-	title: 'Tags',
+	title: t('common.tagsSection.title'),
 	tags: tags ?? [],
 	options,
 	editable: true,
@@ -136,7 +137,7 @@ export const syncTags = async ({
 	for (const write of writes) {
 		const res = await write();
 		if (res.error) {
-			return { error: res.message ?? 'Failed to update tags', tags };
+			return { error: res.message ?? t('common.tagsSection.updateFailed'), tags };
 		}
 		tags = res.data ?? tags;
 	}

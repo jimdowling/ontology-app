@@ -12,7 +12,7 @@ configurations, prompts, one row per chat conversation, the job lease, the
 accepted history of the graph and of its vectors (``ontology_checkpoint``),
 the description-suggestion cache, the compile history, the metrics drafted
 in chat, an owner's requests of the documents, the dashboard's tiles, the
-schema steps, and the conversation transcript tables, which the fork does not
+command chat's history, the schema steps, and the conversation transcript tables, which the fork does not
 offer (plan D30) and keeps as they were. A chat's messages and the questions'
 analytics are files (:mod:`auto_ontology.infra.chat_files`, plan D50), and so
 is what a tile's query returned (:mod:`auto_ontology.infra.dashboard_files`).
@@ -113,6 +113,10 @@ _NOW = text("CURRENT_TIMESTAMP(6)")
 #: Such an item is declared here like any other, and left out of its table's
 #: create step, whose text was recorded before it existed.
 ADDED_BY = "added_by"
+#: ``info`` key naming the alteration step that drops a constraint its table's
+#: create step made. Such a constraint stays declared, since the create's text
+#: keeps it.
+DROPPED_BY = "dropped_by"
 
 
 def _name(table: str) -> str:
@@ -690,6 +694,21 @@ document_requests = _table(
     ),
 )
 
+# What the app made of a documents entry whose kinds say ``auto``: the kinds
+# the system's fast model answered for it on the first documents run that
+# listed a file under it, with the model's reason, or no kinds and why when
+# it gave none, which has the entry read as ``other``. Written once, so a
+# later run asks no model again. Keyed by the 32-hex key of the entry's
+# project-relative path, which ontology.yaml lists once.
+document_entry_kinds = _table(
+    "document_entry_kinds",
+    Column("entry_id", String(32), primary_key=True),
+    Column("path", Text, nullable=False),
+    Column("kinds", JSONList(), nullable=True),
+    Column("reason", Bounded(255), nullable=False),
+    Column("classified_at", UTCDateTime, nullable=False),
+)
+
 # The tiles of the system's one dashboard: chat answers that ran a query of
 # the semantic layer, saved by the members who may chat and shared between
 # them. A row is what a tile is; what its query returned is a file
@@ -723,6 +742,91 @@ dashboard_tiles = _table(
     Column("refresh_failed_at", UTCDateTime, nullable=True),
 )
 
+#: What became of a command of the Taxonomy and Processes views' chat:
+#: ``proposed`` while its preview waits for Apply or Cancel, ``applying``
+#: from the moment its write is made until it is accepted or fails,
+#: ``refused`` when it planned nothing or an apply refused it, ``stale`` when
+#: an object it read changed before the apply, ``expired`` when its preview
+#: was no longer held.
+COMMAND_STATES = (
+    "proposed",
+    "applied",
+    "cancelled",
+    "refused",
+    "stale",
+    "expired",
+    "applying",
+)
+#: The alteration that added ``applying`` and the apply's operation id.
+COMMAND_APPLYING_STEP = "alter:command_history:applying"
+
+
+def _state_in(states: tuple[str, ...]) -> str:
+    return "state IN ({})".format(", ".join(f"'{state}'" for state in states))
+
+
+# The command chat of the Taxonomy and Processes views
+# (auto_ontology.dal.command_history): one row per command a member gave in
+# one view of one system, with the chat's answer, the summaries of the
+# operations its preview showed and what became of it. Only what a preview
+# shows, names, counts, states and the text the member gave, never a value
+# of the data. A member's view keeps its newest 200 rows. No foreign key, so
+# the long text is TEXT, stored beside the row.
+command_history = _table(
+    "command_history",
+    _id(),
+    # A Hopsworks username. `member` and `system` are reserved words in MySQL 8.
+    Column("username", ID, nullable=False),
+    Column("system_slug", SHORT, nullable=False),
+    Column("tab", String(16), nullable=False),
+    Column("command", Text, nullable=False),
+    Column("answer", MEDIUMTEXT, nullable=False),
+    # [{op, summary, count}] of the preview; null when it planned nothing.
+    Column("operations", JSONValue(medium=True), nullable=True),
+    Column("objects", Integer, nullable=False, server_default=text("0")),
+    # The id the app holds the preview under while it is proposed
+    # (auto_ontology.server.commands.previews), which Apply and Cancel name.
+    Column("preview", ID, nullable=True),
+    Column("state", SHORT, nullable=False),
+    # The generation of the graph the apply was published in.
+    Column("generation", BigInteger, nullable=True),
+    # {done, skipped} of an apply.
+    Column("outcome", JSONValue(medium=True), nullable=True),
+    # Why it was refused, stale or expired, as the member was told.
+    Column("reason", Text, nullable=True),
+    # Written by the app, to the microsecond, which orders a thread.
+    Column("created_at", UTCDateTime, nullable=False),
+    Column("decided_at", UTCDateTime, nullable=True),
+    # The graph write of the apply, from the moment it is applying: the
+    # operation id the history of the graph accepts a generation with
+    # (ontology_checkpoint.operation_id).
+    Column("operation_id", ID, nullable=True, info={ADDED_BY: COMMAND_APPLYING_STEP}),
+    # The create step's check, without applying.
+    CheckConstraint(
+        _state_in(COMMAND_STATES[:-1]),
+        name="state_value",
+        info={DROPPED_BY: COMMAND_APPLYING_STEP},
+    ),
+    CheckConstraint(
+        _state_in(COMMAND_STATES),
+        name="states",
+        info={ADDED_BY: COMMAND_APPLYING_STEP},
+    ),
+    Index("ix_command_history_thread", "username", "system_slug", "tab", "created_at"),
+    Index("ix_command_history_preview", "preview"),
+)
+
+# One row per thread of command_history, a member's view of a system, which
+# every transaction that adds entries to the thread or deletes them locks
+# first (SELECT ... FOR UPDATE): two commands recorded at once would each
+# count the thread without the other's entry, and keep 201.
+command_thread = _table(
+    "command_thread",
+    Column("username", ID, primary_key=True),
+    Column("system_slug", SHORT, primary_key=True),
+    Column("tab", String(16), primary_key=True),
+)
+
 # The source of truth for which migration steps have landed; see
 # auto_ontology.dal.migrations.
 schema_version = _table(
@@ -750,11 +854,14 @@ __all__ = [
     "ANALYSIS_STATE_SUGGESTED",
     "ANALYSIS_SUGGESTED",
     "CHECKPOINT_STATES",
+    "COMMAND_APPLYING_STEP",
+    "COMMAND_STATES",
     "CONVERSATION_EDGE_TYPES",
     "CONVERSATION_NODE_KINDS",
     "CONVERSATION_NODE_SUBJECT",
     "CONVERSATION_NODE_TIMESTAMP",
     "CONVERSATION_SEMANTIC_ROLES",
+    "DROPPED_BY",
     "GROUP_ROLE_ADMIN",
     "GROUP_ROLE_VIEWER",
     "GroupRole",
@@ -774,6 +881,7 @@ __all__ = [
     "RUN_FAILED",
     "RUN_SUCCEEDED",
     "TABLE_PREFIX",
+    "command_history",
     "configurations",
     "conversation",
     "conversation_edge",

@@ -12,6 +12,7 @@ import { DetailLinkButton } from '@/common/DetailLinkButton';
 import { PropertyRow } from '@/common/PropertyRow';
 import { Text } from '@/common/Text';
 import { TextVariant } from '@/enums/text';
+import { t } from '@/lib/i18n';
 import type {
 	DataExplorationGraph,
 	ExplorationDataNode,
@@ -83,7 +84,7 @@ export const ActiveDataCard = ({
 	<section className="absolute right-4 top-20 bottom-28 z-20 flex w-[380px] flex-col overflow-hidden rounded-lg border border-border bg-card shadow-xl">
 		<header className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2.5">
 			<p className="text-xs font-semibold text-foreground">
-				Showing info on this Data Object
+				{t('exploration.dataCard.showing')}
 			</p>
 			<Button
 				theme={ButtonTheme.IconNeutral}
@@ -91,7 +92,7 @@ export const ActiveDataCard = ({
 				iconOnly
 				type="button"
 				onClick={onClose}
-				aria-label="Close data object details"
+				aria-label={t('exploration.dataCard.close')}
 			>
 				<Icon name={IconName.Close} className="h-4 w-4" />
 			</Button>
@@ -116,37 +117,40 @@ export const ActiveDataCard = ({
 					type="button"
 					onClick={onView}
 				>
-					View in Data
+					{t('exploration.dataCard.view')}
 				</Button>
 			</div>
 			<div className="flex flex-col gap-2">
-				<PropertyRow label="Name" value={node.name} />
-				<PropertyRow label="Description" value={node.description ?? ''} />
-				<PropertyRow label="ID" value={node.id} monospace />
+				<PropertyRow label={t('common.fields.name')} value={node.name} />
+				<PropertyRow
+					label={t('common.fields.description')}
+					value={node.description ?? ''}
+				/>
+				<PropertyRow label={t('exploration.card.id')} value={node.id} monospace />
 			</div>
 			<div className="grid grid-cols-2 gap-2">
 				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground">
-					Columns: {node.columnsCount}
+					{t('exploration.dataCard.columns', { count: node.columnsCount })}
 					<DetailLinkButton
 						count={node.columnsCount}
 						onClick={onShowColumns}
-						label="View Columns"
+						label={t('exploration.dataCard.viewColumns')}
 					/>
 				</span>
 				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground">
-					Terms: {node.termsCount}
+					{t('exploration.dataCard.terms', { count: node.termsCount })}
 					<DetailLinkButton
 						count={node.termsCount}
 						onClick={onShowTerms}
-						label="View Terms"
+						label={t('exploration.dataCard.viewTerms')}
 					/>
 				</span>
 				<span className="flex items-center justify-between gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground">
-					Related Tables: {node.relationshipCount}
+					{t('exploration.dataCard.relatedTables', { count: node.relationshipCount })}
 					<DetailLinkButton
 						count={node.relationshipCount}
 						onClick={onShowRelationships}
-						label="View Related Tables"
+						label={t('exploration.dataCard.viewRelatedTables')}
 					/>
 				</span>
 			</div>

@@ -10,6 +10,7 @@ files, of the dataset API that serves them and of an embedding model."""
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 import sqlite3
@@ -25,7 +26,13 @@ import pandas as pd
 import pytest
 
 from auto_ontology.documents.reader import MAX_BYTES
-from auto_ontology.documents.sources import DatasetFiles, FileInfo, too_large
+from auto_ontology.documents.sources import (
+    DatasetFiles,
+    FileInfo,
+    Keep,
+    Screen,
+    too_large,
+)
 from auto_ontology.hopsworks.tests import alias_fakes
 
 
@@ -137,6 +144,8 @@ class FeatureStore(alias_fakes.FeatureStore):
         return found if found is None or getattr(found, "saved", True) else None
 
     def sql(self, query: str, dataframe_type: str, online: bool) -> pd.DataFrame:
+        """The rows as the online table answers: a ``timestamp`` in whole
+        seconds, the fraction cut, without a zone (UTC)."""
         assert online and dataframe_type == "pandas"
         self.queries.append(query)
         (table,) = re.findall(r"FROM `(\w+)_1`", query)
@@ -144,7 +153,12 @@ class FeatureStore(alias_fakes.FeatureStore):
         with sqlite3.connect(":memory:") as connection:
             group.frame.to_sql(f"{group.name}_1", connection, index=False)
             times = [f.name for f in group.features if f.type == "timestamp"]
-            return pd.read_sql_query(query, connection, parse_dates=times)
+            frame = pd.read_sql_query(query, connection, parse_dates=times)
+        for name in times:
+            if name in frame:
+                kept = pd.to_datetime(frame[name], utc=True).dt.floor("s")
+                frame[name] = kept.dt.tz_convert(None)
+        return frame
 
 
 def cosine(a: Any, b: Any) -> float:
@@ -178,23 +192,79 @@ class Embedder:
 
 @dataclass
 class Files:
-    """The project's files: path to bytes and modification time."""
+    """The project's files: path to bytes and modification time.
+    ``refused`` holds, by member, the files and directories HopsFS refuses
+    their own user: a file they may not read, a directory they may not list
+    or open, with everything below it. ``asked`` keeps each question about
+    a member's access, ``(member, paths)``; one about a member in
+    ``strangers`` is answered as Hopsworks answers it for a user who is not
+    a member of the project, and one while ``down`` fails."""
 
     files: dict[str, tuple[bytes, datetime]] = field(default_factory=dict)
     reads: list[str] = field(default_factory=list)
     unlistable: set[str] = field(default_factory=set)
+    refused: dict[str, set[str]] = field(default_factory=dict)
+    asked: list[tuple[str, list[str]]] = field(default_factory=list)
+    strangers: set[str] = field(default_factory=set)
+    down: bool = False
+
+    def stat(self, path: str) -> FileInfo | None:
+        if path in self.files:
+            data, when = self.files[path]
+            return FileInfo(path, len(data), when)
+        if any(name.startswith(f"{path}/") for name in self.files):
+            return FileInfo(path, 0, None, directory=True)
+        return None
+
+    def access(self, member: str, paths: list[str]) -> dict[str, bool]:
+        """Whether HopsFS lets ``member`` read each of ``paths``, as the
+        files access endpoint answers."""
+        self.asked.append((member, list(paths)))
+        if self.down:
+            raise ConnectionError("Hopsworks is not answering")
+        closed = self.refused.get(member, set())
+
+        def readable(path: str) -> bool:
+            parts = path.split("/")
+            return self.stat(path) is not None and not any(
+                "/".join(parts[:depth]) in closed for depth in range(1, len(parts) + 1)
+            )
+
+        if member in self.strangers:
+            return dict.fromkeys(paths, False)
+        return {path: readable(path) for path in paths}
 
     def put(self, path: str, data: bytes, when: datetime | None = None) -> None:
         self.files[path] = (data, when or datetime(2026, 12, 1, tzinfo=UTC))
 
-    def list(self, path: str) -> list[FileInfo]:
+    def list(
+        self,
+        path: str,
+        recursive: bool = True,
+        limit: int | None = None,
+        keep: Keep | None = None,
+        screen: Screen | None = None,
+    ) -> list[FileInfo]:
         if path in self.unlistable:
             raise ConnectionError(f"listing {path} failed")
-        return [
+        found = [
             FileInfo(name, len(data), when)
             for name, (data, when) in sorted(self.files.items())
-            if name == path or name.startswith(path + "/")
+            if name == path
+            or (
+                name.startswith(path + "/")
+                and (recursive or "/" not in name[len(path) + 1 :])
+            )
         ]
+        if keep is not None:
+            found = [info for info in found if info.path == path or keep(info)]
+        if screen is not None:
+            below = [info for info in found if info.path != path]
+            allowed = {info.path for info in screen(below)} if below else set()
+            found = [
+                info for info in found if info.path == path or info.path in allowed
+            ]
+        return found if limit is None else found[: limit + 1]
 
     def read(self, path: str, max_bytes: int = MAX_BYTES) -> bytes:
         self.reads.append(path)
@@ -244,13 +314,18 @@ class Download:
 class DatasetApi:
     """The dataset API of project ``sales`` over ``files``, as the client's
     ``_send_request`` answers it: a stat, a page of a listing and a streamed
-    download. ``sizes`` are listed sizes other than the files' own, and
-    ``errors`` what a stat or listing of a path raises."""
+    download, and the factories' files access endpoint, which answers what
+    ``files`` says a member may read (:meth:`Files.access`): 404 for one
+    of its ``strangers``, 500 while it is ``down``. ``sizes`` are listed
+    sizes other than the files' own,
+    ``errors`` what a stat or listing of a path raises, and ``pages`` the
+    path and offset of each page of a listing asked for."""
 
     files: Files
     sizes: dict[str, int] = field(default_factory=dict)
     errors: dict[str, Exception] = field(default_factory=dict)
     downloads: list[Download] = field(default_factory=list)
+    pages: list[tuple[str, int]] = field(default_factory=list)
     _project_id: int = 119
 
     def _send_request(
@@ -259,7 +334,21 @@ class DatasetApi:
         path_params: list[Any],
         query_params: dict[str, Any] | None = None,
         stream: bool = False,
+        headers: dict[str, str] | None = None,
+        data: str | None = None,
     ) -> Any:
+        if path_params == ["project", 119, "factories", "files", "access"]:
+            assert method == "POST" and headers == {"content-type": "application/json"}
+            asked = json.loads(data or "{}")
+            member = asked["member"]
+            if member in self.files.strangers:
+                raise ApiError(member, 404, 150023)
+            try:
+                found = self.files.access(member, asked["paths"])
+            except ConnectionError:
+                raise ApiError(member, 500, 110000) from None
+            items = [{"path": p, "readable": r} for p, r in found.items()]
+            return {"items": items, "count": len(items)}
         assert method == "GET" and path_params[:3] == ["project", 119, "dataset"]
         if path_params[3:5] == ["download", "with_auth"]:
             (path,) = path_params[5:]
@@ -272,15 +361,18 @@ class DatasetApi:
         (path,) = path_params[3:]
         if path in self.errors:
             raise self.errors[path]
-        inside = [n for n in self.files.files if n == path or n.startswith(path + "/")]
+        prefix = f"{path}/" if path else ""
+        inside = [n for n in self.files.files if n == path or n.startswith(prefix)]
         if not inside:
             raise ApiError(path)
         if (query_params or {}).get("action") != "listing":
+            if "/" not in path and (query_params or {}).get("expand") != "inodes":
+                # A top-level dataset's stat, without its inode's attributes.
+                return {"name": path, "attributes": {}}
             return {"attributes": self._attributes(path)}
-        children = sorted(
-            {f"{path}/{n[len(path) + 1 :].split('/')[0]}" for n in inside}
-        )
+        children = sorted({f"{prefix}{n[len(prefix) :].split('/')[0]}" for n in inside})
         offset, limit = query_params["offset"], query_params["limit"]
+        self.pages.append((path, offset))
         return {
             "count": len(children),
             "items": [
@@ -290,12 +382,13 @@ class DatasetApi:
         }
 
     def _attributes(self, path: str) -> dict[str, Any]:
-        if path not in self.files.files:
-            return {"path": f"/Projects/sales/{path}", "dir": True}
+        directory = path not in self.files.files
+        found = {"path": f"/Projects/sales/{path}", "dir": directory}
+        if directory:
+            return found
         data, when = self.files.files[path]
         return {
-            "path": f"/Projects/sales/{path}",
-            "dir": False,
+            **found,
             "size": self.sizes.get(path, len(data)),
             "modificationTime": int(when.timestamp() * 1000),
         }

@@ -20,6 +20,8 @@ export type ChatMessage = {
 	semanticQuery?: SemanticQuery;
 	/** The metric drafted for a question no metric answered. */
 	draft?: MetricDraft;
+	/** Its asker stopped the question before it was answered; only on a question. */
+	stopped?: boolean;
 	timestamp: number;
 };
 
@@ -106,7 +108,18 @@ export type ChartsEvent = {
 	sql_response?: string | null;
 };
 
-export type ChatStreamEvent = StepEvent | SqlEvent | ResultEvent | ErrorEvent | ChartsEvent;
+/** The asker stopped the question: nothing more of the run comes, and nothing of it was kept. */
+export type StoppedEvent = {
+	type: 'stopped';
+};
+
+export type ChatStreamEvent =
+	| StepEvent
+	| SqlEvent
+	| ResultEvent
+	| ErrorEvent
+	| ChartsEvent
+	| StoppedEvent;
 
 export type GraphStep = {
 	node: string;
