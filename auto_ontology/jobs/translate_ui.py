@@ -102,7 +102,8 @@ Rules:
   untranslated, once each, moved where {name} word order puts it.
 - Keep these names as they are: {", ".join(PRODUCT_NAMES)}.
 - An entry whose English is an object is a plural chosen by {{count}}: answer an object
-  with exactly the forms {plural}, each a whole text with the English's placeholders.
+  with exactly the forms {plural}, each a whole text with the placeholders of its
+  English form; a form the English does not have takes those of its "other".
 - Add no HTML, markdown, quotes or notes the English does not have; keep its
   punctuation, such as a trailing colon or an ellipsis (…).
 - Answer with one JSON object that maps every key below to its translation, and
@@ -154,8 +155,8 @@ def check(source: Message, answer: object, language: str) -> tuple[Message | Non
     english_texts = forms(source)
     longest = max(len(text) for text in english_texts)
     names = placeholders(source)
-    found: set[str] = set()
-    for text in forms(translated):
+    texts = translated.items() if isinstance(translated, dict) else [(None, translated)]
+    for form, text in texts:
         if not text.strip() and longest:
             return None, "the text is empty"
         if any(
@@ -174,16 +175,26 @@ def check(source: Message, answer: object, language: str) -> tuple[Message | Non
         own = set(re.findall(r"\{(\w+)\}", text))
         if not own <= names or text.count("{") != text.count("}"):
             return None, _placeholders_reason(names)
-        found |= own
-    if found != names:
-        return None, _placeholders_reason(names)
+        required = placeholders(_english_form(source, form))
+        if not required <= own:
+            return None, _placeholders_reason(required, form)
     return translated, ""
 
 
-def _placeholders_reason(names: set[str]) -> str:
+def _english_form(source: Message, form: str | None) -> Message:
+    """The English a translated ``form`` stands for: the form of that name,
+    or ``other`` for a form English does not have, such as ``many``."""
+    if isinstance(source, str) or form is None:
+        return source
+    return source.get(form, source["other"])
+
+
+def _placeholders_reason(names: set[str], form: str | None = None) -> str:
     if not names:
         return "it has no placeholders in braces: write none"
     kept = ", ".join(f"{{{name}}}" for name in sorted(names))
+    if form is not None:
+        return f"keep the placeholders {kept} in the form {form}"
     return f"keep the placeholders {kept} exactly"
 
 

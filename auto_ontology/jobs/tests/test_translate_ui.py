@@ -304,6 +304,64 @@ def test_check_holds_each_answer_to_its_english(
         assert translated is not None and found == ""
 
 
+#: The removal dialog's count of the files that leave, as the app ships it.
+FILES_LEAVE = ui_messages.english()["documents.remove.filesLeave"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (
+            {
+                "one": "{count} fichier quitte l'index et l'ontologie.",
+                "many": "Des fichiers quittent l'index et l'ontologie.",
+                "other": "Les fichiers quittent l'index et l'ontologie.",
+            },
+            "keep the placeholders {count} in the form many",
+        ),
+        (
+            {
+                "one": "{count} fichier quitte l'index et l'ontologie.",
+                "many": "{count} de fichiers quittent l'index et l'ontologie.",
+                "other": "Les fichiers quittent l'index et l'ontologie.",
+            },
+            "keep the placeholders {count} in the form other",
+        ),
+        (
+            {
+                "one": "Le fichier quitte l'index et l'ontologie.",
+                "many": "{count} de fichiers quittent l'index et l'ontologie.",
+                "other": "{count} fichiers quittent l'index et l'ontologie.",
+            },
+            "keep the placeholders {count} in the form one",
+        ),
+    ],
+)
+def test_each_plural_form_keeps_the_placeholders_of_its_english_form(
+    answer: dict[str, str], reason: str
+) -> None:
+    """The removal dialog's count kept in some forms only: a French many
+    takes the English other's placeholders."""
+    assert all("{count}" in text for text in FILES_LEAVE.values())
+
+    translated, found = check(FILES_LEAVE, answer, "fr")
+
+    assert translated is None
+    assert found == reason
+
+
+def test_a_form_whose_english_has_no_count_may_leave_it_out() -> None:
+    english = {"one": "One order", "other": "{count} orders"}
+    answer = {
+        "one": "Une commande",
+        "many": "{count} de commandes",
+        "other": "{count} commandes",
+    }
+    assert check(english, answer, "fr") == (answer, "")
+    with_count = {**answer, "one": "{count} commande"}
+    assert check(english, with_count, "fr") == (with_count, "")
+
+
 def test_a_plural_answer_keeps_only_the_forms_the_language_needs() -> None:
     translated, _ = check(
         {"one": "{count} order", "other": "{count} orders"},
