@@ -192,6 +192,108 @@ def test_another_data_owner_is_refused_the_owners_home(
     )
 
 
+def test_another_member_chooses_only_what_their_hopsfs_user_may_read(
+    client, files: Files, system: Path, monkeypatch
+) -> None:
+    """The app reads the project as the owner. The owner's salaries file,
+    a board directory closed to the dataset's group and minutes of another
+    group are the owner's to read and not the curator's: the curator is not
+    shown them, counted them, sent them to the model or refused for them,
+    and a directory the curator adds leaves them out."""
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    salaries, minutes = f"{ROOT}/wwi_salaries.md", f"{ROOT}/wwi_minutes.md"
+    board = f"{ROOT}/board"
+    files.put(salaries, b"# Salaries\n", WHEN)
+    files.put(minutes, b"# Minutes\n", WHEN)
+    files.put(f"{board}/wwi_board_pack.md", b"# Board pack\n", WHEN)
+    files.modes[salaries] = ("sales__Resources", "rw-------")
+    files.modes[minutes] = ("sales__board", "rw-r-----")
+    files.modes[board] = ("sales__Resources", "rwx------")
+    model = Model(
+        FileKinds={"files": [{"path": "x", "kind": "guide", "reason": "Desk"}]},
+        Patterns={"include": ["*.md"], "exclude": [], "explanation": "Markdown"},
+    )
+    monkeypatch.setattr(files_router, "_ask", model)
+    owner, curator = _signed(OWNER), _signed(CURATOR)
+    closed = {"wwi_salaries.md", "wwi_minutes.md", "board"}
+
+    def names(listing: dict) -> set[str]:
+        return {item["name"] for item in listing["data"]}
+
+    shown = client.get("/api/project-files", params={"path": ROOT}, headers=owner)
+    assert closed <= names(shown.json())
+    shown = client.get("/api/project-files", params={"path": ROOT}, headers=curator)
+    assert names(shown.json()).isdisjoint(closed)
+    assert shown.json()["count"] == 6
+    inside = client.get("/api/project-files", params={"path": board}, headers=curator)
+    assert inside.status_code == 403
+    assert inside.json()["detail"] == f"You cannot list {board}"
+
+    every = client.post(
+        "/api/documents/files/count", json={"path": ROOT}, headers=owner
+    ).json()["data"]
+    mine = client.post(
+        "/api/documents/files/count", json={"path": ROOT}, headers=curator
+    ).json()["data"]
+    assert (every["files"], mine["files"]) == (9, 6)
+    assert not any(
+        "salaries" in p or "minutes" in p or "board" in p
+        for p in mine["matched_sample"] + mine["left_out_sample"]
+    )
+    for path, detail in (
+        (salaries, f"You cannot read {salaries}"),
+        (f"{board}/wwi_board_pack.md", f"You cannot open {board}, which holds"),
+    ):
+        for refused in (
+            client.post(
+                "/api/documents/files/count", json={"path": path}, headers=curator
+            ),
+            client.post(
+                "/api/documents/classify", json={"paths": [path]}, headers=curator
+            ),
+            client.post(
+                "/api/documents/entries",
+                json={"entries": [{"path": path, "kinds": ["guide"]}]},
+                headers=curator,
+            ),
+        ):
+            assert refused.status_code == 403, refused.text
+            assert refused.json()["detail"].startswith(detail)
+    assert model.asked == []
+    assert salaries not in files.reads
+
+    proposed = client.post(
+        "/api/documents/patterns",
+        json={"path": ROOT, "request": "only the Markdown"},
+        headers=curator,
+    )
+    assert proposed.status_code == 200, proposed.text
+    ((_, _, sent),) = model.asked
+    assert not any(name in sent for name in closed)
+
+    added = client.post(
+        "/api/documents/entries",
+        json={"entries": [{"path": ROOT, "kinds": ["guide"], "exclude": ["*.png"]}]},
+        headers=curator,
+    )
+    assert added.status_code == 200, added.text
+    (entry,) = yaml.safe_load((system / "ontology.yaml").read_text())["documents"]
+    assert entry["exclude"] == [
+        "*.png",
+        "board/*",
+        "wwi_minutes.md",
+        "wwi_salaries.md",
+    ]
+    again = client.post(
+        "/api/documents/entries",
+        json={"entries": [{"path": ROOT, "kinds": ["guide"]}]},
+        headers=owner,
+    )
+    assert again.status_code == 200, again.text
+    (entry,) = yaml.safe_load((system / "ontology.yaml").read_text())["documents"]
+    assert "exclude" not in entry or entry["exclude"] == []
+
+
 def test_a_count_follows_recursion_patterns_and_the_cap(client, monkeypatch) -> None:
     owner = _signed(OWNER)
     every = client.post(

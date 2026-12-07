@@ -11310,7 +11310,7 @@
     },
     "/api/documents/classify": {
       "post": {
-        "description": "What the system's fast model says each file is: ``glossary``,\n``guide``, both or ``other``, with a short reason. It is sent each\nfile's path and, unless ``read_text`` is false, the first 2,000\ncharacters of its text as the documents job reads it, before personal\nidentifiers are removed; ``read`` says whether it was. A file it did not\nanswer for is left out. 403\nfor a guarded path; 409 when the model does not answer.",
+        "description": "What the system's fast model says each file is: ``glossary``,\n``guide``, both or ``other``, with a short reason. It is sent each\nfile's path and, unless ``read_text`` is false, the first 2,000\ncharacters of its text as the documents job reads it, before personal\nidentifiers are removed; ``read`` says whether it was. A file it did not\nanswer for is left out. 403\nfor a guarded path, or one the caller may not read; 409 when the model\ndoes not answer.",
         "operationId": "classify_files_api_documents_classify_post",
         "requestBody": {
           "content": {
@@ -11437,7 +11437,7 @@
         ]
       },
       "post": {
-        "description": "Add the entries to ``ontology.yaml``'s ``documents``, each in place of\none of its path, and, with ``run``, start the documents job, created\nfirst from the ingest job's configuration when the system has none;\notherwise the job reads them on its next scheduled run. Every file\nthey select is indexed for search, and a glossary's or guide's\nstatements are extracted into the ontology. A file removed before\n(``POST /api/documents/remove``) that an added entry selects is read\nagain: the patterns the removal wrote into the other entries to leave\nit out go, and every pattern a person wrote stays. What the\napp classified an entry at an added entry's path as goes. Answers the entries written\nand the job. 403 for a guarded path, 409 while ``ontology.yaml`` keeps\nchanging or for a job under the documents job's name that is not this\nsystem's, 422 for an entry its contract refuses.",
+        "description": "Add the entries to ``ontology.yaml``'s ``documents``, each in place of\none of its path, and, with ``run``, start the documents job, created\nfirst from the ingest job's configuration when the system has none;\notherwise the job reads them on its next scheduled run. Every file\nthey select is indexed for search, and a glossary's or guide's\nstatements are extracted into the ontology. A file removed before\n(``POST /api/documents/remove``) that an added entry selects is read\nagain: the patterns the removal wrote into the other entries to leave\nit out go, and every pattern a person wrote stays. What the\napp classified an entry at an added entry's path as goes. Answers the entries written\nand the job. Added by a member other than the system's owner, whose\nlogin the documents job reads with, an entry leaves out what below its\npath the member may not read: its ``exclude`` gets a pattern for each\nsuch file it selects and for each directory they may not list. 403 for\na guarded path, or one the caller may not read, 409 while\n``ontology.yaml`` keeps changing or for a job under the documents job's\nname that is not this system's, 422 for an entry its contract\nrefuses.",
         "operationId": "add_entries_api_documents_entries_post",
         "requestBody": {
           "content": {
@@ -11479,7 +11479,7 @@
     },
     "/api/documents/files/count": {
       "post": {
-        "description": "What the file or directory ``path`` holds of the files a documents\nentry with these ``recursive``, ``include`` and ``exclude`` reads: the\nfiles listed, those the patterns select, the readable ones among them\nwith their bytes and extensions, the passages a first run makes of\nthem, estimated from their sizes, and up to 20 paths of what is read\nand of what is left out. A file or directory below ``path`` the path\nguard refuses is left out of all of it. 403 for a guarded path.",
+        "description": "What the file or directory ``path`` holds of the files a documents\nentry with these ``recursive``, ``include`` and ``exclude`` reads: the\nfiles listed, those the patterns select, the readable ones among them\nwith their bytes and extensions, the passages a first run makes of\nthem, estimated from their sizes, and up to 20 paths of what is read\nand of what is left out. A file or directory below ``path`` the path\nguard refuses, or the caller may not read, is left out of all of it.\n403 for a guarded path, or one the caller may not read.",
         "operationId": "count_files_api_documents_files_count_post",
         "requestBody": {
           "content": {
@@ -11759,7 +11759,7 @@
     },
     "/api/documents/patterns": {
       "post": {
-        "description": "The ``include`` and ``exclude`` patterns the system's fast model\nmakes of ``request``, a description in words of which files of the\ndirectory to read, with what they select. The model is sent the\ndescription and the paths of up to 500 files below the directory, not\ntheir content. 403 for a guarded path; 409 when the model does not\nanswer, or answers a pattern an entry cannot take, or more than 20 in\na list, which refuses the whole answer.",
+        "description": "The ``include`` and ``exclude`` patterns the system's fast model\nmakes of ``request``, a description in words of which files of the\ndirectory to read, with what they select. The model is sent the\ndescription and the paths of up to 500 files below the directory that\nthe caller may read, not their content. 403 for a guarded path, or one\nthe caller may not read; 409 when the model does not answer, or answers\na pattern an entry cannot take, or more than 20 in a list, which\nrefuses the whole answer.",
         "operationId": "files_patterns_api_documents_patterns_post",
         "requestBody": {
           "content": {
@@ -12941,7 +12941,7 @@
     },
     "/api/project-files": {
       "get": {
-        "description": "One page of a directory of the project, as the app's login lists it,\nto choose documents from: files and directories, the project's root\nfor an empty path; ``has_more``, whether items follow the page, and\n``count``, how many it shows, null when the listing stopped before its\nend once it found an item after the page. A path the guard refuses is\nleft out of a listing, and ``Users`` lists the owner's home alone, to\nthe owner; to any other member it is not listed. 403 for such a path,\n404 for nothing there.",
+        "description": "One page of a directory of the project, as the app's login lists it,\nto choose documents from: files and directories, the project's root\nfor an empty path; ``has_more``, whether items follow the page, and\n``count``, how many it shows, null when the listing stopped before its\nend once it found an item after the page. A path the guard refuses is\nleft out of a listing, and ``Users`` lists the owner's home alone, to\nthe owner; to any other member it is not listed, nor what their own\nHopsFS user may not read (:mod:`auto_ontology.documents.access`). 403\nfor such a path, 404 for nothing there.",
         "operationId": "list_project_files_api_project_files_get",
         "parameters": [
           {

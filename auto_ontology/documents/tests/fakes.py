@@ -185,11 +185,20 @@ class Embedder:
 
 @dataclass
 class Files:
-    """The project's files: path to bytes and modification time."""
+    """The project's files: path to bytes and modification time. ``modes``
+    holds the HopsFS group and mode of a file or directory as the dataset
+    API reports them; one not in it has its dataset's group,
+    ``sales__<dataset>``, and ``rwxrwx---`` for a directory or ``rw-rw----``
+    for a file."""
 
     files: dict[str, tuple[bytes, datetime]] = field(default_factory=dict)
     reads: list[str] = field(default_factory=list)
     unlistable: set[str] = field(default_factory=set)
+    modes: dict[str, tuple[str, str]] = field(default_factory=dict)
+
+    def mode(self, path: str, directory: bool) -> tuple[str, str]:
+        default = "rwxrwx---" if directory else "rw-rw----"
+        return self.modes.get(path, (f"sales__{path.split('/')[0]}", default))
 
     def put(self, path: str, data: bytes, when: datetime | None = None) -> None:
         self.files[path] = (data, when or datetime(2026, 12, 1, tzinfo=UTC))
@@ -299,6 +308,9 @@ class DatasetApi:
         if not inside:
             raise ApiError(path)
         if (query_params or {}).get("action") != "listing":
+            if "/" not in path and (query_params or {}).get("expand") != "inodes":
+                # A top-level dataset's stat, without its inode's attributes.
+                return {"name": path, "attributes": {}}
             return {"attributes": self._attributes(path)}
         children = sorted({f"{prefix}{n[len(prefix) :].split('/')[0]}" for n in inside})
         offset, limit = query_params["offset"], query_params["limit"]
@@ -312,12 +324,19 @@ class DatasetApi:
         }
 
     def _attributes(self, path: str) -> dict[str, Any]:
-        if path not in self.files.files:
-            return {"path": f"/Projects/sales/{path}", "dir": True}
+        directory = path not in self.files.files
+        group, permission = self.files.mode(path, directory)
+        found = {
+            "path": f"/Projects/sales/{path}",
+            "dir": directory,
+            "group": group,
+            "permission": permission,
+        }
+        if directory:
+            return found
         data, when = self.files.files[path]
         return {
-            "path": f"/Projects/sales/{path}",
-            "dir": False,
+            **found,
             "size": self.sizes.get(path, len(data)),
             "modificationTime": int(when.timestamp() * 1000),
         }

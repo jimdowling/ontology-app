@@ -70,12 +70,16 @@ _INDEX_COLUMNS = {"file_id", "hopsfs_path", "content_hash"}
 class FileInfo:
     """A file of the project: its project-relative path, size in bytes and
     modification time; ``directory`` for a directory of a one-level listing
-    (:meth:`DatasetFiles.children`)."""
+    (:meth:`DatasetFiles.children`); its HopsFS ``group`` and ``mode``, such
+    as ``rwxr-x---``, as the dataset API reports them, ``None`` when not
+    known."""
 
     path: str
     size: int
     modified: datetime | None
     directory: bool = False
+    group: str | None = None
+    mode: str | None = None
 
 
 #: Whether a listing keeps a file or directory it found below its path.
@@ -399,6 +403,8 @@ class DatasetFiles:
             int(attributes.get("size") or 0),
             _time(attributes.get("modificationTime")),
             bool(attributes.get("dir")),
+            attributes.get("group"),
+            attributes.get("permission"),
         )
 
     def _get(
@@ -445,7 +451,8 @@ class DatasetFiles:
     def stat(self, path: str) -> FileInfo | None:
         """The file or directory at ``path``, with ``directory`` set for a
         directory; ``None`` when nothing is there."""
-        own = self._get(path)
+        # A top-level dataset's stat carries its attributes only when asked.
+        own = self._get(path, {"expand": "inodes"})
         if own is None:
             return None
         return self._info({**(own.get("attributes") or {}), "path": path})

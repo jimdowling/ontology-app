@@ -253,6 +253,25 @@ def test_a_path_the_dataset_api_finds_nothing_at_lists_no_file(monkeypatch) -> N
             listed.list("Resources/docs/a.md")
 
 
+def test_a_top_level_dataset_is_listed_as_the_directory_it_is(monkeypatch) -> None:
+    """The dataset API answers the stat of a top-level dataset with its
+    inode's attributes only when asked for them."""
+    files = Files()
+    files.put("Resources/wwi_handbook.md", b"one", WHEN)
+    files.put("Resources/orders/wwi_order_guide.md", b"two", WHEN)
+    listed, _ = dataset_files(monkeypatch, files)
+    assert [info.path for info in listed.list("Resources")] == [
+        "Resources/orders/wwi_order_guide.md",
+        "Resources/wwi_handbook.md",
+    ]
+    own = listed.stat("Resources")
+    assert (own.directory, own.group, own.mode) == (
+        True,
+        "sales__Resources",
+        "rwxrwx---",
+    )
+
+
 def test_an_entry_that_is_not_recursive_reaches_its_own_files_only(
     monkeypatch,
 ) -> None:

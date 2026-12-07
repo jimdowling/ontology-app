@@ -14,8 +14,10 @@ that hold what it serves. A path a member chooses from, counts, has
 classified or adds is guarded for that member
 (:meth:`~auto_ontology.documents.guard.Guard.for_member`): a member other
 than the owner is refused the owner's home too, as Hopsworks refuses them
-it. A file or directory a directory's listing finds
-that the guard refuses is left out of what the listing counts, samples
+it, and, 403 too, a file they may not read or a directory they may not
+list as their own HopsFS user (:mod:`auto_ontology.documents.access`). A
+file or directory a directory's listing finds that the guard refuses, or
+the member may not read, is left out of what the listing counts, samples
 and offers, and a directory left out is not listed. A directory's listing
 stops at :data:`~auto_ontology.documents.estimate.MAX_FILES` files and says
 so. An ``include`` or ``exclude`` pattern is refused 422, as written, by
@@ -51,13 +53,14 @@ the event loop, as the dataset and jobs API calls block.
 from __future__ import annotations
 
 import logging
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from auto_ontology.documents.access import MemberAccess
 from auto_ontology.documents.classify import (
     MAX_PATHS,
     Parser,
@@ -77,6 +80,7 @@ from auto_ontology.documents.sources import (
     entry_of,
     guarded,
     leaving,
+    one_file,
     selects,
 )
 from auto_ontology.documents.store import same_modified
@@ -112,8 +116,13 @@ def _guard() -> Guard:
     return configured()
 
 
-def _member_guard(request: Request) -> Guard:
-    return _guard().for_member(current_caller(request).username)
+def _member(request: Request, files: Any) -> tuple[Guard, MemberAccess | None]:
+    """The path guard for the caller, and, for a member other than the
+    system's owner, their access to what ``files``, the owner's, lists."""
+    guard = _guard()
+    username = current_caller(request).username
+    access = None if username == guard.owner else MemberAccess(files)
+    return guard.for_member(username), access
 
 
 def _store() -> Any:
@@ -402,9 +411,13 @@ def _checked(include: list[str], exclude: list[str], entry: str | None = None) -
                 )
 
 
-def _selection(guard: Guard, selected: Selection) -> DocumentsEntry:
+def _selection(
+    guard: Guard, access: MemberAccess | None, selected: Selection
+) -> DocumentsEntry:
     try:
         path = guard.entry(selected.path, selected.recursive)
+        if access is not None:
+            access.readable(path)
     except PathRefused as error:
         raise _refused(error) from error
     _checked(selected.include, selected.exclude)
@@ -417,20 +430,59 @@ def _selection(guard: Guard, selected: Selection) -> DocumentsEntry:
     )
 
 
-def _listed(guard: Guard, entry: DocumentsEntry) -> list[FileInfo]:
+def _listed(
+    files: Any,
+    guard: Guard,
+    entry: DocumentsEntry,
+    access: MemberAccess | None = None,
+) -> list[FileInfo]:
     """``entry``'s listing with at most one file more than
     :data:`~auto_ontology.documents.estimate.MAX_FILES`, of the files and
-    directories below its path the guard lets the app read."""
-    return _files().list(
+    directories below its path the guard lets the app read, and ``access``
+    the member."""
+    return files.list(
         entry.path,
         entry.recursive,
         limit=MAX_FILES,
-        keep=lambda info: guard.refusal(info.path) is None,
+        keep=lambda info: (
+            guard.refusal(info.path) is None and (access is None or access.allows(info))
+        ),
     )
 
 
-def _counted(guard: Guard, entry: DocumentsEntry) -> dict[str, Any]:
-    return asdict(count(entry, _listed(guard, entry), MAX_FILES))
+def _counted(
+    files: Any, guard: Guard, access: MemberAccess | None, entry: DocumentsEntry
+) -> dict[str, Any]:
+    return asdict(count(entry, _listed(files, guard, entry, access), MAX_FILES))
+
+
+def _closed(
+    files: Any, guard: Guard, access: MemberAccess, entry: DocumentsEntry
+) -> tuple[str, ...]:
+    """The ``exclude`` patterns that leave out of ``entry`` what below its
+    path the member may not read: each file of a format the documents job
+    reads that it selects, and each directory they may not list, with what
+    it holds. Raises :class:`~auto_ontology.documents.access.Unreadable`
+    for the entry's own path."""
+    own = access.readable(entry.path)
+    if own is None or not own.directory:
+        return ()
+    closed: list[str] = []
+
+    def keep(info: FileInfo) -> bool:
+        if guard.refusal(info.path) is not None:
+            return False
+        if access.allows(info):
+            return True
+        inside = info.path[len(entry.path) + 1 :]
+        if info.directory:
+            closed.append(f"{one_file(inside)}/*")
+        elif format_of(info.path) is not None and selects(entry, info.path):
+            closed.append(one_file(inside))
+        return False
+
+    files.list(entry.path, entry.recursive, keep=keep)
+    return tuple(closed)
 
 
 def _job(**asked: bool) -> dict[str, Any]:
@@ -455,13 +507,19 @@ def _project_file(info: FileInfo) -> dict[str, Any]:
 
 
 def _shown(
-    files: Any, guard: Guard, directory: str, offset: int, limit: int
+    files: Any,
+    guard: Guard,
+    access: MemberAccess | None,
+    directory: str,
+    offset: int,
+    limit: int,
 ) -> tuple[list[FileInfo], int | None, bool]:
     """Items ``offset`` to ``offset + limit`` of what the guard shows of
-    ``directory``, how many it shows, and whether it shows items after
-    them. The listing is read only until an item after them is shown, and
-    then how many it shows is ``None``: the pages not read may hold items
-    the guard hides. 404 for nothing there."""
+    ``directory``, and ``access`` lets the member read, how many it shows,
+    and whether it shows items after them. The listing is read only until
+    an item after them is shown, and then how many it shows is ``None``:
+    the pages not read may hold items the guard hides. 404 for nothing
+    there."""
     shown: list[FileInfo] = []
     read = 0
     while True:
@@ -474,7 +532,12 @@ def _shown(
             ended = True
             break
         items, total = page
-        shown += [info for info in items if guard.listed(directory, info.path)]
+        shown += [
+            info
+            for info in items
+            if guard.listed(directory, info.path)
+            and (access is None or access.allows(info))
+        ]
         read += len(items)
         ended = not items or read >= total
         if ended or len(shown) > offset + limit:
@@ -496,14 +559,17 @@ def list_project_files(
     ``count``, how many it shows, null when the listing stopped before its
     end once it found an item after the page. A path the guard refuses is
     left out of a listing, and ``Users`` lists the owner's home alone, to
-    the owner; to any other member it is not listed. 403 for such a path,
-    404 for nothing there."""
-    guard = _member_guard(request)
+    the owner; to any other member it is not listed, nor what their own
+    HopsFS user may not read (:mod:`auto_ontology.documents.access`). 403
+    for such a path, 404 for nothing there."""
+    files = _files()
+    guard, access = _member(request, files)
     try:
         directory = guard.browsable(path)
+        if access is not None and directory not in ("", USERS):
+            access.readable(directory)
     except PathRefused as error:
         raise _refused(error) from error
-    files = _files()
     if directory == USERS:
         home = files.stat(guard.owner_home) if guard.owner_home else None
         homes = [] if home is None else [home]
@@ -512,7 +578,7 @@ def list_project_files(
             "count": len(homes),
             "has_more": offset + limit < len(homes),
         }
-    shown, total, more = _shown(files, guard, directory, offset, limit)
+    shown, total, more = _shown(files, guard, access, directory, offset, limit)
     return {
         "data": [_project_file(info) for info in shown],
         "count": total,
@@ -528,9 +594,11 @@ def count_files(request: Request, body: Selection) -> dict:
     with their bytes and extensions, the passages a first run makes of
     them, estimated from their sizes, and up to 20 paths of what is read
     and of what is left out. A file or directory below ``path`` the path
-    guard refuses is left out of all of it. 403 for a guarded path."""
-    guard = _member_guard(request)
-    return {"data": _counted(guard, _selection(guard, body))}
+    guard refuses, or the caller may not read, is left out of all of it.
+    403 for a guarded path, or one the caller may not read."""
+    files = _files()
+    guard, access = _member(request, files)
+    return {"data": _counted(files, guard, access, _selection(guard, access, body))}
 
 
 @router.post("/documents/classify", response_model=FileClassList)
@@ -541,13 +609,17 @@ def classify_files(request: Request, body: ClassifyBody) -> dict:
     characters of its text as the documents job reads it, before personal
     identifiers are removed; ``read`` says whether it was. A file it did not
     answer for is left out. 403
-    for a guarded path; 409 when the model does not answer."""
-    guard = _member_guard(request)
+    for a guarded path, or one the caller may not read; 409 when the model
+    does not answer."""
+    files = _files()
+    guard, access = _member(request, files)
     try:
         paths = list(dict.fromkeys(guard.readable(path) for path in body.paths))
+        for path in paths if access is not None else ():
+            access.readable(path)
     except PathRefused as error:
         raise _refused(error) from error
-    found = samples(paths, _files().read, read_text=body.read_text, parser=_parser)
+    found = samples(paths, files.read, read_text=body.read_text, parser=_parser)
     answer = classify(found, _ask)
     if answer is None:
         raise HTTPException(
@@ -563,13 +635,17 @@ def files_patterns(request: Request, body: PatternsBody) -> dict:
     """The ``include`` and ``exclude`` patterns the system's fast model
     makes of ``request``, a description in words of which files of the
     directory to read, with what they select. The model is sent the
-    description and the paths of up to 500 files below the directory, not
-    their content. 403 for a guarded path; 409 when the model does not
-    answer, or answers a pattern an entry cannot take, or more than 20 in
-    a list, which refuses the whole answer."""
-    guard = _member_guard(request)
-    entry = _selection(guard, Selection(path=body.path, recursive=body.recursive))
-    listed = _listed(guard, entry)
+    description and the paths of up to 500 files below the directory that
+    the caller may read, not their content. 403 for a guarded path, or one
+    the caller may not read; 409 when the model does not answer, or answers
+    a pattern an entry cannot take, or more than 20 in a list, which
+    refuses the whole answer."""
+    files = _files()
+    guard, access = _member(request, files)
+    entry = _selection(
+        guard, access, Selection(path=body.path, recursive=body.recursive)
+    )
+    listed = _listed(files, guard, entry, access)
     names = [info.path[len(entry.path) + 1 :] for info in listed[:MAX_FILES]]
     try:
         answer = patterns(entry.path, body.request, names, _ask)
@@ -659,7 +735,7 @@ def _view(
         if entry_of(row.path, entries) is entry and guard.refusal(row.path) is None
     )
     try:
-        listed = _listed(guard, entry)
+        listed = _listed(_files(), guard, entry)
     except Exception as error:
         logger.warning("Cannot list %s", entry.path, exc_info=True)
         return {**view, "error": f"not listed: {error}"}
@@ -738,12 +814,18 @@ def add_entries(request: Request, body: EntriesBody) -> dict:
     again: the patterns the removal wrote into the other entries to leave
     it out go, and every pattern a person wrote stays. What the
     app classified an entry at an added entry's path as goes. Answers the entries written
-    and the job. 403 for a guarded path, 409 while ``ontology.yaml`` keeps
-    changing or for a job under the documents job's name that is not this
-    system's, 422 for an entry its contract refuses."""
+    and the job. Added by a member other than the system's owner, whose
+    login the documents job reads with, an entry leaves out what below its
+    path the member may not read: its ``exclude`` gets a pattern for each
+    such file it selects and for each directory they may not list. 403 for
+    a guarded path, or one the caller may not read, 409 while
+    ``ontology.yaml`` keeps changing or for a job under the documents job's
+    name that is not this system's, 422 for an entry its contract
+    refuses."""
     from auto_ontology.hopsworks.ontology_yaml import entry_document, readded
 
-    guard = _member_guard(request)
+    files = _files()
+    guard, access = _member(request, files)
     entries: list[DocumentsEntry] = []
     for item in body.entries:
         refused = kinds_problem(item.kinds)
@@ -754,18 +836,25 @@ def add_entries(request: Request, body: EntriesBody) -> dict:
         except PathRefused as error:
             raise _refused(error) from error
         _checked(item.include, item.exclude, path)
-        entries.append(
-            DocumentsEntry(
-                path,
-                tuple(item.kinds),
-                include=tuple(item.include),
-                exclude=tuple(item.exclude),
-                language=item.language or None,
-                scan=item.scan,
-                role_addresses=tuple(item.role_addresses),
-                recursive=item.recursive,
-            )
+        entry = DocumentsEntry(
+            path,
+            tuple(item.kinds),
+            include=tuple(item.include),
+            exclude=tuple(item.exclude),
+            language=item.language or None,
+            scan=item.scan,
+            role_addresses=tuple(item.role_addresses),
+            recursive=item.recursive,
         )
+        if access is not None:
+            try:
+                closed = _closed(files, guard, access, entry)
+            except PathRefused as error:
+                raise _refused(error) from error
+            _checked([], list(closed), path)
+            exclude = tuple(dict.fromkeys((*entry.exclude, *closed)))
+            entry = replace(entry, exclude=exclude)
+        entries.append(entry)
     added = [entry_document(entry) for entry in entries]
     paths = {entry.path for entry in entries}
     _job()
