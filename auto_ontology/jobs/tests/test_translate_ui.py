@@ -228,6 +228,37 @@ def test_a_key_that_fell_back_is_asked_again_by_the_next_run(tmp_path: Path) -> 
     assert model.asked() == {"orders.title"}
 
 
+def test_a_saved_translation_a_check_now_refuses_is_shown_in_english_and_redone(
+    tmp_path: Path,
+) -> None:
+    """A catalog saved before each plural form had to keep its English
+    form's placeholders: its count of orders without {count} in many and
+    other is served as English, and the next run asks for it again."""
+    english_path = _write_english(tmp_path, ENGLISH)
+    dropped = {
+        "one": "{count} commande",
+        "many": "Des commandes",
+        "other": "Les commandes",
+    }
+    saved = ui_messages.Translation(
+        language="fr",
+        source="",
+        messages={**FRENCH, "orders.count": dropped},
+        sources={key: message_hash(message) for key, message in ENGLISH.items()},
+    )
+    path = messages_path(tmp_path, "fr")
+    ui_messages.write_translation(path, ENGLISH, saved)
+    assert served(ENGLISH, saved) == {
+        key: message for key, message in FRENCH.items() if key != "orders.count"
+    }
+
+    model = FakeModel()
+    assert run("fr", tmp_path, lambda: model, english_path) == 0
+
+    assert model.asked() == {"orders.count"}
+    assert served(ENGLISH, parse_translation(path.read_bytes(), path)) == FRENCH
+
+
 def test_the_catalog_is_written_whole_or_not_at_all(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

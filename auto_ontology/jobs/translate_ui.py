@@ -11,9 +11,10 @@ for batches of keys, checks each answer, and writes the language's catalog
 to ``ui/messages.<language>.json`` in the system directory. It needs no
 database and takes no lease.
 
-A rerun sends only the keys that are new, whose English changed or that an
-earlier run could not translate, and drops the keys the catalog no longer
-has. A key whose answer fails a check is asked once more with the reason;
+A rerun sends only the keys that are new, whose English changed, that an
+earlier run could not translate or whose saved translation the checks
+refuse now, as one saved before a check, and drops the keys the catalog no
+longer has. A key whose answer fails a check is asked once more with the reason;
 one that fails again is left out, and the app shows its English. The run
 ends with one line of how many requests it sent the model, how many keys
 it translated and how many fell back to English, and fails only when it
@@ -26,7 +27,6 @@ import argparse
 import json
 import logging
 import re
-import unicodedata
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -38,12 +38,11 @@ from auto_ontology.infra.ui_messages import (
     CatalogError,
     Message,
     Translation,
+    check,
     english,
-    forms,
     message_hash,
     messages_path,
     parse_translation,
-    placeholders,
     write_translation,
 )
 from auto_ontology.utils.plural import plural
@@ -62,8 +61,6 @@ BATCH_CHARACTERS = 4000
 #: Requests in flight at once.
 WORKERS = 4
 
-#: Markup a translation may hold only where its English does.
-_MARKUP = ("<", ">", "`", "**", "](")
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$")
 
 Ask = Callable[[str], str]
@@ -136,66 +133,6 @@ def _answer(text: str) -> dict[str, object] | None:
     except ValueError:
         return None
     return found if isinstance(found, dict) else None
-
-
-def check(source: Message, answer: object, language: str) -> tuple[Message | None, str]:
-    """``answer`` as the translation of ``source`` into ``language``, or
-    ``None`` with what is wrong with it."""
-    if isinstance(source, str):
-        if not isinstance(answer, str):
-            return None, "answer a text, not an object"
-        translated: Message = answer
-    else:
-        needed = PLURAL_FORMS[language]
-        if not isinstance(answer, dict) or not all(
-            isinstance(answer.get(form), str) for form in needed
-        ):
-            return None, f"answer an object with the forms {', '.join(needed)}"
-        translated = {form: answer[form] for form in needed}
-    english_texts = forms(source)
-    longest = max(len(text) for text in english_texts)
-    names = placeholders(source)
-    texts = translated.items() if isinstance(translated, dict) else [(None, translated)]
-    for form, text in texts:
-        if not text.strip() and longest:
-            return None, "the text is empty"
-        if any(
-            unicodedata.category(char) == "Cc"
-            and not any(char in english for english in english_texts)
-            for char in text
-        ):
-            return None, "it holds a control character"
-        if len(text) > max(3 * longest, longest + 40):
-            return None, "it is far longer than the English"
-        if any(
-            marker in text and not any(marker in english for english in english_texts)
-            for marker in _MARKUP
-        ):
-            return None, "it adds markup the English does not have"
-        own = set(re.findall(r"\{(\w+)\}", text))
-        if not own <= names or text.count("{") != text.count("}"):
-            return None, _placeholders_reason(names)
-        required = placeholders(_english_form(source, form))
-        if not required <= own:
-            return None, _placeholders_reason(required, form)
-    return translated, ""
-
-
-def _english_form(source: Message, form: str | None) -> Message:
-    """The English a translated ``form`` stands for: the form of that name,
-    or ``other`` for a form English does not have, such as ``many``."""
-    if isinstance(source, str) or form is None:
-        return source
-    return source.get(form, source["other"])
-
-
-def _placeholders_reason(names: set[str], form: str | None = None) -> str:
-    if not names:
-        return "it has no placeholders in braces: write none"
-    kept = ", ".join(f"{{{name}}}" for name in sorted(names))
-    if form is not None:
-        return f"keep the placeholders {kept} in the form {form}"
-    return f"keep the placeholders {kept} exactly"
 
 
 def batches(entries: Mapping[str, Message]) -> list[dict[str, Message]]:
@@ -278,7 +215,8 @@ def translate(
     ask: Ask,
 ) -> Outcome:
     """``english_catalog`` in ``language``: ``previous``'s translations of the
-    English as it still is, and the model's of the rest."""
+    English as it still is that :func:`~auto_ontology.infra.ui_messages.check`
+    takes now, and the model's of the rest."""
     kept_messages: dict[str, Message] = {}
     kept_sources: dict[str, str] = {}
     removed = 0
@@ -288,6 +226,10 @@ def translate(
             if source is None:
                 removed += 1
             elif previous.sources.get(key) == message_hash(source):
+                _, refused = check(source, message, language)
+                if refused:
+                    logger.info("Translating %s again: %s", key, refused)
+                    continue
                 kept_messages[key] = message
                 kept_sources[key] = previous.sources[key]
     needed = {

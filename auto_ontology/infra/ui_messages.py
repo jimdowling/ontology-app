@@ -18,8 +18,9 @@ directory::
      "sources": {"<key>": "<hash of the key's English>"}}
 
 The app reads it as it starts (:func:`load`) and serves only the keys whose
-English is still the one they were translated from: the UI shows English
-for any other key until the job runs again.
+English is still the one they were translated from and whose translation
+the job's checks take (:func:`check`): the UI shows English for any other
+key until the job runs again.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ import logging
 import os
 import re
 import tempfile
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,6 +52,8 @@ PLURAL_FORMS: dict[str, tuple[str, ...]] = {
 }
 
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
+#: Markup a translation may hold only where its English does.
+_MARKUP = ("<", ">", "`", "**", "](")
 
 #: A catalog entry: a text, or the forms of a plural.
 Message = str | dict[str, str]
@@ -174,22 +178,73 @@ def write_translation(
         raise
 
 
-def same_shape(english_message: Message, translated: Message, language: str) -> bool:
-    """Whether ``translated`` is a text where the English is one, or gives
-    every plural form ``language`` needs where the English is a plural."""
-    if isinstance(english_message, str):
-        return isinstance(translated, str)
-    return isinstance(translated, dict) and all(
-        isinstance(translated.get(form), str) for form in PLURAL_FORMS[language]
-    )
+def check(source: Message, answer: object, language: str) -> tuple[Message | None, str]:
+    """``answer`` as the translation of ``source`` into ``language``, or
+    ``None`` with what is wrong with it."""
+    if isinstance(source, str):
+        if not isinstance(answer, str):
+            return None, "answer a text, not an object"
+        translated: Message = answer
+    else:
+        needed = PLURAL_FORMS[language]
+        if not isinstance(answer, dict) or not all(
+            isinstance(answer.get(form), str) for form in needed
+        ):
+            return None, f"answer an object with the forms {', '.join(needed)}"
+        translated = {form: answer[form] for form in needed}
+    english_texts = forms(source)
+    longest = max(len(text) for text in english_texts)
+    names = placeholders(source)
+    texts = translated.items() if isinstance(translated, dict) else [(None, translated)]
+    for form, text in texts:
+        if not text.strip() and longest:
+            return None, "the text is empty"
+        if any(
+            unicodedata.category(char) == "Cc"
+            and not any(char in english for english in english_texts)
+            for char in text
+        ):
+            return None, "it holds a control character"
+        if len(text) > max(3 * longest, longest + 40):
+            return None, "it is far longer than the English"
+        if any(
+            marker in text and not any(marker in english for english in english_texts)
+            for marker in _MARKUP
+        ):
+            return None, "it adds markup the English does not have"
+        own = set(re.findall(r"\{(\w+)\}", text))
+        if not own <= names or text.count("{") != text.count("}"):
+            return None, _placeholders_reason(names)
+        required = placeholders(_english_form(source, form))
+        if not required <= own:
+            return None, _placeholders_reason(required, form)
+    return translated, ""
+
+
+def _english_form(source: Message, form: str | None) -> Message:
+    """The English a translated ``form`` stands for: the form of that name,
+    or ``other`` for a form English does not have, such as ``many``."""
+    if isinstance(source, str) or form is None:
+        return source
+    return source.get(form, source["other"])
+
+
+def _placeholders_reason(names: set[str], form: str | None = None) -> str:
+    if not names:
+        return "it has no placeholders in braces: write none"
+    kept = ", ".join(f"{{{name}}}" for name in sorted(names))
+    if form is not None:
+        return f"keep the placeholders {kept} in the form {form}"
+    return f"keep the placeholders {kept} exactly"
 
 
 def served(
     english_catalog: Mapping[str, Message], translation: Translation
 ) -> dict[str, Message]:
     """The keys of ``translation`` translated from the English the app ships
-    now; a key whose English changed or is gone, or whose shape is not its
-    English's, is left out."""
+    now; a key whose English changed or is gone, or whose translation
+    :func:`check` refuses now, such as one a run saved before a check it
+    fails, is left out."""
     language = translation.language
     if language not in PLURAL_FORMS:
         return {}
@@ -198,7 +253,7 @@ def served(
         for key, message in translation.messages.items()
         if key in english_catalog
         and translation.sources.get(key) == message_hash(english_catalog[key])
-        and same_shape(english_catalog[key], message, language)
+        and check(english_catalog[key], message, language)[0] is not None
     }
 
 
