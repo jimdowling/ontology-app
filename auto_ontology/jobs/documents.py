@@ -103,6 +103,14 @@ runs this job after ingest leaves the semantic project in step
 which this job waited for, so it has ended and a new run starts; one
 queued or waiting for the lease while this job held it is not started again
 and compiles the generation this job published.
+
+A run reads ``ontology.yaml`` as it starts, and the app starts no run while
+one is queued or under way, so when a run is done the job reads the file
+again as HopsFS holds it now (:func:`entries_changed`): when its
+``documents`` entries are not the ones the run read, a member changed them
+while it ran, such as by removing documents, and the job runs again with
+them, unless there are none, each run with its report, at most
+:data:`RUNS` runs. Only the first run scans what ``--scan`` names.
 """
 
 from __future__ import annotations
@@ -189,6 +197,9 @@ logger = logging.getLogger(__name__)
 HISTORY_RUNS = 20
 
 DOCUMENTS_LEASE = "documents"
+#: Runs one execution of the job makes at most: the first, and those that
+#: read ``documents`` entries changed during the run before.
+RUNS = 4
 #: Pages a run sends to the vision model unless ``--scan-pages`` says.
 SCAN_PAGES = 200
 #: ``texts -> vectors``, each text embedded as a passage.
@@ -1211,14 +1222,18 @@ def _history(
     return last_failed, held
 
 
-def write_report(report: Report, directory: Path, now: datetime) -> Path | None:
-    """Write ``report`` as JSON under ``directory``/documents/runs, once,
-    under a temporary name renamed into place; ``None`` when it cannot."""
+def write_report(
+    report: Report, directory: Path, now: datetime, run: int = 1
+) -> Path | None:
+    """Write ``report``, of the execution's ``run``-th run, as JSON under
+    ``directory``/documents/runs, once, under a temporary name renamed into
+    place; ``None`` when it cannot."""
     target = directory / "documents" / "runs"
     try:
         target.mkdir(parents=True, exist_ok=True)
         execution = os.environ.get("HOPSWORKS_JOB_EXECUTION_ID", "local")
-        path = target / f"{now.strftime('%Y%m%dT%H%M%SZ')}-{execution}.json"
+        name = f"{now.strftime('%Y%m%dT%H%M%SZ')}-{execution}"
+        path = target / (f"{name}-{run}.json" if run > 1 else f"{name}.json")
         handle, temporary = tempfile.mkstemp(dir=target, suffix=".tmp")
         with os.fdopen(handle, "w", encoding="utf-8") as out:
             json.dump(asdict(report), out, indent=2, default=str)
@@ -1238,6 +1253,20 @@ def auto_entries_classified(config: OntologyConfig) -> dict[str, EntryKinds]:
     return entry_kinds.kept_for(
         {entry.path for entry in config.documents if entry.kinds == AUTO_KINDS}
     )
+
+
+def entries_changed(ran: OntologyConfig) -> OntologyConfig | None:
+    """``ontology.yaml`` as HopsFS holds it now when its ``documents``
+    entries are not the ones of ``ran``; ``None`` when they are, or when it
+    cannot be read or parsed."""
+    from auto_ontology.hopsworks.config import ConfigError, current
+
+    try:
+        now = current()
+    except ConfigError:
+        logger.exception("Could not read ontology.yaml again")
+        return None
+    return None if now.documents == ran.documents else now
 
 
 def main(argv: list[str]) -> int:
@@ -1302,52 +1331,67 @@ def main(argv: list[str]) -> int:
         passage_batch=args.passage_batch,
     )
     params = get_embed_params()
-    with held(DOCUMENTS_LEASE):
-        asked = document_requests.requests()
-        run = DocumentsRun(
-            config,
-            DatasetFiles(project),
-            store,
-            embed=lambda texts: embed_texts(texts, params, "passage"),
-            vision=lambda: VisionReader.configured(config),
-            index_hashes=IndexHashes(features, project.name).hashes,
-            scan=args.scan,
-            requests=asked,
-            scan_pages=args.scan_pages,
-            max_bytes=args.max_bytes,
-            guard=configured(),
-            classified=auto_entries_classified(config),
-            record_kinds=entry_kinds.record,
-        )
-        report = run.run()
-        document_requests.scans_done(report.scans_done)
-        configured_record().documents_groups(list(store.names.values()), VERSION)
-        with pipeline("documents", JOB_LEASE_WAIT_SECONDS) as published:
-            start = changes.mark()
-            report.extraction = extract_and_write(
-                run,
-                LangchainModel(get_llm_client),
-                budget=args.extract_calls,
-                match_embed=lambda texts: embed_texts(texts, params, "query"),
-                history=recent_extractions(system_directory()),
+    failed = False
+    for number in range(1, RUNS + 1):
+        with held(DOCUMENTS_LEASE):
+            asked = document_requests.requests()
+            run = DocumentsRun(
+                config,
+                DatasetFiles(project),
+                store,
+                embed=lambda texts: embed_texts(texts, params, "passage"),
+                vision=lambda: VisionReader.configured(config),
+                index_hashes=IndexHashes(features, project.name).hashes,
+                scan=args.scan if number == 1 else [],
+                requests=asked,
+                scan_pages=args.scan_pages,
+                max_bytes=args.max_bytes,
+                guard=configured(),
+                classified=auto_entries_classified(config),
+                record_kinds=entry_kinds.record,
             )
-            publish_changes(published, "documents", start)
-    # After the leases are released, which the compile job takes in its own
-    # pod, and after the publication was accepted.
-    report.compile = start_compile(
-        bool(report.extraction.get("compile_inputs_changed"))
-    )
-    logger.info("Documents run: %s", json.dumps(asdict(report), default=str))
-    written = write_report(report, system_directory(), datetime.now(UTC))
-    if written is not None:
-        logger.info("Run report: %s", written)
-    if report.refused:
-        logger.error("%s", report.refused)
-    failed = (
-        report.failures
-        or report.refused
-        or report.extraction.get("failed")
-        or report.extraction.get("incomplete")
-        or report.extraction.get("failed_calls")
-    )
+            report = run.run()
+            document_requests.scans_done(report.scans_done)
+            configured_record().documents_groups(list(store.names.values()), VERSION)
+            with pipeline("documents", JOB_LEASE_WAIT_SECONDS) as published:
+                start = changes.mark()
+                report.extraction = extract_and_write(
+                    run,
+                    LangchainModel(get_llm_client),
+                    budget=args.extract_calls,
+                    match_embed=lambda texts: embed_texts(texts, params, "query"),
+                    history=recent_extractions(system_directory()),
+                )
+                publish_changes(published, "documents", start)
+        # After the leases are released, which the compile job takes in its own
+        # pod, and after the publication was accepted.
+        report.compile = start_compile(
+            bool(report.extraction.get("compile_inputs_changed"))
+        )
+        logger.info("Documents run: %s", json.dumps(asdict(report), default=str))
+        written = write_report(report, system_directory(), datetime.now(UTC), number)
+        if written is not None:
+            logger.info("Run report: %s", written)
+        if report.refused:
+            logger.error("%s", report.refused)
+        failed = bool(
+            failed
+            or report.failures
+            or report.refused
+            or report.extraction.get("failed")
+            or report.extraction.get("incomplete")
+            or report.extraction.get("failed_calls")
+        )
+        changed = entries_changed(config)
+        if changed is None or not changed.documents:
+            break
+        if number == RUNS:
+            logger.warning(
+                "ontology.yaml's documents entries changed during each of %d "
+                "runs; the job's next run reads them",
+                RUNS,
+            )
+            break
+        logger.info("ontology.yaml's documents entries changed; reading them")
+        config = changed
     return 1 if failed else 0

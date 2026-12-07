@@ -1230,6 +1230,39 @@ def test_a_mixed_batch_answers_each_file(client, system: Path, monkeypatch) -> N
     assert stored[0]["exclude"] == ["wwi_glossary.pdf"]
 
 
+def test_a_removal_says_whether_the_documents_job_started_and_why_not(
+    client, system: Path, monkeypatch
+) -> None:
+    """The removal is written whether the documents job starts or not: the
+    answer's job says it started, that a run is under way, or why the job
+    could not be started."""
+    job = _documents_job()
+    job_api(monkeypatch, ingest_job(), job)
+    glossary, handbook = f"{ROOT}/wwi_glossary.pdf", f"{ROOT}/wwi_handbook.md"
+    rows = {document_id(p): _row(p, 1) for p in (glossary, handbook)}
+    monkeypatch.setattr(files_router, "_rows", lambda: rows)
+
+    def refused(args: str | None = None, await_termination: bool = True) -> None:
+        raise RuntimeError("the cluster has no room for the execution")
+
+    monkeypatch.setattr(job, "run", refused)
+    failed = _remove(client, {"paths": [glossary]}).json()
+
+    assert failed["data"]["files"][0]["leaves"] is True
+    assert (failed["job"]["started"], failed["job"]["running"]) == (False, False)
+    assert "no room for the execution" in failed["job"]["error"]
+    stored = yaml.safe_load((system / "ontology.yaml").read_text())["documents"]
+    assert stored[0]["removed"] == ["wwi_glossary.pdf"]
+
+    del job.run
+    job.executions.append(SimpleNamespace(state="RUNNING", submission_time="9"))
+    busy = _remove(client, {"paths": [handbook]}).json()
+
+    assert (busy["job"]["started"], busy["job"]["running"]) == (False, True)
+    assert busy["job"]["error"] is None
+    assert len(job.executions) == 1
+
+
 def test_only_a_data_owner_removes_documents_one_to_two_hundred_at_a_time(
     client, system: Path, monkeypatch
 ) -> None:

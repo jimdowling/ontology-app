@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
@@ -1500,14 +1501,16 @@ class _Run:
         self.published.append(f"vectors: {what}")
 
 
-def test_the_job_publishes_reports_and_starts_compile_only_on_a_change(
-    world, monkeypatch, tmp_path
-) -> None:
+def _job_main(
+    world, monkeypatch, tmp_path, entries: list[dict[str, Any]]
+) -> tuple[_Run, list[str]]:
+    """The documents job's ``main`` over ``world``, its ``ontology.yaml``
+    naming ``entries`` as it starts and when read again; the pipeline's
+    publications and the jobs it starts, recorded."""
     import contextlib
     import copy
     from types import SimpleNamespace
 
-    from auto_ontology.dal import document_requests
     from auto_ontology.documents import extract, scan, sources
     from auto_ontology.documents.tests.support import oracle_model
     from auto_ontology.hopsworks import client, config, system_record
@@ -1521,10 +1524,11 @@ def test_the_job_publishes_reports_and_starts_compile_only_on_a_change(
     if not store_configured():
         pytest.skip("MYSQL_* not set")
     document = copy.deepcopy(DOCUMENT)
-    document["documents"] = [{"path": ROOT, "kinds": ["glossary", "guide"]}]
+    document["documents"] = entries
     run = _Run()
     started: list[str] = []
     monkeypatch.setattr(config, "load", lambda: config.parse(document))
+    monkeypatch.setattr(config, "current", lambda: config.parse(document))
     monkeypatch.setattr(config, "system_directory", lambda: tmp_path)
     monkeypatch.setattr(client, "feature_store", lambda name=None: world.features)
     monkeypatch.setattr(client, "login", lambda: SimpleNamespace(name="p", id=119))
@@ -1554,6 +1558,20 @@ def test_the_job_publishes_reports_and_starts_compile_only_on_a_change(
     monkeypatch.setattr(scan.VisionReader, "configured", lambda config: world.vision)
     monkeypatch.setattr(job, "_compilation_enabled", lambda: True)
     monkeypatch.setattr(job, "_start_job", lambda step: started.append(step) or True)
+    return run, started
+
+
+def test_the_job_publishes_reports_and_starts_compile_only_on_a_change(
+    world, monkeypatch, tmp_path
+) -> None:
+    from auto_ontology.dal import document_requests
+    from auto_ontology.documents import extract
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.jobs import documents as job
+
+    run, started = _job_main(
+        world, monkeypatch, tmp_path, [{"path": ROOT, "kinds": ["glossary", "guide"]}]
+    )
     document_requests.ask_scan(document_id(NOTICE), NOTICE, by="anna")
 
     assert job.main([]) == 0
@@ -1589,6 +1607,42 @@ def test_the_job_publishes_reports_and_starts_compile_only_on_a_change(
     ]
     assert job.recent_extractions(tmp_path)[-1]["incomplete"] == [handbook]
     assert job.recent_extractions(tmp_path / "elsewhere") == []
+
+
+def test_entries_changed_during_a_run_are_read_by_the_same_execution(
+    world, monkeypatch, tmp_path
+) -> None:
+    """The wwi handbook is removed while a run is under way, after the run
+    read ontology.yaml: the execution reads the file again when the run is
+    done, runs again with the entries as they are now, which takes the
+    handbook out, and then stops."""
+    from auto_ontology.hopsworks import config
+    from auto_ontology.jobs import documents as job
+
+    entries = [{"path": ROOT, "kinds": ["glossary", "guide"]}]
+    run, _ = _job_main(world, monkeypatch, tmp_path, entries)
+    handbook = f"{ROOT}/wwi_handbook.md"
+    removed = [
+        {**entries[0], "exclude": ["wwi_handbook.md"], "removed": ["wwi_handbook.md"]}
+    ]
+    started_with = config.load()
+    reads: list[int] = []
+
+    def current() -> config.OntologyConfig:
+        reads.append(1)
+        return dataclasses.replace(
+            started_with, documents=config.documents_entries(removed)
+        )
+
+    monkeypatch.setattr(config, "current", current)
+
+    assert job.main([]) == 0
+
+    assert len(reads) == 2
+    assert run.published == ["documents", "documents"]
+    assert document_id(handbook) not in world.store().documents()
+    assert document_id(f"{ROOT}/wwi_glossary.pdf") in world.store().documents()
+    assert len(list((tmp_path / "documents" / "runs").glob("*.json"))) == 2
 
 
 def test_a_malformed_run_report_orders_nothing_and_stops_nothing(tmp_path):

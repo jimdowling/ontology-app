@@ -840,13 +840,16 @@ def remove_documents(request: Request, body: RemoveBody) -> dict:
     leaves it out with an ``exclude`` pattern that matches it alone, which
     its ``removed`` lists too, so no later run reads it; an entry added
     through ``POST /api/documents/entries`` that selects it takes those
-    patterns out. The file stays in the project. The documents job is then started, unless a run is queued or
-    under way, and its run takes the files' passages out of the passages
-    feature group and the vector index and what they stated out of the
-    graph, as for a removed entry: a statement only they stated goes, one
-    other documents state too loses them as a source, and a certified one
-    stays, without its source and certified. ``GET /api/documents`` shows
-    the files ``removing`` until then.
+    patterns out. The file stays in the project. The documents job is then
+    started, unless a run is queued or under way, which reads the entries
+    again when it is done and runs again with them
+    (:mod:`auto_ontology.jobs.documents`); ``job.error`` says why the job
+    could not be made or started. The run takes the files' passages out of
+    the passages feature group and the vector index and what they stated
+    out of the graph, as for a removed entry: a statement only they stated
+    goes, one other documents state too loses them as a source, and a
+    certified one stays, without its source and certified. ``GET
+    /api/documents`` shows the files ``removing`` until then.
 
     ``files`` answers each id or path in the order asked: whether it
     ``leaves``, and why not (no such document, the path guard, or an entry
