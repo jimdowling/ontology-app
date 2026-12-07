@@ -11,7 +11,7 @@ import { ConfirmModal } from '@/common/modal/ConfirmModal';
 import { notify } from '@/common/notifier';
 import { ButtonTheme, Size } from '@/enums/button';
 import { DocumentState } from '@/enums/documents';
-import { fileName, itemKindLabel } from '@/lib/documents';
+import { fileName, itemKindLabel, jobErrorTitle } from '@/lib/documents';
 import { t } from '@/lib/i18n';
 import type { DocumentSummary, DocumentsJob, RemovalCounts } from '@/types/documents';
 
@@ -80,51 +80,36 @@ type Outcome = {
 	job: DocumentsJob | null;
 };
 
-const added = (sum: RemovalCounts | null, next: RemovalCounts | null): RemovalCounts | null => {
-	if (next == null) return sum;
-	if (sum == null) return next;
-	const removed = { ...sum.removed };
-	for (const [kind, count] of Object.entries(next.removed))
-		removed[kind] = (removed[kind] ?? 0) + count;
-	return {
-		files: sum.files + next.files,
-		passages: sum.passages + next.passages,
-		removed,
-		statements: sum.statements + next.statements,
-		certified: sum.certified + next.certified,
-		shared: sum.shared + next.shared,
-		kept: sum.kept + next.kept,
-	};
-};
-
-/**
- * Sends the ids `DOCUMENT_REMOVE_LIMIT` at a time, stopping at the first batch that fails, which
- * each id not yet sent fails with; a dry run's counts are the sum of its batches'.
- */
-const sendInBatches = async (ids: string[], dryRun: boolean): Promise<Outcome> => {
+/** Sends `ids`, at most `DOCUMENT_REMOVE_LIMIT`, in one request; when it fails, each id fails with its reason. */
+const send = async (ids: string[], dryRun: boolean): Promise<Outcome> => {
 	const outcome: Outcome = { counts: null, removed: [], failed: new Map(), job: null };
-	for (let start = 0; start < ids.length; start += DOCUMENT_REMOVE_LIMIT) {
-		const res = await documentsApi.remove(
-			ids.slice(start, start + DOCUMENT_REMOVE_LIMIT),
-			dryRun,
-		);
-		if (res.error || res.data == null) {
-			const reason = res.message ?? t('documents.remove.failed');
-			for (const id of ids.slice(start)) outcome.failed.set(id, reason);
-			break;
-		}
-		outcome.counts = added(outcome.counts, res.data.counts);
-		outcome.job ??= res.job ?? null;
-		for (const file of res.data.files) {
-			if (file.leaves && file.id != null) outcome.removed.push(file.id);
-			else
-				outcome.failed.set(
-					file.id ?? file.asked,
-					file.reason ?? t('documents.remove.fileNotRemoved'),
-				);
-		}
+	const res = await documentsApi.remove(ids, dryRun);
+	if (res.error || res.data == null) {
+		const reason = res.message ?? t('documents.remove.failed');
+		for (const id of ids) outcome.failed.set(id, reason);
+		return outcome;
+	}
+	outcome.counts = res.data.counts;
+	outcome.job = res.job ?? null;
+	for (const file of res.data.files) {
+		if (file.leaves && file.id != null) outcome.removed.push(file.id);
+		else
+			outcome.failed.set(
+				file.id ?? file.asked,
+				file.reason ?? t('documents.remove.fileNotRemoved'),
+			);
 	}
 	return outcome;
+};
+
+/** What the removal says of the documents job: started, a run under way, or why it did not start. */
+const jobNotice = (job: DocumentsJob | null): string => {
+	if (job == null) return '';
+	if (job.error)
+		return t('documents.job.errorDetail', { title: jobErrorTitle(job), error: job.error });
+	if (job.started) return t('documents.remove.jobStarted');
+	if (job.running) return t('documents.remove.runUnderWay');
+	return t('documents.job.notStarted');
 };
 
 /** The removed statements by kind, as `2 Terms, 1 Business rule`. */
@@ -168,14 +153,17 @@ type RemoveBarProps = {
 };
 
 /**
- * The count of files chosen and Remove, which first counts what leaves with a dry run and asks to
- * confirm; the removal then starts the documents job, whose run takes the files out, and files it
- * could not remove stay chosen with the reason.
+ * The count of files chosen and Remove, which counts what leaves of the first `DOCUMENT_REMOVE_LIMIT`
+ * of them with one dry run and asks to confirm removing exactly those; the others stay chosen for
+ * the next removal. The removal then starts the documents job, whose run takes the files out, and
+ * files it could not remove stay chosen with the reason.
  */
 export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 	const queryClient = useQueryClient();
 	const [open, setOpen] = useState(false);
 	const [counts, setCounts] = useState<RemovalCounts | null>(null);
+	/** The files `counts` is of, which confirming removes. */
+	const [batch, setBatch] = useState<string[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const ids = documents.filter((d) => selection.selected.has(d.id)).map((d) => d.id);
@@ -183,13 +171,15 @@ export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 	const failures = [...selection.failed].filter(([id]) => selection.selected.has(id));
 
 	const count = async () => {
+		const previewed = ids.slice(0, DOCUMENT_REMOVE_LIMIT);
 		setBusy(true);
 		setError(null);
-		const outcome = await sendInBatches(ids, true);
+		const outcome = await send(previewed, true);
 		setBusy(false);
 		const refused = [...outcome.failed.values()];
-		if (outcome.counts == null || refused.length === ids.length)
+		if (outcome.counts == null || refused.length === previewed.length)
 			setError(refused[0] ?? t('documents.remove.notCounted'));
+		setBatch(previewed);
 		setCounts(outcome.counts);
 	};
 
@@ -205,28 +195,25 @@ export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 			return;
 		}
 		setBusy(true);
-		const outcome = await sendInBatches(ids, false);
+		const outcome = await send(batch, false);
 		setBusy(false);
 		setOpen(false);
 		selection.settle(outcome.removed, outcome.failed);
 		void queryClient.invalidateQueries({ queryKey: ['document-entries'] });
 		void queryClient.invalidateQueries({ queryKey: ['documents'] });
 		const title = t('documents.remove.leavingTitle', { count: outcome.removed.length });
-		const job =
-			outcome.job == null
-				? ''
-				: outcome.job.started
-					? t('documents.remove.jobStarted')
-					: t('documents.remove.runUnderWay');
+		const job = jobNotice(outcome.job);
 		if (outcome.failed.size > 0)
 			notify.error(
 				title,
 				t('documents.remove.someFailed', { count: outcome.failed.size, job }),
 			);
+		else if (outcome.job?.error) notify.error(title, job);
 		else notify.success(title, job);
 	};
 
 	if (selection.selected.size === 0 && failures.length === 0) return null;
+	const previewing = Math.min(ids.length, DOCUMENT_REMOVE_LIMIT);
 	return (
 		<div className="space-y-1 rounded-md border border-border bg-muted/50 px-3 py-2 text-xs">
 			<div className="flex flex-wrap items-center gap-2">
@@ -267,13 +254,23 @@ export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 			)}
 			<ConfirmModal
 				open={open}
-				title={t('documents.remove.confirmTitle', { count: ids.length })}
+				title={t('documents.remove.confirmTitle', { count: previewing })}
 				message={
-					counts != null ? (
-						<RemovalSummary counts={counts} />
-					) : busy ? (
-						t('documents.remove.counting')
-					) : null
+					<>
+						{ids.length > previewing && (
+							<p className="mb-2">
+								{t('documents.remove.firstOnly', {
+									count: previewing,
+									chosen: ids.length,
+								})}
+							</p>
+						)}
+						{counts != null ? (
+							<RemovalSummary counts={counts} />
+						) : busy ? (
+							t('documents.remove.counting')
+						) : null}
+					</>
 				}
 				confirmLabel={
 					counts == null ? t('documents.remove.countAgain') : t('common.actions.remove')

@@ -5,11 +5,12 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { documentsApi } from '@/api/documents';
+import { notify } from '@/common/notifier';
 import { DocumentState } from '@/enums/documents';
 import { IndexedFilesSection } from '@/components/explorationPage/IndexedFilesSection';
 import { DOCUMENTS, JOB, mockDocuments } from '@/test/documentsData';
 import { ADMIN, READER, renderWithMe } from '@/test/renderWithMe';
-import type { DocumentRemoval, RemovalCounts } from '@/types/documents';
+import type { DocumentRemoval, DocumentsJob, RemovalCounts } from '@/types/documents';
 import { DocumentsDataView } from './DocumentsDataView';
 
 const COUNTS: RemovalCounts = {
@@ -171,6 +172,46 @@ describe('removing documents from Data > Documents', () => {
 		expect(within(dialog).getByRole('button', { name: 'Count again' })).toBeTruthy();
 		expect(remove).toHaveBeenCalledTimes(1);
 		expect(remove).toHaveBeenCalledWith(['doc-glossary'], true);
+	});
+
+	it.each([
+		[
+			'why the documents job did not start',
+			{ error: 'RuntimeError: the cluster has no room for the execution' },
+			'error',
+			'The documents job did not start: RuntimeError: the cluster has no room for the execution',
+		],
+		[
+			'that the run under way reads the removal',
+			{ running: true },
+			'success',
+			'A documents run is under way: it reads the removal when it is done and takes them out.',
+		],
+		[
+			'that the documents job started',
+			{ started: true, running: true },
+			'success',
+			'The documents job started and takes them out.',
+		],
+	] as const)('says %s once the files are removed', async (_, job, variant, message) => {
+		mockDocuments();
+		vi.spyOn(documentsApi, 'remove').mockImplementation(async (ids, dryRun) => ({
+			data: answer(ids, dryRun, []),
+			job: dryRun ? null : ({ ...JOB, ...job } as DocumentsJob),
+		}));
+		const error = vi.spyOn(notify, 'error');
+		const success = vi.spyOn(notify, 'success');
+		renderWithMe(<DocumentsDataView />, ADMIN, '/data?view=documents&tab=entries');
+		await entriesTab();
+
+		select('wwi_glossary.pdf');
+		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		const dialog = await screen.findByRole('dialog');
+		fireEvent.click(await within(dialog).findByRole('button', { name: 'Remove' }));
+
+		const shown = variant === 'error' ? error : success;
+		await waitFor(() => expect(shown).toHaveBeenCalledWith('1 file leaving', message));
+		expect(variant === 'error' ? success : error).not.toHaveBeenCalled();
 	});
 
 	it('offers a checkbox per indexed file of the Files tab, none to one leaving', async () => {

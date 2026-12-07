@@ -2,7 +2,7 @@
 	"documents.add.addAndRead": "Add and read now",
 	"documents.add.added": "Documents added",
 	"documents.add.addedJobStarted": "Documents added; the documents job started",
-	"documents.add.addedRunUnderWay": "A documents run is under way; the next one reads them.",
+	"documents.add.addedRunUnderWay": "A documents run is under way; it reads them when it is done.",
 	"documents.add.chooseWhat": "Choose what it is",
 	"documents.add.chosenFiles": "Chosen files",
 	"documents.add.classify": "Classify",
@@ -276,6 +276,10 @@
 	"documents.remove.failed": "The files could not be removed.",
 	"documents.remove.failure": "{name}: {reason}",
 	"documents.remove.fileNotRemoved": "It was not removed.",
+	"documents.remove.firstOnly": {
+		"one": "Only the first file of the {chosen} chosen is removed now; the others stay chosen for the next removal.",
+		"other": "Only the first {count} files of the {chosen} chosen are removed now; the others stay chosen for the next removal."
+	},
 	"documents.remove.filesLeave": {
 		"one": "{count} file leaves the index and the ontology. The file stays in the project's file system.",
 		"other": "{count} files leave the index and the ontology. The files stay in the project's file system."
@@ -294,7 +298,7 @@
 	},
 	"documents.remove.notCounted": "What leaves could not be counted.",
 	"documents.remove.notRemoved": "Not removed",
-	"documents.remove.runUnderWay": "A documents run is under way: the next one takes them out.",
+	"documents.remove.runUnderWay": "A documents run is under way: it reads the removal when it is done and takes them out.",
 	"documents.remove.selectFile": "Select {name}",
 	"documents.remove.selected": {
 		"one": "{count} selected",
