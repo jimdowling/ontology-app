@@ -15,7 +15,8 @@ classified or adds is guarded for that member
 (:meth:`~auto_ontology.documents.guard.Guard.for_member`): a member other
 than the owner is refused the owner's home too, as Hopsworks refuses them
 it, and, 403 too, a file they may not read or a directory they may not
-list as their own HopsFS user (:mod:`auto_ontology.documents.access`). A
+list as their own HopsFS user, as Hopsworks answers it, and a path
+Hopsworks cannot say they may (:mod:`auto_ontology.documents.access`). A
 file or directory a directory's listing finds that the guard refuses, or
 the member may not read, is left out of what the listing counts, samples
 and offers, and a directory left out is not listed. A directory's listing
@@ -53,7 +54,9 @@ the event loop, as the dataset and jobs API calls block.
 from __future__ import annotations
 
 import logging
-from dataclasses import asdict, replace
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
@@ -80,7 +83,6 @@ from auto_ontology.documents.sources import (
     entry_of,
     guarded,
     leaving,
-    one_file,
     selects,
 )
 from auto_ontology.documents.store import same_modified
@@ -121,7 +123,7 @@ def _member(request: Request, files: Any) -> tuple[Guard, MemberAccess | None]:
     system's owner, their access to what ``files``, the owner's, lists."""
     guard = _guard()
     username = current_caller(request).username
-    access = None if username == guard.owner else MemberAccess(files)
+    access = None if username == guard.owner else MemberAccess(files, username)
     return guard.for_member(username), access
 
 
@@ -395,6 +397,16 @@ def _refused(error: PathRefused) -> HTTPException:
     return HTTPException(status_code=403, detail=str(error))
 
 
+@contextmanager
+def _refusing() -> Iterator[None]:
+    """403 for a path the guard refuses, or that the member may not read
+    or Hopsworks cannot say they may."""
+    try:
+        yield
+    except PathRefused as error:
+        raise _refused(error) from error
+
+
 def _checked(include: list[str], exclude: list[str], entry: str | None = None) -> None:
     """422 for a pattern of ``include`` or ``exclude`` that
     :func:`~auto_ontology.hopsworks.config.pattern_problem` refuses as
@@ -414,12 +426,10 @@ def _checked(include: list[str], exclude: list[str], entry: str | None = None) -
 def _selection(
     guard: Guard, access: MemberAccess | None, selected: Selection
 ) -> DocumentsEntry:
-    try:
+    with _refusing():
         path = guard.entry(selected.path, selected.recursive)
         if access is not None:
             access.readable(path)
-    except PathRefused as error:
-        raise _refused(error) from error
     _checked(selected.include, selected.exclude)
     return DocumentsEntry(
         path,
@@ -439,14 +449,13 @@ def _listed(
     """``entry``'s listing with at most one file more than
     :data:`~auto_ontology.documents.estimate.MAX_FILES`, of the files and
     directories below its path the guard lets the app read, and ``access``
-    the member."""
+    the member. Raises what ``access`` raises."""
     return files.list(
         entry.path,
         entry.recursive,
         limit=MAX_FILES,
-        keep=lambda info: (
-            guard.refusal(info.path) is None and (access is None or access.allows(info))
-        ),
+        keep=lambda info: guard.refusal(info.path) is None,
+        screen=None if access is None else access.screen,
     )
 
 
@@ -456,33 +465,12 @@ def _counted(
     return asdict(count(entry, _listed(files, guard, entry, access), MAX_FILES))
 
 
-def _closed(
-    files: Any, guard: Guard, access: MemberAccess, entry: DocumentsEntry
-) -> tuple[str, ...]:
-    """The ``exclude`` patterns that leave out of ``entry`` what below its
-    path the member may not read: each file of a format the documents job
-    reads that it selects, and each directory they may not list, with what
-    it holds. Raises :class:`~auto_ontology.documents.access.Unreadable`
-    for the entry's own path."""
-    own = access.readable(entry.path)
-    if own is None or not own.directory:
-        return ()
-    closed: list[str] = []
-
-    def keep(info: FileInfo) -> bool:
-        if guard.refusal(info.path) is not None:
-            return False
-        if access.allows(info):
-            return True
-        inside = info.path[len(entry.path) + 1 :]
-        if info.directory:
-            closed.append(f"{one_file(inside)}/*")
-        elif format_of(info.path) is not None and selects(entry, info.path):
-            closed.append(one_file(inside))
-        return False
-
-    files.list(entry.path, entry.recursive, keep=keep)
-    return tuple(closed)
+def _added_by(files: Any, guard: Guard, entry: DocumentsEntry) -> MemberAccess | None:
+    """The access of the member who added ``entry``, when not the owner:
+    the documents job reads of it only what they may read."""
+    if entry.added_by is None or entry.added_by == guard.owner:
+        return None
+    return MemberAccess(files, entry.added_by, addressed=False)
 
 
 def _job(**asked: bool) -> dict[str, Any]:
@@ -532,12 +520,8 @@ def _shown(
             ended = True
             break
         items, total = page
-        shown += [
-            info
-            for info in items
-            if guard.listed(directory, info.path)
-            and (access is None or access.allows(info))
-        ]
+        kept = [info for info in items if guard.listed(directory, info.path)]
+        shown += kept if access is None or not kept else access.screen(kept)
         read += len(items)
         ended = not items or read >= total
         if ended or len(shown) > offset + limit:
@@ -564,12 +548,10 @@ def list_project_files(
     for such a path, 404 for nothing there."""
     files = _files()
     guard, access = _member(request, files)
-    try:
+    with _refusing():
         directory = guard.browsable(path)
         if access is not None and directory not in ("", USERS):
             access.readable(directory)
-    except PathRefused as error:
-        raise _refused(error) from error
     if directory == USERS:
         home = files.stat(guard.owner_home) if guard.owner_home else None
         homes = [] if home is None else [home]
@@ -578,7 +560,8 @@ def list_project_files(
             "count": len(homes),
             "has_more": offset + limit < len(homes),
         }
-    shown, total, more = _shown(files, guard, access, directory, offset, limit)
+    with _refusing():
+        shown, total, more = _shown(files, guard, access, directory, offset, limit)
     return {
         "data": [_project_file(info) for info in shown],
         "count": total,
@@ -598,7 +581,9 @@ def count_files(request: Request, body: Selection) -> dict:
     403 for a guarded path, or one the caller may not read."""
     files = _files()
     guard, access = _member(request, files)
-    return {"data": _counted(files, guard, access, _selection(guard, access, body))}
+    entry = _selection(guard, access, body)
+    with _refusing():
+        return {"data": _counted(files, guard, access, entry)}
 
 
 @router.post("/documents/classify", response_model=FileClassList)
@@ -613,12 +598,10 @@ def classify_files(request: Request, body: ClassifyBody) -> dict:
     does not answer."""
     files = _files()
     guard, access = _member(request, files)
-    try:
+    with _refusing():
         paths = list(dict.fromkeys(guard.readable(path) for path in body.paths))
         for path in paths if access is not None else ():
             access.readable(path)
-    except PathRefused as error:
-        raise _refused(error) from error
     found = samples(paths, files.read, read_text=body.read_text, parser=_parser)
     answer = classify(found, _ask)
     if answer is None:
@@ -645,7 +628,8 @@ def files_patterns(request: Request, body: PatternsBody) -> dict:
     entry = _selection(
         guard, access, Selection(path=body.path, recursive=body.recursive)
     )
-    listed = _listed(files, guard, entry, access)
+    with _refusing():
+        listed = _listed(files, guard, entry, access)
     names = [info.path[len(entry.path) + 1 :] for info in listed[:MAX_FILES]]
     try:
         answer = patterns(entry.path, body.request, names, _ask)
@@ -734,8 +718,12 @@ def _view(
         for row in (rows or {}).values()
         if entry_of(row.path, entries) is entry and guard.refusal(row.path) is None
     )
+    files = _files()
+    access = _added_by(files, guard, entry)
     try:
-        listed = _listed(_files(), guard, entry)
+        if access is not None:
+            access.readable(entry.path)
+        listed = _listed(files, guard, entry, access)
     except Exception as error:
         logger.warning("Cannot list %s", entry.path, exc_info=True)
         return {**view, "error": f"not listed: {error}"}
@@ -756,7 +744,8 @@ def list_entries(request: Request) -> dict:
     read (``GET /api/documents`` describes them), none for an entry it
     refuses, whose ``error`` says why, and, listed now, the files it
     selects that the documents job reads on its next run: ``new`` ones and
-    ``changed`` ones. ``job`` is the documents job, with whether a run of
+    ``changed`` ones, of an entry a member other than the owner added only
+    those that member may read. ``job`` is the documents job, with whether a run of
     it is under way, its schedule and next run, or with ``error``, a job
     under its name that is not this system's. No file is available when the documents feature group cannot
     be read. An entry whose kinds say ``auto`` has ``app_classification``,
@@ -815,10 +804,9 @@ def add_entries(request: Request, body: EntriesBody) -> dict:
     it out go, and every pattern a person wrote stays. What the
     app classified an entry at an added entry's path as goes. Answers the entries written
     and the job. Added by a member other than the system's owner, whose
-    login the documents job reads with, an entry leaves out what below its
-    path the member may not read: its ``exclude`` gets a pattern for each
-    such file it selects and for each directory they may not list. 403 for
-    a guarded path, or one the caller may not read, 409 while
+    login the documents job reads with, an entry names them in
+    ``added_by``, and the job reads of it only what they may read when it
+    runs. 403 for a guarded path, or one the caller may not read, 409 while
     ``ontology.yaml`` keeps changing or for a job under the documents job's
     name that is not this system's, 422 for an entry its contract
     refuses."""
@@ -831,10 +819,10 @@ def add_entries(request: Request, body: EntriesBody) -> dict:
         refused = kinds_problem(item.kinds)
         if refused is not None:
             raise HTTPException(status_code=422, detail=refused)
-        try:
+        with _refusing():
             path = guard.entry(item.path, item.recursive)
-        except PathRefused as error:
-            raise _refused(error) from error
+            if access is not None:
+                access.readable(path)
         _checked(item.include, item.exclude, path)
         entry = DocumentsEntry(
             path,
@@ -845,15 +833,8 @@ def add_entries(request: Request, body: EntriesBody) -> dict:
             scan=item.scan,
             role_addresses=tuple(item.role_addresses),
             recursive=item.recursive,
+            added_by=None if access is None else current_caller(request).username,
         )
-        if access is not None:
-            try:
-                closed = _closed(files, guard, access, entry)
-            except PathRefused as error:
-                raise _refused(error) from error
-            _checked([], list(closed), path)
-            exclude = tuple(dict.fromkeys((*entry.exclude, *closed)))
-            entry = replace(entry, exclude=exclude)
         entries.append(entry)
     added = [entry_document(entry) for entry in entries]
     paths = {entry.path for entry in entries}

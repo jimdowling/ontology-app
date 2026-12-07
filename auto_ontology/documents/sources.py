@@ -13,7 +13,9 @@ other error it answers is raised, so that the entry's documents are kept
 until it can be listed. A listing keeps only the files and directories
 below the entry's path its caller's ``keep`` takes, as the path guard
 decides them (:meth:`~auto_ontology.documents.guard.Guard.refusal`), and
-does not list a directory it leaves out.
+its ``screen``, what the member who added the entry may read
+(:mod:`auto_ontology.documents.access`), and does not list a directory it
+leaves out.
 
 Whether a file changed is decided without reading it where that is safe
 (:func:`decide`): when the directory's sync keeps an index feature group
@@ -70,20 +72,18 @@ _INDEX_COLUMNS = {"file_id", "hopsfs_path", "content_hash"}
 class FileInfo:
     """A file of the project: its project-relative path, size in bytes and
     modification time; ``directory`` for a directory of a one-level listing
-    (:meth:`DatasetFiles.children`); its HopsFS ``group`` and ``mode``, such
-    as ``rwxr-x---``, as the dataset API reports them, ``None`` when not
-    known."""
+    (:meth:`DatasetFiles.children`)."""
 
     path: str
     size: int
     modified: datetime | None
     directory: bool = False
-    group: str | None = None
-    mode: str | None = None
 
 
 #: Whether a listing keeps a file or directory it found below its path.
 Keep = Callable[[FileInfo], bool]
+#: Which of the files and directories a listing kept of one page it keeps.
+Screen = Callable[[list[FileInfo]], list[FileInfo]]
 
 
 class Files(Protocol):
@@ -93,14 +93,16 @@ class Files(Protocol):
         recursive: bool = True,
         limit: int | None = None,
         keep: Keep | None = None,
+        screen: Screen | None = None,
     ) -> list[FileInfo]:
         """The files at ``path``, a file or a directory read with its
         subdirectories unless not ``recursive``; none when nothing is
         there. With ``limit``, at most one file more than it, which says the
         listing was cut. With ``keep``, only the files and directories below
-        ``path`` it takes, asked before a file is counted against ``limit``
-        and before a directory is listed. Raises when it cannot be
-        listed."""
+        ``path`` it takes, and of those with ``screen``, only those it
+        returns, asked of each page of a listing once, before a file is
+        counted against ``limit`` and before a directory is listed. Raises
+        when it cannot be listed, and what ``keep`` and ``screen`` raise."""
         ...
 
     def read(self, path: str, max_bytes: int = MAX_BYTES) -> bytes:
@@ -403,8 +405,6 @@ class DatasetFiles:
             int(attributes.get("size") or 0),
             _time(attributes.get("modificationTime")),
             bool(attributes.get("dir")),
-            attributes.get("group"),
-            attributes.get("permission"),
         )
 
     def _get(
@@ -463,6 +463,7 @@ class DatasetFiles:
         recursive: bool = True,
         limit: int | None = None,
         keep: Keep | None = None,
+        screen: Screen | None = None,
     ) -> list[FileInfo]:
         """As :meth:`Files.list` says; with ``limit``, no page is asked for
         once a file past it was listed."""
@@ -481,11 +482,15 @@ class DatasetFiles:
                 if page is None:
                     break
                 items, count = page
-                for info in items:
-                    if info.directory and not recursive:
-                        continue
-                    if keep is not None and not keep(info):
-                        continue
+                kept = [
+                    info
+                    for info in items
+                    if (recursive or not info.directory)
+                    and (keep is None or keep(info))
+                ]
+                if screen is not None and kept:
+                    kept = screen(kept)
+                for info in kept:
                     if info.directory:
                         directories.append(info.path)
                     else:

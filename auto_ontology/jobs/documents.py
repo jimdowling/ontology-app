@@ -12,7 +12,14 @@ the run, its files are neither listed nor read, and they keep their
 documents as an entry's that cannot be listed do. So is each file and
 directory a listing finds below an entry: one the guard refuses is not
 read, nor listed when it is a directory, and is named in the report's
-``skipped``, without failing the run. A document the job read before is
+``skipped``, without failing the run. Of an entry a member other than the
+owner added (``added_by``), the run lists and reads only what that member
+may read now as their own HopsFS user, asked of Hopsworks
+(:mod:`auto_ontology.documents.access`): a file or directory they may not
+read is left out, and one read before loses its passages as a file no
+listing names does; an entry whose path they may not read lists nothing,
+named in ``skipped``; while Hopsworks cannot say, the entry is one that
+could not be listed. A document the job read before is
 checked again before it is queued for extraction and before its file is
 downloaded for it: one the guard refuses now, or whose entry it refuses
 or no entry selects, is named in ``skipped`` and neither read nor sent to
@@ -134,6 +141,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from auto_ontology.documents.access import AccessUnknown, MemberAccess, Unreadable
 from auto_ontology.documents.classify import ENTRY_SAMPLE, classify_entry
 from auto_ontology.documents.estimate import embed_rate
 from auto_ontology.documents.guard import Guard, PathRefused
@@ -298,6 +306,9 @@ class DocumentsRun:
     keeps what this run classifies one as and returns what is kept, and
     ``classify`` classifies one from the paths of its files, by default
     :func:`~auto_ontology.documents.classify.classify_entry` over ``files``.
+    ``member_access`` makes the access of the member who added an entry,
+    other than the guard's owner, by username; without it such an entry is
+    not listed.
     """
 
     def __init__(
@@ -318,6 +329,7 @@ class DocumentsRun:
         classified: Mapping[str, EntryKinds] | None = None,
         record_kinds: Callable[[str, EntryKinds], EntryKinds] = lambda _, found: found,
         classify: Callable[[list[str]], EntryKinds] | None = None,
+        member_access: Callable[[str], MemberAccess] | None = None,
     ) -> None:
         self.config = config
         self._guard = guard
@@ -336,6 +348,8 @@ class DocumentsRun:
         self._classify = classify or (
             lambda paths: classify_entry(paths, self.files.read)
         )
+        self._member_access = member_access
+        self._members: dict[str, MemberAccess] = {}
         self.report = Report()
         #: Each processed document's ledger as the run leaves it.
         self._final_ledgers: dict[str, list[PageRecord]] = {}
@@ -360,7 +374,10 @@ class DocumentsRun:
                 report.fail(entry.path, f"refused: {refused}")
                 continue
             try:
-                listed = self.files.list(entry.path, entry.recursive, keep=self._kept)
+                listed = self._listing(entry)
+            except Unreadable as refused:
+                self.skip(entry.path, str(refused))
+                listed = []
             except Exception as error:
                 logger.exception("Could not list %s", entry.path)
                 unlisted.append(entry)
@@ -460,6 +477,27 @@ class DocumentsRun:
         )
         return report
 
+    def _listing(self, entry: DocumentsEntry) -> list[FileInfo]:
+        """The files of ``entry`` the run reads: those the guard lets it,
+        and of an entry a member other than the owner added, those the
+        member may read. Raises
+        :class:`~auto_ontology.documents.access.Unreadable` when that
+        member may not read the entry's path, and
+        :class:`~auto_ontology.documents.access.AccessUnknown` when
+        Hopsworks cannot say."""
+        member = self._adder(entry)
+        if member is None:
+            return self.files.list(entry.path, entry.recursive, keep=self._kept)
+        if member not in self._members:
+            if self._member_access is None:
+                raise AccessUnknown(f"nothing asks Hopsworks what {member} may read")
+            self._members[member] = self._member_access(member)
+        access = self._members[member]
+        access.readable(entry.path)
+        return self.files.list(
+            entry.path, entry.recursive, keep=self._kept, screen=access.screen
+        )
+
     def _kept(self, info: FileInfo) -> bool:
         """Whether the guard lets the run read ``info``, a file or directory
         a listing found below an entry; one it refuses is named once in the
@@ -478,12 +516,24 @@ class DocumentsRun:
 
     def stored_refusal(self, path: str) -> str | None:
         """Why the file of a stored document at ``path`` may not be read
-        now: no entry selects it, or
-        :func:`~auto_ontology.documents.sources.guarded` refuses it; ``None``
-        when it may."""
-        if entry_of(path, self.config.documents) is None:
+        now: no entry selects it, its entry is one a member other than the
+        owner added whose listing in this run did not choose it, or
+        :func:`~auto_ontology.documents.sources.guarded` refuses it;
+        ``None`` when it may."""
+        owner = entry_of(path, self.config.documents)
+        if owner is None:
             return "no documents entry selects it"
+        if self._adder(owner) is not None and path not in self.entries:
+            return (
+                f"{owner.added_by}, who added its entry, may not read it, or "
+                "Hopsworks could not say"
+            )
         return guarded(path, self.config.documents, self._guard)
+
+    def _adder(self, entry: DocumentsEntry) -> str | None:
+        """The member other than the owner who added ``entry``; ``None`` for
+        an entry of the owner's."""
+        return None if entry.added_by == self._guard.owner else entry.added_by
 
     def _document(
         self,
@@ -1337,13 +1387,14 @@ def main(argv: list[str]) -> int:
         passage_batch=args.passage_batch,
     )
     params = get_embed_params()
+    files = DatasetFiles(project)
     failed = False
     for number in range(1, RUNS + 1):
         with held(DOCUMENTS_LEASE):
             asked = document_requests.requests()
             run = DocumentsRun(
                 config,
-                DatasetFiles(project),
+                files,
                 store,
                 embed=lambda texts: embed_texts(texts, params, "passage"),
                 vision=lambda: VisionReader.configured(config),
@@ -1355,6 +1406,9 @@ def main(argv: list[str]) -> int:
                 guard=configured(),
                 classified=auto_entries_classified(config),
                 record_kinds=entry_kinds.record,
+                member_access=lambda member: MemberAccess(
+                    files, member, addressed=False
+                ),
             )
             report = run.run()
             document_requests.scans_done(report.scans_done)

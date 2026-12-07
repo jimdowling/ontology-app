@@ -34,8 +34,8 @@ from auto_ontology.server.document_files import router as files_router
 from auto_ontology.server.entities.tests.test_router import KEY, _signed
 
 OWNER, SCIENTIST, OBSERVER = "meb10000", "scientist", "observer"
-#: A Data owner of the project who is not the system's owner.
-CURATOR = "curator"
+#: Data owners of the project who are not the system's owner.
+CURATOR, PLANNER = "curator", "planner"
 SYSTEM = "Users/meb10000/sales-ontology"
 ROOT = "Resources/wwi_documents"
 FIXTURES = Path(__file__).parents[3] / "documents" / "tests" / "fixtures" / "wwi"
@@ -91,7 +91,13 @@ def system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def client(monkeypatch: pytest.MonkeyPatch, files: Files, system: Path) -> TestClient:
     monkeypatch.setenv(identity.KEY_ENV, KEY)
     monkeypatch.delenv("ONTOLOGY_DEV_USER", raising=False)
-    roles = {OWNER: "admin", CURATOR: "admin", SCIENTIST: "editor", OBSERVER: "reader"}
+    roles = {
+        OWNER: "admin",
+        CURATOR: "admin",
+        PLANNER: "admin",
+        SCIENTIST: "editor",
+        OBSERVER: "reader",
+    }
     monkeypatch.setattr(identity.member_roles, "role", roles.get)
     monkeypatch.setattr(files_router, "_guard", lambda: GUARD)
     monkeypatch.setattr(files_router, "_rows", lambda: {})
@@ -195,20 +201,23 @@ def test_another_data_owner_is_refused_the_owners_home(
 def test_another_member_chooses_only_what_their_hopsfs_user_may_read(
     client, files: Files, system: Path, monkeypatch
 ) -> None:
-    """The app reads the project as the owner. The owner's salaries file,
-    a board directory closed to the dataset's group and minutes of another
-    group are the owner's to read and not the curator's: the curator is not
+    """The app reads the project as the owner, and asks Hopsworks what
+    HopsFS lets another member's own user read. The owner's salaries file,
+    a board directory closed to the curator and minutes an ACL entry
+    refuses the curator, though their mode lets the dataset's group read
+    them, are the owner's to read and not the curator's: the curator is not
     shown them, counted them, sent them to the model or refused for them,
-    and a directory the curator adds leaves them out."""
+    while the planner, another Data owner, is shown the minutes. An entry
+    the curator adds names them, so the documents job reads of it only
+    what they may read; the owner adding it again takes it as theirs."""
     job_api(monkeypatch, ingest_job(), _documents_job())
     salaries, minutes = f"{ROOT}/wwi_salaries.md", f"{ROOT}/wwi_minutes.md"
     board = f"{ROOT}/board"
     files.put(salaries, b"# Salaries\n", WHEN)
     files.put(minutes, b"# Minutes\n", WHEN)
     files.put(f"{board}/wwi_board_pack.md", b"# Board pack\n", WHEN)
-    files.modes[salaries] = ("sales__Resources", "rw-------")
-    files.modes[minutes] = ("sales__board", "rw-r-----")
-    files.modes[board] = ("sales__Resources", "rwx------")
+    files.refused[CURATOR] = {salaries, minutes, board}
+    files.refused[PLANNER] = {salaries, board}
     model = Model(
         FileKinds={"files": [{"path": "x", "kind": "guide", "reason": "Desk"}]},
         Patterns={"include": ["*.md"], "exclude": [], "explanation": "Markdown"},
@@ -222,9 +231,15 @@ def test_another_member_chooses_only_what_their_hopsfs_user_may_read(
 
     shown = client.get("/api/project-files", params={"path": ROOT}, headers=owner)
     assert closed <= names(shown.json())
+    assert files.asked == []
     shown = client.get("/api/project-files", params={"path": ROOT}, headers=curator)
     assert names(shown.json()).isdisjoint(closed)
     assert shown.json()["count"] == 6
+    assert {member for member, _ in files.asked} == {CURATOR}
+    planner = client.get(
+        "/api/project-files", params={"path": ROOT}, headers=_signed(PLANNER)
+    )
+    assert names(planner.json()) & closed == {"wwi_minutes.md"}
     inside = client.get("/api/project-files", params={"path": board}, headers=curator)
     assert inside.status_code == 403
     assert inside.json()["detail"] == f"You cannot list {board}"
@@ -240,10 +255,7 @@ def test_another_member_chooses_only_what_their_hopsfs_user_may_read(
         "salaries" in p or "minutes" in p or "board" in p
         for p in mine["matched_sample"] + mine["left_out_sample"]
     )
-    for path, detail in (
-        (salaries, f"You cannot read {salaries}"),
-        (f"{board}/wwi_board_pack.md", f"You cannot open {board}, which holds"),
-    ):
+    for path in (salaries, minutes, f"{board}/wwi_board_pack.md"):
         for refused in (
             client.post(
                 "/api/documents/files/count", json={"path": path}, headers=curator
@@ -258,7 +270,7 @@ def test_another_member_chooses_only_what_their_hopsfs_user_may_read(
             ),
         ):
             assert refused.status_code == 403, refused.text
-            assert refused.json()["detail"].startswith(detail)
+            assert refused.json()["detail"] == f"You cannot read {path}"
     assert model.asked == []
     assert salaries not in files.reads
 
@@ -278,12 +290,7 @@ def test_another_member_chooses_only_what_their_hopsfs_user_may_read(
     )
     assert added.status_code == 200, added.text
     (entry,) = yaml.safe_load((system / "ontology.yaml").read_text())["documents"]
-    assert entry["exclude"] == [
-        "*.png",
-        "board/*",
-        "wwi_minutes.md",
-        "wwi_salaries.md",
-    ]
+    assert (entry["exclude"], entry["added_by"]) == (["*.png"], CURATOR)
     again = client.post(
         "/api/documents/entries",
         json={"entries": [{"path": ROOT, "kinds": ["guide"]}]},
@@ -291,7 +298,34 @@ def test_another_member_chooses_only_what_their_hopsfs_user_may_read(
     )
     assert again.status_code == 200, again.text
     (entry,) = yaml.safe_load((system / "ontology.yaml").read_text())["documents"]
-    assert "exclude" not in entry or entry["exclude"] == []
+    assert "added_by" not in entry
+
+
+def test_a_member_is_refused_what_hopsworks_cannot_say_they_may_read(
+    client, files: Files, monkeypatch
+) -> None:
+    """Nothing is judged from what the owner may read when Hopsworks does
+    not answer: the curator is refused 403, the owner is not asked about."""
+    files.down = True
+    curator = _signed(CURATOR)
+    for refused in (
+        client.get("/api/project-files", params={"path": ROOT}, headers=curator),
+        client.get("/api/project-files", params={"path": "Resources"}, headers=curator),
+        client.post("/api/documents/files/count", json={"path": ROOT}, headers=curator),
+        client.post(
+            "/api/documents/patterns",
+            json={"path": ROOT, "request": "only the Markdown"},
+            headers=curator,
+        ),
+    ):
+        assert refused.status_code == 403, refused.text
+        assert (
+            "Hopsworks could not say whether you may read" in refused.json()["detail"]
+        )
+    owner = client.get(
+        "/api/project-files", params={"path": ROOT}, headers=_signed(OWNER)
+    )
+    assert owner.status_code == 200, owner.text
 
 
 def test_a_count_follows_recursion_patterns_and_the_cap(client, monkeypatch) -> None:

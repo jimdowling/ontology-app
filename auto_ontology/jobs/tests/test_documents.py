@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from auto_ontology.documents.access import MemberAccess
 from auto_ontology.documents.guard import Guard
 from auto_ontology.documents.model import SCAN, EntryKinds, document_id
 from auto_ontology.documents.scan import FAILED, SCANNED, SKIPPED, Reading
@@ -278,6 +279,95 @@ def test_a_stored_document_the_guard_refuses_now_is_never_read_for_extraction(
     assert "not a path in the project" in skipped[guide]
     assert skipped[NOTES].startswith("its entry Users/colleague/private is refused")
     assert not {document_id(guide), document_id(NOTES)} & set(graph.extracted())
+
+
+#: The wwi documents as an entry the curator, not the owner, added.
+ADDED = [{"path": ROOT, "kinds": ["glossary", "guide"], "added_by": "curator"}]
+BOARD = f"{ROOT}/board/wwi_board_minutes.md"
+
+
+def _as_member(world: World) -> dict:
+    """What the job is given to ask Hopsworks what a member may read: what
+    ``world``'s files say HopsFS lets them read."""
+    return {
+        "member_access": lambda member: MemberAccess(
+            world.files, member, ask=world.files.access, addressed=False
+        ),
+        "guard": Guard(SYSTEM, "meb10000"),
+    }
+
+
+def test_of_an_entry_a_member_added_the_run_reads_what_they_may_read_now(
+    world,
+) -> None:
+    """The run reads as the owner. Minutes the curator may not read, added
+    after the curator added the entry, are not read, and the notice they
+    may no longer read leaves the index; the owner's own entry over the
+    same directory reads both."""
+    first = world.run(ADDED, **_as_member(world))
+    assert first.failures == []
+    assert document_id(NOTICE) in world.store().documents()
+    world.files.put(BOARD, b"# Board\nThe wwi board meets on Mondays.\n")
+    world.files.refused["curator"] = {f"{ROOT}/board", NOTICE}
+    world.files.asked.clear()
+
+    report = world.run(ADDED, **_as_member(world))
+
+    assert (report.failures, report.removed) == ([], 1)
+    assert BOARD not in world.files.reads
+    stored = world.store().documents()
+    assert document_id(NOTICE) not in stored and document_id(BOARD) not in stored
+    assert {member for member, _ in world.files.asked} == {"curator"}
+    owned = [{"path": ROOT, "kinds": ["glossary", "guide"], "added_by": "meb10000"}]
+    world.files.asked.clear()
+    mine = world.run(owned, **_as_member(world))
+    assert (mine.failures, world.files.asked) == ([], [])
+    assert {document_id(NOTICE), document_id(BOARD)} <= set(world.store().documents())
+
+
+def test_an_entry_whose_member_may_not_read_its_path_reads_nothing(world) -> None:
+    world.run(ADDED, **_as_member(world))
+    world.files.refused["curator"] = {ROOT}
+    world.files.strangers.add("former")
+
+    report = world.run(ADDED, **_as_member(world))
+
+    assert report.failures == []
+    assert report.skipped == [{"path": ROOT, "reason": f"curator cannot list {ROOT}"}]
+    assert world.store().documents() == {}
+    gone = [{**ADDED[0], "added_by": "former"}]
+    world.run(ENTRIES)
+    assert world.run(gone, **_as_member(world)).skipped[0]["path"] == ROOT
+    assert world.store().documents() == {}
+
+
+def test_while_hopsworks_cannot_say_a_members_entry_is_neither_read_nor_emptied(
+    world,
+) -> None:
+    """Hopsworks not answering, or no way to ask it, leaves the entry as one
+    that could not be listed: its documents stay, nothing of it is read,
+    and its stored documents are not downloaded for extraction."""
+    from auto_ontology.documents.guard import PathRefused
+
+    world.run(ADDED, **_as_member(world))
+    kept = set(world.store().documents())
+    world.files.down = True
+
+    report = world.run(ADDED, **_as_member(world))
+
+    ((failure,),) = [report.failures]
+    assert failure["path"] == ROOT
+    assert "Hopsworks could not say whether curator may read" in failure["error"]
+    assert world.files.reads == []
+    stored = world.store().documents()
+    assert set(stored) == kept
+    with pytest.raises(PathRefused, match="curator, who added its entry, may not"):
+        world.last.pending(stored[document_id(NOTICE)])
+    unasked = world.run(ADDED, guard=Guard(SYSTEM, "meb10000"))
+    assert (
+        "nothing asks Hopsworks what curator may read" in unasked.failures[0]["error"]
+    )
+    assert set(world.store().documents()) == kept
 
 
 HANDBOOK = f"{ROOT}/wwi_handbook.md"

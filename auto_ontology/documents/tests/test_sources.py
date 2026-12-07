@@ -264,12 +264,7 @@ def test_a_top_level_dataset_is_listed_as_the_directory_it_is(monkeypatch) -> No
         "Resources/orders/wwi_order_guide.md",
         "Resources/wwi_handbook.md",
     ]
-    own = listed.stat("Resources")
-    assert (own.directory, own.group, own.mode) == (
-        True,
-        "sales__Resources",
-        "rwxrwx---",
-    )
+    assert listed.stat("Resources").directory
 
 
 def test_an_entry_that_is_not_recursive_reaches_its_own_files_only(

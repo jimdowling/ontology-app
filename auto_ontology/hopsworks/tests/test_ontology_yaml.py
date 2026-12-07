@@ -96,6 +96,7 @@ def test_an_entry_is_written_without_its_defaults() -> None:
             ("orders",),
             recursive=False,
             removed=("wwi_old.pdf",),
+            added_by="curator",
         )
     ) == {
         "path": "Resources/b",
@@ -107,4 +108,5 @@ def test_an_entry_is_written_without_its_defaults() -> None:
         "scan": True,
         "role_addresses": ["orders"],
         "removed": ["wwi_old.pdf"],
+        "added_by": "curator",
     }

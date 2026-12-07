@@ -29,6 +29,7 @@ D11, D12), each entry a project directory or a file::
         scan: true                      # optional, default false
         role_addresses: [planering]     # optional, more role words
         removed: ["old/codes.pdf"]      # written by the app, see below
+        added_by: curator               # written by the app, see below
       - path: Resources/handbooks/codes.xlsx
         kinds: [glossary]
       - path: Resources/notices
@@ -69,6 +70,15 @@ wrote, each matching one file alone; they are ``exclude`` patterns too, and
 the list only says which ones adding the file again may take back
 (:func:`auto_ontology.hopsworks.ontology_yaml.readded`). A pattern written
 in ``exclude`` by a person is never taken back.
+
+``added_by`` names the member, other than the system's owner, who added the
+entry through the app. The documents job lists and reads the project's
+files as the owner, so of such an entry it reads only what that member may
+read now as their own HopsFS user, asked of Hopsworks at each run
+(:mod:`auto_ontology.documents.access`): a file they may not read is not
+read, and one read before leaves the index; while Hopsworks cannot say, the
+entry is not read and keeps its documents. An entry the owner adds again
+has none.
 
 The job replaces the personal identifiers in a passage before it stores it
 (:mod:`auto_ontology.pii_detection.text`), every e-mail address among them
@@ -191,6 +201,9 @@ class DocumentsEntry:
     recursive: bool = True
     #: The ``exclude`` patterns a removal wrote.
     removed: tuple[str, ...] = ()
+    #: The member other than the system's owner who added the entry, of
+    #: whose files the documents job reads only what they may read.
+    added_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -457,6 +470,7 @@ def documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
                 "scan",
                 "role_addresses",
                 "removed",
+                "added_by",
             }
         )
         if unknown:
@@ -476,6 +490,11 @@ def documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
         recursive = item.get("recursive", True)
         if not isinstance(recursive, bool):
             raise ConfigError(f"{what}: recursive must be true or false")
+        added_by = item.get("added_by")
+        if added_by is not None and not (
+            isinstance(added_by, str) and added_by.strip()
+        ):
+            raise ConfigError(f"{what}: added_by must name a member of the project")
         if any(entry.path == path for entry in entries):
             raise ConfigError(f"{what} is listed twice")
         entries.append(
@@ -491,6 +510,7 @@ def documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
                 role_addresses=_role_words(item, what),
                 recursive=recursive,
                 removed=_patterns(item, "removed", what),
+                added_by=added_by.strip() if added_by else None,
             )
         )
     return tuple(entries)

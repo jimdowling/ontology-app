@@ -378,6 +378,7 @@ def test_documents_entries_say_what_their_files_are() -> None:
                     "scan": True,
                     "role_addresses": ["Planering", "order-lgr"],
                     "removed": ["wwi_old.pdf"],
+                    "added_by": " curator ",
                 },
                 {"path": "Resources/codes.xlsx", "kinds": ["glossary"]},
             ],
@@ -394,6 +395,7 @@ def test_documents_entries_say_what_their_files_are() -> None:
             True,
             ("planering", "order-lgr"),
             removed=("wwi_old.pdf",),
+            added_by="curator",
         ),
         DocumentsEntry("Resources/codes.xlsx", ("glossary",)),
     )
@@ -531,6 +533,14 @@ def test_an_adopted_semantic_project_outside_the_shared_project_is_refused(
         (
             [{"path": "Resources/docs", "kinds": ["guide"], "role_addresses": ["*"]}],
             "role_addresses must be a list of words",
+        ),
+        (
+            [{"path": "Resources/docs", "kinds": ["guide"], "added_by": " "}],
+            "added_by must name a member of the project",
+        ),
+        (
+            [{"path": "Resources/docs", "kinds": ["guide"], "added_by": ["curator"]}],
+            "added_by must name a member of the project",
         ),
         (
             [

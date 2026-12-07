@@ -10,6 +10,7 @@ files, of the dataset API that serves them and of an embedding model."""
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 import sqlite3
@@ -25,7 +26,13 @@ import pandas as pd
 import pytest
 
 from auto_ontology.documents.reader import MAX_BYTES
-from auto_ontology.documents.sources import DatasetFiles, FileInfo, Keep, too_large
+from auto_ontology.documents.sources import (
+    DatasetFiles,
+    FileInfo,
+    Keep,
+    Screen,
+    too_large,
+)
 from auto_ontology.hopsworks.tests import alias_fakes
 
 
@@ -185,20 +192,47 @@ class Embedder:
 
 @dataclass
 class Files:
-    """The project's files: path to bytes and modification time. ``modes``
-    holds the HopsFS group and mode of a file or directory as the dataset
-    API reports them; one not in it has its dataset's group,
-    ``sales__<dataset>``, and ``rwxrwx---`` for a directory or ``rw-rw----``
-    for a file."""
+    """The project's files: path to bytes and modification time.
+    ``refused`` holds, by member, the files and directories HopsFS refuses
+    their own user: a file they may not read, a directory they may not list
+    or open, with everything below it. ``asked`` keeps each question about
+    a member's access, ``(member, paths)``; one about a member in
+    ``strangers`` is answered as Hopsworks answers it for a user who is not
+    a member of the project, and one while ``down`` fails."""
 
     files: dict[str, tuple[bytes, datetime]] = field(default_factory=dict)
     reads: list[str] = field(default_factory=list)
     unlistable: set[str] = field(default_factory=set)
-    modes: dict[str, tuple[str, str]] = field(default_factory=dict)
+    refused: dict[str, set[str]] = field(default_factory=dict)
+    asked: list[tuple[str, list[str]]] = field(default_factory=list)
+    strangers: set[str] = field(default_factory=set)
+    down: bool = False
 
-    def mode(self, path: str, directory: bool) -> tuple[str, str]:
-        default = "rwxrwx---" if directory else "rw-rw----"
-        return self.modes.get(path, (f"sales__{path.split('/')[0]}", default))
+    def stat(self, path: str) -> FileInfo | None:
+        if path in self.files:
+            data, when = self.files[path]
+            return FileInfo(path, len(data), when)
+        if any(name.startswith(f"{path}/") for name in self.files):
+            return FileInfo(path, 0, None, directory=True)
+        return None
+
+    def access(self, member: str, paths: list[str]) -> dict[str, bool]:
+        """Whether HopsFS lets ``member`` read each of ``paths``, as the
+        files access endpoint answers."""
+        self.asked.append((member, list(paths)))
+        if self.down:
+            raise ConnectionError("Hopsworks is not answering")
+        closed = self.refused.get(member, set())
+
+        def readable(path: str) -> bool:
+            parts = path.split("/")
+            return self.stat(path) is not None and not any(
+                "/".join(parts[:depth]) in closed for depth in range(1, len(parts) + 1)
+            )
+
+        if member in self.strangers:
+            return dict.fromkeys(paths, False)
+        return {path: readable(path) for path in paths}
 
     def put(self, path: str, data: bytes, when: datetime | None = None) -> None:
         self.files[path] = (data, when or datetime(2026, 12, 1, tzinfo=UTC))
@@ -209,6 +243,7 @@ class Files:
         recursive: bool = True,
         limit: int | None = None,
         keep: Keep | None = None,
+        screen: Screen | None = None,
     ) -> list[FileInfo]:
         if path in self.unlistable:
             raise ConnectionError(f"listing {path} failed")
@@ -223,6 +258,12 @@ class Files:
         ]
         if keep is not None:
             found = [info for info in found if info.path == path or keep(info)]
+        if screen is not None:
+            below = [info for info in found if info.path != path]
+            allowed = {info.path for info in screen(below)} if below else set()
+            found = [
+                info for info in found if info.path == path or info.path in allowed
+            ]
         return found if limit is None else found[: limit + 1]
 
     def read(self, path: str, max_bytes: int = MAX_BYTES) -> bytes:
@@ -273,7 +314,10 @@ class Download:
 class DatasetApi:
     """The dataset API of project ``sales`` over ``files``, as the client's
     ``_send_request`` answers it: a stat, a page of a listing and a streamed
-    download. ``sizes`` are listed sizes other than the files' own,
+    download, and the factories' files access endpoint, which answers what
+    ``files`` says a member may read (:meth:`Files.access`): 404 for one
+    of its ``strangers``, 500 while it is ``down``. ``sizes`` are listed
+    sizes other than the files' own,
     ``errors`` what a stat or listing of a path raises, and ``pages`` the
     path and offset of each page of a listing asked for."""
 
@@ -290,7 +334,21 @@ class DatasetApi:
         path_params: list[Any],
         query_params: dict[str, Any] | None = None,
         stream: bool = False,
+        headers: dict[str, str] | None = None,
+        data: str | None = None,
     ) -> Any:
+        if path_params == ["project", 119, "factories", "files", "access"]:
+            assert method == "POST" and headers == {"content-type": "application/json"}
+            asked = json.loads(data or "{}")
+            member = asked["member"]
+            if member in self.files.strangers:
+                raise ApiError(member, 404, 150023)
+            try:
+                found = self.files.access(member, asked["paths"])
+            except ConnectionError:
+                raise ApiError(member, 500, 110000) from None
+            items = [{"path": p, "readable": r} for p, r in found.items()]
+            return {"items": items, "count": len(items)}
         assert method == "GET" and path_params[:3] == ["project", 119, "dataset"]
         if path_params[3:5] == ["download", "with_auth"]:
             (path,) = path_params[5:]
@@ -325,13 +383,7 @@ class DatasetApi:
 
     def _attributes(self, path: str) -> dict[str, Any]:
         directory = path not in self.files.files
-        group, permission = self.files.mode(path, directory)
-        found = {
-            "path": f"/Projects/sales/{path}",
-            "dir": directory,
-            "group": group,
-            "permission": permission,
-        }
+        found = {"path": f"/Projects/sales/{path}", "dir": directory}
         if directory:
             return found
         data, when = self.files.files[path]

@@ -79,6 +79,8 @@ def entry_document(entry: configuration.DocumentsEntry) -> dict[str, Any]:
         document["role_addresses"] = list(entry.role_addresses)
     if entry.removed:
         document["removed"] = list(entry.removed)
+    if entry.added_by:
+        document["added_by"] = entry.added_by
     return document
 
 
