@@ -22,6 +22,8 @@ def require_store() -> None:
     from auto_ontology.dal.session import store
 
     store().query_write(s.document_requests.delete())
+    table = s.configurations
+    store().query_write(table.delete().where(table.c.key == requests.RUNS_KEY))
 
 
 def test_a_scan_stays_asked_for_until_done_and_kinds_until_changed() -> None:
@@ -44,3 +46,24 @@ def test_a_scan_stays_asked_for_until_done_and_kinds_until_changed() -> None:
     cleared = requests.set_kinds(FIRST, "Resources/a.pdf", None, by="cy")
     assert (cleared["kinds"], cleared["kinds_set_by"]) == (None, None)
     assert requests.scans_done([]) == 0
+
+
+def test_a_run_asked_for_is_read_by_the_open_run_or_starts_one() -> None:
+    """The app asks for a run each time it changes the documents entries:
+    one asked while a run is open is that run's to read, which runs again;
+    one asked once the run closed, while Hopsworks may still report its
+    execution active, is the app's to start."""
+    assert requests.ask_run() is True
+    assert requests.ask_run() is False
+    answered = requests.run_started()
+    assert answered == 2
+
+    assert requests.ask_run() is False
+    assert requests.run_ended(answered) is True
+    answered = requests.runs_asked()
+    assert requests.run_ended(answered) is False
+    assert requests.ask_run() is True
+
+    assert requests.run_ended(requests.run_started(), again=True) is True
+    requests.close_runs()
+    assert requests.ask_run() is True

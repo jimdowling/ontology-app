@@ -10,7 +10,10 @@ started is found; each that writes the graph publishes it itself. A job the
 app starts runs as the app's starter, with that member's credentials.
 Starting a job that already has an execution queued or running does
 nothing, so repeated edits collapse into one embed run and a second Compile
-click does not start a second compile.
+click does not start a second compile. The documents job is started when
+no run of it is open to read the entries again
+(:mod:`auto_ontology.dal.document_requests`), even while an execution whose
+run has read them for the last time is still reported running.
 
 The name a deleted job leaves can be taken by any job of the project, so a
 job found under a step's name is started, made the documents job of or
@@ -150,7 +153,12 @@ def start_pipeline_job(step: str, args: str | None = None) -> bool:
 
 
 def _start(
-    job: Any, step: str, args: str | None = None, *, verified: bool = False
+    job: Any,
+    step: str,
+    args: str | None = None,
+    *,
+    verified: bool = False,
+    while_active: bool = False,
 ) -> bool:
     from auto_ontology.hopsworks.launch import CONFIG_REQUIRED
 
@@ -171,7 +179,7 @@ def _start(
         foreign = _foreign(step, job.name, job)
         if foreign is not None:
             raise SetupError(foreign)
-    if _latest_state(job) in ACTIVE_STATES:
+    if not while_active and _latest_state(job) in ACTIVE_STATES:
         logger.info("The %s job is already active; not starting another run", step)
         return False
     job.run(args=arguments, await_termination=False)
@@ -423,8 +431,10 @@ def documents_job(*, create: bool = False, start: bool = False) -> DocumentsJob:
     ``<slug>-documents``. With ``create``, made from the ingest job's
     configuration when it does not exist, and set up (:func:`_set_up`):
     scheduled half an hour after a scheduled ingest, named in
-    ``ontology.yaml`` and recorded in ``system.yaml``. With ``start``,
-    started unless it has an active execution. A job found under that name,
+    ``ontology.yaml`` and recorded in ``system.yaml``. With ``start``, a
+    run is asked for (:func:`_run_asked`) and started unless one is open to
+    read the entries, or, when that cannot be told, unless the job has an
+    active execution. A job found under that name,
     named in ``ontology.yaml`` or not, that is not this system's documents
     job (:func:`_foreign`) is neither set up nor started: the answer's
     ``conflict`` and ``error`` say what it runs. Nor is a job made of, or
@@ -452,7 +462,7 @@ def documents_job(*, create: bool = False, start: bool = False) -> DocumentsJob:
         if create:
             problems = _set_up(api, config, name, job)
         if start:
-            started = _start(job, DOCUMENTS, verified=True)
+            started = _start(job, DOCUMENTS, verified=True, while_active=_run_asked())
         running = started or _active(job)
     except Exception as error:
         logger.exception("Could not make or start the documents job %s", name)
@@ -470,6 +480,20 @@ def documents_job(*, create: bool = False, start: bool = False) -> DocumentsJob:
         next_run=next_run,
         error="; ".join(problems) or None,
     )
+
+
+def _run_asked() -> bool:
+    """Ask for a documents run (:func:`~auto_ontology.dal.document_requests.ask_run`):
+    whether none is open to read the entries, so that one is started even
+    while Hopsworks reports an execution active, whose run has ended.
+    False when it cannot be asked."""
+    from auto_ontology.dal import document_requests
+
+    try:
+        return document_requests.ask_run()
+    except Exception:
+        logger.exception("Could not ask for a documents run")
+        return False
 
 
 def _reason(error: Exception) -> str:

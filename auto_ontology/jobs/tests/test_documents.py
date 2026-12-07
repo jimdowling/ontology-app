@@ -1645,6 +1645,78 @@ def test_entries_changed_during_a_run_are_read_by_the_same_execution(
     assert len(list((tmp_path / "documents" / "runs").glob("*.json"))) == 2
 
 
+def test_a_removal_during_a_run_is_read_past_the_reused_read(
+    world, monkeypatch, tmp_path
+) -> None:
+    """The wwi handbook is removed while a run is under way, and the
+    process still reuses its last read of ontology.yaml: the run asked for,
+    counted in RonDB, and a read of the file as HopsFS holds it now have
+    the execution run again, which takes the handbook out, and close."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks import config
+    from auto_ontology.jobs import documents as job
+
+    entries = [{"path": ROOT, "kinds": ["glossary", "guide"]}]
+    run, _ = _job_main(world, monkeypatch, tmp_path, entries)
+    handbook = f"{ROOT}/wwi_handbook.md"
+    removed = [
+        {**entries[0], "exclude": ["wwi_handbook.md"], "removed": ["wwi_handbook.md"]}
+    ]
+    held = {"read": config.load(), "file": config.load()}
+    monkeypatch.setattr(config, "current", lambda: held["read"])
+    monkeypatch.setattr(config, "reread", lambda: held.update(read=held["file"]))
+    report = job.write_report
+
+    def removing(*args: Any) -> Any:
+        if len(run.published) == 1:
+            held["file"] = dataclasses.replace(
+                held["file"], documents=config.documents_entries(removed)
+            )
+            document_requests.ask_run()
+        return report(*args)
+
+    monkeypatch.setattr(job, "write_report", removing)
+
+    assert job.main([]) == 0
+
+    assert run.published == ["documents", "documents"]
+    assert document_id(handbook) not in world.store().documents()
+    assert document_requests.ask_run() is True
+
+
+def test_runs_asked_for_during_every_run_hand_over_to_a_new_execution(
+    world, monkeypatch, tmp_path
+) -> None:
+    """A run is asked for during each of an execution's runs: after the
+    last it may make, the execution closes and starts the job again."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks import jobs
+    from auto_ontology.jobs import documents as job
+
+    _job_main(world, monkeypatch, tmp_path, [{"path": ROOT, "kinds": ["glossary"]}])
+    report = job.write_report
+
+    def asking(*args: Any) -> Any:
+        document_requests.ask_run()
+        return report(*args)
+
+    started: list[dict[str, bool]] = []
+
+    def documents_job(**asked: bool) -> jobs.DocumentsJob:
+        started.append(asked)
+        return jobs.DocumentsJob("sales-ontology-documents", started=True)
+
+    monkeypatch.setattr(job, "write_report", asking)
+    monkeypatch.setattr(jobs, "documents_job", documents_job)
+
+    assert job.main([]) == 0
+
+    reports = list((tmp_path / "documents" / "runs").glob("*.json"))
+    assert len(reports) == job.RUNS
+    assert started == [{"start": True}]
+    assert document_requests.ask_run() is True
+
+
 def test_removing_the_only_entry_takes_its_file_out(
     world, monkeypatch, tmp_path
 ) -> None:

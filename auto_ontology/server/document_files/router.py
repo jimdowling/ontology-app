@@ -908,8 +908,11 @@ def run_documents() -> dict:
     """Start the documents job now, created first from the ingest job's
     configuration when the system has none, so that the files the entries
     select are read without waiting for its next scheduled run. Nothing
-    is started while a run of it is queued or running. 409 for a job under
-    its name that is not this system's."""
+    is started while a run of it is open, queued or under way and to read
+    the entries again before it ends; one that read them for the last time
+    has a run started even while it is still running
+    (:mod:`auto_ontology.jobs.documents`). 409 for a job under its name
+    that is not this system's."""
     return {"job": _job(create=True, start=True)}
 
 
@@ -930,8 +933,8 @@ def remove_documents(request: Request, body: RemoveBody) -> dict:
     its ``removed`` lists too, so no later run reads it; an entry added
     through ``POST /api/documents/entries`` that selects it takes those
     patterns out. The file stays in the project. The documents job is then
-    started, unless a run is queued or under way, which reads the entries
-    again when it is done and runs again with them
+    started, unless a run is open, queued or under way and to read the
+    entries again when it is done, which runs again with them
     (:mod:`auto_ontology.jobs.documents`); ``job.error`` says why the job
     could not be made or started. The run takes the files' passages out of
     the passages feature group and the vector index and what they stated

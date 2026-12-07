@@ -1365,6 +1365,33 @@ def test_a_removal_says_whether_the_documents_job_started_and_why_not(
     assert len(job.executions) == 1
 
 
+def test_a_removal_after_the_last_run_closed_starts_a_run_while_it_ends(
+    client, monkeypatch
+) -> None:
+    """A run of the documents job closes when nothing was asked for since
+    it read ontology.yaml. A removal before that starts no run, the open
+    run reading it; one after it, while Hopsworks still reports the
+    execution running, starts a run, which nothing else would."""
+    from auto_ontology.dal import document_requests
+
+    job = _documents_job()
+    job_api(monkeypatch, ingest_job(), job)
+    glossary, handbook = f"{ROOT}/wwi_glossary.pdf", f"{ROOT}/wwi_handbook.md"
+    rows = {document_id(p): _row(p, 1) for p in (glossary, handbook)}
+    monkeypatch.setattr(files_router, "_rows", lambda: rows)
+    job.executions.append(SimpleNamespace(state="RUNNING", submission_time="1"))
+    answered = document_requests.run_started()
+
+    early = _remove(client, {"paths": [glossary]}).json()
+    assert (early["job"]["started"], early["job"]["running"]) == (False, True)
+    assert document_requests.run_ended(answered) is True
+    assert document_requests.run_ended(document_requests.runs_asked()) is False
+
+    late = _remove(client, {"paths": [handbook]}).json()
+    assert (late["job"]["started"], late["job"]["running"]) == (True, True)
+    assert len(job.executions) == 2
+
+
 def test_only_a_data_owner_removes_documents_one_to_two_hundred_at_a_time(
     client, system: Path, monkeypatch
 ) -> None:
