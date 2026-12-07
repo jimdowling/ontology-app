@@ -113,15 +113,18 @@
     "store_column_uniqueness": "(table_id: 'str', uniqueness: 'dict[str, bool]') -> 'None'"
   },
   "document_requests": {
-    "ask_run": "() -> 'bool'",
+    "Asked": "class(object)",
+    "ask_run": "() -> 'Asked'",
     "ask_scan": "(document_id: 'str', path: 'str', *, by: 'str | None') -> 'dict[str, Any]'",
     "close_runs": "() -> 'None'",
+    "release": "(claim: 'str') -> 'None'",
     "requests": "() -> 'dict[str, dict[str, Any]]'",
     "run_ended": "(answered: 'int', *, again: 'bool' = False) -> 'bool'",
     "run_started": "() -> 'int'",
     "runs_asked": "() -> 'int'",
     "scans_done": "(document_ids: 'Iterable[str]') -> 'int'",
-    "set_kinds": "(document_id: 'str', path: 'str', kinds: 'Sequence[str] | None', *, by: 'str | None') -> 'dict[str, Any]'"
+    "set_kinds": "(document_id: 'str', path: 'str', kinds: 'Sequence[str] | None', *, by: 'str | None') -> 'dict[str, Any]'",
+    "take_over": "(holder: 'str | None') -> 'str | None'"
   },
   "documents": {
     "ClosesCycle": "class(Exception)",
