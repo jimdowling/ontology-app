@@ -49,3 +49,37 @@ def test_only_who_manages_pii_switches_it() -> None:
     assert permissions["PUT /api/configurations/entity-resolution-pii"] == [
         "pii:manage"
     ]
+
+
+def test_compilation_switched_on_starts_no_job_that_is_not_the_systems(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The name ontology.yaml records for the wwi system's compile job was
+    taken by another system's: switching compilation on keeps the switch,
+    starts nothing and says what that job runs."""
+    from fastapi import HTTPException
+
+    from auto_ontology.hopsworks.tests.system_files import (
+        job_api,
+        pipeline_job,
+        system_directory,
+    )
+    from auto_ontology.ingestion_service.config import is_semantic_compilation_enabled
+    from auto_ontology.server.settings import router
+
+    system_directory(tmp_path, monkeypatch)
+    taken = pipeline_job("compile")
+    taken.config["defaultArgs"] = (
+        "--config Users/meb10000/returns-ontology/ontology.yaml"
+    )
+    job_api(monkeypatch, taken)
+    try:
+        with pytest.raises(HTTPException) as refused:
+            router.put_semantic_compilation(router.Toggle(enabled=True))
+        assert refused.value.status_code == 409
+        assert "not this system's compile job" in str(refused.value.detail)
+        assert "returns-ontology" in str(refused.value.detail)
+        assert is_semantic_compilation_enabled()
+        assert taken.executions == []
+    finally:
+        router.put_semantic_compilation(router.Toggle(enabled=False))

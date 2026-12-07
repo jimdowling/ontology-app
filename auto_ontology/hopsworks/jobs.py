@@ -4,13 +4,22 @@
 
 """Starting the ontology's Hopsworks jobs from the app.
 
-The ingest, compile, embed, reset, import, resolve and documents jobs are
-named in ``ontology.yaml`` as it is now, so a job named after the app
+The ingest, compile, embed, reset, resolve, translate and documents jobs
+are named in ``ontology.yaml`` as it is now, so a job named after the app
 started is found; each that writes the graph publishes it itself. A job the
 app starts runs as the app's starter, with that member's credentials.
 Starting a job that already has an execution queued or running does
 nothing, so repeated edits collapse into one embed run and a second Compile
 click does not start a second compile.
+
+The name a deleted job leaves can be taken by any job of the project, so a
+job found under a step's name is started, made the documents job of or
+scheduled after only when it is this system's (:func:`_foreign`): it runs
+the step's launcher, ``jobs/<step>.py`` in the system directory, with one
+``--config`` naming the system's ``ontology.yaml``, read as the launcher
+reads it at start (:func:`~auto_ontology.hopsworks.launch.launch_arguments`),
+as the ontology build makes each job. Any other is left alone, and what
+would start it raises :class:`SetupError` saying what it runs.
 
 A system built without documents has no documents job. When documents are
 added in the app, :func:`documents_job` creates ``<slug>-documents`` from
@@ -20,18 +29,12 @@ scheduled half an hour after ingest when ingest is scheduled, as the
 ontology build schedules it, and records it in ``ontology.yaml``'s ``jobs``
 and ``system.yaml``'s ``features.pipelines``. Each of those parts is done
 on every request that sets the job up, unless it is done already, so a
-part one request failed at is done by the next. A job found under the
-documents job's name, the one ``ontology.yaml`` names or
-``<slug>-documents``, that does not run this system's documents script with
-one ``--config``, the ingest job's, read as the launcher reads it at start
-(:func:`~auto_ontology.hopsworks.launch.launch_arguments`), is left alone:
-the name a deleted job leaves can be taken by any job of the project, so
-the job is checked on every read, setup and start, and by
-:func:`start_pipeline_job` too. Nor is a documents job made of an ingest
-job whose default arguments do not name one ``ontology.yaml`` with a
-``--config`` that is not blank, nor started by :func:`start_pipeline_job`
-with arguments that, after its defaults, do not: its launcher refuses to
-start without one.
+part one request failed at is done by the next. The documents job, the
+one ``ontology.yaml`` names or ``<slug>-documents``, is checked on every
+read, setup and start. Nor is it started by :func:`start_pipeline_job`
+with arguments that, after its defaults, do not name one ``ontology.yaml``
+with a ``--config`` that is not blank: its launcher refuses to start
+without one.
 """
 
 from __future__ import annotations
@@ -139,15 +142,15 @@ def start_pipeline_job(step: str, args: str | None = None) -> bool:
     arguments as checked, its defaults and ``args`` after them. Raises
     :class:`UnknownJobError` for a step ``ontology.yaml`` does not name,
     :class:`SetupError` for a step of ``CONFIG_REQUIRED`` whose arguments do
-    not name one ``ontology.yaml`` (:func:`_config_argument`) and for a
-    documents job that is not this system's (:func:`_foreign`), and whatever
-    the hopsworks client raises when the job cannot be started.
+    not name one ``ontology.yaml`` (:func:`_config_argument`) and for a job
+    that is not this system's (:func:`_foreign`), and whatever the
+    hopsworks client raises when the job cannot be started.
     """
-    return _start(_job(step), step, args, verify=step == DOCUMENTS)
+    return _start(_job(step), step, args)
 
 
 def _start(
-    job: Any, step: str, args: str | None = None, *, verify: bool = False
+    job: Any, step: str, args: str | None = None, *, verified: bool = False
 ) -> bool:
     from auto_ontology.hopsworks.launch import CONFIG_REQUIRED
 
@@ -164,10 +167,8 @@ def _start(
                 f"the {step} job is not started: its arguments "
                 f"{arguments or 'none'!r} do not name one ontology.yaml ({refused})"
             ) from refused
-    if verify:
-        from auto_ontology.hopsworks.config import current
-
-        foreign = _foreign(job.name, job, _ingest(_api(), current()))
+    if not verified:
+        foreign = _foreign(step, job.name, job)
         if foreign is not None:
             raise SetupError(foreign)
     if _latest_state(job) in ACTIVE_STATES:
@@ -246,83 +247,96 @@ def half_an_hour_after(cron: str) -> str | None:
 
 
 def _ingest(api: Any, config: Any) -> Any | None:
-    return api.get_job(config.jobs.get(INGEST) or f"{config.name}-{INGEST}")
+    """The system's ingest job, ``None`` when there is none. Raises
+    :class:`SetupError` for a job under its name that is not this system's
+    (:func:`_foreign`)."""
+    name = config.jobs.get(INGEST) or f"{config.name}-{INGEST}"
+    found = api.get_job(name)
+    foreign = None if found is None else _foreign(INGEST, name, found)
+    if foreign is not None:
+        raise SetupError(foreign)
+    return found
 
 
-def _script(path: Any) -> str:
-    """A job's ``appPath`` without its scheme and authority."""
-    return re.sub(r"^[a-z]+://[^/]*", "", str(path or ""))
+def _system() -> tuple[str, str] | None:
+    """The project's name and the system directory's path in the project,
+    where each job of the system runs its launcher and names its
+    ``ontology.yaml``; ``None`` when the system directory is not on the
+    HopsFS mount."""
+    from auto_ontology.hopsworks.client import login
+    from auto_ontology.hopsworks.config import system_directory
+    from auto_ontology.hopsworks.current_files import project_path
+
+    directory = project_path(system_directory())
+    if directory is None:
+        return None
+    return str(login().name), directory
+
+
+def _in_project(path: str, project: str) -> str:
+    """``path`` as a job names a file, relative to ``project`` when it is
+    in it: without a scheme and authority and ``/Projects/<project>/``, or
+    the HopsFS mount, as the launcher reads it."""
+    path = re.sub(r"^[a-z]+://[^/]*", "", path)
+    for prefix in (f"/Projects/{project}/", "/hopsfs/"):
+        if path.startswith(prefix):
+            return path[len(prefix) :]
+    return path
 
 
 def _config_argument(args: Any) -> str | None:
-    """The ``--config`` of a documents job's default arguments as its
-    launcher reads it at start. Raises ``ValueError`` for arguments that
+    """The ``--config`` of a job's default arguments as its launcher reads
+    it at start. Raises ``ValueError`` for arguments that
     name none, a blank one or more than one, or that cannot be read."""
     from auto_ontology.hopsworks.launch import launch_arguments
 
     return launch_arguments(shlex.split(str(args or "")), required=True)[0]
 
 
-def _documents_settings(ingest: Any) -> dict[str, Any]:
-    """The documents job's settings as the app makes them of the ingest job's:
-    its own, running ``documents.py`` beside ``ingest.py``. Raises
-    ``ValueError`` for an ingest job that does not run ``jobs/ingest.py``."""
-    settings = copy.deepcopy(ingest.config or {})
-    app = str(settings.get("appPath") or "")
-    if not app.endswith("/ingest.py"):
-        raise ValueError(f"the ingest job runs {app or 'nothing'}, not jobs/ingest.py")
-    settings["appPath"] = app.removesuffix("ingest.py") + "documents.py"
-    return settings
-
-
-def _foreign(name: str, job: Any, ingest: Any | None) -> str | None:
-    """Why ``job``, found under the documents job's ``name``, is not this
-    system's: it does not run the script and the one ``--config`` the app
-    gives the documents job it makes of the ingest job, or there is no
-    ingest job to compare it with; ``None`` when it does."""
-    if ingest is None:
+def _foreign(step: str, name: str, job: Any) -> str | None:
+    """Why ``job``, found under ``name``, is not this system's ``step`` job:
+    it does not run ``jobs/<step>.py`` in the system directory with one
+    ``--config`` naming the system's ``ontology.yaml``, or the app cannot
+    tell where the system directory is (:func:`_system`); ``None`` when it
+    does."""
+    where = _system()
+    if where is None:
         return (
-            f"{name} is not started: the system has no ingest job to check that "
-            "it is this system's documents job; rebuild the system with the "
-            "ontology factory"
+            f"{name} is not started: the system directory is not on HopsFS, so "
+            f"the app cannot tell that it is this system's {step} job"
         )
+    project, directory = where
+    script, config = f"{directory}/jobs/{step}.py", f"{directory}/ontology.yaml"
     settings = job.config or {}
     try:
-        ours = _documents_settings(ingest)
-        config_path = _config_argument(settings.get("defaultArgs"))
-        if (_script(settings.get("appPath")), config_path) == (
-            _script(ours["appPath"]),
-            _config_argument(ours.get("defaultArgs")),
-        ):
-            return None
+        named = _config_argument(settings.get("defaultArgs"))
     except ValueError:
-        pass
+        named = None
+    if named is not None and (
+        _in_project(str(settings.get("appPath") or ""), project),
+        _in_project(named, project),
+    ) == (script, config):
+        return None
     return (
-        f"{name} is a job of the project that is not this system's documents "
-        f"job: it runs {settings.get('appPath') or 'nothing'} with the arguments "
-        f"{settings.get('defaultArgs') or 'none'!r}. Rename or delete it, or name "
-        "this system's documents job in ontology.yaml's jobs."
+        f"{name} is a job of the project that is not this system's {step} job: "
+        f"it runs {settings.get('appPath') or 'nothing'} with the arguments "
+        f"{settings.get('defaultArgs') or 'none'!r}, not {script} with --config "
+        f"{config}. Name this system's {step} job in ontology.yaml's jobs, or "
+        "rename or delete that one."
     )
 
 
 def _from_ingest(api: Any, ingest: Any | None, name: str) -> Any:
-    """``name`` created from the ingest job's configuration. Raises
-    :class:`UnknownJobError` without an ingest job, ``ValueError`` for one
-    that does not run the system's ``jobs/ingest.py``, :class:`SetupError`
-    for one whose default arguments do not name one ``ontology.yaml``
-    (:func:`_config_argument`), and what the client raises."""
+    """``name`` created from the configuration of ``ingest``, this system's
+    ingest job (:func:`_ingest`), running ``documents.py`` beside its
+    ``ingest.py``. Raises :class:`UnknownJobError` without an ingest job,
+    and what the client raises."""
     if ingest is None:
         raise UnknownJobError(INGEST)
-    settings = _documents_settings(ingest)
-    args = settings.get("defaultArgs")
-    try:
-        _config_argument(args)
-    except ValueError as refused:
-        raise SetupError(
-            f"the ingest job's arguments {args or 'none'!r} do not name one "
-            f"ontology.yaml ({refused}), and {name} would be made with them; "
-            "give the ingest job its --config"
-        ) from refused
+    settings = copy.deepcopy(ingest.config or {})
+    settings["appPath"] = (
+        str(settings["appPath"]).removesuffix("ingest.py") + "documents.py"
+    )
     if "appName" in settings:
         settings["appName"] = name
     return api.create_job(name, settings)
@@ -377,14 +391,13 @@ def _record(api: Any, name: str, job: Any) -> None:
     )
 
 
-def _set_up(
-    api: Any, config: Any, name: str, job: Any, ingest: Any | None
-) -> list[str]:
+def _set_up(api: Any, config: Any, name: str, job: Any) -> list[str]:
     """Each part of the job's setup the app owns, done unless it is done
     already, so that a part a request left undone is done by the next: its
-    schedule, its name in ``ontology.yaml`` and its record in
-    ``system.yaml``. Answers why each part that failed did."""
-    parts = [lambda: _schedule(job, ingest, name)]
+    schedule, after this system's ingest job's (:func:`_ingest`), its name
+    in ``ontology.yaml`` and its record in ``system.yaml``. Answers why
+    each part that failed did."""
+    parts = [lambda: _schedule(job, _ingest(api, config), name)]
     if config.jobs.get(DOCUMENTS) != name:
         parts.append(lambda: _name(name))
     parts.append(lambda: _record(api, name, job))
@@ -412,13 +425,11 @@ def documents_job(*, create: bool = False, start: bool = False) -> DocumentsJob:
     scheduled half an hour after a scheduled ingest, named in
     ``ontology.yaml`` and recorded in ``system.yaml``. With ``start``,
     started unless it has an active execution. A job found under that name,
-    named in ``ontology.yaml`` or not, which does not run this system's
-    documents script with the ingest job's one ``--config``
-    (:func:`_foreign`), is neither set up nor started: the answer's
-    ``conflict`` and ``error`` say what it runs. Nor is a job made of an
-    ingest job whose default arguments do not name one ``ontology.yaml``:
-    ``error`` says so. Never raises: what failed is the answer's
-    ``error``."""
+    named in ``ontology.yaml`` or not, that is not this system's documents
+    job (:func:`_foreign`) is neither set up nor started: the answer's
+    ``conflict`` and ``error`` say what it runs. Nor is a job made of, or
+    scheduled after, an ingest job that is not this system's: ``error``
+    says so. Never raises: what failed is the answer's ``error``."""
     from auto_ontology.hopsworks.config import current
 
     config = current()
@@ -429,20 +440,19 @@ def documents_job(*, create: bool = False, start: bool = False) -> DocumentsJob:
     try:
         api = _api()
         job = api.get_job(name)
-        ingest = _ingest(api, config) if create or job is not None else None
         if job is not None:
-            foreign = _foreign(name, job, ingest)
+            foreign = _foreign(DOCUMENTS, name, job)
             if foreign is not None:
                 return DocumentsJob(name, exists=True, error=foreign, conflict=True)
-        if job is None and create:
-            job = _from_ingest(api, ingest, name)
+        elif create:
+            job = _from_ingest(api, _ingest(api, config), name)
             created = True
-        if job is None:
+        else:
             return DocumentsJob(name)
         if create:
-            problems = _set_up(api, config, name, job, ingest)
+            problems = _set_up(api, config, name, job)
         if start:
-            started = _start(job, DOCUMENTS)
+            started = _start(job, DOCUMENTS, verified=True)
         running = started or _active(job)
     except Exception as error:
         logger.exception("Could not make or start the documents job %s", name)

@@ -21,6 +21,9 @@ from auto_ontology.hopsworks import config, jobs
 from auto_ontology.hopsworks.tests.test_config import DOCUMENT
 
 NEXT_RUN = datetime(2026, 12, 6, 2, 30, tzinfo=UTC)
+#: The project, and the system directory's path in it, of every job here.
+PROJECT = "sales"
+SYSTEM = "Users/meb10000/sales-ontology"
 
 
 def system_directory(
@@ -93,26 +96,33 @@ class FakeJobApi:
         return self.jobs[name]
 
 
-def ingest_job(cron: str | None = "0 0 2 * * ?") -> FakeJob:
-    """The system's ingest job as the ontology build creates it."""
-    job = FakeJob(
-        "sales-ontology-ingest",
+def pipeline_job(step: str) -> FakeJob:
+    """The system's ``step`` job as the ontology build creates it."""
+    return FakeJob(
+        f"sales-ontology-{step}",
         {
             "type": "pythonJobConfiguration",
-            "appName": "sales-ontology-ingest",
-            "appPath": "/Projects/sales/Users/meb10000/sales-ontology/jobs/ingest.py",
+            "appName": f"sales-ontology-{step}",
+            "appPath": f"/Projects/{PROJECT}/{SYSTEM}/jobs/{step}.py",
             "environmentName": "python-agent-pipeline",
-            "defaultArgs": "--config Users/meb10000/sales-ontology/ontology.yaml",
+            "defaultArgs": f"--config {SYSTEM}/ontology.yaml",
             "resourceConfig": {"cores": 2.0, "memory": 4096, "gpus": 0},
         },
     )
+
+
+def ingest_job(cron: str | None = "0 0 2 * * ?") -> FakeJob:
+    """The system's ingest job as the ontology build creates it."""
+    job = pipeline_job("ingest")
     if cron is not None:
         job.schedule(cron)
     return job
 
 
 def job_api(monkeypatch: pytest.MonkeyPatch, *found: FakeJob) -> FakeJobApi:
-    """The jobs API of the process's login, over ``found``."""
+    """The jobs API of the process's login, over ``found``, in the project
+    :data:`PROJECT`, whose system directory is :data:`SYSTEM`."""
     api = FakeJobApi({job.name: job for job in found})
     monkeypatch.setattr(jobs, "_api", lambda: api)
+    monkeypatch.setattr(jobs, "_system", lambda: (PROJECT, SYSTEM))
     return api

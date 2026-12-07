@@ -10131,7 +10131,7 @@
         ]
       },
       "put": {
-        "description": "Switch compilation on or off; switching it on starts a compile run now.",
+        "description": "Switch compilation on or off; switching it on starts a compile run now.\n409, with compilation switched on all the same, when the job\n``ontology.yaml`` names for compile is not this system's, which is not\nstarted; the detail says what it runs.",
         "operationId": "put_semantic_compilation_api_configurations_semantic_compilation_put",
         "requestBody": {
           "content": {

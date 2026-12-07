@@ -377,7 +377,7 @@ def test_no_documents_job_is_made_of_an_ingest_job_without_one_config(
     answer = jobs.documents_job(create=True, start=True)
 
     assert (answer.exists, answer.created, answer.started) == (False, False, False)
-    assert "the ingest job's arguments" in (answer.error or "")
+    assert "not this system's ingest job" in (answer.error or "")
     assert api.created == []
     assert (directory / "system.yaml").read_text() == before
 
@@ -509,7 +509,33 @@ def test_a_recorded_documents_jobs_name_taken_by_another_job_is_never_run(
     assert {name: (directory / name).read_text() for name in before} == before
 
 
-def test_a_recorded_documents_job_is_not_run_without_the_ingest_job_to_check_it(
+@pytest.mark.parametrize("changed", REUSED)
+def test_no_documents_job_is_made_of_or_scheduled_after_a_reused_ingest_name(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, changed: dict[str, str]
+) -> None:
+    """The name of the wwi system's ingest job taken by a job running
+    another script or another system's ontology.yaml: no documents job is
+    made of it, nor the system's own scheduled half an hour after it."""
+    from auto_ontology.hopsworks.tests.system_files import ingest_job, job_api
+
+    api, found = _documents_of_ingest(tmp_path, monkeypatch)
+    reused = ingest_job()
+    reused.config.update(changed)
+    api.jobs["sales-ontology-ingest"] = reused
+
+    answer = jobs.documents_job(create=True, start=True)
+
+    assert "not this system's ingest job" in (answer.error or "")
+    assert found.job_schedule is None
+    assert answer.started and not answer.conflict
+
+    job_api(monkeypatch, reused)
+    made = jobs.documents_job(create=True, start=True)
+    assert (made.exists, made.created) == (False, False)
+    assert "not this system's ingest job" in (made.error or "")
+
+
+def test_a_recorded_documents_job_starts_without_the_ingest_job(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     api, found = _documents_of_ingest(tmp_path, monkeypatch)
@@ -517,11 +543,8 @@ def test_a_recorded_documents_job_is_not_run_without_the_ingest_job_to_check_it(
 
     answer = jobs.documents_job(create=True, start=True)
 
-    assert (answer.started, answer.conflict) == (False, True)
-    assert "no ingest job to check" in (answer.error or "")
-    with pytest.raises(jobs.SetupError, match="no ingest job to check"):
-        jobs.start_pipeline_job("documents")
-    assert (found.executions, found.job_schedule) == ([], None)
+    assert (answer.error, answer.started, answer.schedule) == (None, True, None)
+    assert len(found.executions) == 1
 
 
 def test_the_recorded_documents_job_of_the_system_is_set_up_and_started(
@@ -539,12 +562,12 @@ def test_the_recorded_documents_job_of_the_system_is_set_up_and_started(
 def test_the_shared_launcher_starts_a_documents_run_with_its_one_config(
     tmp_path, monkeypatch: pytest.MonkeyPatch, args: str | None
 ) -> None:
-    from auto_ontology.hopsworks.tests.system_files import FakeJob
+    from auto_ontology.hopsworks.tests.system_files import pipeline_job
 
     _, job = _documents_of_ingest(tmp_path, monkeypatch)
-    unchecked = FakeJob("sales-ontology-compile", {"defaultArgs": ""})
+    compile_job = pipeline_job("compile")
     monkeypatch.setattr(
-        jobs, "_job", lambda step: job if step == "documents" else unchecked
+        jobs, "_job", lambda step: job if step == "documents" else compile_job
     )
 
     assert jobs.start_pipeline_job("documents", args)
@@ -552,7 +575,9 @@ def test_the_shared_launcher_starts_a_documents_run_with_its_one_config(
 
     checked = f"--config {CONFIG} {args}" if args else f"--config {CONFIG}"
     assert [e.args for e in job.executions] == [checked]
-    assert [e.args for e in unchecked.executions] == ["--publish-only"]
+    assert [e.args for e in compile_job.executions] == [
+        f"--config {CONFIG} --publish-only"
+    ]
 
 
 def test_the_shared_launcher_submits_the_arguments_it_checked(
@@ -574,3 +599,146 @@ def test_the_shared_launcher_submits_the_arguments_it_checked(
     assert jobs.start_pipeline_job("documents")
 
     assert [e.args for e in job.executions] == [f"--config {CONFIG}"]
+
+
+#: The steps whose jobs the app starts by the name ontology.yaml records.
+STEPS = ["ingest", "compile", "embed", "reset", "resolve", "translate", "documents"]
+
+
+def _recorded(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, step: str, **changed: str
+) -> object:
+    """The wwi system, whose ontology.yaml records a job for every step,
+    and under ``step``'s name a job as the ontology build makes it, with
+    ``changed`` settings."""
+    from auto_ontology.hopsworks.tests.system_files import (
+        job_api,
+        pipeline_job,
+        system_directory,
+    )
+
+    names = {name: f"sales-ontology-{name}" for name in STEPS}
+    system_directory(tmp_path, monkeypatch, jobs=names)
+    found = pipeline_job(step)
+    found.config.update(changed)
+    job_api(monkeypatch, found)
+    return found
+
+
+def _taken(step: str, how: str) -> dict[str, str]:
+    """The settings of a job that took ``step``'s name: another system's
+    launcher of the step, another launcher of the wwi system, or the step's
+    launcher with another system's ontology.yaml."""
+    other = "reset" if step != "reset" else "compile"
+    return {
+        "other system": {
+            "appPath": f"/Projects/sales/Users/meb10000/returns-ontology/jobs/{step}.py"
+        },
+        "other script": {
+            "appPath": f"/Projects/sales/Users/meb10000/sales-ontology/jobs/{other}.py"
+        },
+        "other config": {
+            "defaultArgs": "--config Users/meb10000/returns-ontology/ontology.yaml"
+        },
+    }[how]
+
+
+@pytest.mark.parametrize("how", ["other system", "other script", "other config"])
+@pytest.mark.parametrize("step", STEPS)
+def test_a_recorded_jobs_name_taken_by_another_job_is_never_started(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, step: str, how: str
+) -> None:
+    """Each step's job that ontology.yaml records was deleted and its name
+    taken by a job running another script or another system's
+    ontology.yaml: starting the step starts nothing and says what it runs."""
+    found = _recorded(tmp_path, monkeypatch, step, **_taken(step, how))
+
+    with pytest.raises(jobs.SetupError, match=f"not this system's {step} job"):
+        jobs.start_pipeline_job(step)
+
+    assert found.executions == []
+
+
+@pytest.mark.parametrize("step", STEPS)
+def test_each_recorded_job_of_the_system_is_started(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    found = _recorded(tmp_path, monkeypatch, step)
+
+    assert jobs.start_pipeline_job(step)
+    assert len(found.executions) == 1
+
+
+@pytest.mark.parametrize(
+    ("app_path", "config"),
+    [
+        (
+            "hdfs://namenode.service.consul:8020/Projects/sales/Users/meb10000/"
+            "sales-ontology/jobs/compile.py",
+            "/Projects/sales/Users/meb10000/sales-ontology/ontology.yaml",
+        ),
+        (
+            "/Projects/sales/Users/meb10000/sales-ontology/jobs/compile.py",
+            "/hopsfs/Users/meb10000/sales-ontology/ontology.yaml",
+        ),
+    ],
+)
+def test_a_job_naming_the_systems_files_by_another_spelling_is_the_systems(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, app_path: str, config: str
+) -> None:
+    found = _recorded(
+        tmp_path,
+        monkeypatch,
+        "compile",
+        appPath=app_path,
+        defaultArgs=f"--config {config}",
+    )
+
+    assert jobs.start_pipeline_job("compile")
+    assert len(found.executions) == 1
+
+
+def test_another_projects_copy_of_the_system_directory_is_not_the_systems(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = _recorded(
+        tmp_path,
+        monkeypatch,
+        "compile",
+        appPath="/Projects/returns/Users/meb10000/sales-ontology/jobs/compile.py",
+    )
+
+    with pytest.raises(jobs.SetupError, match="not this system's compile job"):
+        jobs.start_pipeline_job("compile")
+    assert found.executions == []
+
+
+def test_the_system_is_where_ontology_yaml_is_on_hopsfs(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app reads the wwi system's ontology.yaml in Users/meb10000 on
+    the HopsFS mount: its jobs run there, in the project it logged in to.
+    Off the mount it cannot tell, and starts nothing."""
+    from auto_ontology.hopsworks import client, current_files
+    from auto_ontology.hopsworks.tests.system_files import (
+        PROJECT,
+        SYSTEM,
+        FakeJobApi,
+        pipeline_job,
+        system_directory,
+    )
+
+    system_directory(tmp_path / "Users" / "meb10000", monkeypatch)
+    monkeypatch.setattr(current_files, "HOPSFS_MOUNT", tmp_path)
+    monkeypatch.setattr(client, "_project", SimpleNamespace(name=PROJECT))
+    assert jobs._system() == (PROJECT, SYSTEM)
+
+    found = pipeline_job("ingest")
+    monkeypatch.setattr(jobs, "_api", lambda: FakeJobApi({found.name: found}))
+    assert jobs.start_pipeline_job("ingest")
+
+    monkeypatch.setattr(current_files, "HOPSFS_MOUNT", tmp_path / "elsewhere")
+    assert jobs._system() is None
+    with pytest.raises(jobs.SetupError, match="not on HopsFS"):
+        jobs.start_pipeline_job("ingest")
+    assert len(found.executions) == 1
