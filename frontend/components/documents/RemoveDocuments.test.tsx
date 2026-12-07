@@ -152,6 +152,43 @@ describe('removing documents from Data > Documents', () => {
 		).toBe(false);
 	});
 
+	it('confirms only the files the dry run said leave, and keeps the refused one chosen', async () => {
+		mockDocuments();
+		const remove = vi.spyOn(documentsApi, 'remove').mockImplementation(async (ids, dryRun) => ({
+			data: {
+				...answer(ids, dryRun, ['doc-handbook']),
+				counts: dryRun ? { ...COUNTS, files: 1 } : null,
+			},
+			job: dryRun ? null : { ...JOB, started: true },
+		}));
+		renderWithMe(<DocumentsDataView />, ADMIN, '/data?view=documents&tab=entries');
+		await entriesTab();
+
+		select('wwi_glossary.pdf');
+		select('wwi_handbook.md');
+		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		const dialog = await screen.findByRole('dialog');
+		await within(dialog).findByText(/1 file leaves the index and the ontology/);
+		expect(dialog.textContent).toContain('Remove 1 file?');
+		expect(dialog.textContent).toContain(
+			'1 file chosen cannot be removed and stays chosen; the reason is under the list.',
+		);
+		const reasons = screen.getByRole('list', { name: 'Not removed' });
+		expect(reasons.textContent).toContain('wwi_handbook.md: The entry Resources/wwi_documents');
+
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+
+		await waitFor(() => expect(remove).toHaveBeenLastCalledWith(['doc-glossary'], false));
+		await waitFor(() => expect(screen.getByText('1 selected')).toBeTruthy());
+		expect(
+			(screen.getByRole('checkbox', { name: 'Select wwi_handbook.md' }) as HTMLInputElement)
+				.checked,
+		).toBe(true);
+		expect(screen.getByRole('list', { name: 'Not removed' }).textContent).toContain(
+			'wwi_handbook.md: The entry Resources/wwi_documents',
+		);
+	});
+
 	it('says why the dry run could not count, and removes nothing', async () => {
 		mockDocuments();
 		const remove = vi.spyOn(documentsApi, 'remove').mockResolvedValue({

@@ -154,16 +154,19 @@ type RemoveBarProps = {
 
 /**
  * The count of files chosen and Remove, which counts what leaves of the first `DOCUMENT_REMOVE_LIMIT`
- * of them with one dry run and asks to confirm removing exactly those; the others stay chosen for
- * the next removal. The removal then starts the documents job, whose run takes the files out, and
- * files it could not remove stay chosen with the reason.
+ * of them with one dry run and asks to confirm removing exactly the files it said leave; the others
+ * stay chosen for the next removal, those it refused with the reason. The removal then starts the
+ * documents job, whose run takes the files out, and files it could not remove stay chosen with the
+ * reason.
  */
 export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 	const queryClient = useQueryClient();
 	const [open, setOpen] = useState(false);
 	const [counts, setCounts] = useState<RemovalCounts | null>(null);
-	/** The files `counts` is of, which confirming removes. */
+	/** The files `counts` is of, which confirming removes: those the dry run said leave. */
 	const [batch, setBatch] = useState<string[]>([]);
+	/** The files the dry run refused, with the reason. */
+	const [refused, setRefused] = useState<ReadonlyMap<string, string>>(() => new Map());
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const ids = documents.filter((d) => selection.selected.has(d.id)).map((d) => d.id);
@@ -176,11 +179,13 @@ export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 		setError(null);
 		const outcome = await send(previewed, true);
 		setBusy(false);
-		const refused = [...outcome.failed.values()];
-		if (outcome.counts == null || refused.length === previewed.length)
-			setError(refused[0] ?? t('documents.remove.notCounted'));
-		setBatch(previewed);
-		setCounts(outcome.counts);
+		const reasons = [...outcome.failed.values()];
+		if (outcome.counts == null || outcome.removed.length === 0)
+			setError(reasons[0] ?? t('documents.remove.notCounted'));
+		setBatch(outcome.removed);
+		setRefused(outcome.failed);
+		selection.settle([], outcome.failed);
+		setCounts(outcome.removed.length > 0 ? outcome.counts : null);
 	};
 
 	const start = () => {
@@ -198,22 +203,20 @@ export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 		const outcome = await send(batch, false);
 		setBusy(false);
 		setOpen(false);
-		selection.settle(outcome.removed, outcome.failed);
+		const failed = new Map([...refused, ...outcome.failed]);
+		selection.settle(outcome.removed, failed);
 		void queryClient.invalidateQueries({ queryKey: ['document-entries'] });
 		void queryClient.invalidateQueries({ queryKey: ['documents'] });
 		const title = t('documents.remove.leavingTitle', { count: outcome.removed.length });
 		const job = jobNotice(outcome.job);
-		if (outcome.failed.size > 0)
-			notify.error(
-				title,
-				t('documents.remove.someFailed', { count: outcome.failed.size, job }),
-			);
+		if (failed.size > 0)
+			notify.error(title, t('documents.remove.someFailed', { count: failed.size, job }));
 		else if (outcome.job?.error) notify.error(title, job);
 		else notify.success(title, job);
 	};
 
 	if (selection.selected.size === 0 && failures.length === 0) return null;
-	const previewing = Math.min(ids.length, DOCUMENT_REMOVE_LIMIT);
+	const previewing = counts != null ? batch.length : Math.min(ids.length, DOCUMENT_REMOVE_LIMIT);
 	return (
 		<div className="space-y-1 rounded-md border border-border bg-muted/50 px-3 py-2 text-xs">
 			<div className="flex flex-wrap items-center gap-2">
@@ -257,12 +260,17 @@ export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 				title={t('documents.remove.confirmTitle', { count: previewing })}
 				message={
 					<>
-						{ids.length > previewing && (
+						{ids.length > DOCUMENT_REMOVE_LIMIT && (
 							<p className="mb-2">
 								{t('documents.remove.firstOnly', {
-									count: previewing,
+									count: DOCUMENT_REMOVE_LIMIT,
 									chosen: ids.length,
 								})}
+							</p>
+						)}
+						{counts != null && refused.size > 0 && (
+							<p className="mb-2">
+								{t('documents.remove.refusedStay', { count: refused.size })}
 							</p>
 						)}
 						{counts != null ? (
