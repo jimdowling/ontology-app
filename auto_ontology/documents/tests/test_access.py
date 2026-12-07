@@ -108,3 +108,29 @@ def test_a_screened_listing_asks_once_a_page_and_does_not_list_a_closed_director
         )
     ]
     assert (f"{DOCS}/board", 0) not in api.pages
+
+
+def test_a_denial_counts_from_the_directory_asked_below_and_only_once_answered(
+    monkeypatch,
+) -> None:
+    """The curator may not list the board's folder: a pack in it is denied
+    from the desk's directory down, not from the pack's own folder alone,
+    and a file Hopsworks was not asked about, or could not answer for, is
+    not."""
+    files = _desk()
+    files.refused["curator"] = {f"{DOCS}/board"}
+    listed, _ = dataset_files(monkeypatch, files)
+    access = MemberAccess(listed, "curator")
+    pack = f"{DOCS}/board/wwi_board_pack.md"
+    assert not access.denied(pack, DOCS)
+
+    listed.list(DOCS, screen=access.screen)
+
+    assert access.denied(pack, DOCS)
+    assert access.denied(f"{DOCS}/board", f"{DOCS}/board")
+    assert not access.denied(pack, pack)
+    assert not access.denied(f"{DOCS}/wwi_minutes.md", DOCS)
+    files.down = True
+    with pytest.raises(AccessUnknown):
+        access.readable(DOCS)
+    assert not access.denied(DOCS, DOCS)

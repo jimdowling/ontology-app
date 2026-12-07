@@ -114,6 +114,17 @@ class MemberAccess:
                 ) from error
         return [info for info in found if self._known.get(info.path, False)]
 
+    def denied(self, path: str, top: str) -> bool:
+        """Whether Hopsworks answered, of the paths asked so far, that the
+        member may not read ``path``, or list ``top``, a directory above it,
+        or a directory between them; ``False`` for a path not asked, as
+        when Hopsworks could not say."""
+        while self._known.get(path) is not False:
+            if path == top or "/" not in path:
+                return False
+            path = path.rsplit("/", 1)[0]
+        return True
+
     def allows(self, info: FileInfo) -> bool:
         """Whether the member may read ``info``, a file, or list it, a
         directory. Raises :class:`AccessUnknown` as :meth:`screen` does."""

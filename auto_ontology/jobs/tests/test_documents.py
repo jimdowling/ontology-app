@@ -370,6 +370,82 @@ def test_while_hopsworks_cannot_say_a_members_entry_is_neither_read_nor_emptied(
     assert set(world.store().documents()) == kept
 
 
+NOTICES = f"{ROOT}/notices"
+ARCHIVED = f"{NOTICES}/archive/wwi_old_returns_notice.md"
+#: The owner's entry over the wwi documents, and one over their notices,
+#: which the curator added.
+NESTED = [
+    {"path": ROOT, "kinds": ["glossary", "guide"]},
+    {"path": NOTICES, "kinds": ["guide"], "added_by": "curator"},
+]
+
+
+@pytest.mark.parametrize(
+    "refused", [NOTICES, NOTICE, f"{NOTICES}/archive"], ids=["entry", "file", "folder"]
+)
+def test_what_hopsworks_says_the_adder_of_its_entry_may_not_read_leaves_the_index(
+    world, monkeypatch, refused: str
+) -> None:
+    """The owner's entry over the wwi documents still lists the notices
+    once the curator, who added the notices' entry, may not read the
+    notices' directory, a notice, or a folder of them: those the curator
+    may not read leave the index, and the owner's entry does not read them
+    in their place."""
+    world.files.put(ARCHIVED, b"# Returns\nThe wwi desk took returns for 14 days.\n")
+    listed, _ = dataset_files(monkeypatch, world.files)
+    first = world.run(NESTED, files=listed, **_as_member(world))
+    assert first.failures == []
+    assert {document_id(NOTICE), document_id(ARCHIVED)} <= set(
+        world.store().documents()
+    )
+    world.files.refused["curator"] = {refused}
+    gone = {p for p in (NOTICE, ARCHIVED) if p.startswith(refused)}
+
+    report = world.run(NESTED, files=listed, **_as_member(world))
+
+    assert (report.failures, report.removed) == ([], len(gone))
+    assert not set(world.files.reads) & gone
+    stored = {row.path for row in world.store().documents().values()}
+    assert not stored & gone
+    assert {NOTICE, ARCHIVED} - gone <= stored
+    assert f"{ROOT}/wwi_handbook.md" in stored
+
+
+@pytest.mark.parametrize("disagreement", ["not listed", "unanswered", "missing"])
+def test_a_listing_that_disagrees_with_a_broader_one_keeps_the_documents(
+    world, monkeypatch, disagreement: str
+) -> None:
+    """The owner's entry over the wwi documents lists the notice, while
+    the notices' entry, which the curator added, could not be listed,
+    Hopsworks could not say what the curator may read, or its listing does
+    not name the notice: nothing says the curator may not read it, so its
+    passages stay, and it is not read under the owner's entry."""
+    first = world.run(NESTED, **_as_member(world))
+    assert first.failures == []
+    kept = world.store().documents()[document_id(NOTICE)]
+    if disagreement == "not listed":
+        world.files.unlistable.add(NOTICES)
+    elif disagreement == "unanswered":
+        world.files.down = True
+    else:
+        listing = world.files.list
+
+        def without_the_notice(path: str, *args: Any, **kwargs: Any) -> list:
+            found = listing(path, *args, **kwargs)
+            return [i for i in found if path != NOTICES or i.path != NOTICE]
+
+        monkeypatch.setattr(world.files, "list", without_the_notice)
+
+    report = world.run(NESTED, **_as_member(world))
+
+    assert report.removed == 0
+    assert NOTICE not in world.files.reads
+    assert world.store().documents()[document_id(NOTICE)] == kept
+    assert [f["path"] for f in report.failures] == (
+        [] if disagreement == "missing" else [NOTICES]
+    )
+
+
 HANDBOOK = f"{ROOT}/wwi_handbook.md"
 #: The handbook named on its own, with the notices.
 NAMED = [{"path": HANDBOOK, "kinds": ["glossary", "guide"]}, ENTRIES[1]]

@@ -36,7 +36,9 @@ kept from before are cleared again with the entry's role addresses. A file
 that left every entry, or that no listing names any more, loses its
 passages, ledger rows and row; one under an entry that could not be listed,
 or that its own entry does not list while a broader one does, keeps them,
-and is not read under the broader entry.
+and is not read under the broader entry, unless Hopsworks answered that the
+member who added its own entry may not read it, its entry's path or a
+directory between them, when it loses them.
 
 Pages without a text layer are scanned where the file's entry says
 ``scan: true``, ``--scan`` names the file (its path or document id) or an
@@ -400,6 +402,10 @@ class DocumentsRun:
         for path, (info, entry) in covered(listings).items():
             owner = entry_of(path, self.config.documents)
             if owner is not None and owner is not entry:
+                if self._denied(owner, path):
+                    # Neither chosen nor deferred: its document is deleted
+                    # below, as one no listing names.
+                    continue
                 # Read under a broader entry, the file would take its
                 # language and role addresses and be rewritten with them.
                 logger.warning(
@@ -536,6 +542,15 @@ class DocumentsRun:
                 "Hopsworks could not say"
             )
         return guarded(path, self.config.documents, self._guard)
+
+    def _denied(self, owner: DocumentsEntry, path: str) -> bool:
+        """Whether Hopsworks answered in this run that the member who added
+        ``owner``, the entry ``path`` belongs to, may not read it
+        (:meth:`~auto_ontology.documents.access.MemberAccess.denied`); not
+        for an entry of the owner's, or one whose member was not asked."""
+        member = self._adder(owner)
+        access = None if member is None else self._members.get(member)
+        return access is not None and access.denied(path, owner.path)
 
     def _adder(self, entry: DocumentsEntry) -> str | None:
         """The member other than the owner who added ``entry``; ``None`` for
