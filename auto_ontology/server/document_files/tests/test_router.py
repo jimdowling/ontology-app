@@ -1245,8 +1245,9 @@ def test_a_removal_says_whether_the_documents_job_started_and_why_not(
     def refused(args: str | None = None, await_termination: bool = True) -> None:
         raise RuntimeError("the cluster has no room for the execution")
 
-    monkeypatch.setattr(job, "run", refused)
-    failed = _remove(client, {"paths": [glossary]}).json()
+    with monkeypatch.context() as patched:
+        patched.setattr(job, "run", refused)
+        failed = _remove(client, {"paths": [glossary]}).json()
 
     assert failed["data"]["files"][0]["leaves"] is True
     assert (failed["job"]["started"], failed["job"]["running"]) == (False, False)
@@ -1254,7 +1255,6 @@ def test_a_removal_says_whether_the_documents_job_started_and_why_not(
     stored = yaml.safe_load((system / "ontology.yaml").read_text())["documents"]
     assert stored[0]["removed"] == ["wwi_glossary.pdf"]
 
-    del job.run
     job.executions.append(SimpleNamespace(state="RUNNING", submission_time="9"))
     busy = _remove(client, {"paths": [handbook]}).json()
 
