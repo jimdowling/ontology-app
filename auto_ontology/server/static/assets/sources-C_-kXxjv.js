@@ -1,1 +1,0 @@
-import{a as e}from"./i18n-DqPN_5uN.js";var t={list:()=>e.get(`sources`)};export{t};

@@ -938,6 +938,10 @@
 	},
 	"documents.remove.notCounted": "What leaves could not be counted.",
 	"documents.remove.notRemoved": "Not removed",
+	"documents.remove.refusedStay": {
+		"one": "{count} file chosen cannot be removed and stays chosen; the reason is under the list.",
+		"other": "{count} files chosen cannot be removed and stay chosen; the reason is under the list."
+	},
 	"documents.remove.runUnderWay": "A documents run is under way: it reads the removal when it is done and takes them out.",
 	"documents.remove.selectFile": "Select {name}",
 	"documents.remove.selected": {
