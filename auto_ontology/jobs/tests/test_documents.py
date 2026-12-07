@@ -2001,22 +2001,11 @@ def test_an_edit_is_answered_only_once_ontology_yaml_is_read_again(
     assert document_requests.ask_run().claim is not None
 
 
-@pytest.mark.parametrize(
-    ("successor", "code"),
-    [
-        ({"started": True}, 0),
-        ({}, 0),
-        ({"error": "ConnectionError: no room for the execution"}, 1),
-    ],
-)
-def test_a_handover_no_successor_takes_fails_the_job(
-    world, monkeypatch, tmp_path, successor: dict[str, Any], code: int
-) -> None:
-    """A run is asked for during each of an execution's runs: after the
-    last, the job ends 0 when it started the next execution or another
-    request did (no error), and 1 when it could not start it."""
+def _asked_during_every_run(world, monkeypatch, tmp_path) -> None:
+    """The documents job's ``main`` over ``world`` (:func:`_job_main`),
+    with a run asked for during each of its runs, so that after the last
+    it may make it hands over to a new execution."""
     from auto_ontology.dal import document_requests
-    from auto_ontology.hopsworks import jobs
     from auto_ontology.jobs import documents as job
 
     _job_main(world, monkeypatch, tmp_path, [{"path": ROOT, "kinds": ["glossary"]}])
@@ -2027,13 +2016,82 @@ def test_a_handover_no_successor_takes_fails_the_job(
         return report(*args)
 
     monkeypatch.setattr(job, "write_report", asking)
+
+
+@pytest.mark.parametrize(
+    ("successor", "code"),
+    [
+        ({"started": True}, 0),
+        ({"error": "ConnectionError: no room for the execution"}, 1),
+    ],
+)
+def test_a_handover_no_successor_takes_fails_the_job(
+    world, monkeypatch, tmp_path, successor: dict[str, Any], code: int
+) -> None:
+    """After the last run, the job ends 0 when it started the next
+    execution, and 1 when it could not start it."""
+    from auto_ontology.hopsworks import jobs
+    from auto_ontology.jobs import documents as job
+
+    _asked_during_every_run(world, monkeypatch, tmp_path)
     monkeypatch.setattr(
         jobs,
         "documents_job",
-        lambda **asked: jobs.DocumentsJob("sales-ontology-documents", **successor),
+        lambda **asked: jobs.DocumentsJob(
+            "sales-ontology-documents", exists=True, **successor
+        ),
     )
 
     assert job.main([]) == code
+
+
+def test_a_handover_to_a_documents_job_that_is_gone_fails_the_job(
+    world, monkeypatch, tmp_path
+) -> None:
+    """The documents job is no longer in the project when an execution
+    hands over after its last run: the job ends 1, and the run asked for is
+    left to the next request, which starts it."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks.tests.system_files import ingest_job, job_api
+    from auto_ontology.jobs import documents as job
+
+    _asked_during_every_run(world, monkeypatch, tmp_path)
+    api = job_api(monkeypatch, ingest_job())
+
+    assert job.main([]) == 1
+
+    assert api.created == []
+    assert document_requests.ask_run().claim is not None
+
+
+def test_a_handover_another_request_holds_ends_the_job_without_error(
+    world, monkeypatch, tmp_path
+) -> None:
+    """Another request claims the start of the next run after the
+    execution closed its runs, before the execution asks to start one: the
+    execution starts none and ends 0, and the claim stays the other
+    request's."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks.tests.system_files import job_api, pipeline_job
+    from auto_ontology.jobs import documents as job
+
+    _asked_during_every_run(world, monkeypatch, tmp_path)
+    documents = pipeline_job("documents")
+    job_api(monkeypatch, documents)
+    close = document_requests.close_runs
+    claims: list[str | None] = []
+
+    def closed_and_claimed() -> None:
+        close()
+        claims.append(document_requests.ask_run().claim)
+
+    monkeypatch.setattr(document_requests, "close_runs", closed_and_claimed)
+
+    assert job.main([]) == 0
+
+    assert claims[0] is not None
+    assert documents.executions == []
+    assert document_requests.ask_run() == document_requests.Asked()
 
 
 def test_a_malformed_run_report_orders_nothing_and_stops_nothing(tmp_path):

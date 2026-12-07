@@ -127,7 +127,8 @@ Hopsworks still reports this execution active. A read that fails
 request finds no execution active and starts one, which reads the file.
 Each run writes its report; after :data:`RUNS` runs an execution that
 should run again closes and starts the job anew, and fails when it could
-not and no other caller started one. Only the first run scans what
+not, the job gone included, unless another caller holds the start of the
+next run. Only the first run scans what
 ``--scan`` names. A run with no entry reads no file and takes every
 document out, as removing the last entry asks.
 """
@@ -1484,21 +1485,21 @@ def main(argv: list[str]) -> int:
         if number == RUNS:
             document_requests.close_runs()
             successor = documents_job(start=True)
-            if successor.error and not successor.started:
-                logger.error(
-                    "ontology.yaml's documents entries changed during each of %d "
-                    "runs, and the job could not be started again to read them: %s",
-                    RUNS,
-                    successor.error,
-                )
-                failed = True
-            else:
+            if successor.started or (successor.exists and not successor.error):
                 logger.warning(
                     "ontology.yaml's documents entries changed during each of %d "
                     "runs; the job is started again to read them: %s",
                     RUNS,
                     "started" if successor.started else "another request started it",
                 )
+            else:
+                logger.error(
+                    "ontology.yaml's documents entries changed during each of %d "
+                    "runs, and the job could not be started again to read them: %s",
+                    RUNS,
+                    successor.error or f"there is no job {successor.name}",
+                )
+                failed = True
             break
         logger.info("ontology.yaml's documents entries changed; reading them")
         answered, config = asked, now
