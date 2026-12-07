@@ -28,6 +28,7 @@ D11, D12), each entry a project directory or a file::
         language: sv                    # optional, the documents' language
         scan: true                      # optional, default false
         role_addresses: [planering]     # optional, more role words
+        removed: ["old/codes.pdf"]      # written by the app, see below
       - path: Resources/handbooks/codes.xlsx
         kinds: [glossary]
       - path: Resources/notices
@@ -62,6 +63,12 @@ a file named on its own wins over its directory, a subdirectory over its
 parent. ``scan`` lets the job read the pages of a PDF that have no text layer
 with ``llm.vision_model``, the model of the strong role's endpoint that reads
 images, by default ``llm.model`` (plan D12).
+
+``removed`` lists the ``exclude`` patterns the app's removal of documents
+wrote, each matching one file alone; they are ``exclude`` patterns too, and
+the list only says which ones adding the file again may take back
+(:func:`auto_ontology.hopsworks.ontology_yaml.readded`). A pattern written
+in ``exclude`` by a person is never taken back.
 
 The job replaces the personal identifiers in a passage before it stores it
 (:mod:`auto_ontology.pii_detection.text`), every e-mail address among them
@@ -182,6 +189,8 @@ class DocumentsEntry:
     role_addresses: tuple[str, ...] = ()
     #: Whether the files of the directory's subdirectories are read too.
     recursive: bool = True
+    #: The ``exclude`` patterns a removal wrote.
+    removed: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -447,6 +456,7 @@ def documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
                 "language",
                 "scan",
                 "role_addresses",
+                "removed",
             }
         )
         if unknown:
@@ -480,6 +490,7 @@ def documents_entries(raw: Any) -> tuple[DocumentsEntry, ...]:
                 scan=scan,
                 role_addresses=_role_words(item, what),
                 recursive=recursive,
+                removed=_patterns(item, "removed", what),
             )
         )
     return tuple(entries)

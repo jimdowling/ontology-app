@@ -77,6 +77,8 @@ def entry_document(entry: configuration.DocumentsEntry) -> dict[str, Any]:
         document["scan"] = True
     if entry.role_addresses:
         document["role_addresses"] = list(entry.role_addresses)
+    if entry.removed:
+        document["removed"] = list(entry.removed)
     return document
 
 
@@ -91,7 +93,8 @@ def without_files(
     ``documents`` entries selects the files at ``paths``, as
     :func:`~auto_ontology.documents.sources.leaving` says: an entry of one
     of them goes, and every other entry that selects one leaves it out with
-    a pattern that matches it alone. Returns the paths of the entries that
+    a pattern that matches it alone, in its ``exclude`` and its
+    ``removed``. Returns the paths of the entries that
     went, and, by path, why a file could not be left out, which leaves it
     as it was. Raises :class:`~auto_ontology.hopsworks.config.ConfigError`
     for entries the file's contract refuses."""
@@ -119,6 +122,7 @@ def without_files(
             entry = {
                 **entry,
                 "exclude": [*(entry.get("exclude") or []), *excluded[path]],
+                "removed": [*(entry.get("removed") or []), *excluded[path]],
             }
         kept.append(entry)
     if document.get("documents") is not None or kept:
@@ -126,22 +130,33 @@ def without_files(
     return dropped, refused
 
 
-def readded(entry: Any, paths: Iterable[str]) -> Any:
+def readded(entry: Any, added: Iterable[configuration.DocumentsEntry]) -> Any:
     """``entry``, a ``documents`` entry as ``ontology.yaml`` holds it,
-    without the ``exclude`` patterns that leave out one file alone at or
-    below one of ``paths``, which adding them again undoes
-    (:func:`~auto_ontology.documents.sources.readds`)."""
+    without the patterns of its ``removed`` that leave out a file one of
+    the ``added`` entries selects, which adding it again undoes
+    (:func:`~auto_ontology.documents.sources.readds`): out of its
+    ``exclude`` and its ``removed``. Every other ``exclude`` pattern
+    stays."""
     from auto_ontology.documents.sources import readds
 
-    if not isinstance(entry, dict) or not isinstance(entry.get("exclude"), list):
+    if not isinstance(entry, dict) or not isinstance(entry.get("removed"), list):
         return entry
-    added = list(paths)
-    exclude = [
+    added = tuple(added)
+    undone = [
         pattern
-        for pattern in entry["exclude"]
-        if not (isinstance(pattern, str) and readds(_path(entry), pattern, added))
+        for pattern in entry["removed"]
+        if isinstance(pattern, str) and readds(_path(entry), pattern, added)
     ]
-    if len(exclude) == len(entry["exclude"]):
+    if not undone:
         return entry
-    kept = {key: value for key, value in entry.items() if key != "exclude"}
-    return {**kept, "exclude": exclude} if exclude else kept
+    exclude = list(entry.get("exclude") or [])
+    for pattern in undone:
+        if pattern in exclude:
+            exclude.remove(pattern)
+    removed = [pattern for pattern in entry["removed"] if pattern not in undone]
+    kept = {k: v for k, v in entry.items() if k not in ("exclude", "removed")}
+    return {
+        **kept,
+        **({"exclude": exclude} if exclude else {}),
+        **({"removed": removed} if removed else {}),
+    }

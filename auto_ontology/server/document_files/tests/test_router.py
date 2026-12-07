@@ -1129,6 +1129,7 @@ def test_documents_are_removed_after_a_dry_run_says_what_leaves(
             "path": ROOT,
             "kinds": ["glossary", "guide"],
             "exclude": ["wwi_glossary.pdf", "wwi_handbook.md"],
+            "removed": ["wwi_glossary.pdf", "wwi_handbook.md"],
         }
     ]
     assert graph.list_items() == stated
@@ -1140,9 +1141,64 @@ def test_documents_are_removed_after_a_dry_run_says_what_leaves(
     )
     assert again.status_code == 200, again.text
     assert yaml.safe_load(path.read_text())["documents"] == [
-        {"path": ROOT, "kinds": ["glossary", "guide"], "exclude": ["wwi_handbook.md"]},
+        {
+            "path": ROOT,
+            "kinds": ["glossary", "guide"],
+            "exclude": ["wwi_handbook.md"],
+            "removed": ["wwi_handbook.md"],
+        },
         {"path": glossary, "kinds": ["glossary"]},
     ]
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_a_filtered_subdirectory_added_keeps_the_parents_exclusions(
+    client, system: Path, monkeypatch, removed: bool
+) -> None:
+    """The wwi directory's entry leaves the notice out, by a pattern a
+    person wrote or one a removal wrote. Adding the notices directory for
+    its PDFs alone leaves the notice out of both entries; adding it for its
+    text files reads the notice again only when a removal left it out."""
+    from auto_ontology.documents.sources import entry_of
+    from auto_ontology.hopsworks import config
+
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    notices, notice = f"{ROOT}/notices", f"{ROOT}/notices/wwi_notice.txt"
+    path = system / "ontology.yaml"
+    document = yaml.safe_load(path.read_text())
+    (wwi,) = document["documents"]
+    parent = {
+        **wwi,
+        "exclude": ["drafts/*", "notices/wwi_notice.txt"],
+        **({"removed": ["notices/wwi_notice.txt"]} if removed else {}),
+    }
+    document["documents"] = [parent]
+    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    monkeypatch.setattr(config, "_current", None)
+
+    def add(include: str) -> list[dict[str, Any]]:
+        added = client.post(
+            "/api/documents/entries",
+            json={
+                "entries": [
+                    {"path": notices, "kinds": ["other"], "include": [include]}
+                ],
+                "run": False,
+            },
+            headers=_signed(OWNER),
+        )
+        assert added.status_code == 200, added.text
+        return yaml.safe_load(path.read_text())["documents"]
+
+    pdfs = add("*.pdf")
+    assert pdfs[0] == parent
+    assert entry_of(notice, config.documents_entries(pdfs)) is None
+
+    texts = add("*.txt")
+    assert texts[0] == ({**wwi, "exclude": ["drafts/*"]} if removed else parent)
+    assert entry_of(notice, config.documents_entries(texts)).path == notices
+    parent_alone = config.documents_entries(texts[:1])
+    assert (entry_of(notice, parent_alone) is not None) is removed
 
 
 def test_a_mixed_batch_answers_each_file(client, system: Path, monkeypatch) -> None:

@@ -734,8 +734,9 @@ def add_entries(request: Request, body: EntriesBody) -> dict:
     otherwise the job reads them on its next scheduled run. Every file
     they select is indexed for search, and a glossary's or guide's
     statements are extracted into the ontology. A file removed before
-    (``POST /api/documents/remove``) at or below an added path is read
-    again: the other entries' patterns that left it out alone go. What the
+    (``POST /api/documents/remove``) that an added entry selects is read
+    again: the patterns the removal wrote into the other entries to leave
+    it out go, and every pattern a person wrote stays. What the
     app classified an entry at an added entry's path as goes. Answers the entries written
     and the job. 403 for a guarded path, 409 while ``ontology.yaml`` keeps
     changing or for a job under the documents job's name that is not this
@@ -743,7 +744,7 @@ def add_entries(request: Request, body: EntriesBody) -> dict:
     from auto_ontology.hopsworks.ontology_yaml import entry_document, readded
 
     guard = _member_guard(request)
-    added: list[dict[str, Any]] = []
+    entries: list[DocumentsEntry] = []
     for item in body.entries:
         refused = kinds_problem(item.kinds)
         if refused is not None:
@@ -753,26 +754,25 @@ def add_entries(request: Request, body: EntriesBody) -> dict:
         except PathRefused as error:
             raise _refused(error) from error
         _checked(item.include, item.exclude, path)
-        added.append(
-            entry_document(
-                DocumentsEntry(
-                    path,
-                    tuple(item.kinds),
-                    include=tuple(item.include),
-                    exclude=tuple(item.exclude),
-                    language=item.language or None,
-                    scan=item.scan,
-                    role_addresses=tuple(item.role_addresses),
-                    recursive=item.recursive,
-                )
+        entries.append(
+            DocumentsEntry(
+                path,
+                tuple(item.kinds),
+                include=tuple(item.include),
+                exclude=tuple(item.exclude),
+                language=item.language or None,
+                scan=item.scan,
+                role_addresses=tuple(item.role_addresses),
+                recursive=item.recursive,
             )
         )
-    paths = {entry["path"] for entry in added}
+    added = [entry_document(entry) for entry in entries]
+    paths = {entry.path for entry in entries}
     _job()
 
     def change(document: dict[str, Any]) -> None:
         kept = [
-            readded(entry, paths)
+            readded(entry, entries)
             for entry in document.get("documents") or ()
             if str((entry or {}).get("path", "")).strip().strip("/") not in paths
         ]
@@ -837,10 +837,10 @@ def remove_documents(request: Request, body: RemoveBody) -> dict:
     """Take documents out of the index and the ontology: each file asked
     for, by its document id or path, leaves every ``documents`` entry. An
     entry of the file itself goes, and every other entry that selects it
-    leaves it out with an ``exclude`` pattern that matches it alone, so no
-    later run reads it; adding it again through ``POST
-    /api/documents/entries`` takes those patterns out. The file stays in the
-    project. The documents job is then started, unless a run is queued or
+    leaves it out with an ``exclude`` pattern that matches it alone, which
+    its ``removed`` lists too, so no later run reads it; an entry added
+    through ``POST /api/documents/entries`` that selects it takes those
+    patterns out. The file stays in the project. The documents job is then started, unless a run is queued or
     under way, and its run takes the files' passages out of the passages
     feature group and the vector index and what they stated out of the
     graph, as for a removed entry: a statement only they stated goes, one

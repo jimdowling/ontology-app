@@ -1879,6 +1879,7 @@ def test_a_removed_file_leaves_and_is_read_again_only_once_added_again(
 
     from auto_ontology.dal import documents as graph
     from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.hopsworks.config import DocumentsEntry
     from auto_ontology.hopsworks.ontology_yaml import readded, without_files
     from auto_ontology.jobs.documents import extract_and_write
     from auto_ontology.store.context import graph_transaction
@@ -1906,7 +1907,11 @@ def test_a_removed_file_leaves_and_is_read_again_only_once_added_again(
     dropped, refused = without_files(document, [handbook])
     assert (dropped, refused) == (set(), {})
     removed = document["documents"]
-    assert removed[0] == {**ENTRIES[0], "exclude": ["wwi_handbook.md"]}
+    assert removed[0] == {
+        **ENTRIES[0],
+        "exclude": ["wwi_handbook.md"],
+        "removed": ["wwi_handbook.md"],
+    }
 
     report = world.run(removed)
     extraction = extract_and_write(world.last, oracle_model())
@@ -1923,7 +1928,9 @@ def test_a_removed_file_leaves_and_is_read_again_only_once_added_again(
     world.run(removed)
     assert handbook not in world.files.reads
 
-    added_again = [readded(entry, [handbook]) for entry in removed]
+    added_again = [
+        readded(entry, [DocumentsEntry(handbook, ("guide",))]) for entry in removed
+    ]
     assert added_again == ENTRIES
     world.run(added_again)
     assert handbook in world.files.reads

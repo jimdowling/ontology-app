@@ -377,6 +377,7 @@ def test_documents_entries_say_what_their_files_are() -> None:
                     "language": "sv",
                     "scan": True,
                     "role_addresses": ["Planering", "order-lgr"],
+                    "removed": ["wwi_old.pdf"],
                 },
                 {"path": "Resources/codes.xlsx", "kinds": ["glossary"]},
             ],
@@ -392,6 +393,7 @@ def test_documents_entries_say_what_their_files_are() -> None:
             "sv",
             True,
             ("planering", "order-lgr"),
+            removed=("wwi_old.pdf",),
         ),
         DocumentsEntry("Resources/codes.xlsx", ("glossary",)),
     )
@@ -521,6 +523,10 @@ def test_an_adopted_semantic_project_outside_the_shared_project_is_refused(
         (
             [{"path": "Resources/docs", "kinds": ["guide"], "role_addresses": "x"}],
             "role_addresses must be a list of words",
+        ),
+        (
+            [{"path": "Resources/docs", "kinds": ["guide"], "removed": "a.pdf"}],
+            "removed must be a list of patterns",
         ),
         (
             [{"path": "Resources/docs", "kinds": ["guide"], "role_addresses": ["*"]}],

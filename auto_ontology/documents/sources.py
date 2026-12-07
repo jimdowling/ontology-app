@@ -281,15 +281,15 @@ def leaving(path: str, entries: Iterable[DocumentsEntry]) -> Leaving:
     return Leaving(tuple(dropped), excluded)
 
 
-def readds(entry_path: str, pattern: str, added: Iterable[str]) -> bool:
-    """Whether adding the files and directories at ``added`` undoes
-    ``pattern``, an ``exclude`` of the entry at ``entry_path``: it matches
-    one file alone, which is one of them or below one."""
+def readds(entry_path: str, pattern: str, added: Iterable[DocumentsEntry]) -> bool:
+    """Whether adding the entries ``added`` undoes ``pattern``, an
+    ``exclude`` a removal wrote for the entry at ``entry_path``: it matches
+    one file alone, which one of them selects (:func:`selects`)."""
     named = named_file(pattern.strip())
     if named is None:
         return False
     full = f"{entry_path}/{named}"
-    return any(full == path or full.startswith(f"{path}/") for path in added)
+    return any(selects(entry, full) for entry in added)
 
 
 def split_version(entry: DocumentsEntry) -> int:
