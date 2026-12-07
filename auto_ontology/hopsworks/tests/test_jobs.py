@@ -140,6 +140,60 @@ def test_a_missing_documents_job_is_made_from_ingest_recorded_and_started_once(
     assert jobs.documents_job().running is False
 
 
+def test_a_request_while_another_submits_its_run_starts_no_second_execution(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second request arrives while the first submits the execution of the
+    run it asked for, before Hopsworks lists it: one execution is made.
+    The first submission failing gives the start back to the next
+    request."""
+    from auto_ontology.infra.mysql import store_configured
+    from auto_ontology.hopsworks.tests.system_files import (
+        ingest_job,
+        job_api,
+        system_directory,
+    )
+
+    if not store_configured():
+        pytest.skip("MYSQL_* not set")
+    system_directory(tmp_path, monkeypatch)
+    api = job_api(monkeypatch, ingest_job())
+    jobs.documents_job(create=True)
+    job = api.jobs["sales-ontology-documents"]
+    submit = job.run
+    during: list[jobs.DocumentsJob] = []
+    asked: list[bool] = []
+
+    def submitting(args: str | None = None, await_termination: bool = True) -> None:
+        if not asked:
+            asked.append(True)
+            during.append(jobs.documents_job(start=True))
+        submit(args, await_termination)
+
+    monkeypatch.setattr(job, "run", submitting)
+
+    first = jobs.documents_job(start=True)
+
+    assert (first.started, during[0].started, during[0].error) == (True, False, None)
+    assert len(job.executions) == 1
+
+    job_api(monkeypatch, ingest_job(), job)
+    job.executions.clear()
+
+    def refused(args: str | None = None, await_termination: bool = True) -> None:
+        raise ConnectionError("no room for the execution")
+
+    monkeypatch.setattr(job, "run", refused)
+    failed = jobs.documents_job(start=True)
+    assert (failed.started, "no room for the execution" in failed.error) == (
+        False,
+        True,
+    )
+    monkeypatch.setattr(job, "run", submit)
+    assert jobs.documents_job(start=True).started is True
+    assert len(job.executions) == 1
+
+
 def test_without_an_ingest_job_or_a_request_to_create_nothing_is_made(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

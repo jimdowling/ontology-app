@@ -1604,6 +1604,7 @@ def _job_main(
     from auto_ontology.documents import extract, scan, sources
     from auto_ontology.documents.tests.support import oracle_model
     from auto_ontology.hopsworks import client, config, system_record
+    from auto_ontology.hopsworks.tests.system_files import no_runs_asked
     from auto_ontology.hopsworks.tests.test_config import DOCUMENT
     from auto_ontology.infra.mysql import store_configured
     from auto_ontology.jobs import documents as job
@@ -1619,6 +1620,9 @@ def _job_main(
     started: list[str] = []
     monkeypatch.setattr(config, "load", lambda: config.parse(document))
     monkeypatch.setattr(config, "current", lambda: config.parse(document))
+    monkeypatch.setattr(config, "read_now", lambda: config.parse(document))
+    monkeypatch.setattr(job, "READ_WAIT", 0)
+    no_runs_asked()
     monkeypatch.setattr(config, "system_directory", lambda: tmp_path)
     monkeypatch.setattr(client, "feature_store", lambda name=None: world.features)
     monkeypatch.setattr(client, "login", lambda: SimpleNamespace(name="p", id=119))
@@ -1725,6 +1729,7 @@ def test_entries_changed_during_a_run_are_read_by_the_same_execution(
         )
 
     monkeypatch.setattr(config, "current", current)
+    monkeypatch.setattr(config, "read_now", current)
 
     assert job.main([]) == 0
 
@@ -1754,7 +1759,7 @@ def test_a_removal_during_a_run_is_read_past_the_reused_read(
     ]
     held = {"read": config.load(), "file": config.load()}
     monkeypatch.setattr(config, "current", lambda: held["read"])
-    monkeypatch.setattr(config, "reread", lambda: held.update(read=held["file"]))
+    monkeypatch.setattr(config, "read_now", lambda: held["file"])
     report = job.write_report
 
     def removing(*args: Any) -> Any:
@@ -1771,7 +1776,7 @@ def test_a_removal_during_a_run_is_read_past_the_reused_read(
 
     assert run.published == ["documents", "documents"]
     assert document_id(handbook) not in world.store().documents()
-    assert document_requests.ask_run() is True
+    assert document_requests.ask_run().claim is not None
 
 
 def test_runs_asked_for_during_every_run_hand_over_to_a_new_execution(
@@ -1804,7 +1809,7 @@ def test_runs_asked_for_during_every_run_hand_over_to_a_new_execution(
     reports = list((tmp_path / "documents" / "runs").glob("*.json"))
     assert len(reports) == job.RUNS
     assert started == [{"start": True}]
-    assert document_requests.ask_run() is True
+    assert document_requests.ask_run().claim is not None
 
 
 def test_removing_the_only_entry_takes_its_file_out(
@@ -1826,6 +1831,7 @@ def test_removing_the_only_entry_takes_its_file_out(
     none_left = dataclasses.replace(config.load(), documents=())
     monkeypatch.setattr(config, "load", lambda: none_left)
     monkeypatch.setattr(config, "current", lambda: none_left)
+    monkeypatch.setattr(config, "read_now", lambda: none_left)
 
     assert job.main([]) == 0
 
@@ -1857,6 +1863,7 @@ def test_the_only_entry_removed_during_a_run_is_taken_out_by_the_same_execution(
         return none_left
 
     monkeypatch.setattr(config, "current", current)
+    monkeypatch.setattr(config, "read_now", current)
 
     assert job.main([]) == 0
 
@@ -1865,6 +1872,92 @@ def test_the_only_entry_removed_during_a_run_is_taken_out_by_the_same_execution(
     assert document_id(handbook) not in graph.extracted()
     assert run.published == ["documents", "documents"]
     assert len(list((tmp_path / "documents" / "runs").glob("*.json"))) == 2
+
+
+def test_an_edit_is_answered_only_once_ontology_yaml_is_read_again(
+    world, monkeypatch, tmp_path
+) -> None:
+    """The handbook's own entry, the only one, is removed during a run,
+    and ontology.yaml cannot be read when the run is done: the run is left
+    open and the job fails, the handbook still indexed, so that the next
+    request starts a run once no execution is active, which takes it out.
+    A read that fails and then succeeds changes nothing."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks import config
+    from auto_ontology.jobs import documents as job
+
+    handbook = f"{ROOT}/wwi_handbook.md"
+    run, _ = _job_main(
+        world, monkeypatch, tmp_path, [{"path": handbook, "kinds": ["guide"]}]
+    )
+    none_left = dataclasses.replace(config.load(), documents=())
+    reads: list[int] = []
+    failing = {"reads": job.READS}
+
+    def read_now() -> config.OntologyConfig:
+        reads.append(1)
+        if len(reads) <= failing["reads"]:
+            raise config.ConfigError("cannot read ontology.yaml now: HopsFS is away")
+        return none_left
+
+    def asking(*args: Any) -> Any:
+        if len(run.published) == 1:
+            document_requests.ask_run()
+        return report(*args)
+
+    report = job.write_report
+    monkeypatch.setattr(config, "read_now", read_now)
+    monkeypatch.setattr(job, "write_report", asking)
+
+    assert job.main([]) == 1
+
+    assert (len(reads), run.published) == (job.READS, ["documents"])
+    assert document_id(handbook) in world.store().documents()
+    after = document_requests.ask_run()
+    assert (after.claim, after.stale) == (None, True)
+
+    monkeypatch.setattr(config, "load", lambda: none_left)
+    reads.clear()
+    failing["reads"] = job.READS - 1
+    assert job.main([]) == 0
+    assert len(reads) == job.READS
+    assert world.store().documents() == {}
+    assert document_requests.ask_run().claim is not None
+
+
+@pytest.mark.parametrize(
+    ("successor", "code"),
+    [
+        ({"started": True}, 0),
+        ({}, 0),
+        ({"error": "ConnectionError: no room for the execution"}, 1),
+    ],
+)
+def test_a_handover_no_successor_takes_fails_the_job(
+    world, monkeypatch, tmp_path, successor: dict[str, Any], code: int
+) -> None:
+    """A run is asked for during each of an execution's runs: after the
+    last, the job ends 0 when it started the next execution or another
+    request did (no error), and 1 when it could not start it."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks import jobs
+    from auto_ontology.jobs import documents as job
+
+    _job_main(world, monkeypatch, tmp_path, [{"path": ROOT, "kinds": ["glossary"]}])
+    report = job.write_report
+
+    def asking(*args: Any) -> Any:
+        document_requests.ask_run()
+        return report(*args)
+
+    monkeypatch.setattr(job, "write_report", asking)
+    monkeypatch.setattr(
+        jobs,
+        "documents_job",
+        lambda **asked: jobs.DocumentsJob("sales-ontology-documents", **successor),
+    )
+
+    assert job.main([]) == code
 
 
 def test_a_malformed_run_report_orders_nothing_and_stops_nothing(tmp_path):

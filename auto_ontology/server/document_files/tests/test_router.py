@@ -1371,7 +1371,9 @@ def test_a_removal_says_whether_the_documents_job_started_and_why_not(
 ) -> None:
     """The removal is written whether the documents job starts or not: the
     answer's job says it started, that a run is under way, or why the job
-    could not be started."""
+    could not be started, which gives its start to the next request."""
+    from auto_ontology.dal import document_requests
+
     job = _documents_job()
     job_api(monkeypatch, ingest_job(), job)
     glossary, handbook = f"{ROOT}/wwi_glossary.pdf", f"{ROOT}/wwi_handbook.md"
@@ -1392,6 +1394,7 @@ def test_a_removal_says_whether_the_documents_job_started_and_why_not(
     assert stored[0]["removed"] == ["wwi_glossary.pdf"]
 
     job.executions.append(SimpleNamespace(state="RUNNING", submission_time="9"))
+    document_requests.run_started()
     busy = _remove(client, {"paths": [handbook]}).json()
 
     assert (busy["job"]["started"], busy["job"]["running"]) == (False, True)

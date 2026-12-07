@@ -901,10 +901,33 @@ def current() -> OntologyConfig:
     with (:func:`load`), and :func:`current_state` says so. Raises
     :class:`ConfigError` as :func:`load` does.
     """
+    found = _file()
+    return load() if found is None else found.get()
+
+
+def read_now() -> OntologyConfig:
+    """``ontology.yaml`` as HopsFS holds it now, read now rather than a
+    read :func:`current` reuses, which :func:`current` returns too from
+    then on. Raises :class:`ConfigError` when it cannot be read or parsed,
+    and :func:`current` goes on with the last configuration that parsed."""
+    found = _file()
+    if found is None:
+        return load()
+    try:
+        return found.read_now()
+    except ConfigError:
+        raise
+    except Exception as error:
+        raise ConfigError(f"cannot read {config_file()} now: {error}") from error
+
+
+def _file() -> CurrentFile[OntologyConfig] | None:
+    """How ``ontology.yaml`` is read as it is now; ``None`` in a process
+    given its configuration (:func:`install`)."""
     global _current
     with _lock:
         if _installed:
-            return load()
+            return None
         if _current is None:
             _current = CurrentFile(
                 config_file(),
@@ -912,8 +935,7 @@ def current() -> OntologyConfig:
                 started=lambda: load(),
                 reader=partial(read_current, mount=_HOPSFS_MOUNT),
             )
-        found = _current
-    return found.get()
+        return _current
 
 
 def reread() -> None:

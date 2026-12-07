@@ -432,9 +432,8 @@ def documents_job(*, create: bool = False, start: bool = False) -> DocumentsJob:
     configuration when it does not exist, and set up (:func:`_set_up`):
     scheduled half an hour after a scheduled ingest, named in
     ``ontology.yaml`` and recorded in ``system.yaml``. With ``start``, a
-    run is asked for (:func:`_run_asked`) and started unless one is open to
-    read the entries, or, when that cannot be told, unless the job has an
-    active execution. A job found under that name,
+    run is asked for and started when this call holds its start
+    (:func:`_submitted`). A job found under that name,
     named in ``ontology.yaml`` or not, that is not this system's documents
     job (:func:`_foreign`) is neither set up nor started: the answer's
     ``conflict`` and ``error`` say what it runs. Nor is a job made of, or
@@ -462,7 +461,7 @@ def documents_job(*, create: bool = False, start: bool = False) -> DocumentsJob:
         if create:
             problems = _set_up(api, config, name, job)
         if start:
-            started = _start(job, DOCUMENTS, verified=True, while_active=_run_asked())
+            started = _submitted(job)
         running = started or _active(job)
     except Exception as error:
         logger.exception("Could not make or start the documents job %s", name)
@@ -482,18 +481,28 @@ def documents_job(*, create: bool = False, start: bool = False) -> DocumentsJob:
     )
 
 
-def _run_asked() -> bool:
-    """Ask for a documents run (:func:`~auto_ontology.dal.document_requests.ask_run`):
-    whether none is open to read the entries, so that one is started even
-    while Hopsworks reports an execution active, whose run has ended.
-    False when it cannot be asked."""
+def _submitted(job: Any) -> bool:
+    """Ask for a documents run
+    (:func:`~auto_ontology.dal.document_requests.ask_run`) and start one
+    when this call holds its start: none was open to read the entries, so
+    one is started even while Hopsworks reports an execution active, whose
+    run has ended; or the open one is taken over, its execution no longer
+    active. Returns whether one was started; none while another caller's
+    claim to start one is fresh. Raises what RonDB and the client raise,
+    the claim given back first."""
     from auto_ontology.dal import document_requests
 
-    try:
-        return document_requests.ask_run()
-    except Exception:
-        logger.exception("Could not ask for a documents run")
+    asked = document_requests.ask_run()
+    claim = asked.claim
+    if claim is None and asked.stale and _latest_state(job) not in ACTIVE_STATES:
+        claim = document_requests.take_over(asked.holder)
+    if claim is None:
         return False
+    try:
+        return _start(job, DOCUMENTS, verified=True, while_active=True)
+    except BaseException:
+        document_requests.release(claim)
+        raise
 
 
 def _reason(error: Exception) -> str:

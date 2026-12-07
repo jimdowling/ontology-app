@@ -120,11 +120,14 @@ asked for since it opened or its ``documents`` entries are not the ones
 the run read, changed while it ran, such as by removing documents; else
 the run closes (:func:`~auto_ontology.dal.document_requests.run_ended`),
 and a run asked for after that is started by the app, even while
-Hopsworks still reports this execution active. Each run writes its
-report; after :data:`RUNS` runs an execution that should run again closes
-and starts the job anew. Only the first run scans what ``--scan`` names. A
-run with no entry reads no file and takes every document out, as removing
-the last entry asks.
+Hopsworks still reports this execution active. A read that fails
+:data:`READS` times leaves the run open, and the job fails: the next
+request finds no execution active and starts one, which reads the file.
+Each run writes its report; after :data:`RUNS` runs an execution that
+should run again closes and starts the job anew, and fails when it could
+not and no other caller started one. Only the first run scans what
+``--scan`` names. A run with no entry reads no file and takes every
+document out, as removing the last entry asks.
 """
 
 from __future__ import annotations
@@ -215,6 +218,10 @@ DOCUMENTS_LEASE = "documents"
 #: Runs one execution of the job makes at most: the first, and those that
 #: read ``documents`` entries changed during the run before.
 RUNS = 4
+#: Reads of ``ontology.yaml`` a run makes when it is done before it
+#: leaves the run open, and the seconds between two of them.
+READS = 3
+READ_WAIT = 5.0
 #: Pages a run sends to the vision model unless ``--scan-pages`` says.
 SCAN_PAGES = 200
 #: ``texts -> vectors``, each text embedded as a passage.
@@ -1313,17 +1320,19 @@ def auto_entries_classified(config: OntologyConfig) -> dict[str, EntryKinds]:
 
 
 def config_now() -> OntologyConfig | None:
-    """``ontology.yaml`` as HopsFS holds it now, not a read
-    :func:`~auto_ontology.hopsworks.config.current` reuses for a few
-    seconds; ``None`` when it cannot be read or parsed."""
-    from auto_ontology.hopsworks.config import ConfigError, current, reread
+    """``ontology.yaml`` as HopsFS holds it now, read now
+    (:func:`~auto_ontology.hopsworks.config.read_now`), up to :data:`READS`
+    times; ``None`` when no read succeeded."""
+    from auto_ontology.hopsworks.config import ConfigError, read_now
 
-    reread()
-    try:
-        return current()
-    except ConfigError:
-        logger.exception("Could not read ontology.yaml again")
-        return None
+    for attempt in range(READS):
+        if attempt:
+            time.sleep(READ_WAIT)
+        try:
+            return read_now()
+        except ConfigError:
+            logger.warning("Could not read ontology.yaml again", exc_info=True)
+    return None
 
 
 def main(argv: list[str]) -> int:
@@ -1446,19 +1455,36 @@ def main(argv: list[str]) -> int:
         # requests whose entries the read holds.
         asked = document_requests.runs_asked()
         now = config_now()
-        changed = now is not None and now.documents != config.documents
-        if not document_requests.run_ended(answered, again=changed):
+        if now is None:
+            logger.error(
+                "ontology.yaml could not be read again, so the run is left open "
+                "and what was asked during it is read by the next run"
+            )
+            failed = True
+            break
+        if not document_requests.run_ended(
+            answered, again=now.documents != config.documents
+        ):
             break
         if number == RUNS:
             document_requests.close_runs()
             successor = documents_job(start=True)
-            logger.warning(
-                "ontology.yaml's documents entries changed during each of %d "
-                "runs; the job is started again to read them: %s",
-                RUNS,
-                "started" if successor.started else successor.error or "a run is open",
-            )
+            if successor.error and not successor.started:
+                logger.error(
+                    "ontology.yaml's documents entries changed during each of %d "
+                    "runs, and the job could not be started again to read them: %s",
+                    RUNS,
+                    successor.error,
+                )
+                failed = True
+            else:
+                logger.warning(
+                    "ontology.yaml's documents entries changed during each of %d "
+                    "runs; the job is started again to read them: %s",
+                    RUNS,
+                    "started" if successor.started else "another request started it",
+                )
             break
         logger.info("ontology.yaml's documents entries changed; reading them")
-        answered, config = asked, now or config
+        answered, config = asked, now
     return 1 if failed else 0

@@ -119,23 +119,36 @@ class CurrentFile(Generic[T]):
             if fresh and self._error is None and self._value is not None:
                 return self._value
             if not fresh:
-                self._checked = now
                 try:
-                    value = self._parse(self._read(self._path))
-                except Exception as error:
-                    self._failed(f"{type(error).__name__}: {error}")
+                    return self._read_now(now)
+                except Exception:
                     if self._value is None and self._started is None:
                         raise
-                else:
-                    if self._error is not None:
-                        logger.info("%s is read as it is now again", self._path)
-                    self._value, self._error = value, None
-                    self._read_at = datetime.now(UTC)
             if self._value is not None:
                 return self._value
             if self._started is None:
                 raise RuntimeError(f"{self._path} could not be read: {self._error}")
             return self._started()
+
+    def read_now(self) -> T:
+        """The file as it is now, read now, and what :meth:`get` returns
+        until it reads again. Raises what the read or ``parse`` raised,
+        leaving what was last parsed in use."""
+        with self._lock:
+            return self._read_now(self._clock())
+
+    def _read_now(self, now: float) -> T:
+        self._checked = now
+        try:
+            value = self._parse(self._read(self._path))
+        except Exception as error:
+            self._failed(f"{type(error).__name__}: {error}")
+            raise
+        if self._error is not None:
+            logger.info("%s is read as it is now again", self._path)
+        self._value, self._error = value, None
+        self._read_at = datetime.now(UTC)
+        return value
 
     def expire(self) -> None:
         """Have the next :meth:`get` read the file, as after this process

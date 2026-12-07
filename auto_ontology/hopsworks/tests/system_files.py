@@ -121,8 +121,26 @@ def ingest_job(cron: str | None = "0 0 2 * * ?") -> FakeJob:
 
 def job_api(monkeypatch: pytest.MonkeyPatch, *found: FakeJob) -> FakeJobApi:
     """The jobs API of the process's login, over ``found``, in the project
-    :data:`PROJECT`, whose system directory is :data:`SYSTEM`."""
+    :data:`PROJECT`, whose system directory is :data:`SYSTEM`, with no
+    documents run asked for yet."""
     api = FakeJobApi({job.name: job for job in found})
     monkeypatch.setattr(jobs, "_api", lambda: api)
     monkeypatch.setattr(jobs, "_system", lambda: (PROJECT, SYSTEM))
+    no_runs_asked()
     return api
+
+
+def no_runs_asked() -> None:
+    """Forget the documents runs asked for and who holds one, as in a new
+    system (:mod:`auto_ontology.dal.document_requests`); nothing without
+    RonDB."""
+    from auto_ontology.infra.mysql import store_configured
+
+    if not store_configured():
+        return
+    from auto_ontology.dal import document_requests
+    from auto_ontology.dal import schema as s
+    from auto_ontology.dal.session import store
+
+    table = s.configurations
+    store().query_write(table.delete().where(table.c.key == document_requests.RUNS_KEY))
