@@ -277,3 +277,57 @@ def test_a_stop_while_the_question_is_kept_marks_it_once_kept(
         ("user", "How many orders?"),
         (conversation_dal.STOPPED, ""),
     ]
+
+
+def test_a_stop_marks_its_own_question_when_another_is_kept_before_the_mark(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Stop frees the conversation before its mark is written, so another
+    tab's question is kept, and answered, between the stopped question and
+    the mark: the mark names the stopped question, not the one before it."""
+    stopped, answering = Worker(), Worker()
+    answering.gate.set()
+    _pool(monkeypatch, stopped, answering)
+    marking, asked = threading.Event(), threading.Event()
+    persist = conversation_dal.persist_stopped
+
+    def late(**kwargs: Any) -> None:
+        marking.set()
+        assert asked.wait(WAIT_S)
+        persist(**kwargs)
+
+    monkeypatch.setattr(chat, "persist_stopped", late)
+    conversation_id = str(uuid.uuid4())
+
+    response = _asking(client, conversation_id)
+    assert stopped.waiting.wait(WAIT_S)
+    stops: list[Any] = []
+    stopping = threading.Thread(
+        target=lambda: stops.append(_stop(client, conversation_id)), daemon=True
+    )
+    stopping.start()
+    assert marking.wait(WAIT_S)
+    other_tab = client.post(
+        "/api/chat/completions",
+        json={"question": "Which orders shipped?", "conversation_id": conversation_id},
+        headers=_signed(ASKER),
+    )
+    asked.set()
+    stopping.join(WAIT_S)
+    stopped.gate.set()
+
+    assert stops[0].json() == {"cancelled": True}
+    assert "stopped" in [event["type"] for event in _events(response().text)]
+    assert "result" in [event["type"] for event in _events(other_tab.text)]
+    found = client.get(f"/api/conversations/{conversation_id}", headers=_signed(ASKER))
+    messages = found.json()["messages"]
+    assert [(m["role"], m["content"]) for m in messages] == [
+        ("user", "How many orders?"),
+        ("user", "Which orders shipped?"),
+        ("assistant", "The wwi desk took 12 orders."),
+        (conversation_dal.STOPPED, ""),
+    ]
+    assert messages[-1]["stops"] == messages[0]["id"]
+    assert [turn.question for turn in conversation_dal._history(conversation_id)] == [
+        "Which orders shipped?"
+    ]

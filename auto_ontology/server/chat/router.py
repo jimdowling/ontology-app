@@ -249,6 +249,8 @@ class _Slot:
     answered: bool = False
     # Whether the question was kept in its conversation; guarded by ``lock``.
     prepared: bool = False
+    # The id of the question's message, once it was kept in its conversation.
+    question_id: str | None = None
 
 
 # Keyed by authenticated user + conversation_id (or a per-request unique key
@@ -793,6 +795,7 @@ async def chat_completions(
             ) from exc
 
         slot.analytics_id = prepared.analytics_id
+        slot.question_id = prepared.question_id
         conversation_history = history_of(prepared.history)
     elif user_id is not None:
         try:
@@ -881,11 +884,15 @@ async def chat_watch(conversation_id: UUID, request: Request) -> StreamingRespon
 
 
 def _keep_stopped(slot: _Slot) -> None:
-    """Mark the slot's question stopped in its conversation, after it."""
-    if slot.conversation_id is None or slot.user_id is None:
+    """Mark the slot's question stopped in its conversation."""
+    if slot.conversation_id is None or slot.user_id is None or not slot.question_id:
         return
     try:
-        persist_stopped(conversation_id=slot.conversation_id, user_id=slot.user_id)
+        persist_stopped(
+            conversation_id=slot.conversation_id,
+            user_id=slot.user_id,
+            question_id=slot.question_id,
+        )
     except Exception:  # noqa: BLE001 (the run is stopped whether or not it is marked)
         logger.exception("Could not mark a stopped question in its conversation")
 
@@ -898,9 +905,10 @@ async def chat_cancel(conversation_id: UUID, request: Request) -> dict[str, bool
     Its worker is killed, so it makes no further model call or query, and
     nothing of the run is kept as an answer or sent on: the stream sends a
     ``stopped`` event and closes with ``[DONE]``. The conversation keeps the
-    question with a ``stopped`` message after it, which the conversation's
-    history leaves out of the turns a later question is planned with, and
-    the next question may be asked at once.
+    question, and after it a ``stopped`` message whose ``stops`` is the id
+    of the question's message, since the next question may be asked at once
+    and kept before it. The conversation's history leaves a stopped
+    question out of the turns a later question is planned with.
 
     ``cancelled`` is false, and nothing changes, when no question of the
     caller runs there, or its answer or error was already kept: a Stop that

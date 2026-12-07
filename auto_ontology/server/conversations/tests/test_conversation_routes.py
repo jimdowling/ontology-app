@@ -50,6 +50,7 @@ MESSAGE_FIELDS = [
     "created_at",
     "sources",
     "semantic_query",
+    "stops",
 ]
 #: A UTC instant as the routes answer it.
 INSTANT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$")

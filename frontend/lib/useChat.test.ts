@@ -123,4 +123,36 @@ describe('a conversation reloaded', () => {
 			['a2', 'assistant', undefined],
 		]);
 	});
+
+	it('marks the question a stop names when another tab asked before the mark was kept', () => {
+		const message = (id: string, role: 'user' | 'assistant' | 'stopped', content = '') => ({
+			id,
+			conversation_id: CONVERSATION,
+			role,
+			content,
+			sql_code: null,
+			sql_response: null,
+			created_at: '2026-12-06T10:00:00Z',
+		});
+		const detail: ConversationDetail = {
+			id: CONVERSATION,
+			title: 'Orders',
+			created_at: '2026-12-06T10:00:00Z',
+			updated_at: '2026-12-06T10:00:00Z',
+			messages: [
+				message('q1', 'user', QUESTION),
+				message('q2', 'user', 'Which orders shipped?'),
+				{ ...message('s1', 'stopped'), stops: 'q1' },
+				message('a2', 'assistant', 'Twelve orders shipped.'),
+			],
+		};
+
+		expect(
+			toConversation(detail).messages.map(({ id, role, stopped }) => [id, role, stopped]),
+		).toEqual([
+			['q1', 'user', true],
+			['q2', 'user', undefined],
+			['a2', 'assistant', undefined],
+		]);
+	});
 });
