@@ -351,10 +351,8 @@ def test_a_found_documents_job_without_one_config_is_never_set_up_or_started(
 
     answer = jobs.documents_job(create=True, start=True)
 
-    assert (answer.exists, answer.started, answer.conflict) == (True, False, not named)
-    assert (
-        "do not name one ontology.yaml" if named else "not this system's documents job"
-    ) in (answer.error or "")
+    assert (answer.exists, answer.started, answer.conflict) == (True, False, True)
+    assert "not this system's documents job" in (answer.error or "")
     assert (found.executions, found.job_schedule) == ([], None)
     assert api.created == []
     assert {name: (directory / name).read_text() for name in before} == before
@@ -442,13 +440,108 @@ def test_the_shared_launcher_submits_no_documents_run_without_one_config(
     assert job.executions == []
 
 
+def _documents_of_ingest(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, **changed: str
+) -> tuple[object, object]:
+    """The wwi system, whose ontology.yaml names its documents job, and the
+    jobs API with the ingest job and a job under the documents job's name
+    made of it, with ``changed`` settings: the API and that job."""
+    from auto_ontology.hopsworks.tests.system_files import (
+        FakeJob,
+        ingest_job,
+        job_api,
+        system_directory,
+    )
+    from auto_ontology.hopsworks.tests.test_config import DOCUMENT
+
+    names = {**DOCUMENT["jobs"], "documents": "sales-ontology-documents"}
+    system_directory(tmp_path, monkeypatch, jobs=names)
+    ingest = ingest_job()
+    found = FakeJob(
+        "sales-ontology-documents",
+        {
+            **ingest.config,
+            "appPath": ingest.config["appPath"].replace("ingest.py", "documents.py"),
+            "appName": "sales-ontology-documents",
+            **changed,
+        },
+    )
+    return job_api(monkeypatch, ingest, found), found
+
+
+#: Another system's script, or its --config, under the documents job's name.
+REUSED = [
+    {"appPath": "/Projects/sales/Users/meb10000/returns-ontology/jobs/documents.py"},
+    {"appPath": "/Projects/sales/Users/meb10000/sales-ontology/jobs/compile.py"},
+    {"defaultArgs": "--config Users/meb10000/returns-ontology/ontology.yaml"},
+]
+
+
+@pytest.mark.parametrize("changed", REUSED)
+def test_a_recorded_documents_jobs_name_taken_by_another_job_is_never_run(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, changed: dict[str, str]
+) -> None:
+    """ontology.yaml names the wwi system's documents job, which was
+    deleted and its name reused by a job running another script or another
+    system's ontology.yaml: no read, setup or start schedules, records or
+    runs it."""
+    api, found = _documents_of_ingest(tmp_path, monkeypatch, **changed)
+    directory = tmp_path / "sales-ontology"
+    before = {
+        name: (directory / name).read_text()
+        for name in ("ontology.yaml", "system.yaml")
+    }
+
+    for asked in (
+        {},
+        {"create": True},
+        {"start": True},
+        {"create": True, "start": True},
+    ):
+        answer = jobs.documents_job(**asked)
+        assert (answer.exists, answer.started, answer.conflict) == (True, False, True)
+        assert "not this system's documents job" in (answer.error or ""), asked
+    with pytest.raises(jobs.SetupError, match="not this system's documents job"):
+        jobs.start_pipeline_job("documents")
+
+    assert (found.executions, found.job_schedule) == ([], None)
+    assert api.created == []
+    assert {name: (directory / name).read_text() for name in before} == before
+
+
+def test_a_recorded_documents_job_is_not_run_without_the_ingest_job_to_check_it(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api, found = _documents_of_ingest(tmp_path, monkeypatch)
+    del api.jobs["sales-ontology-ingest"]
+
+    answer = jobs.documents_job(create=True, start=True)
+
+    assert (answer.started, answer.conflict) == (False, True)
+    assert "no ingest job to check" in (answer.error or "")
+    with pytest.raises(jobs.SetupError, match="no ingest job to check"):
+        jobs.start_pipeline_job("documents")
+    assert (found.executions, found.job_schedule) == ([], None)
+
+
+def test_the_recorded_documents_job_of_the_system_is_set_up_and_started(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, found = _documents_of_ingest(tmp_path, monkeypatch)
+
+    answer = jobs.documents_job(create=True, start=True)
+
+    assert (answer.error, answer.conflict, answer.started) == (None, False, True)
+    assert (answer.schedule, len(found.executions)) == ("0 30 2 * * ?", 1)
+
+
 @pytest.mark.parametrize("args", [None, "--scan-pages 50"])
 def test_the_shared_launcher_starts_a_documents_run_with_its_one_config(
-    monkeypatch: pytest.MonkeyPatch, args: str | None
+    tmp_path, monkeypatch: pytest.MonkeyPatch, args: str | None
 ) -> None:
     from auto_ontology.hopsworks.tests.system_files import FakeJob
 
-    job = FakeJob("sales-ontology-documents", {"defaultArgs": f"--config {CONFIG}"})
+    _, job = _documents_of_ingest(tmp_path, monkeypatch)
     unchecked = FakeJob("sales-ontology-compile", {"defaultArgs": ""})
     monkeypatch.setattr(
         jobs, "_job", lambda step: job if step == "documents" else unchecked
@@ -463,14 +556,14 @@ def test_the_shared_launcher_starts_a_documents_run_with_its_one_config(
 
 
 def test_the_shared_launcher_submits_the_arguments_it_checked(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The wwi system's documents job's defaults lose their ontology.yaml
     between the launcher's check and the run it submits: the run is given
     the defaults it checked, not left to take the job's new ones."""
     from auto_ontology.hopsworks.tests.system_files import FakeJob
 
-    job = FakeJob("sales-ontology-documents", {"defaultArgs": f"--config {CONFIG}"})
+    _, job = _documents_of_ingest(tmp_path, monkeypatch)
     monkeypatch.setattr(jobs, "_job", lambda step: job)
 
     def changed_meanwhile(found: FakeJob) -> None:
