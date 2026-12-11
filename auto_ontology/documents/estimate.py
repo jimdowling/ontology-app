@@ -49,7 +49,7 @@ _BYTES = {
 #: an external one, 100 (OpenAI's text-embedding-3-small answered 128 and
 #: 395 a second through this client, HWORKS-3942 P3); a deployment of the
 #: project as one of two CPU cores, a hypothesis until a cluster measures it.
-EMBED_RATES = {"gateway": 100.0, "external": 100.0, "deployment": 1.5, "local": 1.5}
+EMBED_RATES = {"gateway": 100.0, "deployment": 1.5, "local": 1.5}
 #: Passages a second a CPU core embeds in the job's own process: 1.5 on a
 #: job's two cores (HWORKS-3942 P0).
 CPU_RATE_PER_CORE = 0.75

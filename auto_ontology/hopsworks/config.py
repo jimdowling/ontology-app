@@ -703,7 +703,7 @@ def store_root() -> Path:
     return system_directory() / "relate" / "graph"
 
 
-_LLM_MODES = ("gateway", "external", "local")
+_LLM_MODES = ("gateway", "local")
 #: ``deployment`` is a Python predictor deployment of the project, which
 #: answers KServe ``:predict`` rather than the OpenAI API; ``cpu`` a Model
 #: Registry model the app and the jobs load themselves.
@@ -712,6 +712,12 @@ _EMBEDDING_MODES = (*_LLM_MODES, "deployment", "cpu")
 
 def _mode(block: dict[str, Any], key: str, modes: tuple[str, ...] = _LLM_MODES) -> str:
     mode = block["mode"]
+    if mode == "external":
+        raise ConfigError(
+            f"{key}.mode external is no longer supported: a model comes from the "
+            "project's LLM gateway, which holds the provider's key. Set the mode "
+            "to gateway and name a model the gateway serves to the project"
+        )
     if mode not in modes:
         raise ConfigError(
             f"{key}.mode must be {', '.join(modes[:-1])} or {modes[-1]}, not {mode!r}"

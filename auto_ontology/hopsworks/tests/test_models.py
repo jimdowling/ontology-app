@@ -32,11 +32,13 @@ GRANTED = {
 def _config(
     mode: str,
     dimension: int,
-    llm_mode: str = "external",
+    llm_mode: str = "gateway",
     llm_fast: ModelConfig | None = None,
-    llm_model: str | None = None,
+    llm_model: str | None = "openai/gpt-5.4",
     embedding_model: str | None = None,
 ) -> OntologyConfig:
+    if mode == "gateway" and embedding_model is None:
+        embedding_model = "openai/text-embedding-3-small"
     return OntologyConfig(
         name="sales-ontology",
         app="sales-ontology",
@@ -113,26 +115,26 @@ def _role(role: str) -> tuple[str, str, str, str]:
 def _endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
     # A process environment of its own: configure() sets the model variables
     # of every role, which the embedding tests would otherwise see.
-    monkeypatch.setattr(
-        models.os,
-        "environ",
-        {
-            "LLM_URL": OPENAI,
-            "LLM_MODEL": "gpt-5.4",
-            "LLM_API_KEY": "strong-key",
-            "EMBEDDING_URL": "https://embed.example/v1",
-            "EMBEDDING_MODEL": "text-embedding-3-small",
-        },
-    )
+    monkeypatch.setattr(models.os, "environ", {})
     monkeypatch.setattr(
         models,
         "_deployment_endpoint",
         lambda name: (f"https://serving.example/{name}/v1", "token"),
     )
     monkeypatch.setattr(models, "_ca_bundle", lambda: None)
+    _serve(monkeypatch)
 
 
-@pytest.mark.parametrize("mode", ["external", "local"])
+def _on_gateway(model: str) -> tuple[str, str, str, str]:
+    return (
+        GATEWAY,
+        "serving-key",
+        model,
+        json.dumps({"Authorization": "ApiKey serving-key"}),
+    )
+
+
+@pytest.mark.parametrize("mode", ["gateway", "local"])
 def test_every_embedding_model_is_asked_for_the_vectors_stores_size(mode: str) -> None:
     models.configure(_config(mode, 1024))
     assert models.os.environ["EMBED_DIMENSIONS"] == "1024"
@@ -142,30 +144,8 @@ def test_thinking_is_switched_off_only_for_the_local_deployment() -> None:
     models.configure(_config("local", 2048, llm_mode="local"))
     assert models.os.environ["NON_REASONING_THINKING"] == "false"
 
-    models.configure(_config("external", 1024, llm_mode="external"))
+    models.configure(_config("gateway", 1024))
     assert "NON_REASONING_THINKING" not in models.os.environ
-
-
-def test_both_roles_external_read_their_own_variables() -> None:
-    models.os.environ["LLM_FAST_MODEL"] = "gpt-5.4-mini"
-
-    chosen = models.configure(
-        _config("external", 1024, llm_fast=ModelConfig(mode="external"))
-    )
-
-    assert _role("REASONING") == (OPENAI, "strong-key", "gpt-5.4", "{}")
-    # The cheap role takes the strong role's endpoint and key where it has none.
-    assert _role("NON_REASONING") == (OPENAI, "strong-key", "gpt-5.4-mini", "{}")
-    assert "NON_REASONING_THINKING" not in models.os.environ
-    assert chosen == {
-        "llm": {"mode": "external", "endpoint": OPENAI, "model": "gpt-5.4"},
-        "llm_fast": {"mode": "external", "endpoint": OPENAI, "model": "gpt-5.4-mini"},
-        "embedding": {
-            "mode": "external",
-            "endpoint": "https://embed.example/v1",
-            "model": "text-embedding-3-small",
-        },
-    }
 
 
 def test_both_roles_local_name_their_own_deployments() -> None:
@@ -195,45 +175,37 @@ def test_both_roles_local_name_their_own_deployments() -> None:
     assert (chosen["llm"]["mode"], chosen["llm_fast"]["mode"]) == ("local", "local")
 
 
-def test_a_local_cheap_role_beside_an_external_strong_one_thinks_less() -> None:
+def test_a_local_cheap_role_beside_a_gateway_strong_one_thinks_less() -> None:
     models.configure(
         _config(
-            "external",
+            "gateway",
             1024,
             llm_fast=ModelConfig(mode="local", deployment="nemotronllm"),
         )
     )
 
-    assert _role("REASONING")[:3] == (OPENAI, "strong-key", "gpt-5.4")
+    assert _role("REASONING") == _on_gateway("openai/gpt-5.4")
     assert _role("NON_REASONING")[2] == "nemotronllm"
     assert models.os.environ["NON_REASONING_THINKING"] == "false"
 
 
-def test_an_external_cheap_role_beside_a_local_strong_one_never_sends_thinking() -> (
-    None
-):
-    models.os.environ.update(
-        LLM_FAST_URL="https://fast.example/v1",
-        LLM_FAST_MODEL="small",
-        LLM_FAST_API_KEY="fast-key",
-    )
-
+def test_a_gateway_cheap_role_beside_a_local_strong_one_never_sends_thinking() -> None:
     models.configure(
-        _config("local", 2048, llm_mode="local", llm_fast=ModelConfig(mode="external"))
+        _config(
+            "local",
+            2048,
+            llm_mode="local",
+            llm_fast=ModelConfig(mode="gateway", model="openai/gpt-5.4-mini"),
+        )
     )
 
     assert _role("REASONING")[2] == "nemotronllm"
-    assert _role("NON_REASONING") == (
-        "https://fast.example/v1",
-        "fast-key",
-        "small",
-        "{}",
-    )
+    assert _role("NON_REASONING") == _on_gateway("openai/gpt-5.4-mini")
     assert "NON_REASONING_THINKING" not in models.os.environ
 
 
 def test_without_llm_fast_the_cheap_role_is_the_strong_one() -> None:
-    chosen = models.configure(_config("external", 1024))
+    chosen = models.configure(_config("gateway", 1024))
     assert _role("NON_REASONING") == _role("REASONING")
     assert chosen["llm_fast"] == chosen["llm"]
 
@@ -242,68 +214,23 @@ def test_without_llm_fast_the_cheap_role_is_the_strong_one() -> None:
     assert models.os.environ["NON_REASONING_THINKING"] == "false"
 
 
-def test_without_llm_fast_the_cheap_role_still_takes_its_own_model() -> None:
-    models.os.environ["LLM_FAST_MODEL"] = "gpt-5.4-mini"
-
-    models.configure(_config("external", 1024))
-
-    assert _role("REASONING")[2] == "gpt-5.4"
-    assert _role("NON_REASONING")[2] == "gpt-5.4-mini"
-
-
-def test_llm_fast_model_in_ontology_yaml_comes_before_the_strong_roles_variable() -> (
-    None
-):
-    models.configure(
-        _config(
-            "external",
-            1024,
-            llm_fast=ModelConfig(mode="external", model="gpt-5.4-mini"),
-        )
+def test_account_variables_are_never_read() -> None:
+    models.os.environ.update(
+        LLM_URL=OPENAI,
+        LLM_MODEL="gpt-5.4",
+        LLM_API_KEY="account-key",
+        LLM_FAST_URL=OPENAI,
+        LLM_FAST_MODEL="gpt-5.4-mini",
+        LLM_FAST_API_KEY="account-fast-key",
+        EMBEDDING_URL=OPENAI,
+        EMBEDDING_API_KEY="account-embed-key",
     )
 
-    assert _role("NON_REASONING")[2] == "gpt-5.4-mini"
+    chosen = models.configure(_config("gateway", 1024))
 
-
-def test_the_strong_roles_key_goes_only_to_its_own_endpoint() -> None:
-    models.os.environ["LLM_FAST_URL"] = "https://fast.example/v1"
-
-    models.configure(_config("external", 1024, llm_fast=ModelConfig(mode="external")))
-
-    assert _role("NON_REASONING")[:3] == ("https://fast.example/v1", "", "gpt-5.4")
-
-
-def test_an_external_cheap_role_without_an_endpoint_is_refused() -> None:
-    del models.os.environ["LLM_URL"]
-
-    with pytest.raises(models.ModelConfigError, match="llm_fast mode is external"):
-        models.configure(
-            _config(
-                "external",
-                1024,
-                llm_mode="local",
-                llm_fast=ModelConfig(mode="external"),
-            )
-        )
-
-
-def test_the_summary_carries_no_key() -> None:
-    models.os.environ["LLM_FAST_API_KEY"] = "fast-key"
-
-    chosen = models.configure(
-        _config("external", 1024, llm_fast=ModelConfig(mode="external"))
-    )
-
-    assert "strong-key" not in repr(chosen) and "fast-key" not in repr(chosen)
-
-
-def _on_gateway(model: str) -> tuple[str, str, str, str]:
-    return (
-        GATEWAY,
-        "serving-key",
-        model,
-        json.dumps({"Authorization": "ApiKey serving-key"}),
-    )
+    for role in ("REASONING", "NON_REASONING", "EMBED"):
+        assert OPENAI not in _role(role) and "account" not in _role(role)[1]
+    assert OPENAI not in repr(chosen) and "account" not in repr(chosen)
 
 
 def test_both_llm_roles_on_the_gateway_read_no_account_variable(
@@ -315,10 +242,8 @@ def test_both_llm_roles_on_the_gateway_read_no_account_variable(
 
     chosen = models.configure(
         _config(
-            "external",
+            "gateway",
             1024,
-            llm_mode="gateway",
-            llm_model="openai/gpt-5.4",
             llm_fast=ModelConfig(mode="gateway", model="openai/gpt-5.4-mini"),
         )
     )
@@ -341,42 +266,9 @@ def test_without_llm_fast_the_cheap_role_takes_the_gateway_model_of_llm(
 ) -> None:
     _serve(monkeypatch)
 
-    models.configure(_config("external", 1024, "gateway", llm_model="openai/gpt-5.4"))
+    models.configure(_config("gateway", 1024))
 
     assert _role("NON_REASONING") == _role("REASONING")
-
-
-def test_an_external_cheap_role_beside_a_gateway_llm_reads_only_its_own_variables(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _serve(monkeypatch)
-    models.os.environ.update(
-        LLM_FAST_URL="https://fast.example/v1",
-        LLM_FAST_MODEL="small",
-        LLM_FAST_API_KEY="fast-key",
-    )
-    config = _config(
-        "external",
-        1024,
-        llm_mode="gateway",
-        llm_model="openai/gpt-5.4",
-        llm_fast=ModelConfig(mode="external"),
-    )
-
-    models.configure(config)
-
-    assert _role("REASONING") == _on_gateway("openai/gpt-5.4")
-    assert _role("NON_REASONING") == (
-        "https://fast.example/v1",
-        "fast-key",
-        "small",
-        "{}",
-    )
-
-    # Neither LLM_URL nor the gateway's model name stands in for the cheap role's.
-    del models.os.environ["LLM_FAST_URL"]
-    with pytest.raises(models.ModelConfigError, match="LLM_FAST_URL or LLM_FAST_MODEL"):
-        models.configure(config)
 
 
 def test_embeddings_on_the_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -388,7 +280,7 @@ def test_embeddings_on_the_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert _role("EMBED") == _on_gateway("openai/text-embedding-3-small")
     assert models.os.environ["EMBED_DIMENSIONS"] == "1024"
-    assert _role("REASONING")[:3] == (OPENAI, "strong-key", "gpt-5.4")
+    assert _role("REASONING") == _on_gateway("openai/gpt-5.4")
     assert chosen["embedding"]["mode"] == "gateway"
 
 
@@ -406,9 +298,7 @@ def test_a_gateway_that_does_not_serve_the_project_is_refused(
     _serve(monkeypatch, state)
 
     with pytest.raises(models.ModelConfigError, match=message):
-        models.configure(
-            _config("external", 1024, "gateway", llm_model="openai/gpt-5.4")
-        )
+        models.configure(_config("gateway", 1024))
 
     assert "REASONING_ENDPOINT" not in models.os.environ
 
@@ -469,7 +359,7 @@ def _on_cpu() -> OntologyConfig:
             model="intfloat/multilingual-e5-base",
             dimension=768,
         ),
-        llm=ModelConfig(mode="external"),
+        llm=ModelConfig(mode="local", deployment="nemotronllm"),
     )
 
 
@@ -499,7 +389,8 @@ def test_another_embedding_mode_names_no_deployment(
     _embedding_deployment(monkeypatch, _Deployment("PYTHON"))
     models.configure(_on_cpu())
 
-    models.configure(_config("external", 1024))
+    _serve(monkeypatch)
+    models.configure(_config("gateway", 1024))
 
     assert "EMBED_DEPLOYMENT" not in models.os.environ
     assert models.os.environ["EMBED_TEXT_PREFIX"] == "true"
@@ -516,7 +407,7 @@ def _in_process() -> OntologyConfig:
             model_version=2,
             dimension=768,
         ),
-        llm=ModelConfig(mode="external"),
+        llm=ModelConfig(mode="local", deployment="nemotronllm"),
     )
 
 
@@ -542,7 +433,7 @@ def test_embeddings_from_a_registry_model_in_the_process(
         "model": "multilingual_e5_base/2",
     }
 
-    models.configure(_config("external", 1024))
+    models.configure(_config("gateway", 1024))
     assert "EMBED_CPU" not in env
 
 
@@ -578,7 +469,7 @@ def test_a_deployment_of_the_project_is_served_by_the_gateway(
 ) -> None:
     _serve(monkeypatch, {**GRANTED, "externalModels": []}, ("nemotronllm",))
 
-    models.configure(_config("external", 1024, "gateway", llm_model="nemotronllm"))
+    models.configure(_config("local", 1024, llm_model="nemotronllm"))
 
     assert _role("REASONING") == _on_gateway("nemotronllm")
 
@@ -589,7 +480,7 @@ def test_the_vision_model_is_the_strong_roles_unless_named(
     from dataclasses import replace
 
     _serve(monkeypatch)
-    config = _config("external", 1024, "gateway", llm_model="openai/gpt-5.4")
+    config = _config("gateway", 1024)
 
     assert models.configure_vision(config) == "openai/gpt-5.4"
     assert _role("VISION") == _on_gateway("openai/gpt-5.4")
@@ -602,12 +493,10 @@ def test_the_vision_model_is_the_strong_roles_unless_named(
         models.configure_vision(replace(config, vision_model="x/y"))
 
 
-def test_the_vision_model_on_a_local_or_external_strong_role(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_the_vision_model_on_a_local_strong_role() -> None:
     from dataclasses import replace
 
-    local = replace(_config("external", 1024, llm_mode="local"), vision_model="qwenvl")
+    local = replace(_config("gateway", 1024, llm_mode="local"), vision_model="qwenvl")
     assert models.configure_vision(local) == "qwenvl"
     assert _role("VISION")[:3] == (
         "https://serving.example/qwenvl/v1",
@@ -615,12 +504,29 @@ def test_the_vision_model_on_a_local_or_external_strong_role(
         "qwenvl",
     )
 
-    external = _config("external", 1024)
-    assert models.configure_vision(external) == "gpt-5.4"
-    assert _role("VISION")[:3] == (OPENAI, "strong-key", "gpt-5.4")
-    del models.os.environ["LLM_URL"]
-    with pytest.raises(models.ModelConfigError, match="LLM_URL is not set"):
-        models.configure_vision(external)
+
+def test_the_project_default_model_on_the_gateway(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    serving = _serve(monkeypatch, {**GRANTED, "defaultRoutable": True})
+
+    chosen = models.configure(_config("gateway", 1024, llm_model="default"))
+
+    assert _role("REASONING") == _on_gateway("default")
+    assert _role("NON_REASONING") == _on_gateway("default")
+    assert chosen["llm"]["model"] == "default"
+    # `default` is the gateway's name for the project default, never a deployment.
+    assert serving.looked_up == []
+
+
+@pytest.mark.parametrize("state", [GRANTED, {**GRANTED, "defaultRoutable": False}])
+def test_a_project_default_the_gateway_cannot_reach_is_refused(
+    monkeypatch: pytest.MonkeyPatch, state: dict[str, Any]
+) -> None:
+    _serve(monkeypatch, state)
+
+    with pytest.raises(models.ModelConfigError, match="no default LLM the gateway"):
+        models.configure(_config("gateway", 1024, llm_model="default"))
 
 
 def test_a_vision_model_that_is_not_served_refuses_the_scan(
@@ -632,7 +538,7 @@ def test_a_vision_model_that_is_not_served_refuses_the_scan(
 
     _serve(monkeypatch)
     config = replace(
-        _config("external", 1024, "gateway", llm_model="openai/gpt-5.4"),
+        _config("gateway", 1024),
         vision_model="openai/gpt-9",
     )
     with pytest.raises(VisionRefused, match="Set llm.vision_model in ontology.yaml"):

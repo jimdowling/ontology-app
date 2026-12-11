@@ -12,18 +12,15 @@ LLM roles and the embedding model. ``llm`` is the strong role (``REASONING``),
 ``ontology.yaml`` has no ``llm_fast``. In each mode:
 
 * gateway: the project's LLM gateway, one OpenAI-compatible endpoint, where
-  the model is a ``<provider>/<model>`` name a cluster administrator granted
-  the project, such as ``openai/gpt-5.4``, or one of the project's
-  deployments; authenticated as for local, and no account variable is read;
+  the model is a ``<provider>/<model>`` name the project may call, such as
+  ``openai/gpt-5.4`` (a provider a cluster administrator granted or the
+  project registered), one of the project's deployments, or ``default``, the
+  project's default model; authenticated as for local, so the provider's key
+  stays in the gateway;
 * local: the project's vLLM deployment the role names, addressed by
   deployment name, authenticated with the process's Hopsworks serving token as
   both the bearer key and an ``ApiKey`` header, over TLS signed by the cluster
   CA;
-* external: the endpoint in the member's account variables, ``LLM_URL``/
-  ``LLM_MODEL``/``LLM_API_KEY`` for the strong role, ``LLM_FAST_URL``/
-  ``LLM_FAST_MODEL``/``LLM_FAST_API_KEY`` for the cheap one, each falling back
-  to the strong role's when that is external too, and ``EMBEDDING_URL``/...
-  for the embedding model;
 * deployment, for the embedding model only: a Python predictor deployment of
   the project on CPU, which answers KServe ``:predict`` rather than the
   OpenAI API, so ``EMBED_DEPLOYMENT`` names it and
@@ -64,6 +61,10 @@ Resolved = tuple[str, str, str, dict[str, str]]
 Gateway = tuple[str, str] | None
 
 
+#: The model name the LLM gateway routes to the project's default model.
+DEFAULT_MODEL = "default"
+
+
 class ModelConfigError(RuntimeError):
     """A model endpoint ``ontology.yaml`` asks for is not available."""
 
@@ -95,7 +96,7 @@ def _gateway(models: dict[str, str]) -> tuple[str, str]:
     if not state.get("available"):
         raise ModelConfigError(
             "the LLM gateway is not available on this cluster: ask a cluster "
-            "administrator to turn it on, or set the models to external or local"
+            "administrator to turn it on, or set the models to local"
         )
     if not state.get("enabled"):
         raise ModelConfigError(
@@ -108,11 +109,18 @@ def _gateway(models: dict[str, str]) -> tuple[str, str]:
             "gateway's name, which stops the gateway for this project: rename "
             "or delete it"
         )
+    if DEFAULT_MODEL in models.values() and not state.get("defaultRoutable"):
+        raise ModelConfigError(
+            "the project has no default LLM the gateway can reach now: a Data "
+            "owner sets one in the project's settings, under LLM gateway, or "
+            "name a model the gateway serves to the project"
+        )
     granted = sorted(model["name"] for model in state.get("externalModels") or ())
     missing = [
         f"{role} model {model!r}"
         for role, model in models.items()
-        if model not in granted
+        if model != DEFAULT_MODEL
+        and model not in granted
         # A deployment's name has no slash; the gateway's own names do.
         and ("/" in model or serving.get_deployment(model) is None)
     ]
@@ -120,9 +128,10 @@ def _gateway(models: dict[str, str]) -> tuple[str, str]:
         raise ModelConfigError(
             f"{', '.join(missing)}: neither granted to this project on the LLM "
             "gateway nor a deployment of the project. Ask a cluster "
-            "administrator to register the provider under Cluster settings, "
-            "LLM Providers, and grant the model to this project; granted now: "
-            f"{', '.join(granted) or 'none'}"
+            "administrator to grant the model to this project under Cluster "
+            "settings, LLM Providers, or a Data owner to register its provider "
+            "for the project in the project's settings, under LLM gateway; "
+            f"granted now: {', '.join(granted) or 'none'}"
         )
     client = serving.get_openai_client()
     return str(client.base_url), client.api_key
@@ -160,10 +169,6 @@ def _set(
     os.environ[f"{role}_API_KEY"] = api_key
     os.environ[f"{role}_MODEL"] = model
     os.environ[f"{role}_HEADERS"] = json.dumps(headers)
-
-
-def _env(name: str) -> str:
-    return os.environ.get(name) or ""
 
 
 def _local(config: ModelConfig, name: str) -> Resolved:
@@ -204,78 +209,25 @@ def _embedding_cpu(config: EmbeddingConfig) -> Resolved:
     return files, "", f"{config.model}/{config.model_version}", {}
 
 
-def _resolve(config: ModelConfig, name: str, prefix: str, gateway: Gateway) -> Resolved:
+def _resolve(config: ModelConfig, name: str, gateway: Gateway) -> Resolved:
     if isinstance(config, EmbeddingConfig) and config.mode == "cpu":
         return _embedding_cpu(config)
     if config.mode == "local":
         return _local(config, name)
-    if config.mode == "gateway":
-        return _on_gateway(gateway, config.model)
     if config.mode == "deployment":
         return _embedding_deployment(config)
-    endpoint = _env(f"{prefix}_URL")
-    model = _env(f"{prefix}_MODEL") or config.model
-    if not endpoint or not model:
-        raise ModelConfigError(
-            f"{name} mode is external but {prefix}_URL or {prefix}_MODEL is not set"
-        )
-    return endpoint, _env(f"{prefix}_API_KEY"), model, {}
-
-
-def _resolve_fast(config: OntologyConfig, gateway: Gateway) -> Resolved:
-    """The cheap role, from ``llm_fast``, else ``llm``.
-
-    In external mode beside an external strong role, each ``LLM_FAST_*``
-    variable falls back to the strong role's, except that ``LLM_API_KEY`` is
-    sent only to ``LLM_URL``: a cheap endpoint of its own gets
-    ``LLM_FAST_API_KEY`` or no key. Beside a strong role in another mode it
-    reads ``LLM_FAST_*`` and ``llm_fast.model`` only.
-    """
-    block = config.llm_fast or config.llm
-    if block.mode == "local":
-        return _local(block, "llm_fast")
-    if block.mode == "gateway":
-        return _on_gateway(gateway, block.model)
-    shared = config.llm.mode == "external"
-    strong_endpoint = _env("LLM_URL") if shared else ""
-    endpoint = _env("LLM_FAST_URL") or strong_endpoint
-    api_key = _env("LLM_FAST_API_KEY") or (
-        _env("LLM_API_KEY") if shared and endpoint == strong_endpoint else ""
-    )
-    model = _env("LLM_FAST_MODEL") or (
-        config.llm_fast.model if config.llm_fast else None
-    )
-    if shared:
-        model = model or _env("LLM_MODEL") or config.llm.model
-    if not endpoint or not model:
-        raise ModelConfigError(
-            "llm_fast mode is external but neither LLM_FAST_URL nor LLM_URL, or "
-            "neither LLM_FAST_MODEL nor LLM_MODEL, is set"
-            if shared
-            else "llm_fast mode is external but LLM_FAST_URL or LLM_FAST_MODEL "
-            "is not set"
-        )
-    return endpoint, api_key, model, {}
+    return _on_gateway(gateway, config.model)
 
 
 def _vision(config: OntologyConfig) -> Resolved:
     model = config.vision_model
-    if config.llm.mode == "gateway":
-        model = model or config.llm.model
-        return _on_gateway(_gateway({"llm.vision_model": model}), model)
     if config.llm.mode == "local":
         return _local(
             ModelConfig(mode="local", deployment=model or config.llm.deployment),
             "llm.vision_model",
         )
-    endpoint = _env("LLM_URL")
-    model = model or _env("LLM_MODEL") or config.llm.model
-    if not endpoint or not model:
-        raise ModelConfigError(
-            "llm mode is external but LLM_URL is not set, or neither "
-            "llm.vision_model nor LLM_MODEL names a model"
-        )
-    return endpoint, _env("LLM_API_KEY"), model, {}
+    model = model or config.llm.model
+    return _on_gateway(_gateway({"llm.vision_model": model}), model)
 
 
 def vision_model(config: OntologyConfig) -> str:
@@ -287,12 +239,11 @@ def vision_model(config: OntologyConfig) -> str:
 def configure_vision(config: OntologyConfig) -> str:
     """Set the ``VISION`` environment triplet to the model that reads a
     rendered page: ``llm.vision_model``, or ``llm``'s model, on the strong
-    role's endpoint (the gateway, the external endpoint, or a deployment of
-    the project in local mode). Returns the model's name.
+    role's endpoint (the gateway, or a deployment of the project in local
+    mode). Returns the model's name.
 
     Raises :class:`ModelConfigError` when the gateway does not serve that
-    model to the project, its deployment does not exist or the external
-    endpoint is not set. Whether the model reads images only its answer
+    model to the project or its deployment does not exist. Whether the model reads images only its answer
     tells (:class:`~auto_ontology.documents.scan.VisionReader`).
     """
     endpoint, api_key, model, headers = _vision(config)
@@ -305,9 +256,9 @@ def configure(config: OntologyConfig) -> dict[str, Any]:
     model of ``llm``, ``llm_fast`` and ``embedding``, never a key.
 
     Raises :class:`ModelConfigError` when a configured deployment is missing,
-    an embedding deployment is not a Python predictor, an external endpoint is
-    not set, the project's LLM gateway does not serve a model set to
-    gateway, or the cpu mode's model or the packages it needs are missing.
+    an embedding deployment is not a Python predictor, the project's LLM
+    gateway does not serve a model set to gateway, or the cpu mode's model or
+    the packages it needs are missing.
     """
     fast = config.llm_fast or config.llm
     on_gateway = {
@@ -326,14 +277,14 @@ def configure(config: OntologyConfig) -> dict[str, Any]:
             "llm",
             "REASONING",
             config.llm.mode,
-            _resolve(config.llm, "llm", "LLM", gateway),
+            _resolve(config.llm, "llm", gateway),
         ),
-        ("llm_fast", "NON_REASONING", fast.mode, _resolve_fast(config, gateway)),
+        ("llm_fast", "NON_REASONING", fast.mode, _resolve(fast, "llm_fast", gateway)),
         (
             "embedding",
             "EMBED",
             config.embedding.mode,
-            _resolve(config.embedding, "embedding", "EMBEDDING", gateway),
+            _resolve(config.embedding, "embedding", gateway),
         ),
     ):
         _set(role, endpoint=endpoint, api_key=api_key, model=model, headers=headers)

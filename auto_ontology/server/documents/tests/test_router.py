@@ -36,6 +36,14 @@ from auto_ontology.server.entities.tests.test_router import KEY, _signed
 
 OWNER, EDITOR, READER = "owner", "editor", "reader"
 VISION_REFUSAL = documents._vision_refusal
+
+
+def _no_gateway(models: dict[str, str]) -> None:
+    from auto_ontology.hopsworks.models import ModelConfigError
+
+    raise ModelConfigError("the LLM gateway is not available on this cluster")
+
+
 PATH = "Resources/docs/guide.md"
 
 
@@ -243,10 +251,10 @@ def test_a_scan_is_refused_at_once_when_no_model_reads_images(
     from auto_ontology.hopsworks.config import parse
     from auto_ontology.hopsworks.tests.test_config import DOCUMENT
 
-    external = copy.deepcopy(DOCUMENT)
-    external["llm"] = {"mode": "external", "model": "a-text-model"}
-    monkeypatch.setattr(documents, "_config", lambda: parse(external))
-    monkeypatch.delenv("LLM_URL", raising=False)
+    on_gateway = copy.deepcopy(DOCUMENT)
+    on_gateway["llm"] = {"mode": "gateway", "model": "a-text-model"}
+    monkeypatch.setattr(documents, "_config", lambda: parse(on_gateway))
+    monkeypatch.setattr("auto_ontology.hopsworks.models._gateway", _no_gateway)
     monkeypatch.setattr(documents, "_vision_refusal", VISION_REFUSAL)
 
     refused = client.post(
@@ -255,7 +263,9 @@ def test_a_scan_is_refused_at_once_when_no_model_reads_images(
 
     assert refused.status_code == 409
     detail = refused.json()["detail"]
-    assert detail.startswith("pages without text are not scanned: llm mode is external")
+    assert detail.startswith(
+        "pages without text are not scanned: the LLM gateway is not available"
+    )
     assert detail.endswith(
         "Set llm.vision_model in ontology.yaml to a model that reads images "
         "(now llm.model)."
@@ -274,13 +284,13 @@ def test_a_scan_reads_the_vision_model_ontology_yaml_names_now(
 
     def named(model: str) -> config.OntologyConfig:
         found = copy.deepcopy(DOCUMENT)
-        found["llm"] = {"mode": "external", "model": "a-text-model"}
+        found["llm"] = {"mode": "gateway", "model": "a-text-model"}
         found["llm"]["vision_model"] = model
         return config.parse(found)
 
     now = [named("openai/gpt-5.4")]
     monkeypatch.setattr(config, "current", lambda: now[0])
-    monkeypatch.delenv("LLM_URL", raising=False)
+    monkeypatch.setattr("auto_ontology.hopsworks.models._gateway", _no_gateway)
     monkeypatch.setattr(documents, "_vision_refusal", VISION_REFUSAL)
     scan = f"/api/documents/{document_id(NOTICE)}/scan"
 

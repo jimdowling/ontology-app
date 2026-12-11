@@ -83,11 +83,11 @@ def test_the_cheap_llm_role_is_optional() -> None:
     config = parse(
         {
             **copy.deepcopy(DOCUMENT),
-            "llm": {"mode": "external", "deployment": None, "model": None},
+            "llm": {"mode": "gateway", "deployment": None, "model": "default"},
             "llm_fast": {"mode": "local", "deployment": "nemotronllm", "model": None},
         }
     )
-    assert config.llm.mode == "external"
+    assert (config.llm.mode, config.llm.model) == ("gateway", "default")
     assert (config.llm_fast.mode, config.llm_fast.deployment) == (
         "local",
         "nemotronllm",
@@ -243,7 +243,7 @@ def test_a_version_1_file_is_refused_with_a_rebuild() -> None:
         ),
         (
             lambda d: d["llm"].update(mode="deployment"),
-            "llm.mode must be gateway, external or local, not 'deployment'",
+            "llm.mode must be gateway or local, not 'deployment'",
         ),
         (
             lambda d: d["embedding"].update(mode="deployment", deployment=None),
@@ -255,7 +255,16 @@ def test_a_version_1_file_is_refused_with_a_rebuild() -> None:
         ),
         (
             lambda d: d["embedding"].update(mode="vllm"),
-            "embedding.mode must be gateway, external, local, deployment or cpu",
+            "embedding.mode must be gateway, local, deployment or cpu",
+        ),
+        (
+            lambda d: d["llm"].update(mode="external"),
+            "llm.mode external is no longer supported: a model comes from the "
+            "project's LLM gateway",
+        ),
+        (
+            lambda d: d["embedding"].update(mode="external"),
+            "embedding.mode external is no longer supported",
         ),
         (
             lambda d: d["embedding"].update(mode="cpu", model=None, model_version=1),
