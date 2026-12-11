@@ -45,8 +45,8 @@ _BYTES = {
 }
 
 #: Passages of about 800 characters embedded a second, by embedding mode
-#: (plan section 7 item 9): an endpoint of the OpenAI API, the gateway's or
-#: an external one, 100 (OpenAI's text-embedding-3-small answered 128 and
+#: (plan section 7 item 9): the LLM gateway's OpenAI API endpoint, 100
+#: (OpenAI's text-embedding-3-small answered 128 and
 #: 395 a second through this client, HWORKS-3942 P3); a deployment of the
 #: project as one of two CPU cores, a hypothesis until a cluster measures it.
 EMBED_RATES = {"gateway": 100.0, "deployment": 1.5, "local": 1.5}
