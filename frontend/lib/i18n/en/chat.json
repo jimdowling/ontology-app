@@ -4,6 +4,10 @@
 	"chat.addToDashboard.done": "Added to the dashboard",
 	"chat.addToDashboard.failed": "Could not add to the dashboard",
 	"chat.addToDashboard.open": "Open dashboard",
+	"chat.agent.answerGone": "This answer is no longer kept.",
+	"chat.agent.backToChat": "Back to the chat",
+	"chat.agent.frameTitle": "Chat with the ontology agent",
+	"chat.agent.keptConversation": "A conversation as it was kept. Ask in the chat.",
 	"chat.answer.genericError": "Something went wrong. Please try again, and if the issue persists, contact our support",
 	"chat.citations.label": "Citations",
 	"chat.citations.passages": {
@@ -116,11 +120,6 @@
 		"one": "{count} row",
 		"other": "{count} rows"
 	},
-	"chat.savedQuery.answered": "Answered by the saved query `{query}` of the semantic project `{project}`.",
-	"chat.savedQuery.answeredNoRows": "Answered by the saved query `{query}` of the semantic project `{project}`, which returned no rows.",
-	"chat.savedQuery.failed": "The semantic layer did not answer: {reason}",
-	"chat.savedQuery.truncated": "Only the first {count} rows are shown.",
-	"chat.savedQuery.unknownError": "unknown error",
 	"chat.semanticNotReady.description": "It has not been created yet, so the chat cannot answer questions. A Data owner compiles it under Settings, Semantic compilation.",
 	"chat.semanticNotReady.title": "The semantic layer is not ready",
 	"chat.sidebar.conversations": "Conversations",

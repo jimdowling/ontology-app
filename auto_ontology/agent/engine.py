@@ -1,0 +1,144 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
+# SPDX-License-Identifier: Apache-2.0
+
+"""The app's chat, asked by the agent for a member.
+
+One question is one ``POST /api/chat/completions`` of the app, signed for
+the member (:mod:`.link`); the reply is the app's server-sent events, read
+here into the dicts the app's own page reads. The conversation is the app's:
+a UUID made from the agent's conversation id names it, so the app plans each
+question with the turns it kept of that conversation, and keeps the answer
+with the rows it showed.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from auto_ontology.agent import link
+
+#: Makes the app's conversation id of the agent's, the same one every turn.
+_CONVERSATIONS = uuid.UUID("6f1d5c0e-3b0a-5d43-9c1e-5a8f0d6f4b21")
+#: What the app records as where a question came from.
+SOURCE = "agent"
+_DONE = "[DONE]"
+_NOT_RUNNING = (
+    "The ontology app is not answering. Start it in Hopsworks (Apps), then ask again."
+)
+_NO_LINK = (
+    "The ontology app has not started since this agent was deployed, so the "
+    "agent cannot reach it. Start it in Hopsworks (Apps), then ask again."
+)
+
+
+class EngineError(Exception):
+    """The app did not take the question; the text is for whoever asked."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def conversation_of(thread: str) -> uuid.UUID:
+    """The app's conversation of the agent's conversation ``thread``."""
+    return uuid.uuid5(_CONVERSATIONS, thread)
+
+
+def _detail(body: bytes, status: int) -> str:
+    try:
+        detail = json.loads(body).get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+    if isinstance(detail, str) and detail.strip():
+        return detail
+    return f"The ontology app refused the question (HTTP {status})."
+
+
+class Engine:
+    """The app of the system in ``system``, as its agent reaches it."""
+
+    def __init__(
+        self, system: Path, *, transport: httpx.AsyncBaseTransport | None = None
+    ) -> None:
+        self._system = system
+        self._transport = transport
+
+    def public_address(self) -> str | None:
+        """Where members open the app, when the app has said."""
+        address = link.read_address(self._system)
+        return address.public if address else None
+
+    def _client(self, member: str) -> httpx.AsyncClient:
+        # Read at every question: the app writes both when it starts.
+        key = link.read_key(self._system)
+        address = link.read_address(self._system)
+        if key is None or address is None:
+            raise EngineError(_NO_LINK)
+        return httpx.AsyncClient(
+            base_url=address.internal,
+            headers=link.sign(member, key),
+            # No timeout on a read: an answer streams for as long as it takes.
+            timeout=httpx.Timeout(10.0, read=None),
+            transport=self._transport,
+            trust_env=False,
+        )
+
+    async def ask(
+        self, question: str, *, member: str, conversation: uuid.UUID
+    ) -> AsyncIterator[dict[str, Any]]:
+        """The app's events for ``question`` in ``conversation``, as it sends
+        them, until it says it is done.
+
+        Raises :class:`EngineError` when the app is not reached or refuses
+        the question before it streams.
+        """
+        async with self._client(member) as client:
+            try:
+                async with client.stream(
+                    "POST",
+                    "/api/chat/completions",
+                    json={"question": question, "conversation_id": str(conversation)},
+                    headers={"x-auto-ontology-source": SOURCE},
+                ) as response:
+                    if response.status_code != 200:
+                        raise EngineError(
+                            _detail(await response.aread(), response.status_code),
+                            response.status_code,
+                        )
+                    async for line in response.aiter_lines():
+                        if not line.startswith("data: "):
+                            continue
+                        data = line[6:].strip()
+                        if data == _DONE:
+                            return
+                        try:
+                            event = json.loads(data)
+                        except ValueError:
+                            continue
+                        if isinstance(event, dict):
+                            yield event
+            except httpx.HTTPError as error:
+                raise EngineError(_NOT_RUNNING) from error
+
+    async def stop(self, *, member: str, conversation: uuid.UUID) -> bool:
+        """Stop ``member``'s question in flight in ``conversation``; whether
+        the app stopped one."""
+        try:
+            async with self._client(member) as client:
+                response = await client.post(
+                    "/api/chat/cancel", params={"conversation_id": str(conversation)}
+                )
+        except (httpx.HTTPError, EngineError):
+            return False
+        if response.status_code != 200:
+            return False
+        try:
+            return response.json().get("cancelled") is True
+        except (ValueError, AttributeError):
+            return False

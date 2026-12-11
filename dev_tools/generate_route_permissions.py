@@ -45,6 +45,8 @@ EXTRA: dict[str, list[str]] = {
     "GET /api/commands/history": ["catalog:edit"],
     "DELETE /api/commands/history": ["catalog:edit"],
     "GET /api/custom-analyses/suggestions": ["chat:use"],
+    # Whether the app serves the chat of the system's agent deployment.
+    "GET /api/agent-chat": ["chat:use"],
     "POST /api/custom-analyses/{}/run": ["chat:use"],
     "POST /api/custom-analyses/{}/certify": ["analysis:manage"],
     "POST /api/custom-analyses/{}/reject": ["analysis:manage"],

@@ -48,6 +48,31 @@
         "title": "AcronymUpdate",
         "type": "object"
       },
+      "AgentChatStatus": {
+        "description": "Whether the chat of the system's agent deployment is served, and where.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "AgentChatStatus",
+        "type": "object"
+      },
       "AnswerSources": {
         "additionalProperties": true,
         "description": "Where one answer came from and when.\n\n``ontology_generation`` names the ontology the answer was read from: with\nthe ontology in the graph store, the checkpoint id of the accepted\ngeneration the answering chat worker read; otherwise the graph checkpoint\npublished when the question was asked; null when none is published.\n``entity_resolutions`` are the names in the question resolved to entities\nbefore the agent ran; ``entity_resolution_skipped`` says why that lookup,\nor its part by embedding, did not run, null when it ran or had nothing to\nlook up. ``passages`` are the passages of the system's documents the\nanswer cites, in the order of their numbers, then those the query was\nplanned with; empty for an answer that rests on no document and for a\nturn stored before documents were cited.",
@@ -9329,6 +9354,28 @@
         "summary": "Update Acronym",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/agent-chat": {
+      "get": {
+        "description": "Whether the system's agent deployment has a chat app that serves, and\nits address relative to this app: a Hopsworks app beside this one. The\napp's Chat page frames it. Without one, the app's own chat page answers\nthrough ``POST /api/chat/completions``.",
+        "operationId": "agent_chat_status_api_agent_chat_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentChatStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Agent Chat Status",
+        "tags": [
+          "chat"
         ]
       }
     },

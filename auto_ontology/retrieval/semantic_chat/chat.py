@@ -1610,14 +1610,18 @@ class SemanticChat:
         return project, build
 
     def rerun(
-        self, request_record: Mapping[str, Any], kind: str = plan.METRIC_QUERY
+        self,
+        request_record: Mapping[str, Any],
+        kind: str = plan.METRIC_QUERY,
+        question: str | None = None,
     ) -> dict[str, Any]:
         """The answer to a stored request, ``kind`` a metric query or a
         listing, on the build the system's semantic project serves now, with
-        no model call: what refreshes a saved answer. The request is checked
+        no plan: what refreshes a saved answer. The request is checked
         as a question's query is, against the metrics and group-bys that
         build offers, then planned and run by the semantic layer as this
-        process's login. The answer's text is plain.
+        process's login. The answer's text is plain, and no model is asked;
+        with a ``question`` the fast model words it.
 
         Raises :class:`QueryRefused` when the names or the plan are refused,
         and :class:`QueryFailed` when there is no served build to ask or the
@@ -1651,7 +1655,45 @@ class SemanticChat:
             raise QueryFailed(
                 f"the semantic layer could not run the query: {error}"
             ) from error
-        return self.answer_of(None, request, execution, record)
+        return self.answer_of(question, request, execution, record)
+
+    def starting(
+        self, question: str, query: Mapping[str, Any]
+    ) -> Iterator[dict[str, Any]]:
+        """The events of a starting question (:mod:`.starting`) asked as it
+        is written: ``query``, the semantic-layer query the ontology
+        suggested it with, is run with no plan, and its answer is a query's
+        answer, kept and built on as any other.
+
+        Raises :class:`QueryRefused` or :class:`QueryFailed`, after the
+        step's end, when the served build no longer runs the query: the
+        question is then planned as it is asked.
+        """
+        from auto_ontology.retrieval.semantic_chat import starting
+
+        yield _step(QUERY, "start")
+        try:
+            answer = self.rerun(
+                starting.request_of(query), starting.kind_of(query), question
+            )
+        except (QueryRefused, QueryFailed) as error:
+            yield _step(QUERY, "end", f"The saved query did not run: {error}")
+            raise
+        record = {**answer["semantic_query"], "saved_query": query.get("name")}
+        answer = {**answer, "semantic_query": record}
+        yield {
+            "type": "sql",
+            "node": QUERY,
+            "sql": answer["sql_code"],
+            "semantic_query": record,
+        }
+        yield _step(
+            QUERY,
+            "end",
+            f"{plural(record['rows'] or 0, 'row')} from the saved query "
+            f"{query.get('name')}, with no plan",
+        )
+        yield {"type": "result", "answer": answer}
 
 
 _DOCUMENT_STATEMENT = """\

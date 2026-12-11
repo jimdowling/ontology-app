@@ -9,6 +9,7 @@
   "DELETE /api/tags/{}": "write",
   "DELETE /api/tags/{}/targets/{}/{}": "write",
   "GET /api/acronyms": "read",
+  "GET /api/agent-chat": "none",
   "GET /api/analytics": "none",
   "GET /api/chat/watch": "none",
   "GET /api/columns/{}": "read",

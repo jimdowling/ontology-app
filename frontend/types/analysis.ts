@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { AnalysisState, SuggestionPublication } from '@/enums/analysis';
-import type { AnswerSources } from '@/types/answerSources';
 
 /** The semantic-layer query a suggested analysis is answered by. */
 export type StructuredQuery = {
@@ -47,14 +46,4 @@ export type SuggestionsBulkResult = {
 	done: CustomAnalysis[];
 	skipped: { id: string; reason: string }[];
 	publication: SuggestionPublication | null;
-};
-
-export type SavedQueryRows = {
-	semantic_project: string;
-	saved_query: string;
-	columns: string[];
-	rows: Record<string, unknown>[];
-	/** More rows came back than the response carries. */
-	truncated: boolean;
-	sources?: AnswerSources;
 };

@@ -23,6 +23,10 @@ routes in :data:`AUTHOR_PATHS` each such row also gets ``created_by_user``,
 ``modified_by_user`` or ``tagged_by_user`` as ``{id, name, email}`` of that
 member, or ``None`` for an account that is no longer one.
 
+The system's chat agent asks for a member with its own signature
+(:mod:`auto_ontology.agent.link`), which is taken on :data:`AGENT_PATHS` only:
+there the member the agent names is the caller, with their own project role.
+
 For local runs without the proxy, ``ONTOLOGY_DEV_USER`` (and optionally
 ``ONTOLOGY_DEV_ROLE``, default ``admin``) names the caller; it is refused when
 the identity key is set, so it cannot loosen a deployed app.
@@ -42,6 +46,7 @@ from fastapi import HTTPException, Request
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import JSONResponse, Response
 
+from auto_ontology.agent import link as agent_link
 from auto_ontology.hopsworks.identity import (
     KEY_ENV,
     Caller,
@@ -50,12 +55,23 @@ from auto_ontology.hopsworks.identity import (
     caller_from,
     member_roles,
 )
+from auto_ontology.server.agent_chat import service as agent_chat
 from auto_ontology.server.users.permissions import permissions_for_role
 
 logger = logging.getLogger(__name__)
 
 #: Paths answered without a caller: the readiness and liveness probes.
 OPEN_PATHS = frozenset({"/health", "/api/health", "/api/health/live"})
+
+#: What the system's chat agent may ask for a member: a question, its stop,
+#: and the questions the chat page starts from.
+AGENT_PATHS = frozenset(
+    {
+        "/api/chat/completions",
+        "/api/chat/cancel",
+        "/api/custom-analyses/suggestions",
+    }
+)
 
 #: Routes whose rows carry ``created_by``, ``modified_by`` or ``tagged_by``.
 AUTHOR_PATHS = ("/api/tags", "/api/rules", "/api/sql-attributes/", "/api/terms/")
@@ -83,6 +99,22 @@ def _dev_caller() -> Caller | None:
     if not user or os.environ.get(KEY_ENV):
         return None
     return Caller(username=user, role=os.environ.get("ONTOLOGY_DEV_ROLE", "admin"))
+
+
+def _agent_caller(request: Request) -> Caller | None:
+    """The member the chat agent asks for, or ``None`` for a request the
+    agent did not sign. Raises :class:`IdentityError` for one it signed that
+    is refused: outside :data:`AGENT_PATHS`, badly signed, or for a member
+    the project does not have."""
+    if not agent_link.signed(request.headers):
+        return None
+    if request.url.path not in AGENT_PATHS:
+        raise IdentityError("the chat agent may not call this route")
+    username = agent_link.verify(request.headers, agent_chat.key())
+    role = member_roles.role(username)
+    if role is None:
+        raise IdentityError(f"{username} is not a member of this project")
+    return Caller(username=username, role=role)
 
 
 def may_read_values(caller: Caller) -> bool:
@@ -144,7 +176,7 @@ class IdentityMiddleware(BaseHTTPMiddleware):
         caller = _dev_caller()
         if caller is None:
             try:
-                caller = caller_from(request.headers)
+                caller = _agent_caller(request) or caller_from(request.headers)
             except IdentityError as exc:
                 logger.warning(
                     "Refused %s %s: %s", request.method, request.url.path, exc

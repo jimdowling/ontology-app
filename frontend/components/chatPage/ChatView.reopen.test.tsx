@@ -135,3 +135,32 @@ describe('a question handed over from the search panel', () => {
 		expect(conversationsApi.create).toHaveBeenCalledTimes(1);
 	});
 });
+
+describe('a starting question', () => {
+	it('is asked as a question of the conversation, so the next one can refer to it', async () => {
+		vi.spyOn(conversationsApi, 'list').mockResolvedValue([]);
+		vi.spyOn(analyses, 'suggestions').mockResolvedValue({
+			data: [
+				{
+					id: 's-1',
+					name: 'Orders by status',
+					state: 'certified',
+					structured_query: { question: 'How many orders are there by status?' },
+				},
+			],
+			count: 1,
+		} as never);
+		renderWithMe(page(), EDITOR, '/chat');
+
+		fireEvent.click(
+			await screen.findByRole('button', { name: /How many orders are there by status\?/ }),
+		);
+
+		await waitFor(() =>
+			expect(sendMessage).toHaveBeenCalledWith(
+				'How many orders are there by status?',
+				'fresh',
+			),
+		);
+	});
+});

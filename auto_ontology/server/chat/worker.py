@@ -216,8 +216,14 @@ def _serve(
     try:
         open_graph()
         refused = _refusals_since()
+        from auto_ontology.dal.custom_analyses import list_suggestions
         from auto_ontology.retrieval import semantic_chat
+        from auto_ontology.retrieval.semantic_chat import starting
         from auto_ontology.retrieval.semantic_chat.acronyms import select
+        from auto_ontology.retrieval.semantic_chat.chat import (
+            QueryFailed,
+            QueryRefused,
+        )
         from auto_ontology.retrieval.semantic_chat.plan import instructions
         from auto_ontology.retrieval.semantic_chat.follow_up import resolve_follow_up
 
@@ -291,6 +297,17 @@ def _serve(
         ) = payload
         try:
             refused = _refusals_since()
+            # A starting question asked as it is written runs its saved
+            # query; one whose query no longer runs is planned like any other.
+            saved = starting.find(question, list_suggestions())
+            if saved is not None:
+                try:
+                    for event in chat.starting(question, saved):
+                        refused()
+                        out_q.put((_TAG_EVENT, event))
+                    continue
+                except (QueryRefused, QueryFailed) as error:
+                    logger.info("A starting question's saved query: %s", error)
             is_follow_up, processing_question = resolve_follow_up(
                 question=question,
                 history=conversation_history,

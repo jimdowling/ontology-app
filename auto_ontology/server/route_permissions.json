@@ -29,6 +29,9 @@
   "GET /api/acronyms": [
     "acronym:read"
   ],
+  "GET /api/agent-chat": [
+    "chat:use"
+  ],
   "GET /api/analytics": [
     "analytics:read"
   ],

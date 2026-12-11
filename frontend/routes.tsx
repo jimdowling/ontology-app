@@ -2,7 +2,7 @@
 // All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { lazy, type ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { createHashRouter, Navigate, useParams, useSearchParams } from 'react-router';
 
 import { AppShell } from '@/components/AppShell';
@@ -12,8 +12,11 @@ import { DocumentsTab } from '@/enums/documents';
 import { useMe } from '@/hooks/useMe';
 import { DOCUMENTS_VIEW, documentsHref, kindFilterOf } from '@/lib/documents';
 
-const ChatView = lazy(() =>
-	import('@/components/chatPage/ChatView').then((m) => ({ default: m.ChatView })),
+const ChatPage = lazy(() =>
+	import('@/components/chatPage/ChatPage').then((m) => ({ default: m.ChatPage })),
+);
+const AnswerView = lazy(() =>
+	import('@/components/chatPage/AnswerView').then((m) => ({ default: m.AnswerView })),
 );
 const DashboardView = lazy(() =>
 	import('@/components/dashboardPage/DashboardView').then((m) => ({ default: m.DashboardView })),
@@ -165,7 +168,7 @@ export const router = createHashRouter([
 				path: 'chat',
 				element: (
 					<RequirePermission permission={Permission.ChatUse}>
-						<ChatView />
+						<ChatPage />
 					</RequirePermission>
 				),
 			},
@@ -220,5 +223,14 @@ export const router = createHashRouter([
 			},
 			{ path: '*', element: <Navigate to="/" replace /> },
 		],
+	},
+	{
+		// Outside the shell: the agent's chat page frames it under a reply.
+		path: 'answer/:conversationId/:messageId',
+		element: (
+			<Suspense fallback={null}>
+				<AnswerView />
+			</Suspense>
+		),
 	},
 ]);
