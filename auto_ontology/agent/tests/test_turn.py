@@ -88,6 +88,8 @@ def test_a_query_answer_opens_and_closes_its_steps_and_links_the_kept_answer() -
             "conversation_id": str(CONVERSATION),
             "message_id": MESSAGE,
             "kind": "metric_query",
+            "metrics": ["sales"],
+            "sql": "SELECT 1",
         }
     }
     found = turns.REFERENCE.search(reply.text)
@@ -203,3 +205,46 @@ def test_a_chart_the_answers_text_carries_is_left_to_the_app() -> None:
     _all(turn, [_result(response=response)])
 
     assert turn.reply().text == "Sales rose.\n\n```text\nJan ██ 2\n```"
+
+
+def test_the_reply_says_what_the_answer_asked_of_the_semantic_layer() -> None:
+    turn = turns.Turn(CONVERSATION, APP)
+    query = {
+        "kind": "metric_query",
+        "request": {"metrics": ["order_count"], "group_by": ["order__status"]},
+        "sql": "SELECT status, count(*) FROM orders GROUP BY 1",
+        "rows": 3,
+    }
+
+    _all(turn, [_result(semantic_query=query, sql_response_from_db=["[]"])])
+
+    assert turn.reply().metadata["ontology"] == {
+        "conversation_id": str(CONVERSATION),
+        "message_id": MESSAGE,
+        "kind": "metric_query",
+        "metrics": ["order_count"],
+        "group_by": ["order__status"],
+        "sql": "SELECT status, count(*) FROM orders GROUP BY 1",
+        "rows": 3,
+    }
+
+
+def test_a_drafted_metric_is_named_with_its_state() -> None:
+    turn = turns.Turn(CONVERSATION, APP)
+    draft = {"name": "returned_order_count", "definition": "..."}
+
+    _all(
+        turn,
+        [
+            _result(
+                semantic_query={"kind": "no_metric_fits", "draft": draft},
+                draft=draft,
+                state="pending_confirmation",
+            )
+        ],
+    )
+
+    kept = turn.reply().metadata["ontology"]
+    assert kept["draft"] == "returned_order_count"
+    assert kept["state"] == "pending_confirmation"
+    assert kept["kind"] == "no_metric_fits"

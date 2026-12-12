@@ -83,6 +83,8 @@ def ensure_key(system: Path) -> str:
         # Another start of the app wrote it between the read and here.
         return read_key(system) or ""
     with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        # Set again: a HopsFS mount creates a file with the mount's own mode.
+        os.fchmod(descriptor, 0o600)
         file.write(key)
     return key
 

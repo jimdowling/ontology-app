@@ -71,8 +71,10 @@ Action = Opened | Closed | Said
 
 @dataclass(frozen=True)
 class Reply:
-    """The turn's whole reply: its text, the passages it cites, and what the
-    app kept of it."""
+    """The turn's whole reply: its text, the passages it cites, and under
+    ``ontology`` in its metadata what the app kept of it: the conversation and
+    the answer's message, the kind of its semantic query, and the metrics,
+    group-bys, SQL, row count and drafted metric of that query."""
 
     text: str
     citations: list[dict[str, Any]]
@@ -130,6 +132,8 @@ class Turn:
         self._message: str | None = None
         self._kept = False
         self._kind: str | None = None
+        #: What the answer asked of the semantic layer, for whoever records it.
+        self._asked: dict[str, Any] = {}
         self._state: str | None = None
         self._sources: Any = None
         self._failed = False
@@ -214,6 +218,16 @@ class Turn:
         semantic = answer.get("semantic_query")
         if isinstance(semantic, dict):
             self._kind = semantic.get("kind")
+            request = semantic.get("request")
+            request = request if isinstance(request, dict) else {}
+            draft = answer.get("draft") or semantic.get("draft")
+            self._asked = {
+                "metrics": list(request.get("metrics") or ()) or None,
+                "group_by": list(request.get("group_by") or ()) or None,
+                "sql": semantic.get("sql") or answer.get("sql_code") or None,
+                "rows": semantic.get("rows"),
+                "draft": draft.get("name") if isinstance(draft, dict) else None,
+            }
         asked = isinstance(semantic, dict) and (
             semantic.get("request") or semantic.get("graph")
         )
@@ -244,6 +258,7 @@ class Turn:
             "conversation_id": str(self._conversation),
             "message_id": self._message,
             "kind": self._kind,
+            **self._asked,
             "state": self._state,
             "stopped": self._stopped or None,
         }
