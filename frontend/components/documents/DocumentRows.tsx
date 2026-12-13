@@ -17,6 +17,8 @@ const STATE_LABEL: Record<DocumentState, TextKey> = {
 	[DocumentState.Pending]: 'documents.state.pending',
 	[DocumentState.Failed]: 'documents.state.failed',
 	[DocumentState.Removing]: 'documents.state.removing',
+	[DocumentState.Deleting]: 'documents.state.deleting',
+	[DocumentState.Deleted]: 'documents.state.deleted',
 };
 
 const STATE_CLASS: Record<DocumentState, string> = {
@@ -24,6 +26,8 @@ const STATE_CLASS: Record<DocumentState, string> = {
 	[DocumentState.Pending]: 'border-border bg-muted text-foreground',
 	[DocumentState.Failed]: 'border-destructive/30 bg-destructive/10 text-destructive-foreground',
 	[DocumentState.Removing]: 'border-warning/40 bg-warning/10 text-warning-foreground',
+	[DocumentState.Deleting]: 'border-warning/40 bg-warning/10 text-warning-foreground',
+	[DocumentState.Deleted]: 'border-border bg-muted text-muted-foreground',
 };
 
 export const StateBadge = ({ state }: { state: DocumentState | null | undefined }) =>

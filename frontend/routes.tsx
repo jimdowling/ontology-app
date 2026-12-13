@@ -2,9 +2,10 @@
 // All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { lazy, type ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { createHashRouter, Navigate, useParams, useSearchParams } from 'react-router';
 
+import { PageError } from '@/common/PageError';
 import { AppShell } from '@/components/AppShell';
 import { SettingsPanelLayout } from '@/components/settings/SettingsPanelLayout';
 import { Permission } from '@/enums/auth';
@@ -12,8 +13,11 @@ import { DocumentsTab } from '@/enums/documents';
 import { useMe } from '@/hooks/useMe';
 import { DOCUMENTS_VIEW, documentsHref, kindFilterOf } from '@/lib/documents';
 
-const ChatView = lazy(() =>
-	import('@/components/chatPage/ChatView').then((m) => ({ default: m.ChatView })),
+const ChatPage = lazy(() =>
+	import('@/components/chatPage/ChatPage').then((m) => ({ default: m.ChatPage })),
+);
+const AnswerView = lazy(() =>
+	import('@/components/chatPage/AnswerView').then((m) => ({ default: m.AnswerView })),
 );
 const DashboardView = lazy(() =>
 	import('@/components/dashboardPage/DashboardView').then((m) => ({ default: m.DashboardView })),
@@ -160,65 +164,83 @@ export const router = createHashRouter([
 	{
 		element: <AppShell />,
 		children: [
-			{ index: true, element: <HomeRedirect /> },
 			{
-				path: 'chat',
-				element: (
-					<RequirePermission permission={Permission.ChatUse}>
-						<ChatView />
-					</RequirePermission>
-				),
-			},
-			{
-				path: 'dashboard',
-				element: (
-					<RequirePermission permission={Permission.ChatUse}>
-						<DashboardView />
-					</RequirePermission>
-				),
-			},
-			{ path: 'discovery', element: <DiscoveryPage /> },
-			{ path: 'terms', element: <TermsView /> },
-			{ path: 'analysis', element: <AnalysisView /> },
-			{ path: 'exploration', element: <ExplorationView /> },
-			{ path: 'data', element: <DataWorkspaceView /> },
-			{
-				path: 'analytics',
-				element: (
-					<RequireAdmin>
-						<AnalyticsView />
-					</RequireAdmin>
-				),
-			},
-			{
-				path: 'settings',
-				element: <SettingsPanelLayout />,
+				// A page that fails keeps the shell around it, so the member can go elsewhere.
+				errorElement: <PageError />,
 				children: [
-					{ index: true, element: <SettingsIndex /> },
-					{ path: 'sources', element: admin(<SourcesSettingsPage />) },
-					{ path: 'documents', element: <SettingsDocumentsRedirect /> },
-					{ path: 'documents/:documentId', element: <SettingsDocumentsRedirect /> },
-					{ path: 'tags', element: admin(<TagsSettingsView />) },
-					{ path: 'rules', element: admin(<RulesSettingsPage />) },
-					{ path: 'pii', element: admin(<PiiSettingsPage />) },
-					{ path: 'semantic-input', element: admin(<SemanticInputPage />) },
+					{ index: true, element: <HomeRedirect /> },
 					{
-						path: 'semantic-compilation',
-						element: admin(<SemanticCompilationPage />),
-					},
-					{ path: 'agent-settings', element: admin(<AgentSettingsPage />) },
-					{ path: 'language', element: admin(<LanguageSettingsPage />) },
-					{
-						path: 'cypher',
+						path: 'chat',
 						element: (
-							<RequirePermission permission={Permission.CypherQuery}>
-								<CypherSettingsPage />
+							<RequirePermission permission={Permission.ChatUse}>
+								<ChatPage />
 							</RequirePermission>
 						),
 					},
+					{
+						path: 'dashboard',
+						element: (
+							<RequirePermission permission={Permission.ChatUse}>
+								<DashboardView />
+							</RequirePermission>
+						),
+					},
+					{ path: 'discovery', element: <DiscoveryPage /> },
+					{ path: 'terms', element: <TermsView /> },
+					{ path: 'analysis', element: <AnalysisView /> },
+					{ path: 'exploration', element: <ExplorationView /> },
+					{ path: 'data', element: <DataWorkspaceView /> },
+					{
+						path: 'analytics',
+						element: (
+							<RequireAdmin>
+								<AnalyticsView />
+							</RequireAdmin>
+						),
+					},
+					{
+						path: 'settings',
+						element: <SettingsPanelLayout />,
+						children: [
+							{ index: true, element: <SettingsIndex /> },
+							{ path: 'sources', element: admin(<SourcesSettingsPage />) },
+							{ path: 'documents', element: <SettingsDocumentsRedirect /> },
+							{
+								path: 'documents/:documentId',
+								element: <SettingsDocumentsRedirect />,
+							},
+							{ path: 'tags', element: admin(<TagsSettingsView />) },
+							{ path: 'rules', element: admin(<RulesSettingsPage />) },
+							{ path: 'pii', element: admin(<PiiSettingsPage />) },
+							{ path: 'semantic-input', element: admin(<SemanticInputPage />) },
+							{
+								path: 'semantic-compilation',
+								element: admin(<SemanticCompilationPage />),
+							},
+							{ path: 'agent-settings', element: admin(<AgentSettingsPage />) },
+							{ path: 'language', element: admin(<LanguageSettingsPage />) },
+							{
+								path: 'cypher',
+								element: (
+									<RequirePermission permission={Permission.CypherQuery}>
+										<CypherSettingsPage />
+									</RequirePermission>
+								),
+							},
+						],
+					},
+					{ path: '*', element: <Navigate to="/" replace /> },
 				],
 			},
-			{ path: '*', element: <Navigate to="/" replace /> },
 		],
+	},
+	{
+		// Outside the shell: the agent's chat page frames it under a reply.
+		path: 'answer/:conversationId/:messageId',
+		element: (
+			<Suspense fallback={null}>
+				<AnswerView />
+			</Suspense>
+		),
 	},
 ]);

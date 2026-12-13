@@ -34,10 +34,15 @@
   },
   "commands": {
     "add_link": "(kind: 'str', source: 'tuple[str, str]', target: 'tuple[str, str]', *, by: 'str | None') -> 'str | None'",
+    "add_process": "(name: 'str', *, by: 'str | None') -> 'str'",
+    "add_role": "(name: 'str', *, by: 'str | None') -> 'str'",
     "add_rule": "(document_id: 'str | None', text: 'str', *, by: 'str | None') -> 'str'",
     "add_step": "(process: 'dict[str, Any]', text: 'str', *, by: 'str | None') -> 'str'",
+    "add_system": "(name: 'str', *, by: 'str | None') -> 'str'",
+    "add_term": "(name: 'str', description: 'str | None', *, by: 'str | None') -> 'str'",
     "decide_links": "(kind: 'str', ids: 'Iterable[str]', state: 'str', *, by: 'str | None') -> 'list[str]'",
     "decide_nodes": "(label: 'str', ids: 'Iterable[str]', state: 'str', *, by: 'str | None') -> 'list[str]'",
+    "delete_term": "(term: 'str') -> 'None'",
     "fingerprints": "(objects: 'Iterable[tuple[str, str]]') -> 'dict[tuple[str, str], str]'",
     "hierarchy": "() -> 'list[dict[str, Any]]'",
     "links_between": "(kind: 'str', source: 'tuple[str, str]', target: 'tuple[str, str]') -> 'list[dict[str, Any]]'",
@@ -45,9 +50,15 @@
     "processes": "() -> 'list[dict[str, Any]]'",
     "remove_links": "(kind: 'str', ids: 'Iterable[str]', *, by: 'str | None') -> 'dict[str, str]'",
     "remove_node": "(label: 'str', node_id: 'str', *, by: 'str | None') -> 'str | None'",
+    "remove_process": "(process_id: 'str', *, by: 'str | None') -> 'str | None'",
     "rewrite": "(label: 'str', node_id: 'str', values: 'dict[str, Any]', *, by: 'str | None') -> 'bool'",
     "roles": "() -> 'list[dict[str, Any]]'",
     "rules": "() -> 'list[dict[str, Any]]'",
+    "stands": "(label: 'str', node_id: 'str') -> 'bool'",
+    "systems": "() -> 'list[dict[str, Any]]'",
+    "term_held": "(term: 'str') -> 'dict[str, Any] | None'",
+    "term_stated": "(term: 'str') -> 'bool | None'",
+    "term_taken": "(name: 'str', source: 'str', *, but: 'str | None' = None) -> 'bool'",
     "terms": "() -> 'list[dict[str, Any]]'"
   },
   "custom_analyses": {
@@ -114,9 +125,13 @@
   },
   "document_requests": {
     "Asked": "class(object)",
+    "ask_delete": "(documents: 'Mapping[str, str]', keeps: 'Iterable[str]', *, by: 'str | None') -> 'dict[str, dict[str, Any]]'",
     "ask_run": "() -> 'Asked'",
     "ask_scan": "(document_id: 'str', path: 'str', *, by: 'str | None') -> 'dict[str, Any]'",
     "close_runs": "() -> 'None'",
+    "files_deleted": "(document_ids: 'Iterable[str]') -> 'int'",
+    "files_gone": "() -> 'frozenset[str]'",
+    "forget": "(document_ids: 'Iterable[str]') -> 'int'",
     "release": "(claim: 'str') -> 'None'",
     "requests": "() -> 'dict[str, dict[str, Any]]'",
     "run_ended": "(answered: 'int', *, again: 'bool' = False) -> 'bool'",
@@ -124,7 +139,8 @@
     "runs_asked": "() -> 'int'",
     "scans_done": "(document_ids: 'Iterable[str]') -> 'int'",
     "set_kinds": "(document_id: 'str', path: 'str', kinds: 'Sequence[str] | None', *, by: 'str | None') -> 'dict[str, Any]'",
-    "take_over": "(holder: 'str | None') -> 'str | None'"
+    "take_over": "(holder: 'str | None') -> 'str | None'",
+    "undo_delete": "(document_ids: 'Iterable[str]') -> 'int'"
   },
   "documents": {
     "ClosesCycle": "class(Exception)",

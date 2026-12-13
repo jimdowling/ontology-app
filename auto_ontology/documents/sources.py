@@ -111,6 +111,12 @@ class Files(Protocol):
         than that."""
         ...
 
+    def delete(self, path: str) -> bool:
+        """Delete the file at ``path`` from the project; ``False`` when
+        nothing is there. Raises ``ValueError`` for a directory, which is
+        never deleted, and when the file cannot be deleted."""
+        ...
+
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -515,6 +521,24 @@ class DatasetFiles:
                 if len(data) > max_bytes:
                     raise too_large(max_bytes)
         return bytes(data)
+
+    def delete(self, path: str) -> bool:
+        own = self.stat(path)
+        if own is None:
+            return False
+        # The dataset API deletes a directory with all it holds.
+        if own.directory:
+            raise ValueError(f"{path} is a directory")
+        client = self._client()
+        try:
+            client._send_request(
+                "DELETE", ["project", client._project_id, "dataset", path]
+            )
+        except Exception as error:
+            if _not_there(error):
+                return False
+            raise
+        return True
 
 
 def _cut(found: Sequence[FileInfo], limit: int | None) -> bool:

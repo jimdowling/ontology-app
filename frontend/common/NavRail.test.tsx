@@ -25,14 +25,14 @@ describe('NavRail', () => {
 			'Analysis',
 			'Exploration',
 			'Data',
-			'Analytics',
+			'History',
 			'Settings',
 		]);
 	});
 
-	it('hides Analytics and Settings from an editor, whose documents are under Data', () => {
+	it('hides History and Settings from an editor, whose documents are under Data', () => {
 		renderWithMe(<NavRail />, EDITOR);
-		expect(visibleLinks()).not.toContain('Analytics');
+		expect(visibleLinks()).not.toContain('History');
 		expect(visibleLinks()).not.toContain('Settings');
 		expect(visibleLinks()).toContain('Data');
 		expect(visibleLinks()).toContain('Chat');

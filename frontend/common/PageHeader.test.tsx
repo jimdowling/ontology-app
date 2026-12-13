@@ -13,14 +13,14 @@ describe('PageHeader', () => {
 	it('heads the page with its title, what it is for, its actions and tabs', () => {
 		render(
 			<PageHeader
-				title="Analytics"
+				title="History"
 				icon={IconName.ChartLine}
 				description="Every question asked in the chat."
 				actions={<button type="button">Download CSV</button>}
 				tabs={<div role="tablist" aria-label="Views" />}
 			/>,
 		);
-		expect(screen.getByRole('heading', { level: 1, name: 'Analytics' })).toBeTruthy();
+		expect(screen.getByRole('heading', { level: 1, name: 'History' })).toBeTruthy();
 		expect(screen.getByText('Every question asked in the chat.')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Download CSV' })).toBeTruthy();
 		expect(screen.getByRole('tablist', { name: 'Views' })).toBeTruthy();

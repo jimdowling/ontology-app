@@ -14,8 +14,10 @@ from typing import Any
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
 from auto_ontology.dal import command_history
+from auto_ontology.dal import custom_analyses as analyses
 from auto_ontology.dal import commands as dal
 from auto_ontology.dal import schema as s
 from auto_ontology.dal.session import store
@@ -29,6 +31,10 @@ from auto_ontology.server.commands.tests import desk
 from auto_ontology.server.commands.tests.test_commands_interpret import (
     processes,
     taxonomy,
+)
+from auto_ontology.server.commands.tests.test_commands_pages import (
+    analysis_page,
+    terms_page,
 )
 from auto_ontology.server.entities.tests.test_router import KEY, _signed
 from auto_ontology.store import context, history, serving
@@ -141,13 +147,81 @@ def test_a_command_outside_the_set_answers_and_plans_nothing(
 
     body = _preview(client, "taxonomy", "delete the Term Order").json()
 
+    assert {key: body[key] for key in ("preview", "operations", "count")} == {
+        "preview": None,
+        "operations": [],
+        "count": 0,
+    }
+    assert body["answer"].startswith(
+        "I cannot do that: deleting a Term. Nothing was changed. This view takes: "
+    )
+    assert body["entry"]["state"] == "refused"
+
+
+def test_a_question_is_answered_and_kept_like_a_command_that_planned_nothing(
+    client: TestClient, answers: Callable[[Any], None]
+) -> None:
+    answers(processes(question={"query": "count", "type": "Process"}))
+
+    body = _preview(client, "processes", "how many processes are there").json()
+
     assert {key: body[key] for key in ("answer", "preview", "operations", "count")} == {
-        "answer": "I cannot do that: deleting a Term. Nothing was changed.",
+        "answer": "There is 1 process.",
         "preview": None,
         "operations": [],
         "count": 0,
     }
     assert body["entry"]["state"] == "refused"
+    (kept,) = _thread(client, "processes")
+    assert (kept["command"], kept["answer"]) == (
+        "how many processes are there",
+        "There is 1 process.",
+    )
+
+
+def test_a_command_is_read_with_the_callers_earlier_ones_in_the_view(
+    client: TestClient, answers: Callable[[Any], None]
+) -> None:
+    applied = _certify(client, answers)
+    assert _apply(client, "taxonomy", applied["preview"]).status_code == 200
+    cancelled = _certify(client, answers, term="Order line")
+    assert _cancel(client, "taxonomy", cancelled["preview"]).status_code == 200
+    answers(taxonomy(question={"query": "count", "type": "Term"}))
+    asked = _preview(client, "taxonomy", "how many Terms are there").json()
+    _certify(client, answers, who=OTHER, term="Pick wave")
+    answers(processes(question={"query": "count", "type": "Process"}))
+    _preview(client, "processes", "how many processes are there")
+    model = taxonomy({"op": "certify", "target": "term", "name": "Order"})
+    answers(model)
+
+    _preview(client, "taxonomy", "and the Term Order")
+
+    (_, human) = model.asked[0]
+    assert human.content.endswith(
+        "The member's earlier commands in this view, oldest first:\n"
+        "1. Command: certify Backorder\n"
+        "   Answer: 1 change, 1 object: Apply to make them.\n"
+        "   Changes shown: Certify the Term Backorder\n"
+        "   Outcome: applied\n"
+        "2. Command: certify Order line\n"
+        "   Answer: 1 change, 1 object: Apply to make them.\n"
+        "   Changes shown: Certify the Term Order line\n"
+        "   Outcome: cancelled, not made\n"
+        "3. Command: how many Terms are there\n"
+        f"   Answer: {asked['answer']}\n"
+        "\n"
+        "The command: and the Term Order"
+    )
+    # Another member's commands, and the other view's, are not this thread.
+    assert "Pick wave" not in human.content.split("earlier commands")[1]
+    assert "how many processes" not in human.content
+    assert client.delete(
+        "/api/commands/history", params={"tab": "taxonomy"}, headers=_signed(EDITOR)
+    ).is_success
+    forgotten = taxonomy({"op": "certify", "target": "term", "name": "Order"})
+    answers(forgotten)
+    _preview(client, "taxonomy", "certify Order")
+    assert "earlier commands in this view, oldest" not in forgotten.asked[0][1].content
 
 
 def test_a_reader_may_neither_preview_nor_apply(
@@ -301,10 +375,17 @@ def test_a_command_is_kept_in_the_callers_history_with_its_answer(
         "refused",
         None,
     )
-    assert newest["answer"] == "I cannot do that: deleting a Term. Nothing was changed."
+    assert newest["answer"].startswith(
+        "I cannot do that: deleting a Term. Nothing was changed."
+    )
     assert oldest == body["entry"]
     assert oldest["operations"] == [
-        {"op": "certify", "summary": "Certify the Term Backorder", "count": 1}
+        {
+            "op": "certify",
+            "summary": "Certify the Term Backorder",
+            "count": 1,
+            "text": None,
+        }
     ]
     assert oldest["count"] == 1
     assert _thread(client, "processes") == []
@@ -647,7 +728,7 @@ def test_an_apply_whose_outcome_was_not_recorded_is_never_expired(
     )
     assert (unknown["state"], unknown["preview"]) == ("unknown", None)
     assert unknown["reason"] == commands.UNKNOWN_REASON
-    assert "look at the Taxonomy or Processes view" in unknown["reason"]
+    assert "look at the view before asking again" in unknown["reason"]
 
 
 def test_an_apply_names_the_generation_its_write_was_accepted_as_not_yet_served(
@@ -828,3 +909,119 @@ def test_only_the_member_who_gave_a_command_stops_it(
 
 
 # endregion
+
+
+def test_a_history_operation_carries_the_whole_text_its_summary_cuts(
+    client: TestClient, answers: Callable[[Any], None]
+) -> None:
+    definition = (
+        "An order line that waits for stock, which the picker picks before "
+        "every other line of the wave."
+    )
+    answers(terms_page({"op": "define_term", "name": "Backorder", "text": definition}))
+
+    body = _preview(client, "terms", "define Backorder").json()
+
+    (operation,) = body["entry"]["operations"]
+    assert operation["text"] == definition
+    assert definition not in operation["summary"]
+    assert operation["summary"].startswith("Define Backorder as 'An order line")
+    (kept,) = _thread(client, "terms")
+    assert kept["operations"] == [operation]
+    assert _thread(client, "taxonomy") == []
+
+
+def test_a_term_is_explained_on_the_terms_page_and_nothing_is_previewed(
+    client: TestClient, answers: Callable[[Any], None]
+) -> None:
+    answers(terms_page(explain={"name": "restorder"}))
+
+    body = _preview(client, "terms", "explain restorder to me").json()
+
+    assert body["answer"].startswith(
+        "Backorder is a Term of the glossary, waiting for review. Definition: "
+        "An order line that waits for stock. Also called: restorder."
+    )
+    assert "Order line" in body["answer"]
+    assert (body["preview"], body["operations"], body["count"]) == (None, [], 0)
+
+
+def test_a_suggested_question_is_decided_from_the_analysis_page(
+    client: TestClient,
+    app_graph: AppGraph,
+    answers: Callable[[Any], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    decided: list[list[str]] = []
+    monkeypatch.setattr(applying, "_suggestions_decided", decided.append)
+    with app_graph.seed():
+        stock = analyses.insert_suggestion(
+            "Stock on hand", None, {"database": "wwi", "metrics": ["stock"]}
+        )
+    answers(analysis_page({"op": "certify", "name": "stock"}))
+
+    preview = _preview(client, "analysis", "certify stock").json()
+    applied = _apply(client, "analysis", preview["preview"])
+
+    assert preview["answer"] == "1 change, 1 object: Apply to make them."
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["data"]["done"] == ["Certify the question Stock on hand"]
+    assert decided == [[stock["id"]]]
+    (kept,) = _thread(client, "analysis")
+    assert (kept["state"], kept["done"]) == (
+        "applied",
+        ["Certify the question Stock on hand"],
+    )
+    answers(analysis_page(question={"query": "list", "state": "certified"}))
+    asked = _preview(client, "analysis", "which are certified?").json()
+    assert asked["answer"] == (
+        'There is 1 suggested question certified: "Stock on hand".'
+    )
+    assert _preview(client, "analysis", "certify stock", who=READER).status_code == 403
+
+
+def test_a_command_of_the_analysis_page_takes_the_pages_permission(
+    client: TestClient,
+    answers: Callable[[Any], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held = commands.has_permission
+    # A role that edits the catalog and may not decide a suggested question.
+    monkeypatch.setattr(
+        commands,
+        "has_permission",
+        lambda caller, permission: (
+            permission != commands.ANALYSIS_PERMISSION and held(caller, permission)
+        ),
+    )
+    answers(analysis_page(question={"query": "count"}))
+
+    refused = _preview(client, "analysis", "how many are there")
+
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == "Missing permission: analysis:manage"
+    assert _history(client, "analysis").status_code == 403
+    assert _apply(client, "analysis", "no-preview").status_code == 403
+    assert _cancel(client, "analysis", "no-preview").status_code == 403
+    answers(terms_page(question={"query": "count", "type": "Term"}))
+    assert _preview(client, "terms", "how many terms are there").status_code == 200
+
+
+def test_a_database_that_cannot_be_reached_answers_503_and_says_to_ask_again(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreachable(*args: Any, **kwargs: Any) -> Any:
+        raise OperationalError(
+            "SELECT 1", {}, Exception("(2003, \"Can't connect to 'mysql.local'\")")
+        )
+
+    monkeypatch.setattr(command_history, "entries", unreachable)
+
+    refused = _history(client, "taxonomy")
+
+    assert refused.status_code == 503
+    assert refused.headers["Retry-After"] == "5"
+    # The driver's message, which names the host, is logged and not answered.
+    assert refused.json() == {
+        "detail": "The app's database cannot be reached right now: try again in 5 s"
+    }

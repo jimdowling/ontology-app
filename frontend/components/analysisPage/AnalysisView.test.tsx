@@ -5,11 +5,15 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { analyses } from '@/api/analyses';
+import { commandsApi } from '@/api/commands';
 import { Notifier } from '@/common/notifier';
 import { AnalysisBulkAction, AnalysisState, SuggestionPublication } from '@/enums/analysis';
-import { EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
+import { Permission } from '@/enums/auth';
+import { CommandState, CommandTab } from '@/enums/commands';
+import { ADMIN, EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
 import type { Me } from '@/types/auth';
 import type { CustomAnalysis } from '@/types/analysis';
+import type { CommandHistoryEntry } from '@/types/commands';
 import { AnalysisView } from './AnalysisView';
 import { PUBLICATION_MESSAGE } from './SuggestionDetails';
 
@@ -46,9 +50,16 @@ const page = (rows: CustomAnalysis[], total = rows.length) => ({
 	total,
 });
 
+const thread = (...entries: CommandHistoryEntry[]) => ({
+	data: entries,
+	count: entries.length,
+	total: entries.length,
+});
+
 let scrolled: Element[] = [];
 
 beforeEach(() => {
+	vi.spyOn(commandsApi, 'history').mockResolvedValue(thread());
 	scrolled = [];
 	Element.prototype.scrollIntoView = function (this: Element) {
 		scrolled.push(this);
@@ -250,5 +261,111 @@ describe('the Analysis page', () => {
 		expect(row('Question 0').getAttribute('aria-current')).toBeNull();
 		await waitFor(() => expect(scrolled).toContain(focused));
 		expect(list.mock.calls.at(-1)?.[0]?.skip).toBe(10);
+	});
+});
+
+describe('the commands of the Analysis page', () => {
+	const PROPOSED: CommandHistoryEntry = {
+		id: 'e-certify',
+		tab: CommandTab.Analysis,
+		command: 'certify Backorders by city',
+		answer: '1 change, 1 object: Apply to make it.',
+		operations: [{ op: 'certify', summary: 'Certify Backorders by city', count: 1 }],
+		count: 1,
+		preview: 'preview-1',
+		state: CommandState.Proposed,
+		generation: null,
+		done: [],
+		skipped: [],
+		reason: null,
+		created_at: '2026-12-05T10:00:00+00:00',
+		decided_at: null,
+	};
+	const APPLIED: CommandHistoryEntry = {
+		...PROPOSED,
+		preview: null,
+		state: CommandState.Applied,
+		generation: 7,
+		done: ['Certify Backorders by city'],
+		decided_at: '2026-12-05T10:01:00+00:00',
+	};
+
+	const applyIt = async () => {
+		const preview = await screen.findByRole('region', { name: 'Preview' });
+		fireEvent.click(within(preview).getByRole('button', { name: 'Apply' }));
+	};
+
+	it.each([
+		['a Data owner', ADMIN],
+		['a member who may manage the questions', EDITOR],
+	])('are beside the list for %s', async (_who, me) => {
+		vi.spyOn(analyses, 'list').mockResolvedValue(page([BACKORDERS, PICKS]));
+		renderAnalysis('/analysis', me);
+
+		expect(await screen.findByRole('complementary', { name: 'Commands' })).toBeTruthy();
+		expect(await screen.findByText('Applies to Analysis')).toBeTruthy();
+		expect(commandsApi.history).toHaveBeenCalledWith(CommandTab.Analysis, { limit: 50 });
+		expect(await rows()).toBeTruthy();
+	});
+
+	it.each([
+		['a reader', READER],
+		[
+			'a member who may edit the catalog and not manage the questions',
+			{
+				...EDITOR,
+				permissions: EDITOR.permissions.filter(
+					(permission) => permission !== Permission.AnalysisManage,
+				),
+			},
+		],
+	])('are not there for %s', async (_who, me) => {
+		vi.spyOn(analyses, 'list').mockResolvedValue(page([BACKORDERS, PICKS]));
+		renderAnalysis('/analysis', me);
+
+		await rows();
+		expect(screen.queryByRole('complementary', { name: 'Commands' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Show commands' })).toBeNull();
+		expect(commandsApi.history).not.toHaveBeenCalled();
+	});
+
+	it('read the list again once one is applied, and show it as it now stands', async () => {
+		const list = vi.spyOn(analyses, 'list').mockResolvedValue(page([BACKORDERS, PICKS]));
+		const read = vi.spyOn(commandsApi, 'history').mockResolvedValue(thread(PROPOSED));
+		const apply = vi.spyOn(commandsApi, 'apply').mockImplementation(async () => {
+			read.mockResolvedValue(thread(APPLIED));
+			list.mockResolvedValue(
+				page([{ ...BACKORDERS, state: AnalysisState.Certified }, PICKS]),
+			);
+			return { data: { done: APPLIED.done, skipped: [] } };
+		});
+		renderAnalysis();
+		await rows();
+		expect(row('Backorders by city').textContent).toContain('Suggested');
+		expect(list).toHaveBeenCalledTimes(1);
+
+		await applyIt();
+
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		expect(apply).toHaveBeenCalledWith(CommandTab.Analysis, 'preview-1');
+		await waitFor(() => expect(row('Backorders by city').textContent).toContain('Certified'));
+		expect(row('Pick waves by week').textContent).toContain('Suggested');
+	});
+
+	it('leave the list as it is when the apply fails', async () => {
+		const list = vi.spyOn(analyses, 'list').mockResolvedValue(page([BACKORDERS, PICKS]));
+		vi.spyOn(commandsApi, 'history').mockResolvedValue(thread(PROPOSED));
+		vi.spyOn(commandsApi, 'apply').mockResolvedValue({
+			error: true,
+			status: 409,
+			message: 'Backorders by city changed since the preview, or is gone: ask again',
+		} as Awaited<ReturnType<typeof commandsApi.apply>>);
+		renderAnalysis();
+		await rows();
+
+		await applyIt();
+
+		expect(await screen.findByRole('alert')).toBeTruthy();
+		expect(list).toHaveBeenCalledTimes(1);
 	});
 });

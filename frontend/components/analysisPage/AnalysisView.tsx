@@ -19,7 +19,9 @@ import { Text } from '@/common/Text';
 import { Toggle } from '@/common/Toggle';
 import { notify } from '@/common/notifier';
 import { TextVariant } from '@/enums/text';
+import { CommandPanel } from '@/components/commands/CommandPanel';
 import { AnalysisBulkAction, AnalysisState } from '@/enums/analysis';
+import { CommandTab } from '@/enums/commands';
 import { analyses } from '@/api/analyses';
 import type { CustomAnalysis } from '@/types/analysis';
 import { Permission } from '@/enums/auth';
@@ -177,158 +179,168 @@ export const AnalysisView = () => {
 				description={t('analysis.page.description')}
 			/>
 
-			<InfiniteScroll
-				className="flex-1 px-6 py-6"
-				onLoadMore={loadMore}
-				isLoading={isLoadingMore}
-				hasMore={hasMore}
-				error={items.length > 0 ? error : null}
-			>
-				{hasLoaded && (
-					<div className="mb-6 flex flex-wrap items-center gap-x-5 gap-y-2">
-						<SearchInput
-							value={searchQuery}
-							onChange={setSearchQuery}
-							placeholder={t('analysis.list.searchPlaceholder')}
-							aria-label={t('analysis.list.searchLabel')}
-							className="min-w-64 flex-1"
-						/>
-						<div className="flex items-center gap-2 text-sm text-foreground">
-							<Toggle
-								checked={detailed}
-								onChange={setDetailed}
-								aria-label={t('analysis.list.detailed')}
+			<div className="flex min-h-0 flex-1">
+				<InfiniteScroll
+					className="min-w-0 flex-1 px-6 py-6"
+					onLoadMore={loadMore}
+					isLoading={isLoadingMore}
+					hasMore={hasMore}
+					error={items.length > 0 ? error : null}
+				>
+					{hasLoaded && (
+						<div className="mb-6 flex flex-wrap items-center gap-x-5 gap-y-2">
+							<SearchInput
+								value={searchQuery}
+								onChange={setSearchQuery}
+								placeholder={t('analysis.list.searchPlaceholder')}
+								aria-label={t('analysis.list.searchLabel')}
+								className="min-w-64 flex-1"
 							/>
-							{t('analysis.list.detailed')}
+							<div className="flex items-center gap-2 text-sm text-foreground">
+								<Toggle
+									checked={detailed}
+									onChange={setDetailed}
+									aria-label={t('analysis.list.detailed')}
+								/>
+								{t('analysis.list.detailed')}
+							</div>
 						</div>
-					</div>
-				)}
+					)}
 
-				{loading && (
-					<div
-						className="flex min-h-[calc(100dvh-7rem)] flex-col gap-4"
-						role="status"
-						aria-label={t('analysis.list.loading')}
-					>
-						{Array.from({ length: loadingSkeletonCount }).map((_, index) => (
-							<SkeletonCard key={index} rows={4} />
-						))}
-					</div>
-				)}
+					{loading && (
+						<div
+							className="flex min-h-[calc(100dvh-7rem)] flex-col gap-4"
+							role="status"
+							aria-label={t('analysis.list.loading')}
+						>
+							{Array.from({ length: loadingSkeletonCount }).map((_, index) => (
+								<SkeletonCard key={index} rows={4} />
+							))}
+						</div>
+					)}
 
-				{!loading && error != null && items.length === 0 && (
-					<div className="mx-auto max-w-lg rounded-lg border border-destructive/30 bg-card px-8 py-10 text-center shadow-xl dark:shadow-none">
-						<h2 className="text-lg font-semibold tracking-tight text-destructive-foreground">
-							{t('analysis.list.loadErrorTitle')}
-						</h2>
-						<pre className="mt-4 max-w-full overflow-x-auto rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-left text-xs text-destructive-foreground/80">
-							{error}
-						</pre>
-						{/* `reload`, not `loadMore`: a failed first page leaves
+					{!loading && error != null && items.length === 0 && (
+						<div className="mx-auto max-w-lg rounded-lg border border-destructive/30 bg-card px-8 py-10 text-center shadow-xl dark:shadow-none">
+							<h2 className="text-lg font-semibold tracking-tight text-destructive-foreground">
+								{t('analysis.list.loadErrorTitle')}
+							</h2>
+							<pre className="mt-4 max-w-full overflow-x-auto rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-left text-xs text-destructive-foreground/80">
+								{error}
+							</pre>
+							{/* `reload`, not `loadMore`: a failed first page leaves
 						    nothing fetched, so `loadMore` sees the list as ended
 						    and returns without asking for anything. */}
-						<div className="mt-4 flex justify-center">
-							<Button
-								theme={ButtonTheme.Secondary}
-								size={Size.SMALL}
-								type="button"
-								onClick={reload}
-							>
-								{t('common.actions.retry')}
-							</Button>
+							<div className="mt-4 flex justify-center">
+								<Button
+									theme={ButtonTheme.Secondary}
+									size={Size.SMALL}
+									type="button"
+									onClick={reload}
+								>
+									{t('common.actions.retry')}
+								</Button>
+							</div>
 						</div>
-					</div>
-				)}
+					)}
 
-				{!loading && error == null && items.length === 0 && (
-					<EmptyState
-						variant={EmptyStateVariant.Borderless}
-						title={
-							debouncedSearchQuery
-								? t('analysis.list.emptySearch')
-								: t('analysis.list.empty')
-						}
-					/>
-				)}
+					{!loading && error == null && items.length === 0 && (
+						<EmptyState
+							variant={EmptyStateVariant.Borderless}
+							title={
+								debouncedSearchQuery
+									? t('analysis.list.emptySearch')
+									: t('analysis.list.empty')
+							}
+						/>
+					)}
 
-				{!loading && items.length > 0 && !detailed && (
-					<CompactAnalysisList
-						key={debouncedSearchQuery}
-						analyses={items}
-						canManage={canManage}
-						focusId={focusId}
-						onDecided={applyDecided}
-					/>
-				)}
+					{!loading && items.length > 0 && !detailed && (
+						<CompactAnalysisList
+							key={debouncedSearchQuery}
+							analyses={items}
+							canManage={canManage}
+							focusId={focusId}
+							onDecided={applyDecided}
+						/>
+					)}
 
-				{!loading && items.length > 0 && detailed && (
-					<ul className="flex flex-col gap-4">
-						{items.map((a) => (
-							<li
-								key={a.id}
-								id={`analysis-${a.id}`}
-								className={`rounded-lg border bg-card p-5 shadow-sm ${
-									a.id === focusId
-										? 'border-primary ring-2 ring-primary/30'
-										: 'border-border'
-								}`}
-							>
-								<div className="flex items-start justify-between gap-3">
-									<div className="flex min-w-0 flex-1 items-center gap-2">
-										<Icon
-											name={IconName.ChartBar}
-											className="h-4 w-4 shrink-0 text-foreground"
-										/>
-										<Text
-											as="h2"
-											text={a.name}
-											variant={TextVariant.CardTitle}
-											fill
-										/>
-										<SuggestionBadge state={a.state} />
+					{!loading && items.length > 0 && detailed && (
+						<ul className="flex flex-col gap-4">
+							{items.map((a) => (
+								<li
+									key={a.id}
+									id={`analysis-${a.id}`}
+									className={`rounded-lg border bg-card p-5 shadow-sm ${
+										a.id === focusId
+											? 'border-primary ring-2 ring-primary/30'
+											: 'border-border'
+									}`}
+								>
+									<div className="flex items-start justify-between gap-3">
+										<div className="flex min-w-0 flex-1 items-center gap-2">
+											<Icon
+												name={IconName.ChartBar}
+												className="h-4 w-4 shrink-0 text-foreground"
+											/>
+											<Text
+												as="h2"
+												text={a.name}
+												variant={TextVariant.CardTitle}
+												fill
+											/>
+											<SuggestionBadge state={a.state} />
+										</div>
+										{canManage && (
+											<PopoverMenu
+												className="shrink-0"
+												items={menuItems(a)}
+												trigger={({ toggle }) => (
+													<Button
+														theme={ButtonTheme.IconNeutral}
+														size={Size.SMALL}
+														iconOnly
+														type="button"
+														onClick={toggle}
+														aria-label={t('analysis.list.actionsFor', {
+															name: a.name,
+														})}
+													>
+														<Icon
+															name={IconName.DotsVertical}
+															className="h-4 w-4"
+														/>
+													</Button>
+												)}
+											/>
+										)}
 									</div>
-									{canManage && (
-										<PopoverMenu
-											className="shrink-0"
-											items={menuItems(a)}
-											trigger={({ toggle }) => (
-												<Button
-													theme={ButtonTheme.IconNeutral}
-													size={Size.SMALL}
-													iconOnly
-													type="button"
-													onClick={toggle}
-													aria-label={t('analysis.list.actionsFor', {
-														name: a.name,
-													})}
-												>
-													<Icon
-														name={IconName.DotsVertical}
-														className="h-4 w-4"
-													/>
-												</Button>
-											)}
+									{a.description != null && a.description.trim() !== '' && (
+										<div className="mt-2">
+											<Text
+												as="p"
+												text={a.description}
+												lines={3}
+												variant={TextVariant.Body}
+											/>
+										</div>
+									)}
+									{a.structured_query != null && (
+										<SuggestionQuery
+											query={a.structured_query}
+											className="mt-4"
 										/>
 									)}
-								</div>
-								{a.description != null && a.description.trim() !== '' && (
-									<div className="mt-2">
-										<Text
-											as="p"
-											text={a.description}
-											lines={3}
-											variant={TextVariant.Body}
-										/>
-									</div>
-								)}
-								{a.structured_query != null && (
-									<SuggestionQuery query={a.structured_query} className="mt-4" />
-								)}
-							</li>
-						))}
-					</ul>
+								</li>
+							))}
+						</ul>
+					)}
+				</InfiniteScroll>
+				{canManage && (
+					<div className="flex shrink-0 py-6 pr-6">
+						<CommandPanel tab={CommandTab.Analysis} onApplied={reload} />
+					</div>
 				)}
-			</InfiniteScroll>
+			</div>
 		</div>
 	);
 };

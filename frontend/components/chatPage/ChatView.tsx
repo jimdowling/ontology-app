@@ -10,10 +10,9 @@ import { Spinner } from '@/common/Spinner';
 import { ButtonTheme, Size } from '@/enums/button';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useChat } from '@/lib/useChat';
-import { analyses } from '@/api/analyses';
 import { dashboardApi } from '@/api/dashboard';
 import type { CustomAnalysis } from '@/types/analysis';
-import type { ChatMessage, Conversation } from '@/types/chat';
+import type { Conversation } from '@/types/chat';
 import type { DashboardTile } from '@/types/dashboard';
 import {
 	conversationsApi,
@@ -36,34 +35,15 @@ import { ChatInput } from './ChatInput';
 import { SemanticNotReady } from './SemanticNotReady';
 import { StartingQuestions } from './StartingQuestions';
 
-/** The answer to a starting question, from its saved query's rows. */
-const savedQueryAnswer = async (question: CustomAnalysis): Promise<ChatMessage> => {
-	const res = await analyses.run(question.id);
-	const base = { id: `saved-${question.id}-${Date.now()}`, role: 'assistant' as const };
-	if (res.error) {
-		return {
-			...base,
-			content: t('chat.savedQuery.failed', {
-				reason: res.message ?? t('chat.savedQuery.unknownError'),
-			}),
-			timestamp: Date.now(),
-		};
-	}
-	const { saved_query, semantic_project, rows, truncated, sources } = res.data;
-	return {
-		...base,
-		content:
-			t(rows.length === 0 ? 'chat.savedQuery.answeredNoRows' : 'chat.savedQuery.answered', {
-				query: saved_query,
-				project: semantic_project,
-			}) + (truncated ? ` ${t('chat.savedQuery.truncated', { count: rows.length })}` : ''),
-		sqlResponse: rows.length > 0 ? JSON.stringify(rows) : undefined,
-		sources,
-		timestamp: Date.now(),
-	};
+type ChatViewProps = {
+	/**
+	 * The conversation is shown as it was kept, with no way to ask: the
+	 * system's agent chat is where a member asks.
+	 */
+	readOnly?: boolean;
 };
 
-export const ChatView = () => {
+export const ChatView = ({ readOnly = false }: ChatViewProps = {}) => {
 	const navigate = useNavigate();
 	const { pathname } = useLocation();
 	const [searchParams] = useSearchParams();
@@ -86,7 +66,6 @@ export const ChatView = () => {
 	const [messageListLoading, setMessageListLoading] = useState<boolean>(focusId != null);
 	// null = still checking; false = semantic layer missing (block the chat area).
 	const [semanticReady, setSemanticReady] = useState<boolean | null>(null);
-	const [runningSavedQuery, setRunningSavedQuery] = useState(false);
 	// The answers that are tiles of the dashboard, by their message's id.
 	const [tiles, setTiles] = useState<ReadonlySet<string>>(new Set());
 	const loadedFocusRef = useRef<string | null>(null);
@@ -362,56 +341,66 @@ export const ChatView = () => {
 		handleSend,
 	]);
 
-	// Not a chat turn: the transcript shows it, the conversation does not keep it.
+	// Asked as it is written, a starting question is answered by its saved
+	// query and kept as a turn, so the next question can refer to it.
 	const handlePickQuestion = useCallback(
-		async (question: CustomAnalysis) => {
-			setMessages((prev) => [
-				...prev,
-				{
-					id: `asked-${question.id}-${Date.now()}`,
-					role: 'user',
-					content: question.structured_query?.question ?? question.name,
-					timestamp: Date.now(),
-				},
-			]);
-			setRunningSavedQuery(true);
-			const answer = await savedQueryAnswer(question);
-			setRunningSavedQuery(false);
-			setMessages((prev) => [...prev, answer]);
-		},
-		[setMessages],
+		(question: CustomAnalysis) =>
+			void handleSend(question.structured_query?.question ?? question.name),
+		[handleSend],
 	);
 
 	return (
 		<div className="flex h-full bg-background">
-			<ChatSidebar
-				conversations={conversations}
-				activeId={activeConvId}
-				onSelect={handleSelectConversation}
-				onNewChat={handleNewChat}
-				onRename={handleRename}
-				onDelete={handleDelete}
-				isOpen={sidebarOpen}
-				onToggle={() => setSidebarOpen((o) => !o)}
-				sidebarLoading={sidebarLoading}
-			/>
+			{!readOnly && (
+				<ChatSidebar
+					conversations={conversations}
+					activeId={activeConvId}
+					onSelect={handleSelectConversation}
+					onNewChat={handleNewChat}
+					onRename={handleRename}
+					onDelete={handleDelete}
+					isOpen={sidebarOpen}
+					onToggle={() => setSidebarOpen((o) => !o)}
+					sidebarLoading={sidebarLoading}
+				/>
+			)}
 
 			<main className="flex min-w-0 flex-1 flex-col">
-				<div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 lg:hidden">
-					<Button
-						theme={ButtonTheme.Secondary}
-						size={Size.SMALL}
-						onClick={() => setSidebarOpen(true)}
-						aria-expanded={sidebarOpen}
-					>
-						<Icon name={IconName.ChatBubble} />
-						{t('chat.sidebar.conversations')}
-					</Button>
-					<Button theme={ButtonTheme.Secondary} size={Size.SMALL} onClick={handleNewChat}>
-						<Icon name={IconName.Plus} />
-						{t('chat.sidebar.newChat')}
-					</Button>
-				</div>
+				{readOnly ? (
+					<div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2">
+						<Button
+							theme={ButtonTheme.Secondary}
+							size={Size.SMALL}
+							onClick={() => navigate(pathname)}
+						>
+							<Icon name={IconName.ChatBubble} />
+							{t('chat.agent.backToChat')}
+						</Button>
+						<p className="text-xs text-muted-foreground">
+							{t('chat.agent.keptConversation')}
+						</p>
+					</div>
+				) : (
+					<div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 lg:hidden">
+						<Button
+							theme={ButtonTheme.Secondary}
+							size={Size.SMALL}
+							onClick={() => setSidebarOpen(true)}
+							aria-expanded={sidebarOpen}
+						>
+							<Icon name={IconName.ChatBubble} />
+							{t('chat.sidebar.conversations')}
+						</Button>
+						<Button
+							theme={ButtonTheme.Secondary}
+							size={Size.SMALL}
+							onClick={handleNewChat}
+						>
+							<Icon name={IconName.Plus} />
+							{t('chat.sidebar.newChat')}
+						</Button>
+					</div>
+				)}
 				{semanticReady == null ? (
 					<div className="flex flex-1 items-center justify-center">
 						<Spinner
@@ -425,7 +414,7 @@ export const ChatView = () => {
 					<>
 						<MessageList
 							messages={messages}
-							isLoading={isLoading || runningSavedQuery}
+							isLoading={isLoading}
 							steps={steps}
 							liveSql={liveSql}
 							messageListLoading={messageListLoading}
@@ -440,18 +429,22 @@ export const ChatView = () => {
 									: undefined
 							}
 							starter={
-								<StartingQuestions
-									disabled={isLoading || runningSavedQuery}
-									onPick={(question) => void handlePickQuestion(question)}
-								/>
+								readOnly ? undefined : (
+									<StartingQuestions
+										disabled={isLoading}
+										onPick={handlePickQuestion}
+									/>
+								)
 							}
 						/>
 
-						<ChatInput
-							onSend={handleSend}
-							onStop={stopGeneration}
-							isLoading={isLoading}
-						/>
+						{!readOnly && (
+							<ChatInput
+								onSend={handleSend}
+								onStop={stopGeneration}
+								isLoading={isLoading}
+							/>
+						)}
 					</>
 				)}
 			</main>

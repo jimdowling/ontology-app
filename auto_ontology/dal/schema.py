@@ -674,11 +674,21 @@ metric_drafts = _table(
     ),
 )
 
+#: The alteration that adds the columns of a file's deletion to
+#: ``document_requests``.
+DOCUMENT_DELETE_STEP = "alter:document_requests:delete"
+
 # What an owner asked of one document of the system (HWORKS-3942 plan D11,
 # D12), which its documents job reads on its next run: a scan of its pages
 # without text, kept until no page is due, and the kinds it is read as,
 # which replace its entry's until changed again. Keyed by the document id,
 # the 32-hex key of its project-relative path.
+#
+# And the deletion of its file (HWORKS-4183): who asked for it and when,
+# what of the document stays in the system without its file
+# (``delete_keeps``, of ``passages`` and ``statements``), and when the job
+# deleted the file. A row whose file is deleted is what keeps the later runs
+# from taking out what stays, so it lasts while anything does.
 document_requests = _table(
     "document_requests",
     Column("document_id", String(32), primary_key=True),
@@ -691,6 +701,24 @@ document_requests = _table(
     Column("kinds_set_at", UTCDateTime, nullable=True),
     Column(
         "updated_at", UTCDateTime, nullable=False, server_default=_NOW, onupdate=utcnow
+    ),
+    Column(
+        "delete_requested_by", ID, nullable=True, info={ADDED_BY: DOCUMENT_DELETE_STEP}
+    ),
+    Column(
+        "delete_requested_at",
+        UTCDateTime,
+        nullable=True,
+        info={ADDED_BY: DOCUMENT_DELETE_STEP},
+    ),
+    Column(
+        "delete_keeps", JSONList(), nullable=True, info={ADDED_BY: DOCUMENT_DELETE_STEP}
+    ),
+    Column(
+        "file_deleted_at",
+        UTCDateTime,
+        nullable=True,
+        info={ADDED_BY: DOCUMENT_DELETE_STEP},
     ),
 )
 
@@ -861,6 +889,7 @@ __all__ = [
     "CONVERSATION_NODE_SUBJECT",
     "CONVERSATION_NODE_TIMESTAMP",
     "CONVERSATION_SEMANTIC_ROLES",
+    "DOCUMENT_DELETE_STEP",
     "DROPPED_BY",
     "GROUP_ROLE_ADMIN",
     "GROUP_ROLE_VIEWER",

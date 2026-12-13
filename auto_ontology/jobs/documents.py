@@ -40,6 +40,20 @@ and is not read under the broader entry, unless Hopsworks answered that the
 member who added its own entry may not read it, its entry's path or a
 directory between them, when it loses them.
 
+A file an owner asked to delete (:func:`~auto_ontology.dal.document_requests.ask_delete`,
+HWORKS-4183) is deleted from the project before the entries are listed, as
+the member who runs the job and under the run's lease, so no run reads it
+half gone, and each deletion is recorded as it is done; a directory is
+never deleted, one the path guard refuses now is left where it is and its
+request dropped, and one that could not be deleted is a failure of the run,
+tried again by the next, its document staying until then. What the request keeps of
+the document then stays as it is though its file is gone: its passages,
+ledger rows and row when it keeps the passages, what it stated in the graph
+when it keeps the statements. The rest goes as a missing file's does, and
+with nothing kept its requests go too. A document whose file was deleted is
+never extracted again, and it is a file like any other once one is at its
+path again.
+
 Pages without a text layer are scanned where the file's entry says
 ``scan: true``, ``--scan`` names the file (its path or document id) or an
 owner asked for a scan of it (:mod:`auto_ontology.dal.document_requests`),
@@ -202,6 +216,7 @@ from auto_ontology.documents.extraction import (
     nearest_by,
 )
 from auto_ontology.documents.extract import reading_order
+from auto_ontology.dal.document_requests import PASSAGES, STATEMENTS
 from auto_ontology.documents.items import GLOSSARY, GUIDE, term_id
 from auto_ontology.documents.writes import DocumentInfo
 from auto_ontology.hopsworks.config import (
@@ -270,6 +285,13 @@ class Report:
     #: The entries whose kinds say ``auto`` this run classified: each
     #: ``path``, the ``kinds`` answered (null for none) and the ``reason``.
     classified: list[dict[str, Any]] = field(default_factory=list)
+    #: Document ids whose file this run deleted as asked, or found gone.
+    files_deleted: list[str] = field(default_factory=list)
+    #: Document ids whose deletion is off: a file is at the path again, or
+    #: the path guard refuses the file now.
+    deletions_off: list[str] = field(default_factory=list)
+    #: Document ids whose file is deleted and of which nothing stays.
+    deletions_done: list[str] = field(default_factory=list)
     seconds: dict[str, float] = field(default_factory=dict)
     #: What the second half did (:func:`extract_and_write`).
     extraction: dict[str, Any] = field(default_factory=dict)
@@ -308,7 +330,9 @@ class DocumentsRun:
     ``embed`` embeds passages, ``vision`` makes the vision reader,
     ``index_hashes`` (directories to path to hash) reads the sync indexes,
     ``requests`` are an owner's requests by document id
-    (:func:`auto_ontology.dal.document_requests.requests`), and ``guard``
+    (:func:`auto_ontology.dal.document_requests.requests`), the deletion of
+    a document's file among them, ``record_deleted`` records by document id
+    that a file is deleted as asked, called as soon as it is, and ``guard``
     the path guard each entry passes before it is listed, by default one
     that opens no member's home. ``classified`` are the entries whose kinds
     say ``auto`` that were classified before, by path
@@ -332,6 +356,7 @@ class DocumentsRun:
         index_hashes: Callable[[list[str]], dict[str, str]] = lambda _: {},
         scan: Sequence[str] = (),
         requests: Mapping[str, Mapping[str, Any]] | None = None,
+        record_deleted: Callable[[str], object] = lambda _: None,
         scan_pages: int = SCAN_PAGES,
         max_bytes: int = MAX_BYTES,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -350,6 +375,7 @@ class DocumentsRun:
         self._index_hashes = index_hashes
         self._scan = set(scan)
         self._requests = dict(requests or {})
+        self._record_deleted = record_deleted
         self._budget = Budget(scan_pages)
         self._max_bytes = max_bytes
         self._now = now
@@ -367,11 +393,59 @@ class DocumentsRun:
         self.entries: dict[str, DocumentsEntry] = {}
         #: The documents read in this run, as read and as stored, by id.
         self.read_documents: dict[str, tuple[ReadDocument, list[PassageRow]]] = {}
+        #: The documents whose file is deleted as an owner asked, by id, with
+        #: what stays of each (of ``document_requests.KEEPS``).
+        self.deleted: dict[str, frozenset[str]] = {
+            identifier: frozenset(request.get("delete_keeps") or ())
+            for identifier, request in self._requests.items()
+            if request.get("file_deleted_at") is not None
+        }
+        #: The documents whose file an owner asked to delete and this run
+        #: could not, by id.
+        self.undeleted: set[str] = set()
 
     # region The run
 
+    def _delete_files(self) -> None:
+        """Delete each file an owner asked to and the job has not deleted
+        yet, and record each deletion as it is done. One the guard refuses
+        now stays, and its deletion is off; one that cannot be deleted
+        fails the run and is tried again by the next, its document read
+        until then as any other, and kept as it is when no entry selects
+        it (:attr:`undeleted`)."""
+        for identifier, request in sorted(self._requests.items()):
+            if (
+                request.get("delete_requested_at") is None
+                or request.get("file_deleted_at") is not None
+            ):
+                continue
+            path = str(request["path"])
+            reason = self._guard.refusal(path)
+            if reason is not None:
+                self.skip(path, f"not deleted: {reason}")
+                self.report.deletions_off.append(identifier)
+                continue
+            try:
+                self.files.delete(path)
+            except Exception as error:
+                logger.exception("Could not delete %s", path)
+                self.report.fail(path, f"not deleted: {type(error).__name__}: {error}")
+                self.undeleted.add(identifier)
+                continue
+            # Recorded before the rest of the run: after a run that ends
+            # early, the next takes a file at the path for a new one.
+            self._record_deleted(identifier)
+            logger.info(
+                "Deleted %s, as %s asked", path, request.get("delete_requested_by")
+            )
+            self.report.files_deleted.append(identifier)
+            self.deleted[identifier] = frozenset(request.get("delete_keeps") or ())
+
     def run(self) -> Report:
         report = self.report
+        started = time.perf_counter()
+        self._delete_files()
+        report.time("delete", started)
         started = time.perf_counter()
         listings: list[tuple[DocumentsEntry, list[FileInfo]]] = []
         unlisted: list[DocumentsEntry] = []
@@ -418,6 +492,10 @@ class DocumentsRun:
                 continue
             chosen[path] = (info, self._as_asked(path, entry))
         self.entries = {path: entry for path, (_, entry) in chosen.items()}
+        for path in chosen:
+            # A file is at the path again: a document like any other.
+            if self.deleted.pop(document_id(path), None) is not None:
+                report.deletions_off.append(document_id(path))
         stored = self.store.documents()
         ledgers: dict[str, list[PageRecord]] = {}
         for record in self.store.pages():
@@ -460,6 +538,13 @@ class DocumentsRun:
         started = time.perf_counter()
         for identifier, row in stored.items():
             if row.path in chosen or row.path in deferred or owned(row.path, unlisted):
+                continue
+            if identifier in self.undeleted:
+                # The run that deletes its file takes out what was not
+                # asked to stay.
+                continue
+            if PASSAGES in self.deleted.get(identifier, ()):
+                # Its file was deleted and its passages asked to stay.
                 continue
             report.passages_deleted += self.store.delete_document(identifier)
             report.removed += 1
@@ -1109,10 +1194,14 @@ def extract_and_write(
     history: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """The second half of ``run``, on the bound graph: take the documents
-    that are gone or failed out of it, extract the readable ones whose
+    that are gone or failed out of it, but one whose file was deleted with
+    its statements asked to stay (:attr:`DocumentsRun.deleted`) or could not
+    be deleted (:attr:`DocumentsRun.undeleted`), extract the
+    readable ones whose
     statements are not of their current version, within ``budget`` model
     calls, in the order ``history`` (the ``extraction`` of recent run
-    reports, oldest first) gives, and write them. One
+    reports, oldest first) gives, and write them; a document whose file was
+    deleted is not readable, whatever stays of it. One
     :meth:`DocumentsRun.stored_refusal` refuses is named in the run
     report's ``skipped`` instead and keeps its statements. Returns the run
     report's ``extraction``, whose ``compile_inputs_changed`` says whether
@@ -1125,10 +1214,24 @@ def extract_and_write(
     readable = {
         i: row
         for i, row in rows.items()
-        if row.status == "read" and {GLOSSARY, GUIDE} & set(_kinds(row))
+        if row.status == "read"
+        and {GLOSSARY, GUIDE} & set(_kinds(row))
+        and i not in run.deleted
     }
     done = graph.extracted()
-    removed = graph.remove_documents([i for i in done if i not in readable])
+    gone = [
+        i
+        for i in done
+        if i not in readable
+        and i not in run.undeleted
+        and STATEMENTS not in run.deleted.get(i, ())
+    ]
+    removed = graph.remove_documents(gone)
+    # Nothing stays of these: neither their rows, taken out by the run, nor
+    # their statements, taken out above.
+    run.report.deletions_done = sorted(
+        i for i, keeps in run.deleted.items() if not keeps
+    )
     last_failed, was_held = _history(history)
     waiting = sorted(
         (
@@ -1191,7 +1294,7 @@ def extract_and_write(
         "kept_certified": counts.certified,
         "kept_rejected": counts.rejected,
         "removed": counts.removed + removed.removed,
-        "documents_removed": len([i for i in done if i not in readable]),
+        "documents_removed": len(gone),
         "cycles": counts.cycles,
         "skipped": dict(counts.skipped),
         "compile_inputs_changed": changed,
@@ -1426,6 +1529,9 @@ def main(argv: list[str]) -> int:
                 index_hashes=IndexHashes(features, project.name).hashes,
                 scan=args.scan if number == 1 else [],
                 requests=asked,
+                record_deleted=lambda identifier: document_requests.files_deleted(
+                    [identifier]
+                ),
                 scan_pages=args.scan_pages,
                 max_bytes=args.max_bytes,
                 guard=configured(),
@@ -1437,6 +1543,7 @@ def main(argv: list[str]) -> int:
             )
             report = run.run()
             document_requests.scans_done(report.scans_done)
+            document_requests.undo_delete(report.deletions_off)
             configured_record().documents_groups(list(store.names.values()), VERSION)
             with pipeline("documents", JOB_LEASE_WAIT_SECONDS) as published:
                 start = changes.mark()
@@ -1448,6 +1555,9 @@ def main(argv: list[str]) -> int:
                     history=recent_extractions(system_directory()),
                 )
                 publish_changes(published, "documents", start)
+            # Once the graph without them is published: a run that failed
+            # before finds the requests again and takes out what is left.
+            document_requests.forget(report.deletions_done)
         # After the leases are released, which the compile job takes in its own
         # pod, and after the publication was accepted.
         report.compile = start_compile(

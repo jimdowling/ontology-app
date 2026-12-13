@@ -253,6 +253,21 @@ def test_a_path_the_dataset_api_finds_nothing_at_lists_no_file(monkeypatch) -> N
             listed.list("Resources/docs/a.md")
 
 
+def test_a_file_is_deleted_and_a_directory_never(monkeypatch) -> None:
+    files = Files()
+    files.put("Resources/docs/a.md", b"a")
+    files.put("Resources/docs/deep/b.md", b"b")
+    listed, _ = dataset_files(monkeypatch, files)
+
+    assert listed.delete("Resources/docs/a.md") is True
+    assert files.deleted == ["Resources/docs/a.md"]
+    # Gone already: nothing to delete, and no error.
+    assert listed.delete("Resources/docs/a.md") is False
+    with pytest.raises(ValueError, match="is a directory"):
+        listed.delete("Resources/docs")
+    assert "Resources/docs/deep/b.md" in files.files
+
+
 def test_a_top_level_dataset_is_listed_as_the_directory_it_is(monkeypatch) -> None:
     """The dataset API answers the stat of a top-level dataset with its
     inode's attributes only when asked for them."""

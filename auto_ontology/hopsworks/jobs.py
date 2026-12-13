@@ -72,7 +72,8 @@ ACTIVE_STATES = frozenset(
 
 
 class UnknownJobError(KeyError):
-    """``ontology.yaml`` names no job for that pipeline step."""
+    """``ontology.yaml`` names no job for that pipeline step, or the project
+    has no job of the name it gives."""
 
 
 def _api() -> Any:
@@ -87,7 +88,10 @@ def _job(step: str) -> Any:
     name = current().jobs.get(step)
     if not name:
         raise UnknownJobError(step)
-    return _api().get_job(name)
+    found = _api().get_job(name)
+    if found is None:
+        raise UnknownJobError(step)
+    return found
 
 
 def _latest(job: Any) -> Any | None:
@@ -143,7 +147,8 @@ def start_pipeline_job(step: str, args: str | None = None) -> bool:
     Returns whether a run was started. A step of
     :data:`~auto_ontology.hopsworks.launch.CONFIG_REQUIRED` is run with its
     arguments as checked, its defaults and ``args`` after them. Raises
-    :class:`UnknownJobError` for a step ``ontology.yaml`` does not name,
+    :class:`UnknownJobError` for a step ``ontology.yaml`` does not name or
+    whose job the project does not have,
     :class:`SetupError` for a step of ``CONFIG_REQUIRED`` whose arguments do
     not name one ``ontology.yaml`` (:func:`_config_argument`) and for a job
     that is not this system's (:func:`_foreign`), and whatever the

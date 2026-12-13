@@ -49,6 +49,8 @@ from typing import Any
 import anyio
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy import func, literal_column, select
 
 from auto_ontology.dal.types import new_id
@@ -508,6 +510,26 @@ def store_unavailable(request: Request, error: Exception) -> JSONResponse:
     )
 
 
+#: Seconds a caller is told to wait while RonDB cannot be reached: a data
+#: node or the MySQL server restarting is back within a few.
+DATABASE_RETRY_SECONDS = 5
+
+
+def database_unreachable(request: Request, error: Exception) -> JSONResponse:
+    """503 with ``Retry-After``: RonDB refused or dropped the connection, or
+    none came free in the pool, and a later request may pass. The driver's
+    message names hosts and accounts, so it is logged and not answered."""
+    logger.warning("%s %s: %s", request.method, request.url.path, error)
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": "The app's database cannot be reached right now: try "
+            f"again in {DATABASE_RETRY_SECONDS} s"
+        },
+        headers={"Retry-After": str(DATABASE_RETRY_SECONDS)},
+    )
+
+
 def checkpoint_broken(request: Request, error: CheckpointError) -> JSONResponse:
     """500: a checkpoint does not match its manifest."""
     logger.error("%s %s: %s", request.method, request.url.path, error)
@@ -520,8 +542,12 @@ def checkpoint_broken(request: Request, error: CheckpointError) -> JSONResponse:
 def register_handlers(app: FastAPI) -> None:
     """Answer the store's refusals: :class:`LeaseHeldError` 423,
     :class:`HeadMovedError`, :class:`ServiceStoppedError` and
-    :class:`LeaseLostError` 503, :class:`CheckpointError` 500."""
+    :class:`LeaseLostError` 503, :class:`CheckpointError` 500; and RonDB's,
+    which holds the graph's history beside the operational tables: a
+    connection it refused or dropped, or a pool with none free, 503."""
     app.add_exception_handler(LeaseHeldError, lease_held)  # type: ignore[arg-type]
     for unavailable in (HeadMovedError, ServiceStoppedError, LeaseLostError):
         app.add_exception_handler(unavailable, store_unavailable)  # type: ignore[arg-type]
+    for unreachable in (OperationalError, InterfaceError, PoolTimeoutError):
+        app.add_exception_handler(unreachable, database_unreachable)
     app.add_exception_handler(CheckpointError, checkpoint_broken)  # type: ignore[arg-type]

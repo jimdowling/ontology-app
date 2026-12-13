@@ -18,7 +18,7 @@ const readSettings = async () => {
 	return {
 		enabled: compilation.enabled,
 		probingEnabled: probing.enabled,
-		hasDatabases: !sources.error && sources.length > 0,
+		hasDatabases: !sources.error && sources.some((source) => source.database_name != null),
 	};
 };
 

@@ -1189,11 +1189,37 @@ def configured_stage() -> SourcesStage:
     from auto_ontology.hopsworks.trino_reader import TrinoReader, trino_connection
 
     store = configured_feature_store()
-    own = os.environ.get("ONTOLOGY_OWN_TABLES")
     return SourcesStage(
         store=store,
         trino=TrinoReader(store.name, (), trino_connection()),
         record=configured_record(),
         describe=load().describe_tables,
-        own_tables=re.compile(own) if own else None,
+        own_tables=_own_tables(),
+    )
+
+
+def _own_tables() -> re.Pattern[str] | None:
+    own = os.environ.get("ONTOLOGY_OWN_TABLES")
+    return re.compile(own) if own else None
+
+
+class _NotGiven:
+    """Stands for the Trino and the record of a stage that only lists."""
+
+    def __getattr__(self, name: str) -> Any:
+        raise RuntimeError(f"a stage that only lists has no {name}")
+
+
+def listing_stage() -> SourcesStage:
+    """The stage of the system the process runs for, as its Hopsworks login,
+    for what it lists and selects alone (:meth:`SourcesStage.tables`,
+    :meth:`SourcesStage.selects`, :meth:`SourcesStage.every_group`): it runs
+    no statement, creates no catalog and records nothing."""
+    from auto_ontology.hopsworks.feature_groups import configured_feature_store
+
+    return SourcesStage(
+        store=configured_feature_store(),
+        trino=_NotGiven(),
+        record=_NotGiven(),
+        own_tables=_own_tables(),
     )

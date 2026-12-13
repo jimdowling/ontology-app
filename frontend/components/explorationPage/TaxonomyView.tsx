@@ -4,6 +4,7 @@
 import { useMemo, useState } from 'react';
 
 import { Icon, IconName } from '@/common/icons';
+import { CommandPanel } from '@/components/commands/CommandPanel';
 import { ReviewStateChip } from '@/components/documents/ReviewStateChip';
 import { CommandTab } from '@/enums/commands';
 import { ReviewState } from '@/enums/documents';
@@ -14,7 +15,6 @@ import type {
 	DocumentGraphNode,
 	DocumentItem,
 } from '@/types/documents';
-import { CommandPanel } from './CommandPanel';
 import { statementLabel } from './ExplorationSemantic';
 import { PANEL_CARD_CLASS, StatementCard } from './StatementCard';
 

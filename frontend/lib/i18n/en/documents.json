@@ -80,10 +80,58 @@
 		"one": "{count} statement",
 		"other": "{count} statements"
 	},
+	"documents.delete.action": "Delete files",
+	"documents.delete.alsoDelete": "Also delete what was extracted from them:",
+	"documents.delete.confirmTitle": {
+		"one": "Delete {count} file?",
+		"other": "Delete {count} files?"
+	},
+	"documents.delete.counting": "Counting what goes with the files...",
+	"documents.delete.deletingTitle": {
+		"one": "{count} file to be deleted",
+		"other": "{count} files to be deleted"
+	},
+	"documents.delete.failed": "The files could not be deleted.",
+	"documents.delete.fileNotDeleted": "It was not deleted.",
+	"documents.delete.filesGo": {
+		"one": "{count} file is deleted from the project's file system. This cannot be undone.",
+		"other": "{count} files are deleted from the project's file system. This cannot be undone."
+	},
+	"documents.delete.firstOnly": {
+		"one": "Only the first file of the {chosen} chosen is deleted now; the others stay chosen for the next deletion.",
+		"other": "Only the first {count} files of the {chosen} chosen are deleted now; the others stay chosen for the next deletion."
+	},
+	"documents.delete.jobStarted": "The documents job started and deletes them.",
+	"documents.delete.keptPassages": "its passages in the search index",
+	"documents.delete.keptStatements": "what it states in the ontology",
+	"documents.delete.keptList": "{first} and {second}",
+	"documents.delete.notCounted": "What goes with the files could not be counted.",
+	"documents.delete.passages": "Their passages in the search index",
+	"documents.delete.passagesGo": {
+		"one": "{count} passage leaves the search index.",
+		"other": "{count} passages leave the search index."
+	},
+	"documents.delete.refusedStay": {
+		"one": "{count} file chosen cannot be deleted and stays chosen; the reason is under the list.",
+		"other": "{count} files chosen cannot be deleted and stay chosen; the reason is under the list."
+	},
+	"documents.delete.runUnderWay": "A documents run is under way: it reads the deletion when it is done and deletes them.",
+	"documents.delete.someFailed": {
+		"one": "{count} file not deleted: the reason is under the list. {job}",
+		"other": "{count} files not deleted: the reason is under the list. {job}"
+	},
+	"documents.delete.statements": "What they state in the ontology",
+	"documents.delete.statementsGo": "Leaving the ontology: {statements}.",
+	"documents.delete.statementsGoByKind": "Leaving the ontology: {statements} ({kinds}).",
+	"documents.delete.staysNote": "What you leave unticked stays in the system, cited without a file to open.",
+	"documents.delete.whatGoes": "What goes",
 	"documents.details.askScan": "Ask for a scan",
 	"documents.details.askScanOf": "Ask for a scan of {name}",
 	"documents.details.close": "Close the details of {name}",
 	"documents.details.entry": "Entry",
+	"documents.details.deleteAsked": "{name} asked for the file to be deleted; the next documents run deletes it.",
+	"documents.details.file": "File",
+	"documents.details.fileDeleted": "Deleted on {date}. Staying in the system: {kept}.",
 	"documents.details.extracted": "Extracted",
 	"documents.details.extractedAt": "{date}, extraction version {version}",
 	"documents.details.kindsNotSaved": "The kinds were not saved.",
@@ -224,7 +272,7 @@
 	"documents.kind.other": "Other",
 	"documents.kindFilter.all": "All",
 	"documents.kindFilter.label": "Show the documents read as",
-	"documents.orphans.help": "The next documents run takes these out of the search and the ontology.",
+	"documents.orphans.help": "The next documents run takes these out of the search and the ontology. Of a deleted file, what its deletion kept stays.",
 	"documents.orphans.title": "In no entry",
 	"documents.patterns.edit": "Edit patterns",
 	"documents.patterns.help": "A pattern is matched against a file's path below the directory: {star} also matches {slash}, {question} one character, and matching is case-sensitive.",
@@ -350,6 +398,8 @@
 		"other": "These {count} files make about {passages}: on CPU, the first documents run embeds them in about {minutes}, and extraction reads about {sections} sections a run, so their terms and processes reach the ontology over about {runs}. Their passages are searchable after the first run."
 	},
 	"documents.selection.warningStrong": "{warning} Passages live in the cluster's OpenSearch, whose memory bounds them; ask an administrator first.",
+	"documents.state.deleted": "File deleted",
+	"documents.state.deleting": "File deleted at the next run",
 	"documents.state.failed": "Failed",
 	"documents.state.indexed": "Indexed",
 	"documents.state.pending": "Indexed; extraction pending",

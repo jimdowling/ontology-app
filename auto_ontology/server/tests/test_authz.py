@@ -215,6 +215,11 @@ def test_the_systems_owner_holds_the_cypher_permission_whatever_the_role(
         ("sara", "editor"): False,
         ("olle", "reader"): False,
     }
+    # Deleting documents' files is the owner's alone: no role grants it.
+    assert authz.has_permission(
+        identity.Caller("meb10000", "editor"), "document:delete"
+    )
+    assert not authz.has_permission(identity.Caller("anna", "admin"), "document:delete")
     monkeypatch.delenv(identity.HOME_ENV)
     assert not authz.has_permission(
         identity.Caller("meb10000", "editor"), "cypher:query"

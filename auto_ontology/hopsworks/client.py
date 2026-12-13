@@ -27,6 +27,11 @@ def login() -> Any:
             import hopsworks
 
             _project = hopsworks.login()
+            # The client imports its feature store package at the first use
+            # of a feature store. Two threads doing that at once leave the
+            # package half imported for as long as the process lives, so it
+            # is imported here, under the lock every caller takes first.
+            import hsfs  # noqa: F401
         return _project
 
 

@@ -20,6 +20,9 @@
   "DELETE /api/rules/{}": [
     "tag:manage"
   ],
+  "DELETE /api/sources": [
+    "connection:manage"
+  ],
   "DELETE /api/tags/{}": [
     "tag:manage"
   ],
@@ -28,6 +31,9 @@
   ],
   "GET /api/acronyms": [
     "acronym:read"
+  ],
+  "GET /api/agent-chat": [
+    "chat:use"
   ],
   "GET /api/analytics": [
     "analytics:read"
@@ -160,6 +166,12 @@
   "GET /api/sources": [
     "connection:read"
   ],
+  "GET /api/sources/available/feature-groups": [
+    "connection:manage"
+  ],
+  "GET /api/sources/available/tables": [
+    "connection:manage"
+  ],
   "GET /api/tables/{}": [
     "catalog:read"
   ],
@@ -271,6 +283,9 @@
   "POST /api/documents/classify": [
     "document:manage"
   ],
+  "POST /api/documents/delete": [
+    "document:manage"
+  ],
   "POST /api/documents/entries": [
     "document:manage"
   ],
@@ -322,6 +337,12 @@
   "POST /api/semantic-compilation/trigger": [
     "semanticCompilation:manage"
   ],
+  "POST /api/sources": [
+    "connection:manage"
+  ],
+  "POST /api/sources/ingest": [
+    "connection:manage"
+  ],
   "POST /api/tags": [
     "tag:manage"
   ],
@@ -363,5 +384,8 @@
   ],
   "PUT /api/documents/{}/kinds": [
     "catalog:edit"
+  ],
+  "PUT /api/sources": [
+    "connection:manage"
   ]
 }

@@ -6,15 +6,18 @@ wwi order desk's handbook in the session's store."""
 
 from __future__ import annotations
 
+import dataclasses
 import os
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
 from langchain_core.messages import BaseMessage
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from auto_ontology.dal.tests.builders import Ontology, built
+from auto_ontology.documents.items import ProcessItem, StepItem
+from auto_ontology.retrieval.semantic_chat import graph_queries
 from auto_ontology.server.commands import interpret
 from auto_ontology.server.commands.operations import (
     MAX_OBJECTS,
@@ -61,19 +64,29 @@ class Model:
         return self.answer
 
 
-def taxonomy(*operations: dict[str, Any], not_understood: str | None = None) -> Model:
+def taxonomy(
+    *operations: dict[str, Any],
+    not_understood: str | None = None,
+    question: dict[str, Any] | None = None,
+) -> Model:
     return Model(
         TaxonomyAnswer(
             operations=[TaxonomyOperation(**op) for op in operations],
+            question=question,
             not_understood=not_understood,
         )
     )
 
 
-def processes(*operations: dict[str, Any], not_understood: str | None = None) -> Model:
+def processes(
+    *operations: dict[str, Any],
+    not_understood: str | None = None,
+    question: dict[str, Any] | None = None,
+) -> Model:
     return Model(
         ProcessAnswer(
             operations=[ProcessOperation(**op) for op in operations],
+            question=question,
             not_understood=not_understood,
         )
     )
@@ -211,6 +224,161 @@ def test_a_name_that_matches_nothing_or_several_plans_nothing(
     )
 
 
+def test_a_question_is_answered_from_the_whole_ontology_and_plans_nothing(
+    ontology: Ontology, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handbook = desk.handbook()
+    loading = StepItem(1, "The driver loads the order.", desk.CITED)
+    shipping = ProcessItem("Shipping", (loading,), desk.CITED)
+    desk.write(dataclasses.replace(handbook, processes=[*handbook.processes, shipping]))
+    queries = graph_queries.GraphQueries(hidden=set, search=lambda _text, _labels: [])
+
+    def answer(command: str, **question: Any) -> interpret.Plan:
+        return interpret.interpret(
+            PROCESSES,
+            command,
+            ask=processes(question=question),
+            answering=queries.answer,
+        )
+
+    lacking = answer(
+        "how many processes are missing a role",
+        query="gaps",
+        type="Process",
+        missing="role",
+    )
+    # A model fills the state for a command that names none: it is left out.
+    steps = answer(
+        "which steps have no role",
+        query="gaps",
+        type="steps",
+        missing="role",
+        state="certified",
+    )
+    roles = answer("how many roles are there", query="count", type="Role")
+    certified = answer(
+        "how many certified roles are there",
+        query="count",
+        type="Role",
+        state="certified",
+    )
+    widgets = answer("how many widgets are there", query="count", type="Widget")
+    monkeypatch.setattr(interpret, "LISTED", 2)
+    listed = answer("list the steps", query="list", type="Step")
+
+    assert (lacking.operations, lacking.count) == ([], 0)
+    assert lacking.answer == '1 process has a step with no role: "Shipping".'
+    assert steps.answer == '1 step has no role: "The driver loads the order.".'
+    assert roles.answer == "There are 2 roles."
+    assert certified.answer == "There are no certified roles."
+    assert widgets.answer.startswith(
+        "I cannot answer that: type 'Widget' is none of Term"
+    )
+    assert listed.answer == (
+        "There are 4 steps. Here are 1 to 2, by name; the list is cut there, "
+        'the chat lists the rest: "The driver loads the order.", '
+        '"The packer packs the order.".'
+    )
+
+
+def test_the_members_earlier_commands_are_read_with_the_next_one(
+    ids: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    earlier = [
+        interpret.Turn("how many processes are there", "There is 1 process."),
+        interpret.Turn(
+            "the Packer performs step 1   of Picking",
+            "1 change, 1 object: Apply to make them.",
+            ("Have Packer perform step 1 of Picking",),
+            "cancelled, not made",
+        ),
+        interpret.Turn("x" * 400, "y" * 700),
+    ]
+    model = processes(
+        {"op": "assign_role", "name": "Packer", "process": "Picking", "position": 2}
+    )
+
+    plan = interpret.interpret(
+        PROCESSES, "the same for step 2", earlier=earlier, ask=model
+    )
+    alone = processes({"op": "certify", "target": "process", "process": "Picking"})
+    interpret.interpret(PROCESSES, "certify Picking", ask=alone)
+    monkeypatch.setattr(interpret, "REMEMBERED", 1)
+    last = processes({"op": "certify", "target": "process", "process": "Picking"})
+    interpret.interpret(PROCESSES, "certify Picking", earlier=earlier[:2], ask=last)
+
+    assert [planned.summary for planned in plan.operations] == [
+        "Have Packer perform step 2 of Picking"
+    ]
+    (system, human) = model.asked[0]
+    assert "earlier commands in this view" in system.content
+    assert human.content.endswith(
+        "- Picker (extracted)\n"
+        "Systems (name, review state):\n"
+        "\n"
+        "The member's earlier commands in this view, oldest first:\n"
+        "1. Command: how many processes are there\n"
+        "   Answer: There is 1 process.\n"
+        "2. Command: the Packer performs step 1 of Picking\n"
+        "   Answer: 1 change, 1 object: Apply to make them.\n"
+        "   Changes shown: Have Packer perform step 1 of Picking\n"
+        "   Outcome: cancelled, not made\n"
+        f"3. Command: {'x' * 297}...\n"
+        f"   Answer: {'y' * 597}...\n"
+        "\n"
+        "The command: the same for step 2"
+    )
+    assert "earlier commands in this view, oldest" not in alone.asked[0][1].content
+    kept = last.asked[0][1].content
+    assert "1. Command: the Packer performs" in kept
+    assert "how many processes are there" not in kept
+
+
+def test_a_question_takes_no_free_text_from_the_model() -> None:
+    """A model given a field of text fills it for a command that has none,
+    with a word of the command or the word null."""
+    with pytest.raises(ValidationError):
+        ProcessAnswer(
+            operations=[],
+            question={
+                "query": "gaps",
+                "type": "Step",
+                "missing": "role",
+                "contains": "role",
+            },
+        )
+
+
+def test_a_question_beside_a_change_or_something_else_is_not_answered(
+    ids: dict[str, Any],
+) -> None:
+    question = {"query": "count", "type": "Role"}
+    refused = interpret.interpret(
+        PROCESSES,
+        "how many roles are there, and read the orders table",
+        ask=processes(question=question, not_understood="I cannot read the data."),
+    )
+    changed = interpret.interpret(
+        PROCESSES,
+        "certify Picking and say how many roles there are",
+        ask=processes(
+            {"op": "certify", "target": "process", "process": "Picking"},
+            question=question,
+        ),
+    )
+
+    # A reason the model ended itself gets one full stop, and the refusal
+    # says what the view does take.
+    assert refused.answer.startswith(
+        "I cannot do that: I cannot read the data. Nothing was changed. "
+        "This view takes: add, rename or remove a process, rename or remove a role"
+    )
+    assert refused.answer.endswith(
+        "Terms and their edges are changed in the Taxonomy view."
+    )
+    assert [planned.op for planned in changed.operations] == ["certify"]
+
+
 def test_a_command_outside_the_set_or_unanswered_plans_nothing(
     ids: dict[str, Any],
 ) -> None:
@@ -236,16 +404,21 @@ def test_a_command_outside_the_set_or_unanswered_plans_nothing(
     assert partly.operations == []
 
 
-def test_the_processes_view_without_a_process_answers_without_the_model(
-    ontology: Ontology,
-) -> None:
-    model = processes({"op": "rename_role", "name": "Picker", "text": "Packer"})
+def test_the_first_process_is_added_by_a_command(ontology: Ontology) -> None:
+    model = processes({"op": "add_process", "text": "Returns"})
 
-    plan = interpret.interpret(PROCESSES, "rename the role Picker to Packer", ask=model)
+    plan = interpret.interpret(PROCESSES, "add the process Returns", ask=model)
+    other = interpret.interpret(
+        PROCESSES,
+        "certify all in Picking",
+        ask=processes({"op": "certify_all", "process": "Picking"}),
+    )
 
-    assert plan.operations == []
-    assert plan.answer == interpret.NO_PROCESS
-    assert model.asked == []
+    assert [planned.summary for planned in plan.operations] == [
+        "Add the process Returns"
+    ]
+    assert model.asked[0][1].content.startswith("Roles (name, review state):")
+    assert other.answer == "I found no process 'Picking'. Nothing was changed."
 
 
 def test_each_process_operation_resolves_by_name_number_and_words(
@@ -381,3 +554,17 @@ def test_a_role_rename_to_a_name_taken_is_refused(ids: dict[str, Any]) -> None:
     )
     assert plan.operations == []
     assert "A role named 'packer' exists already." in plan.answer
+
+
+def test_a_name_longer_than_a_preview_holds_is_refused(ids: dict[str, Any]) -> None:
+    long = "Backorder " * 21
+
+    plan = interpret.interpret(
+        TAXONOMY, "add it", ask=taxonomy({"op": "add_term", "name": long})
+    )
+
+    assert plan.operations == []
+    assert plan.answer == (
+        "A name of the command is longer than 200 characters, or a text longer "
+        "than 2000: shorten it. Nothing was changed."
+    )

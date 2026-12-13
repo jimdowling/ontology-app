@@ -22,12 +22,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from auto_ontology.dal import terms as terms_dal
 from auto_ontology.dal.types import new_id, utcnow
-from auto_ontology.documents.items import CERTIFIED, REJECTED
+from auto_ontology.documents.items import (
+    CERTIFIED,
+    REJECTED,
+    name_key,
+    role_id,
+    system_id,
+    term_id,
+)
 from auto_ontology.store import cypher, graph_schema
 from auto_ontology.store.context import graph_transaction
 
@@ -35,14 +42,20 @@ TERM = graph_schema.TERM
 PROCESS = graph_schema.PROCESS
 STEP = graph_schema.PROCESS_STEP
 ROLE = graph_schema.ROLE
+SYSTEM = graph_schema.SYSTEM
 RULE = graph_schema.BUSINESS_RULE
 IS_A = graph_schema.IS_A
 PART_OF = graph_schema.PART_OF
 NEXT = graph_schema.NEXT
+PERFORMS = graph_schema.PERFORMS
+USES = graph_schema.USES
 HAS_STEP = graph_schema.HAS_STEP
+#: A suggested question of the Analysis page, which a command decides
+#: through :mod:`auto_ontology.dal.custom_analyses`.
+ANALYSIS = graph_schema.CUSTOM_ANALYSIS
 HIERARCHY = (IS_A, PART_OF)
-NODE_LABELS = (TERM, PROCESS, STEP, ROLE, RULE)
-LINK_KINDS = (IS_A, PART_OF, NEXT)
+NODE_LABELS = (TERM, PROCESS, STEP, ROLE, SYSTEM, RULE)
+LINK_KINDS = (IS_A, PART_OF, NEXT, PERFORMS, USES)
 
 _STATE = "coalesce({}.state, 'extracted')"
 
@@ -60,11 +73,16 @@ def _named(name: str, allowed: tuple[str, ...]) -> str:
 
 def terms() -> list[dict[str, Any]]:
     """Every Term the Terms list shows: ``id``, ``name``, ``synonyms``,
-    ``source`` and ``state``, by name."""
+    ``source``, ``state``, ``description``, ``certified`` (its name and its
+    description both are) and ``glossary`` (the Terms page lists it there,
+    not under data), by name."""
     match, parameters = terms_dal._visible_terms()
     rows = cypher.read(
         f"{match}RETURN t.id AS id, t.name AS name, t.synonyms AS synonyms,\n"
-        "  t.source AS source, t.state AS state\nORDER BY name, id",
+        "  t.source AS source, t.state AS state, t.description AS description,\n"
+        "  coalesce(t.name_certified, false)"
+        " AND coalesce(t.description_certified, false) AS certified,\n"
+        f"  {terms_dal.in_glossary()} AS glossary\nORDER BY name, id",
         **parameters,
     )
     return [{**row, "synonyms": list(row["synonyms"] or [])} for row in rows]
@@ -89,8 +107,8 @@ def hierarchy() -> list[dict[str, Any]]:
 def processes() -> list[dict[str, Any]]:
     """Every process: ``id``, ``name``, ``state``, ``document_id`` and its
     ``steps`` by position, each ``id``, ``position``, ``text``, ``state``,
-    ``stated`` (a document states it) and the ``roles`` performing it
-    (ids); by name."""
+    ``stated`` (a document states it), the ``roles`` performing it and the
+    ``systems`` it uses (ids); by name."""
     found = cypher.read(
         "MATCH (p:Process)\nWHERE p.state IS NOT NULL\n"
         "RETURN p.id AS id, p.name AS name, p.state AS state,\n"
@@ -113,10 +131,19 @@ def processes() -> list[dict[str, Any]]:
         rejected=REJECTED,
     ):
         performing.setdefault(row["step"], []).append(row["role"])
+    using: dict[str, list[str]] = {}
+    for row in cypher.read(
+        "MATCH (s:Step)-[v:USES]->(y:System)\n"
+        f"WHERE {_STATE.format('v')} <> $rejected\n"
+        "RETURN s.id AS step, y.id AS system ORDER BY system",
+        rejected=REJECTED,
+    ):
+        using.setdefault(row["step"], []).append(row["system"])
     for process in found:
         process["steps"] = steps.get(process["id"], [])
         for step in process["steps"]:
             step["roles"] = performing.get(step["id"], [])
+            step["systems"] = using.get(step["id"], [])
     return found
 
 
@@ -125,6 +152,14 @@ def roles() -> list[dict[str, Any]]:
     return cypher.read(
         "MATCH (r:Role)\nWHERE r.state IS NOT NULL\n"
         "RETURN r.id AS id, r.name AS name, r.state AS state\nORDER BY name, id"
+    )
+
+
+def systems() -> list[dict[str, Any]]:
+    """Every system: ``id``, ``name`` and ``state``, by name."""
+    return cypher.read(
+        "MATCH (y:System)\nWHERE y.state IS NOT NULL\n"
+        "RETURN y.id AS id, y.name AS name, y.state AS state\nORDER BY name, id"
     )
 
 
@@ -151,6 +186,20 @@ def rules() -> list[dict[str, Any]]:
         }
         for row in rows
     ]
+
+
+def stands(label: str, node_id: str) -> bool:
+    """Whether the graph holds the node of ``label`` ``node_id`` and it is
+    not rejected."""
+    label = _named(label, NODE_LABELS)
+    return bool(
+        cypher.read(
+            f"MATCH (n:{label} {{id: $id}})\n"
+            "WHERE n.state IS NULL OR n.state <> $rejected\nRETURN n.id AS id",
+            id=node_id,
+            rejected=REJECTED,
+        )
+    )
 
 
 def links_between(
@@ -180,20 +229,21 @@ def fingerprints(objects: Iterable[tuple[str, str]]) -> dict[tuple[str, str], st
     not hold is absent. Raises ``ValueError`` for another kind."""
     wanted: dict[str, list[str]] = {}
     for kind, object_id in objects:
-        _named(kind, (*NODE_LABELS, *LINK_KINDS, HAS_STEP))
+        _named(kind, (*NODE_LABELS, ANALYSIS, *LINK_KINDS, HAS_STEP))
         wanted.setdefault(kind, []).append(object_id)
     found: dict[tuple[str, str], str] = {}
     for kind, ids in wanted.items():
         rows = sorted(set(ids))
         if kind == HAS_STEP:
             facts = _steps_in_order(rows)
-        elif kind in NODE_LABELS:
+        elif kind in (*NODE_LABELS, ANALYSIS):
             facts = {
                 row["id"]: row["facts"]
                 for row in cypher.read_rows(
                     f"UNWIND $rows AS id\nMATCH (n:{kind} {{id: id}})\n"
                     "RETURN n.id AS id, [n.state, n.name, n.text, n.position,\n"
-                    "  n.name_certified, n.description_certified] AS facts",
+                    "  n.name_certified, n.description_certified,\n"
+                    "  n.description] AS facts",
                     rows,
                 )
             }
@@ -402,6 +452,146 @@ def add_step(process: dict[str, Any], text: str, *, by: str | None) -> str:
         cypher.write("CREATE (s:Step) SET s = $props SET s += $prov", props=props)
         add_link(HAS_STEP, (PROCESS, process["id"]), (STEP, step_id), by=by)
     return step_id
+
+
+def add_process(name: str, *, by: str | None) -> str:
+    """A process a person states, certified, with no step yet and of no
+    document; returns its id."""
+    process_id = new_id()
+    props = graph_schema.node(PROCESS).created(
+        {"id": process_id, "name": name, **_decision(CERTIFIED, by)}
+    )
+    with graph_transaction():
+        cypher.write("CREATE (p:Process) SET p = $props SET p += $prov", props=props)
+    return process_id
+
+
+def remove_process(process_id: str, *, by: str | None) -> str | None:
+    """Take out the process ``process_id``: one a document states is
+    rejected, and its steps, which hang on it, are then shown nowhere; one a
+    person added is deleted with its steps. Returns ``"rejected"`` or
+    ``"deleted"``, ``None`` when it is not in the graph."""
+    with graph_transaction():
+        found = cypher.read(
+            "MATCH (p:Process {id: $id})\n"
+            "RETURN EXISTS { MATCH (p)-[:CITES]->(:Document) } AS stated",
+            id=process_id,
+        )
+        if not found:
+            return None
+        if found[0]["stated"]:
+            decide_nodes(PROCESS, [process_id], REJECTED, by=by)
+            return "rejected"
+        cypher.write(
+            "MATCH (:Process {id: $id})-[:HAS_STEP]->(s:Step) DETACH DELETE s",
+            id=process_id,
+        )
+        cypher.write("MATCH (p:Process {id: $id}) DETACH DELETE p", id=process_id)
+    return "deleted"
+
+
+def add_role(name: str, *, by: str | None) -> str:
+    """A role a person states, certified; returns its id, the one a
+    document's statement of the same name has, so that the two are one
+    role. A role the graph holds under the name already is certified as it
+    is."""
+    return _add_named(ROLE, name, roles, role_id(name), by)
+
+
+def add_system(name: str, *, by: str | None) -> str:
+    """A system a person states, as :func:`add_role` states a role."""
+    return _add_named(SYSTEM, name, systems, system_id(name), by)
+
+
+def _add_named(
+    label: str,
+    name: str,
+    held: Callable[[], list[dict[str, Any]]],
+    named: str,
+    by: str | None,
+) -> str:
+    label = _named(label, (ROLE, SYSTEM))
+    key = name_key(name)
+    with graph_transaction():
+        same = [row["id"] for row in held() if name_key(row["name"] or "") == key]
+        if same:
+            rewrite(label, same[0], {}, by=by)
+            return same[0]
+        found = named
+        if cypher.read(f"MATCH (n:{label} {{id: $id}}) RETURN n.id AS id", id=found):
+            # One renamed since keeps the id of its first name.
+            found = new_id()
+        props = graph_schema.node(label).created(
+            {"id": found, "name": name, **_decision(CERTIFIED, by)}
+        )
+        cypher.write(f"CREATE (n:{label}) SET n = $props SET n += $prov", props=props)
+    return found
+
+
+def term_taken(name: str, source: str, *, but: str | None = None) -> bool:
+    """Whether a Term of ``source`` other than ``but`` has the name, which a
+    Term's key takes once per source: a rejected one, which no list shows,
+    among them."""
+    return bool(
+        cypher.read(
+            "MATCH (t:Term)\nWHERE toLower(t.name) = toLower($name)"
+            " AND t.source = $source AND t.id <> $but\nRETURN t.id AS id LIMIT 1",
+            name=name,
+            source=source,
+            but=but or "",
+        )
+    )
+
+
+def add_term(name: str, description: str | None, *, by: str | None) -> str:
+    """A Term a person states, with the source and the id of a document's
+    Term of that name, so that a document that states it later states this
+    one; returns its id. A Term renamed since keeps the id of its first
+    name, and the new one then takes an id of its own, as a role does
+    (:func:`add_role`). It is not yet decided:
+    :func:`auto_ontology.dal.documents.decide_terms` certifies it."""
+    found = term_id(name)
+    if term_held(found) is not None:
+        found = new_id()
+    props = graph_schema.node(TERM).created(
+        {
+            "id": found,
+            "name": name,
+            "description": description,
+            "source": graph_schema.DOCUMENT_SOURCE,
+            "created_by": by,
+        }
+    )
+    with graph_transaction():
+        cypher.write("CREATE (t:Term) SET t = $props SET t += $prov", props=props)
+    return found
+
+
+def term_held(term: str) -> dict[str, Any] | None:
+    """The Term ``term`` as the graph holds it, a rejected one included:
+    ``name`` and ``state``; ``None`` when the graph does not hold it."""
+    found = cypher.read(
+        "MATCH (t:Term {id: $id}) RETURN t.name AS name, t.state AS state", id=term
+    )
+    return found[0] if found else None
+
+
+def term_stated(term: str) -> bool | None:
+    """Whether a document states the Term ``term``; ``None`` when the graph
+    does not hold it."""
+    found = cypher.read(
+        "MATCH (t:Term {id: $id})\n"
+        "RETURN EXISTS { MATCH (t)-[:CITES]->(:Document) } AS stated",
+        id=term,
+    )
+    return bool(found[0]["stated"]) if found else None
+
+
+def delete_term(term: str) -> None:
+    """Delete the Term ``term`` with its relationships: one a person added
+    that no document states."""
+    with graph_transaction():
+        cypher.write("MATCH (t:Term {id: $id}) DETACH DELETE t", id=term)
 
 
 def add_rule(document_id: str | None, text: str, *, by: str | None) -> str:

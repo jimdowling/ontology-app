@@ -21,13 +21,23 @@ export type PlannedOperation = {
 
 export type CommandSkipped = { summary: string; reason: string };
 
+/** One operation of a history entry's preview. */
+export type CommandHistoryOperation = {
+	op: string;
+	/** Cuts a long name or text short. */
+	summary: string;
+	/** The whole new name or text the operation writes; absent from an entry kept before the field. */
+	text?: string | null;
+	count: number;
+};
+
 /** A command of the member's history of a view, with what became of it. */
 export type CommandHistoryEntry = {
 	id: string;
 	tab: CommandTab;
 	command: string;
 	answer: string;
-	operations: { op: string; summary: string; count: number }[];
+	operations: CommandHistoryOperation[];
 	/** Objects the preview changes in all. */
 	count: number;
 	/** What Apply and Cancel name, while the entry is proposed. */

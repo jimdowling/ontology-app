@@ -207,6 +207,21 @@ class Files:
     asked: list[tuple[str, list[str]]] = field(default_factory=list)
     strangers: set[str] = field(default_factory=set)
     down: bool = False
+    #: The files deleted, in order, and those a delete of which fails.
+    deleted: list[str] = field(default_factory=list)
+    undeletable: set[str] = field(default_factory=set)
+
+    def delete(self, path: str) -> bool:
+        if path in self.undeletable:
+            raise ConnectionError(f"deleting {path} failed")
+        own = self.stat(path)
+        if own is None:
+            return False
+        if own.directory:
+            raise ValueError(f"{path} is a directory")
+        del self.files[path]
+        self.deleted.append(path)
+        return True
 
     def stat(self, path: str) -> FileInfo | None:
         if path in self.files:
@@ -349,7 +364,15 @@ class DatasetApi:
                 raise ApiError(member, 500, 110000) from None
             items = [{"path": p, "readable": r} for p, r in found.items()]
             return {"items": items, "count": len(items)}
-        assert method == "GET" and path_params[:3] == ["project", 119, "dataset"]
+        assert path_params[:3] == ["project", 119, "dataset"]
+        if method == "DELETE":
+            (path,) = path_params[3:]
+            if path not in self.files.files:
+                raise ApiError(path)
+            del self.files.files[path]
+            self.files.deleted.append(path)
+            return None
+        assert method == "GET"
         if path_params[3:5] == ["download", "with_auth"]:
             (path,) = path_params[5:]
             assert stream and query_params == {"type": "DATASET"}

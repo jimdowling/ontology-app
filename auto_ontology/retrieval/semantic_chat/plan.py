@@ -236,8 +236,9 @@ process name in order with their roles and systems, and the business rules \
 stated in the same documents; path, how the item name is related to the \
 item to: through a table two Terms share, as the Terms page relates them, \
 else in at most 4 steps; gaps, the items of type missing a definition, a \
-source, or whose source was lost (missing: definition, source or \
-source_lost).
+source, a role (a Step no role performs, a Process with such a step), or \
+whose source was lost (missing: definition, source, role or source_lost), \
+also when the question asks how many miss it: the answer gives the total.
 - type is one of Term, Acronym, Process, Step, Role, System, BusinessRule, \
 Table, Column, Metric, Document, Database, Schema or Tag: the items \
 counted, listed or checked; for neighbours and path the type of name, and \
@@ -269,7 +270,8 @@ acronyms" is list of Acronym. "What are the steps of the returns process?" \
 is process, name "returns". "What is a frog run related to?" is neighbours, \
 name "frog run", depth 1. "How is a frog run related to a customer?" is \
 path, name "frog run", to "customer". "Which Terms have no definition?" is \
-gaps of Term, missing definition. "How many certified Terms come from the \
+gaps of Term, missing definition. "How many processes are missing a \
+role?" is gaps of Process, missing role. "How many certified Terms come from the \
 order guide?" is count of Term, state certified, document "order guide". \
 "What does backorder mean?" is information. "How many orders were placed?" \
 is a metric_query.

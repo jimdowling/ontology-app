@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 # SPDX-License-Identifier: Apache-2.0
 
-"""A member's text commands in the Taxonomy and Processes views: proposed,
-then applied on confirmation, each kept in the member's history of the view
-(HWORKS-3744)."""
+"""A member's text commands in the Taxonomy and Processes views and on the
+Terms and Analysis pages: proposed, then applied on confirmation, each kept
+in the member's history of the view (HWORKS-3744)."""
 
 from __future__ import annotations
 
@@ -20,7 +20,8 @@ from auto_ontology.dal import command_history as history
 from auto_ontology.server import graph_binding
 from auto_ontology.server.commands import apply as applying
 from auto_ontology.server.commands import interpret as interpreting
-from auto_ontology.server.commands.operations import Tab
+from auto_ontology.server.authz import current_caller, has_permission
+from auto_ontology.server.commands.operations import ANALYSIS, Tab
 from auto_ontology.server.commands.previews import (
     GONE,
     Applying,
@@ -38,14 +39,17 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 _previews_made = threading.Lock()
 
-TAB_QUERY = Query(description="The view: taxonomy or processes.")
+TAB_QUERY = Query(description="The view: taxonomy, processes, terms or analysis.")
+#: What deciding a suggested question takes on the Analysis page's own
+#: routes, and so in its commands.
+ANALYSIS_PERMISSION = "analysis:manage"
 
 #: What an entry reads when its apply's write was made and the app stopped,
 #: or failed, before it recorded whether the graph accepted it.
 UNKNOWN = "unknown"
 UNKNOWN_REASON = (
-    "The app stopped before it recorded the outcome: look at the Taxonomy or "
-    "Processes view before asking again."
+    "The app stopped before it recorded the outcome: look at the view before "
+    "asking again."
 )
 
 
@@ -94,6 +98,11 @@ class OperationSummary(BaseModel):
     op: str
     summary: str
     count: int
+    text: str | None = Field(
+        default=None,
+        description="The whole new name or text the operation writes, which "
+        "``summary`` cuts short.",
+    )
 
 
 class SkippedOperation(BaseModel):
@@ -160,6 +169,18 @@ class ClearResponse(BaseModel):
 
 #: What the entry of a command stopped while it was read says.
 STOPPED = "Stopped while it was being read: nothing was changed."
+#: What became of an earlier command's changes, as the next command's
+#: interpretation reads it, by the state of its entry.
+_OUTCOMES = {
+    history.PROPOSED: "shown, not applied yet",
+    history.APPLYING: "being applied",
+    history.APPLIED: "applied",
+    "unknown": "unknown: the view shows whether they were made",
+    history.CANCELLED: "cancelled, not made",
+    history.REFUSED: "refused, not made",
+    history.STALE: "not made: something they read had changed",
+    history.EXPIRED: "expired, not made",
+}
 
 
 @dataclass
@@ -229,6 +250,18 @@ def _previews(request: Request) -> Previews:
     return previews
 
 
+def _may_use(request: Request, tab: str) -> None:
+    """403 unless the caller may use the commands of the view ``tab``: those
+    of the Analysis page decide suggested questions, which takes
+    :data:`ANALYSIS_PERMISSION` beside what every commands route takes."""
+    if tab == ANALYSIS and not has_permission(
+        current_caller(request), ANALYSIS_PERMISSION
+    ):
+        raise HTTPException(
+            status_code=403, detail=f"Missing permission: {ANALYSIS_PERMISSION}"
+        )
+
+
 def _system(request: Request) -> str:
     service = getattr(request.app.state, "graph", None)
     return service.lineage.system if service is not None else ""
@@ -284,27 +317,72 @@ def _entry(
     )
 
 
+def _remembered(
+    request: Request, member: str | None, system: str, tab: str
+) -> list[interpreting.Turn]:
+    """The caller's last commands in the view ``tab``, oldest first, as the
+    interpretation of the next one reads them; a command stopped while it
+    was read is none of them."""
+    previews = _previews(request)
+    held = previews.held(member=member, system=system, tab=tab)
+    claimed = previews.applying(member=member, system=system, tab=tab)
+    rows = history.entries(member or "", system, tab, limit=interpreting.REMEMBERED)
+    accepted = _accepted(request, rows)
+    turns: list[interpreting.Turn] = []
+    for row in reversed(rows):
+        entry = _entry(row, held, claimed, accepted)
+        if not entry.answer and not entry.operations:
+            continue
+        outcome = _OUTCOMES[entry.state]
+        if entry.skipped:
+            outcome += "; skipped: " + "; ".join(
+                f"{skipped.summary} ({skipped.reason})" for skipped in entry.skipped
+            )
+        turns.append(
+            interpreting.Turn(
+                command=entry.command,
+                answer=entry.answer,
+                changes=tuple(operation.summary for operation in entry.operations),
+                outcome=outcome,
+            )
+        )
+    return turns
+
+
 @router.post("/commands/interpret", response_model=InterpretResponse)
 def interpret_command(request: Request, body: CommandRequest) -> InterpretResponse:
-    """Propose what a command asks of the Taxonomy or the Processes view,
-    without writing anything to the ontology.
+    """Propose what a command asks of the Taxonomy or the Processes view, or
+    of the Terms or the Analysis page, without writing anything to the
+    ontology.
 
     The system's strong model maps ``command`` to operations of the view's
     closed set, given the names and states of what the view shows; the
     names are resolved to ids against the graph. ``answer`` is the chat's
     reply; ``operations`` the preview, each with its ``summary``, what it
     changes (``targets``) and ``count``, empty when the command asks for
-    something outside the set, the model did not answer, a name matches
-    nothing or several objects, which ``answer`` says with the candidates,
-    or the Processes view has no process yet. ``count`` is the objects
+    something outside the set, the model did not answer, or a name matches
+    nothing or several objects, which ``answer`` says with the candidates.
+    ``count`` is the objects
     changed in all, each once, a step whose number changes among them, at
     most 200. ``preview`` is the id that ``POST /api/commands/apply`` takes,
     ``null`` without operations: the app holds the preview for the caller
     and the view for 15 minutes.
 
+    A command that asks what the ontology holds and changes nothing (how
+    many items of a type there are, which, or which lack a definition, a
+    source or a role) is answered in ``answer`` from the whole ontology, by
+    one of the graph queries the chat answers the ontology's structure
+    with, and has no operations and no preview.
+
+    The model is also given the caller's last 10 commands in the view, as
+    ``GET /api/commands/history`` keeps them, each with its answer, the
+    summaries of its preview and what became of it, so that a command can
+    refer to an earlier one ("the same for step 2"). ``DELETE
+    /api/commands/history`` makes the next command start afresh.
+
     ``entry`` is the command as the caller's history of the view keeps it
     (``GET /api/commands/history``): ``proposed`` with its preview,
-    ``refused`` without one.
+    ``refused`` without one, a question that was answered among them.
 
     With ``request_id``, ``POST /api/commands/stop`` stops the command while
     it is read: the answer is then 409, and neither a preview nor an entry
@@ -313,12 +391,43 @@ def interpret_command(request: Request, body: CommandRequest) -> InterpretRespon
 
     Taxonomy: add_edge, remove_edge (IS_A or PART_OF between two Terms),
     certify and reject a Term or an edge, certify_all and reject_all the
-    statements shown that nobody decided. Processes: rename_role,
-    edit_text of a process or a step, certify and reject a process, step,
-    role or rule, certify_all and reject_all in a process or everywhere,
-    add_step, remove_step, move_step, link_steps and unlink_steps (a NEXT
-    from one step to another), add_rule, edit_rule and remove_rule.
+    statements shown that nobody decided, add_term (certified, with its
+    definition when given), rename_term, define_term and remove_term (a
+    Term compile makes for a table cannot be removed). Processes:
+    rename_role, edit_text of a process or a step, certify and reject a
+    process, step, role, system or rule, certify_all and reject_all in a
+    process or everywhere, add_step (with the role that performs it and the
+    system it uses, when the command says them), remove_step, move_step,
+    link_steps and unlink_steps (a NEXT from one step to another), add_rule,
+    edit_rule and remove_rule, assign_role and unassign_role (a role
+    performs a step, or no longer does; assign_role adds a role no role has
+    the name of), remove_role, assign_system, unassign_system,
+    rename_system and remove_system (the same for the systems a step
+    uses), add_process (a process of no document, which add_step fills)
+    and remove_process. What a document states is rejected when it is
+    removed, so that reading the document again does not bring it back;
+    what a person added is deleted, a process with its steps.
+
+    Terms (the Terms page): certify and reject a Term, certify_all the
+    Terms not certified yet and reject_all those a document made that nobody
+    decided, each of the glossary or of the Terms from data alone when the
+    command says so, and add_term, rename_term, define_term and remove_term
+    as in the Taxonomy view; a Term from data cannot be rejected or removed.
+    Analysis (the Analysis page): certify and reject a suggested question,
+    certify_all and reject_all those nobody decided. A command of the
+    Analysis page takes ``analysis:manage`` too, as deciding a suggested
+    question does: 403 without it.
+
+    On those two pages a command can also ask to have one item explained
+    ("explain Backorder to me"): ``answer`` then says what the ontology
+    holds of it, a Term's list, review, definition, other names and what it
+    is related to, a suggested question's state, description and what its
+    query reads, written by the app from the ontology and not by the model;
+    it has no operations and no preview. A command of the Analysis page
+    that asks how many suggested questions there are, or which, in a state
+    or all those listed, is answered the same way.
     """
+    _may_use(request, body.tab)
     member = resolve_internal_user(request, required=False)
     system = _system(request)
     readings = _readings(request)
@@ -327,7 +436,12 @@ def interpret_command(request: Request, body: CommandRequest) -> InterpretRespon
             body.request_id, _Reading(member, system, body.tab, body.command)
         )
     try:
-        plan = interpreting.interpret(body.tab, body.command, selected=body.process_id)
+        plan = interpreting.interpret(
+            body.tab,
+            body.command,
+            selected=body.process_id,
+            earlier=_remembered(request, member, system, body.tab),
+        )
     finally:
         stopped = body.request_id is not None and not readings.end(body.request_id)
     if stopped:
@@ -350,7 +464,7 @@ def interpret_command(request: Request, body: CommandRequest) -> InterpretRespon
         command=body.command,
         answer=plan.answer,
         operations=[
-            {"op": op.op, "summary": op.summary, "count": op.count}
+            {"op": op.op, "summary": op.summary, "count": op.count, "text": op.text}
             for op in plan.operations
         ],
         objects=plan.count,
@@ -396,7 +510,14 @@ def apply_command(request: Request, body: ApplyRequest) -> dict[str, Any]:
     ``proposed`` again when it fails; ``expired`` for an id the app does
     not hold, ``stale`` for a 409 on a changed object, ``refused`` for a
     422.
+
+    Once the write is accepted, a Term the command added, renamed, defined
+    or removed has its search vector brought up to date, and a decision on
+    a suggested question starts the compile job's publication of the saved
+    queries, as the Terms and Analysis pages' own edits do. 403 for a
+    command of the Analysis page without ``analysis:manage``.
     """
+    _may_use(request, body.tab)
     previews = _previews(request)
     member = resolve_internal_user(request, required=False)
     thread = {"username": member or "", "system": _system(request), "tab": body.tab}
@@ -515,6 +636,7 @@ def cancel_command(request: Request, body: ApplyRequest) -> dict[str, Any]:
     history of the view ``tab``. 409 when the app does not hold it for the
     caller and the view, as for an apply: the entry is then ``expired``;
     409 too, saying so, while it is being applied."""
+    _may_use(request, body.tab)
     previews = _previews(request)
     member = resolve_internal_user(request, required=False)
     thread = {"username": member or "", "system": _system(request), "tab": body.tab}
@@ -540,6 +662,7 @@ def stop_command(request: Request, body: StopRequest) -> StopResponse:
     was stopped. ``stopped`` is false, and nothing changes, when no command
     is being read under the id: one whose answer came first included. 403
     for another member's command."""
+    _may_use(request, body.tab)
     member = resolve_internal_user(request, required=False)
     reading = _readings(request).stop(body.request_id, member)
     if reading is None:
@@ -576,7 +699,10 @@ def command_history(
     graph's history does not say it did. A preview is held for 15 minutes
     and not across a restart of the app; a proposed entry whose preview is
     not held any more is ``expired``, and nothing was changed. The newest
-    200 entries of a member's view are kept. ``total`` counts them."""
+    200 entries of a member's view are kept. ``total`` counts them. An
+    operation's ``text`` is the whole new name or text it writes, where
+    ``summary`` cuts a long one short."""
+    _may_use(request, tab)
     member = resolve_internal_user(request, required=False)
     system = _system(request)
     previews = _previews(request)
@@ -610,6 +736,7 @@ def clear_command_history(request: Request, tab: Tab = TAB_QUERY) -> ClearRespon
     """Delete the caller's own commands in the view ``tab``, and drop the
     previews held for them: none of them can be applied after. ``deleted``
     counts the entries."""
+    _may_use(request, tab)
     member = resolve_internal_user(request, required=False)
     system = _system(request)
     _previews(request).drop_thread(member=member, system=system, tab=tab)

@@ -22,9 +22,14 @@ export const meQuery = () =>
 		retry: false,
 	});
 
-/** Admins hold every permission, whatever list the backend sends. */
+/**
+ * Admins hold every permission a role grants, whatever list the backend sends;
+ * `DocumentDelete`, which no role grants, is held only when the list has it.
+ */
 export const hasPermission = (me: Me | undefined, permission: Permission): boolean =>
-	me != null && (me.role === Role.Admin || me.permissions.includes(permission));
+	me != null &&
+	((me.role === Role.Admin && permission !== Permission.DocumentDelete) ||
+		me.permissions.includes(permission));
 
 /**
  * The caller's identity and role. `can` and `isAdmin` answer false until it

@@ -312,7 +312,7 @@ describe('the Processes view', () => {
 		expect(container.querySelectorAll('section')).toHaveLength(0);
 		expect(
 			screen.getByText(
-				'No process yet: the documents job adds the processes your documents describe, and you change them in Commands.',
+				'No process yet: the documents job adds the processes your documents describe, and you add and change them in Commands.',
 			),
 		).toBeTruthy();
 		cleanup();

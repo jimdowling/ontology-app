@@ -48,6 +48,31 @@
         "title": "AcronymUpdate",
         "type": "object"
       },
+      "AgentChatStatus": {
+        "description": "Whether the chat of the system's agent deployment is served, and where.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "AgentChatStatus",
+        "type": "object"
+      },
       "AnswerSources": {
         "additionalProperties": true,
         "description": "Where one answer came from and when.\n\n``ontology_generation`` names the ontology the answer was read from: with\nthe ontology in the graph store, the checkpoint id of the accepted\ngeneration the answering chat worker read; otherwise the graph checkpoint\npublished when the question was asked; null when none is published.\n``entity_resolutions`` are the names in the question resolved to entities\nbefore the agent ran; ``entity_resolution_skipped`` says why that lookup,\nor its part by embedding, did not run, null when it ran or had nothing to\nlook up. ``passages`` are the passages of the system's documents the\nanswer cites, in the order of their numbers, then those the query was\nplanned with; empty for an answer that rests on no document and for a\nturn stored before documents were cited.",
@@ -182,7 +207,9 @@
           "tab": {
             "enum": [
               "taxonomy",
-              "processes"
+              "processes",
+              "terms",
+              "analysis"
             ],
             "title": "Tab",
             "type": "string"
@@ -193,6 +220,52 @@
           "preview"
         ],
         "title": "ApplyRequest",
+        "type": "object"
+      },
+      "AvailableFeatureGroup": {
+        "properties": {
+          "kind": {
+            "description": "`cached`, `stream` or `external`.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "selected": {
+            "description": "Whether the `feature_groups` entry of `ontology.yaml` picks it, or with `all` does not leave its name out.",
+            "title": "Selected",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "kind",
+          "selected"
+        ],
+        "title": "AvailableFeatureGroup",
+        "type": "object"
+      },
+      "AvailableFeatureGroups": {
+        "properties": {
+          "feature_groups": {
+            "items": {
+              "$ref": "#/components/schemas/AvailableFeatureGroup"
+            },
+            "title": "Feature Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "feature_groups"
+        ],
+        "title": "AvailableFeatureGroups",
         "type": "object"
       },
       "AvailableFile": {
@@ -228,6 +301,92 @@
           "change"
         ],
         "title": "AvailableFile",
+        "type": "object"
+      },
+      "AvailableTable": {
+        "properties": {
+          "name": {
+            "description": "The table as a list of tables names it: its name, or `<schema>.<table>` where the name alone fits several.",
+            "title": "Name",
+            "type": "string"
+          },
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The schema of the data source that holds it.",
+            "title": "Schema"
+          },
+          "selected": {
+            "description": "Whether the data source's entry in `ontology.yaml` selects it.",
+            "title": "Selected",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "schema",
+          "selected"
+        ],
+        "title": "AvailableTable",
+        "type": "object"
+      },
+      "AvailableTables": {
+        "properties": {
+          "data_source": {
+            "title": "Data Source",
+            "type": "string"
+          },
+          "database": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The database whose tables are listed: the one asked for, or the only one; null where one has to be chosen.",
+            "title": "Database"
+          },
+          "databases": {
+            "description": "The databases the data source lists.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Databases",
+            "type": "array"
+          },
+          "tables": {
+            "description": "The tables a source over the database may select, by name; none of the system's own.",
+            "items": {
+              "$ref": "#/components/schemas/AvailableTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          },
+          "unlisted": {
+            "description": "The tables the data source's entry in `ontology.yaml` names that are not among `tables`: of another database, gone from the data source, or not offered to a source. An entry made of `tables` alone selects them no longer.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Unlisted",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data_source",
+          "databases",
+          "database",
+          "tables",
+          "unlisted"
+        ],
+        "title": "AvailableTables",
         "type": "object"
       },
       "ChatCancelResponse": {
@@ -1188,7 +1347,9 @@
           "tab": {
             "enum": [
               "taxonomy",
-              "processes"
+              "processes",
+              "terms",
+              "analysis"
             ],
             "title": "Tab",
             "type": "string"
@@ -2103,6 +2264,60 @@
         "title": "DataResponse[dict[str, list[ZoneChip]]]",
         "type": "object"
       },
+      "DataSourceBody": {
+        "additionalProperties": false,
+        "description": "Tables of a Hopsworks data source.",
+        "properties": {
+          "data_source": {
+            "description": "The data source's name in Hopsworks.",
+            "minLength": 1,
+            "title": "Data Source",
+            "type": "string"
+          },
+          "database": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The database of the data source to list. Needed with every table (`all`) where the data source lists several.",
+            "title": "Database"
+          },
+          "exclude": {
+            "description": "Only with `all`: names or shell-style patterns (`tmp_*`) of the tables left out, matched against a table's name and its `<schema>.<table>`.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude",
+            "type": "array"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "const": "all",
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ],
+            "default": "all",
+            "description": "`all` for every table of the database, or the tables' names, each as `<schema>.<table>` where the name alone fits several.",
+            "title": "Tables"
+          }
+        },
+        "required": [
+          "data_source"
+        ],
+        "title": "DataSourceBody",
+        "type": "object"
+      },
       "DatabaseSummary": {
         "additionalProperties": true,
         "description": "One catalog database. ``schemas`` is always empty \u2014 the tree is lazy.",
@@ -2167,6 +2382,107 @@
           "id"
         ],
         "title": "DatabaseSummary",
+        "type": "object"
+      },
+      "DeleteBody": {
+        "additionalProperties": false,
+        "description": "Documents whose files to delete from the project, by ``ids`` or\n``paths``, 1 to 200 in all. ``extracted`` names what was extracted from\nthem that goes with the files: ``passages``, their passages in the\npassages feature group and the vector index, with their page ledger and\ntheir row; and ``statements``, what they stated in the ontology. What\nit leaves out stays in the system without the file. ``dry_run`` says\nwhat would go, and changes nothing.",
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "extracted": {
+            "items": {
+              "enum": [
+                "passages",
+                "statements"
+              ],
+              "type": "string"
+            },
+            "title": "Extracted",
+            "type": "array"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Ids",
+            "type": "array"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Paths",
+            "type": "array"
+          }
+        },
+        "title": "DeleteBody",
+        "type": "object"
+      },
+      "Deletion": {
+        "properties": {
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RemovalCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "extracted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Extracted",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileDeletion"
+            },
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dry_run",
+          "extracted",
+          "files"
+        ],
+        "title": "Deletion",
+        "type": "object"
+      },
+      "DeletionResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Deletion"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentsJobView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "DeletionResponse",
         "type": "object"
       },
       "DocumentCitation": {
@@ -2871,7 +3187,7 @@
       },
       "DocumentSummary": {
         "additionalProperties": true,
-        "description": "A document of the system: one the documents job read, or one the\ngraph holds statements of (HWORKS-3942).\n\n``kinds`` are what the next run reads it as: an owner's\n(``kinds_set_by`` names who), or its ``documents`` entry's as\n``ontology.yaml`` has it now, or what the app classified an entry whose\nkinds say ``auto`` as (``app_classification``, set when no owner chose\nits kinds), or, when no entry covers it any more, what the last run\nread it as. ``status`` is ``read`` or\n``failed`` with ``error``. ``pages`` is a PDF's page count (0 for other\nformats), of which ``pages_with_text`` have a text layer and the rest\nare ``pages_scanned``, ``pages_failed`` (a scan that failed) or\n``pages_skipped``; the page counts, ``passages`` and ``read_at`` are\nnull when the documents feature group cannot be read or the job has\nnot read the document. ``scan_requested`` says a scan was asked for\nthat the next run does. ``items`` counts its statements by state.\n``state`` is ``indexed``, ``pending`` (its statements wait for a run\nto extract them), ``failed`` or ``removing`` (the next run takes it\nout), null when the feature group cannot be read; ``extracted_at`` and\n``extraction_version`` say when and how its statements were extracted.\n``link`` opens the file in the Hopsworks file browser, as a citation's\ndoes; null when the project is not known.",
+        "description": "A document of the system: one the documents job read, or one the\ngraph holds statements of (HWORKS-3942).\n\n``kinds`` are what the next run reads it as: an owner's\n(``kinds_set_by`` names who), or its ``documents`` entry's as\n``ontology.yaml`` has it now, or what the app classified an entry whose\nkinds say ``auto`` as (``app_classification``, set when no owner chose\nits kinds), or, when no entry covers it any more, what the last run\nread it as. ``status`` is ``read`` or\n``failed`` with ``error``. ``pages`` is a PDF's page count (0 for other\nformats), of which ``pages_with_text`` have a text layer and the rest\nare ``pages_scanned``, ``pages_failed`` (a scan that failed) or\n``pages_skipped``; the page counts, ``passages`` and ``read_at`` are\nnull when the documents feature group cannot be read or the job has\nnot read the document. ``scan_requested`` says a scan was asked for\nthat the next run does. ``items`` counts its statements by state.\n``state`` is ``indexed``, ``pending`` (its statements wait for a run\nto extract them), ``failed``, ``removing`` (the next run takes it\nout), ``deleting`` (an owner asked for its file to be deleted, which\nthe next run does) or ``deleted`` (its file is deleted, and ``kept``\nsays what stays of it: ``passages``, ``statements`` or both), null when\nthe feature group cannot be read; ``delete_requested_by`` and ``_at``\nsay who asked for the deletion and when, ``file_deleted_at`` when the\nfile went; ``extracted_at`` and\n``extraction_version`` say when and how its statements were extracted.\n``link`` opens the file in the Hopsworks file browser, as a citation's\ndoes; null when the project is not known or the file is deleted.",
         "properties": {
           "app_classification": {
             "anyOf": [
@@ -2882,6 +3198,29 @@
                 "type": "null"
               }
             ]
+          },
+          "delete_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delete Requested At"
+          },
+          "delete_requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delete Requested By"
           },
           "error": {
             "anyOf": [
@@ -2917,6 +3256,18 @@
             ],
             "title": "Extraction Version"
           },
+          "file_deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Deleted At"
+          },
           "format": {
             "anyOf": [
               {
@@ -2938,6 +3289,20 @@
             },
             "title": "Items",
             "type": "object"
+          },
+          "kept": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kept"
           },
           "kinds": {
             "items": {
@@ -4113,6 +4478,62 @@
         "title": "ExplorationRelatedNodes",
         "type": "object"
       },
+      "FeatureGroupPick": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "FeatureGroupPick",
+        "type": "object"
+      },
+      "FeatureGroupsBody": {
+        "additionalProperties": false,
+        "description": "Feature groups of the system's feature store.",
+        "properties": {
+          "exclude": {
+            "description": "Only with `all`: names or shell-style patterns of the feature groups left out.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude",
+            "type": "array"
+          },
+          "feature_groups": {
+            "anyOf": [
+              {
+                "const": "all",
+                "type": "string"
+              },
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FeatureGroupPick"
+                },
+                "type": "array"
+              }
+            ],
+            "description": "`all` for every feature group, or the ones picked.",
+            "title": "Feature Groups"
+          }
+        },
+        "required": [
+          "feature_groups"
+        ],
+        "title": "FeatureGroupsBody",
+        "type": "object"
+      },
       "FileClass": {
         "properties": {
           "kinds": {
@@ -4238,6 +4659,83 @@
           "data"
         ],
         "title": "FileCountResponse",
+        "type": "object"
+      },
+      "FileDeletion": {
+        "description": "One document asked for, by the id or path it was asked by\n(``asked``): whether its file ``deletes``, and why not when it does not;\n``kept`` is what stays of it, less than asked when an earlier deletion\nof the same file let more go; with ``dry_run`` and its passages going,\nhow many leave the passages feature group and the vector index.",
+        "properties": {
+          "asked": {
+            "title": "Asked",
+            "type": "string"
+          },
+          "deletes": {
+            "title": "Deletes",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "kept": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kept"
+          },
+          "passages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passages"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "asked",
+          "deletes"
+        ],
+        "title": "FileDeletion",
         "type": "object"
       },
       "FilePatterns": {
@@ -4772,7 +5270,9 @@
           "tab": {
             "enum": [
               "taxonomy",
-              "processes"
+              "processes",
+              "terms",
+              "analysis"
             ],
             "title": "Tab",
             "type": "string"
@@ -4836,6 +5336,51 @@
           "id"
         ],
         "title": "IdRef",
+        "type": "object"
+      },
+      "IngestJob": {
+        "description": "What became of starting the ingest job.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why no run could be started.",
+            "title": "Error"
+          },
+          "running": {
+            "description": "Whether a run is queued or under way: the one started, or an earlier one, which read `ontology.yaml` before this request.",
+            "title": "Running",
+            "type": "boolean"
+          },
+          "started": {
+            "description": "Whether this request started a run.",
+            "title": "Started",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "started",
+          "running"
+        ],
+        "title": "IngestJob",
+        "type": "object"
+      },
+      "IngestStarted": {
+        "properties": {
+          "ingest": {
+            "$ref": "#/components/schemas/IngestJob"
+          }
+        },
+        "required": [
+          "ingest"
+        ],
+        "title": "IngestStarted",
         "type": "object"
       },
       "InterpretResponse": {
@@ -5485,6 +6030,18 @@
           "summary": {
             "title": "Summary",
             "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The whole new name or text the operation writes, which ``summary`` cuts short.",
+            "title": "Text"
           }
         },
         "required": [
@@ -6925,6 +7482,73 @@
         "title": "SourcePassageItem",
         "type": "object"
       },
+      "SourceRow": {
+        "description": "A source as ``ontology.yaml`` names it or as the catalog holds it.",
+        "properties": {
+          "configured": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The entry `ontology.yaml` has now; null when it names the source no longer, and for the feature groups another entry stands for (`source.implied_by`).",
+            "title": "Configured"
+          },
+          "database_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The feature store it is filed under; null until it is ingested.",
+            "title": "Database Name"
+          },
+          "schema": {
+            "description": "The catalog schema: the data source's name, or `feature_groups`.",
+            "title": "Schema",
+            "type": "string"
+          },
+          "source": {
+            "additionalProperties": true,
+            "description": "The entry the catalog was ingested from; for a source not ingested yet, the entry `ontology.yaml` has.",
+            "title": "Source",
+            "type": "object"
+          },
+          "state": {
+            "description": "`ingested`: the catalog holds what `ontology.yaml` names. `added`, `changed`, `removed`: `ontology.yaml` was changed since, and the ingest job's next run adds the source, takes its new selection in, or removes it.",
+            "enum": [
+              "ingested",
+              "added",
+              "changed",
+              "removed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tables": {
+            "description": "The tables the catalog holds of it.",
+            "title": "Tables",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "schema",
+          "database_name",
+          "tables",
+          "source",
+          "configured",
+          "state"
+        ],
+        "title": "SourceRow",
+        "type": "object"
+      },
       "SourceSemanticQuery": {
         "additionalProperties": true,
         "description": "What an answer asked of the system's semantic project: a saved query,\nor the query chat wrote. ``build`` is the build that answered, null when\nit could not be read.\n\nFor chat, ``kind`` is ``metric_query``, ``listing``, ``draft`` (no metric\nfits; a metric was drafted), ``no_metric_fits``, ``no_dimension`` (no\ndimension or join for this; ``missing`` says what), ``information`` (an\nanswer from the ontology itself), ``document`` (an answer from the\nsystem's documents alone, HWORKS-3942), ``redraw`` (an earlier result\nshown again another way, from its rows), ``about_result`` (an answer\nabout an earlier result, from its rows), ``no_earlier_turn`` (nothing\nearlier to refer to), ``graph`` (an answer from one of the app's fixed\ngraph queries of the ontology; ``graph`` says which) or ``refused``;\n``request`` the query\n(metrics, group-bys, filters, time range); ``sql`` what the gateway\nplanned, the statement Trino ran; ``rows`` how many it returned, ``cut``\nwhether the answer keeps fewer, ``truncated`` whether the gateway's cap\ncut them, ``cache`` ``hit``, ``miss`` or ``bypass``, ``served_from``\nan export the rows were read from, and ``draft`` the drafted metric of a\n``draft``.",
@@ -7168,6 +7792,28 @@
         "title": "SourceSemanticQuery",
         "type": "object"
       },
+      "SourcesWritten": {
+        "properties": {
+          "ingest": {
+            "$ref": "#/components/schemas/IngestJob"
+          },
+          "sources": {
+            "description": "The entries `ontology.yaml` has now: its data sources, then its feature groups as one entry.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sources",
+          "ingest"
+        ],
+        "title": "SourcesWritten",
+        "type": "object"
+      },
       "SpellingSplit": {
         "properties": {
           "column_name": {
@@ -7249,7 +7895,9 @@
           "tab": {
             "enum": [
               "taxonomy",
-              "processes"
+              "processes",
+              "terms",
+              "analysis"
             ],
             "title": "Tab",
             "type": "string"
@@ -9332,6 +9980,28 @@
         ]
       }
     },
+    "/api/agent-chat": {
+      "get": {
+        "description": "Whether the system's agent deployment has a chat app that serves, and\nits address relative to this app: a Hopsworks app beside this one. The\napp's Chat page frames it. Without one, the app's own chat page answers\nthrough ``POST /api/chat/completions``.",
+        "operationId": "agent_chat_status_api_agent_chat_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentChatStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Agent Chat Status",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/analytics": {
       "get": {
         "description": "Questions asked in the last 30 days, newest first, with who asked them.",
@@ -9604,7 +10274,7 @@
     },
     "/api/commands/apply": {
       "post": {
-        "description": "Write the operations of the preview ``preview`` of\n``POST /api/commands/interpret`` as the caller, in one write of the\nontology, published once.\n\nOnly a preview the app holds is written, one made for the caller in\nthe view ``tab``: 409 for any other id, an expired one (after 15\nminutes), a cancelled one or one made before the app restarted, and the\nanswer says to ask again; 409 too, saying so, while an earlier Apply of\nit is being applied. Each object the preview read is checked first, a\nprocess's steps in their order among them: 409 when one changed since,\nand nothing is written. An operation the graph no longer allows, such as\nan IS_A or a PART_OF that would close a cycle, added or certified again\nafter a rejection, is skipped with its reason. ``done`` lists the\nsummaries of the operations written, ``skipped`` the others with the\nreason. What a command adds, renames or rewrites is certified as the\ncaller's; removing what a document states rejects it, so the document\ndoes not state it again; removing what a person added deletes it. A\npreview is written once. 422 above 200 objects changed; 423 while a job\nholds the ontology, and the preview can be applied again later, as\nafter any write that fails.\n\nThe caller's history of the view keeps what became of the command:\n``applying`` from the moment its write is made, then ``applied`` with\nthe generation that write was published in once it is accepted, or\n``proposed`` again when it fails; ``expired`` for an id the app does\nnot hold, ``stale`` for a 409 on a changed object, ``refused`` for a\n422.",
+        "description": "Write the operations of the preview ``preview`` of\n``POST /api/commands/interpret`` as the caller, in one write of the\nontology, published once.\n\nOnly a preview the app holds is written, one made for the caller in\nthe view ``tab``: 409 for any other id, an expired one (after 15\nminutes), a cancelled one or one made before the app restarted, and the\nanswer says to ask again; 409 too, saying so, while an earlier Apply of\nit is being applied. Each object the preview read is checked first, a\nprocess's steps in their order among them: 409 when one changed since,\nand nothing is written. An operation the graph no longer allows, such as\nan IS_A or a PART_OF that would close a cycle, added or certified again\nafter a rejection, is skipped with its reason. ``done`` lists the\nsummaries of the operations written, ``skipped`` the others with the\nreason. What a command adds, renames or rewrites is certified as the\ncaller's; removing what a document states rejects it, so the document\ndoes not state it again; removing what a person added deletes it. A\npreview is written once. 422 above 200 objects changed; 423 while a job\nholds the ontology, and the preview can be applied again later, as\nafter any write that fails.\n\nThe caller's history of the view keeps what became of the command:\n``applying`` from the moment its write is made, then ``applied`` with\nthe generation that write was published in once it is accepted, or\n``proposed`` again when it fails; ``expired`` for an id the app does\nnot hold, ``stale`` for a 409 on a changed object, ``refused`` for a\n422.\n\nOnce the write is accepted, a Term the command added, renamed, defined\nor removed has its search vector brought up to date, and a decision on\na suggested question starts the compile job's publication of the saved\nqueries, as the Terms and Analysis pages' own edits do. 403 for a\ncommand of the Analysis page without ``analysis:manage``.",
         "operationId": "apply_command_api_commands_apply_post",
         "requestBody": {
           "content": {
@@ -9696,15 +10366,17 @@
         "operationId": "clear_command_history_api_commands_history_delete",
         "parameters": [
           {
-            "description": "The view: taxonomy or processes.",
+            "description": "The view: taxonomy, processes, terms or analysis.",
             "in": "query",
             "name": "tab",
             "required": true,
             "schema": {
-              "description": "The view: taxonomy or processes.",
+              "description": "The view: taxonomy, processes, terms or analysis.",
               "enum": [
                 "taxonomy",
-                "processes"
+                "processes",
+                "terms",
+                "analysis"
               ],
               "title": "Tab",
               "type": "string"
@@ -9739,19 +10411,21 @@
         ]
       },
       "get": {
-        "description": "One page of the caller's own commands in the view ``tab``, newest\nfirst, each with the chat's answer, the summaries of the operations its\npreview showed and what became of it: ``proposed`` (``preview`` names\nit for Apply and Cancel), ``applying`` while its write is made,\n``applied`` with ``generation``, ``done`` and ``skipped``,\n``cancelled``, ``refused``, ``stale`` or ``expired`` with ``reason``,\nand ``unknown`` with ``reason`` when the app stopped, or failed to\nrecord it, before it knew whether the graph accepted the write and the\ngraph's history does not say it did. A preview is held for 15 minutes\nand not across a restart of the app; a proposed entry whose preview is\nnot held any more is ``expired``, and nothing was changed. The newest\n200 entries of a member's view are kept. ``total`` counts them.",
+        "description": "One page of the caller's own commands in the view ``tab``, newest\nfirst, each with the chat's answer, the summaries of the operations its\npreview showed and what became of it: ``proposed`` (``preview`` names\nit for Apply and Cancel), ``applying`` while its write is made,\n``applied`` with ``generation``, ``done`` and ``skipped``,\n``cancelled``, ``refused``, ``stale`` or ``expired`` with ``reason``,\nand ``unknown`` with ``reason`` when the app stopped, or failed to\nrecord it, before it knew whether the graph accepted the write and the\ngraph's history does not say it did. A preview is held for 15 minutes\nand not across a restart of the app; a proposed entry whose preview is\nnot held any more is ``expired``, and nothing was changed. The newest\n200 entries of a member's view are kept. ``total`` counts them. An\noperation's ``text`` is the whole new name or text it writes, where\n``summary`` cuts a long one short.",
         "operationId": "command_history_api_commands_history_get",
         "parameters": [
           {
-            "description": "The view: taxonomy or processes.",
+            "description": "The view: taxonomy, processes, terms or analysis.",
             "in": "query",
             "name": "tab",
             "required": true,
             "schema": {
-              "description": "The view: taxonomy or processes.",
+              "description": "The view: taxonomy, processes, terms or analysis.",
               "enum": [
                 "taxonomy",
-                "processes"
+                "processes",
+                "terms",
+                "analysis"
               ],
               "title": "Tab",
               "type": "string"
@@ -9815,7 +10489,7 @@
     },
     "/api/commands/interpret": {
       "post": {
-        "description": "Propose what a command asks of the Taxonomy or the Processes view,\nwithout writing anything to the ontology.\n\nThe system's strong model maps ``command`` to operations of the view's\nclosed set, given the names and states of what the view shows; the\nnames are resolved to ids against the graph. ``answer`` is the chat's\nreply; ``operations`` the preview, each with its ``summary``, what it\nchanges (``targets``) and ``count``, empty when the command asks for\nsomething outside the set, the model did not answer, a name matches\nnothing or several objects, which ``answer`` says with the candidates,\nor the Processes view has no process yet. ``count`` is the objects\nchanged in all, each once, a step whose number changes among them, at\nmost 200. ``preview`` is the id that ``POST /api/commands/apply`` takes,\n``null`` without operations: the app holds the preview for the caller\nand the view for 15 minutes.\n\n``entry`` is the command as the caller's history of the view keeps it\n(``GET /api/commands/history``): ``proposed`` with its preview,\n``refused`` without one.\n\nWith ``request_id``, ``POST /api/commands/stop`` stops the command while\nit is read: the answer is then 409, and neither a preview nor an entry\nis kept for it but the one the stop keeps. 409 too for an id another\ncommand being read holds.\n\nTaxonomy: add_edge, remove_edge (IS_A or PART_OF between two Terms),\ncertify and reject a Term or an edge, certify_all and reject_all the\nstatements shown that nobody decided. Processes: rename_role,\nedit_text of a process or a step, certify and reject a process, step,\nrole or rule, certify_all and reject_all in a process or everywhere,\nadd_step, remove_step, move_step, link_steps and unlink_steps (a NEXT\nfrom one step to another), add_rule, edit_rule and remove_rule.",
+        "description": "Propose what a command asks of the Taxonomy or the Processes view, or\nof the Terms or the Analysis page, without writing anything to the\nontology.\n\nThe system's strong model maps ``command`` to operations of the view's\nclosed set, given the names and states of what the view shows; the\nnames are resolved to ids against the graph. ``answer`` is the chat's\nreply; ``operations`` the preview, each with its ``summary``, what it\nchanges (``targets``) and ``count``, empty when the command asks for\nsomething outside the set, the model did not answer, or a name matches\nnothing or several objects, which ``answer`` says with the candidates.\n``count`` is the objects\nchanged in all, each once, a step whose number changes among them, at\nmost 200. ``preview`` is the id that ``POST /api/commands/apply`` takes,\n``null`` without operations: the app holds the preview for the caller\nand the view for 15 minutes.\n\nA command that asks what the ontology holds and changes nothing (how\nmany items of a type there are, which, or which lack a definition, a\nsource or a role) is answered in ``answer`` from the whole ontology, by\none of the graph queries the chat answers the ontology's structure\nwith, and has no operations and no preview.\n\nThe model is also given the caller's last 10 commands in the view, as\n``GET /api/commands/history`` keeps them, each with its answer, the\nsummaries of its preview and what became of it, so that a command can\nrefer to an earlier one (\"the same for step 2\"). ``DELETE\n/api/commands/history`` makes the next command start afresh.\n\n``entry`` is the command as the caller's history of the view keeps it\n(``GET /api/commands/history``): ``proposed`` with its preview,\n``refused`` without one, a question that was answered among them.\n\nWith ``request_id``, ``POST /api/commands/stop`` stops the command while\nit is read: the answer is then 409, and neither a preview nor an entry\nis kept for it but the one the stop keeps. 409 too for an id another\ncommand being read holds.\n\nTaxonomy: add_edge, remove_edge (IS_A or PART_OF between two Terms),\ncertify and reject a Term or an edge, certify_all and reject_all the\nstatements shown that nobody decided, add_term (certified, with its\ndefinition when given), rename_term, define_term and remove_term (a\nTerm compile makes for a table cannot be removed). Processes:\nrename_role, edit_text of a process or a step, certify and reject a\nprocess, step, role, system or rule, certify_all and reject_all in a\nprocess or everywhere, add_step (with the role that performs it and the\nsystem it uses, when the command says them), remove_step, move_step,\nlink_steps and unlink_steps (a NEXT from one step to another), add_rule,\nedit_rule and remove_rule, assign_role and unassign_role (a role\nperforms a step, or no longer does; assign_role adds a role no role has\nthe name of), remove_role, assign_system, unassign_system,\nrename_system and remove_system (the same for the systems a step\nuses), add_process (a process of no document, which add_step fills)\nand remove_process. What a document states is rejected when it is\nremoved, so that reading the document again does not bring it back;\nwhat a person added is deleted, a process with its steps.\n\nTerms (the Terms page): certify and reject a Term, certify_all the\nTerms not certified yet and reject_all those a document made that nobody\ndecided, each of the glossary or of the Terms from data alone when the\ncommand says so, and add_term, rename_term, define_term and remove_term\nas in the Taxonomy view; a Term from data cannot be rejected or removed.\nAnalysis (the Analysis page): certify and reject a suggested question,\ncertify_all and reject_all those nobody decided. A command of the\nAnalysis page takes ``analysis:manage`` too, as deciding a suggested\nquestion does: 403 without it.\n\nOn those two pages a command can also ask to have one item explained\n(\"explain Backorder to me\"): ``answer`` then says what the ontology\nholds of it, a Term's list, review, definition, other names and what it\nis related to, a suggested question's state, description and what its\nquery reads, written by the app from the ontology and not by the model;\nit has no operations and no preview. A command of the Analysis page\nthat asks how many suggested questions there are, or which, in a state\nor all those listed, is answered the same way.",
         "operationId": "interpret_command_api_commands_interpret_post",
         "requestBody": {
           "content": {
@@ -11288,7 +11962,7 @@
     },
     "/api/documents": {
       "get": {
-        "description": "The system's documents: each one the documents job read, from the\ndocuments feature group, and each one the graph holds statements of,\nby path, but none the path guard refuses now, or whose entry it\nrefuses, which the other routes answer 404 for. A document has its\nkinds (an owner's, ``kinds_set_by``, or its ``documents`` entry's, or,\nfor an entry whose kinds say ``auto``, what the app classified it as,\nwhich ``app_classification`` describes: the model's own reason for a\nfile only to a caller who may read the passages), its status and\nerror, its pages with text, scanned, skipped and failed, its\npassages, whether a scan of it is asked for, and how many of its\nstatements are extracted, certified and, for a caller with\n``catalog:edit``, rejected; its ``state`` (``indexed``, ``pending``\nextraction, ``failed``, or ``removing`` from the ontology at the next\nrun), and when its statements were extracted, at which extraction\nversion. The page counts and the state are null when the feature group\ncannot be read. ``link`` opens the file in the Hopsworks file browser.",
+        "description": "The system's documents: each one the documents job read, from the\ndocuments feature group, and each one the graph holds statements of,\nby path, but none the path guard refuses now, or whose entry it\nrefuses, which the other routes answer 404 for. A document has its\nkinds (an owner's, ``kinds_set_by``, or its ``documents`` entry's, or,\nfor an entry whose kinds say ``auto``, what the app classified it as,\nwhich ``app_classification`` describes: the model's own reason for a\nfile only to a caller who may read the passages), its status and\nerror, its pages with text, scanned, skipped and failed, its\npassages, whether a scan of it is asked for, and how many of its\nstatements are extracted, certified and, for a caller with\n``catalog:edit``, rejected; its ``state`` (``indexed``, ``pending``\nextraction, ``failed``, ``removing`` from the ontology at the next\nrun, ``deleting`` when its file is deleted at the next run, or\n``deleted`` with what was ``kept`` of it), and when its statements were\nextracted, at which extraction\nversion. The page counts and the state are null when the feature group\ncannot be read. ``link`` opens the file in the Hopsworks file browser.",
         "operationId": "list_documents_api_documents_get",
         "responses": {
           "200": {
@@ -11367,6 +12041,48 @@
           }
         },
         "summary": "Count Documents",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/documents/delete": {
+      "post": {
+        "description": "Delete the files of documents from the project: each file asked\nfor, by its document id or path, is deleted by the documents job on its\nnext run, as the system's owner, and is gone from the project for good.\n``extracted`` says what of each document goes with its file: its\n``passages``, out of the passages feature group and the vector index\nwith its page ledger and its row, and its ``statements``, out of the\nontology as for a removed document (one only it stated goes, one other\ndocuments state too loses it as a source, and a certified one stays,\nwithout its source and certified). What ``extracted`` leaves out stays\nin the system without the file, and no later run takes it out: a\ndocument asked for again, its file already deleted, loses what this\nrequest no longer keeps. Until the run, ``GET /api/documents`` shows\neach ``deleting``, and then ``deleted`` with what was ``kept`` while\nsomething is. An entry of a deleted file itself goes from\n``ontology.yaml``; every other entry stays as it is, so a file put at\nthe same path later is read as a new one. The documents job is started\nas for a removal, and ``job.error`` says why it could not be.\n\n``files`` answers each id or path in the order asked: whether its file\n``deletes``, and why not (no such document, or the path guard). A\ndirectory is never deleted.\n\nWith ``dry_run`` nothing changes, and ``counts`` says what would go:\nthe files, and of what ``extracted`` names, their passages, each\nfile's in ``files``, and the statements that leave the graph by kind,\nwith those that stay. A dry run that counts statements holds the\nontology's write while it runs: 423 while a job holds it. One that\ncounts passages answers 503 while the documents feature groups cannot\nbe read.\n\n403 for a member who may not manage documents, and for one other than\nthe system's owner, as whom the job deletes the files; 409 while\n``ontology.yaml`` keeps changing, and nothing is then asked to be\ndeleted; 422 for no or more than 200 files.",
+        "operationId": "delete_documents_api_documents_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Documents",
         "tags": [
           "documents"
         ]
@@ -11823,7 +12539,7 @@
     },
     "/api/documents/remove": {
       "post": {
-        "description": "Take documents out of the index and the ontology: each file asked\nfor, by its document id or path, leaves every ``documents`` entry. An\nentry of the file itself goes, and every other entry that selects it\nleaves it out with an ``exclude`` pattern that matches it alone, which\nits ``removed`` lists too, so no later run reads it; an entry added\nthrough ``POST /api/documents/entries`` that selects it takes those\npatterns out. The file stays in the project. The documents job is then\nstarted, unless a run is open, queued or under way and to read the\nentries again when it is done, which runs again with them\n(:mod:`auto_ontology.jobs.documents`); ``job.error`` says why the job\ncould not be made or started. The run takes the files' passages out of\nthe passages feature group and the vector index and what they stated\nout of the graph, as for a removed entry: a statement only they stated\ngoes, one other documents state too loses them as a source, and a\ncertified one stays, without its source and certified. ``GET\n/api/documents`` shows the files ``removing`` until then.\n\n``files`` answers each id or path in the order asked: whether it\n``leaves``, and why not (no such document, the path guard, or an entry\nthat cannot take the pattern). A file no entry selects already leaves\nand changes nothing.\n\nWith ``dry_run`` nothing changes, and ``counts`` says what the run would\ntake out of the documents that leave, from that same removal run on the\ngraph and then discarded: their passages, each file's in ``files``, and\nthe statements that leave the graph by kind, with those that stay. A dry\nrun holds the ontology's write while it runs: 423 while a job holds it.\n403 for a member who may not manage documents, 409 while\n``ontology.yaml`` keeps changing, 422 for no or more than 200 files.",
+        "description": "Take documents out of the index and the ontology: each file asked\nfor, by its document id or path, leaves every ``documents`` entry. An\nentry of the file itself goes, and every other entry that selects it\nleaves it out with an ``exclude`` pattern that matches it alone, which\nits ``removed`` lists too, so no later run reads it; an entry added\nthrough ``POST /api/documents/entries`` that selects it takes those\npatterns out. The file stays in the project. The documents job is then\nstarted, unless a run is open, queued or under way and to read the\nentries again when it is done, which runs again with them\n(:mod:`auto_ontology.jobs.documents`); ``job.error`` says why the job\ncould not be made or started. The run takes the files' passages out of\nthe passages feature group and the vector index and what they stated\nout of the graph, as for a removed entry: a statement only they stated\ngoes, one other documents state too loses them as a source, and a\ncertified one stays, without its source and certified. ``GET\n/api/documents`` shows the files ``removing`` until then.\n\n``files`` answers each id or path in the order asked: whether it\n``leaves``, and why not (no such document, the path guard, a file\n``POST /api/documents/delete`` deletes, or an entry that cannot take the\npattern). A file no entry selects already leaves and changes nothing.\n\nWith ``dry_run`` nothing changes, and ``counts`` says what the run would\ntake out of the documents that leave, from that same removal run on the\ngraph and then discarded: their passages, each file's in ``files``, and\nthe statements that leave the graph by kind, with those that stay. A dry\nrun holds the ontology's write while it runs: 423 while a job holds it,\nand 503 while the documents feature groups cannot be read, its passages\nnot counted.\n403 for a member who may not manage documents, 409 while\n``ontology.yaml`` keeps changing, 422 for no or more than 200 files.",
         "operationId": "remove_documents_api_documents_remove_post",
         "requestBody": {
           "content": {
@@ -11887,7 +12603,7 @@
     },
     "/api/documents/{document_id}/kinds": {
       "put": {
-        "description": "Read the document, from the documents job's next run on, as\n``kinds``, which that run extracts it as again; null gives it back its\n``documents`` entry's, or, for an entry whose kinds say ``auto``, what\nthe app classified the entry as. ``other`` alone has it searched and never\nextracted. The document returned has the kinds the next run reads it\nas. 404 for an unknown document, 422 for an empty list, another kind\nthan ``glossary``, ``guide`` and ``other``, or ``other`` beside\nanother.",
+        "description": "Read the document, from the documents job's next run on, as\n``kinds``, which that run extracts it as again; null gives it back its\n``documents`` entry's, or, for an entry whose kinds say ``auto``, what\nthe app classified the entry as. ``other`` alone has it searched and never\nextracted. The document returned has the kinds the next run reads it\nas. 404 for an unknown document, 409 for one whose file is deleted or\nabout to be, 422 for an empty list, another kind\nthan ``glossary``, ``guide`` and ``other``, or ``other`` beside\nanother.",
         "operationId": "change_kinds_api_documents__document_id__kinds_put",
         "parameters": [
           {
@@ -11940,7 +12656,7 @@
     },
     "/api/documents/{document_id}/scan": {
       "post": {
-        "description": "Ask, as the caller, for a scan of the document's pages without text:\nthe documents job reads them with ``llm.vision_model`` on its next run,\nwithin its page budget, and a page it scanned is never sent again. 404\nfor an unknown document; 409 with the reason when no model that reads\nimages can be used, or when the document has no page left to scan.",
+        "description": "Ask, as the caller, for a scan of the document's pages without text:\nthe documents job reads them with ``llm.vision_model`` on its next run,\nwithin its page budget, and a page it scanned is never sent again. 404\nfor an unknown document; 409 with the reason when no model that reads\nimages can be used, when the document has no page left to scan, or when\nits file is deleted or about to be.",
         "operationId": "ask_for_a_scan_api_documents__document_id__scan_post",
         "parameters": [
           {
@@ -13513,8 +14229,52 @@
       }
     },
     "/api/sources": {
+      "delete": {
+        "description": "Remove a source from ``ontology.yaml`` and start the ingest job,\nwhich removes its schema from the catalog: its tables and columns with\ntheir descriptions, tags and entity columns, its Term families, the\ncolumn attributes of its tables, and the Terms only its tables\nrepresent; a Term a table of another source represents stays. The\nfeature groups a data source over the project's online database stood\nfor (``source.implied_by``) go with it. Nothing is deleted in\nHopsworks. The compile job, which follows the ingest while semantic\ncompilation is switched on, publishes the semantic layer's generated\ndefinitions again without the tables. Answers the entries the file has\nnow, and whether an ingest run was started. 404 for a source the file\ndoes not name; 409 for its only source, which is not removed, and\nwhile the file keeps changing.",
+        "operationId": "remove_source_api_sources_delete",
+        "parameters": [
+          {
+            "description": "The source's catalog schema: the data source's name, or `feature_groups`.",
+            "in": "query",
+            "name": "schema",
+            "required": true,
+            "schema": {
+              "description": "The source's catalog schema: the data source's name, or `feature_groups`.",
+              "minLength": 1,
+              "title": "Schema",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcesWritten"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Source",
+        "tags": [
+          "sources"
+        ]
+      },
       "get": {
-        "description": "Each source the catalog holds: its schema, the database it is filed\nunder, its number of tables and the ``ontology.yaml`` entry that selected\nit.",
+        "description": "Each source ``ontology.yaml`` names or the catalog holds: its schema,\nthe feature store it is filed under, how many tables the catalog holds\nof it, the entry it was ingested from, the entry ``ontology.yaml`` has\nnow and, in ``state``, whether the two agree or what the ingest job's\nnext run does about it. The sources the catalog holds first, by database\nand schema, then the ones not ingested yet, in the file's order.",
         "operationId": "list_sources_api_sources_get",
         "responses": {
           "200": {
@@ -13522,8 +14282,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/SourceRow"
                   },
                   "title": "Response List Sources Api Sources Get",
                   "type": "array"
@@ -13534,6 +14293,210 @@
           }
         },
         "summary": "List Sources",
+        "tags": [
+          "sources"
+        ]
+      },
+      "post": {
+        "description": "Add a source to ``ontology.yaml`` and start the ingest job, which\nmounts each table of a data source as an external feature group,\ncreating the data source's Trino catalog when the project has none, and\nfiles the source's tables in the catalog; the compile job follows it\nwhile semantic compilation is switched on. Answers the entries the file\nhas now, and whether an ingest run was started. 404 for a data source\nHopsworks does not list; 409 for a source the file names already, whose\ntables ``PUT /api/sources`` changes, and while the file keeps changing;\n422 for a database or a table the data source does not list, a table\nname that fits several, every table of a data source that lists several\ndatabases with none named, a feature group the feature store does not\nhave, and an entry the file's contract refuses.",
+        "operationId": "add_source_api_sources_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DataSourceBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/FeatureGroupsBody"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcesWritten"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Source",
+        "tags": [
+          "sources"
+        ]
+      },
+      "put": {
+        "description": "Replace the entry of a source ``ontology.yaml`` names, the data\nsource of the body's name or the feature groups, with the body: its\ndatabase, its tables and what it leaves out. The ingest job is started.\nA table the new entry selects is added to the catalog as in\n``POST /api/sources``. A table it selects no longer is deleted from the\ncatalog with its columns, their descriptions, tags and entity columns;\nthe Terms and column attributes compiled for it stay in the ontology\nwithout it, and its feature group stays in Hopsworks. Answers the\nentries the file has now, and whether an ingest run was started. 404\nfor a source the file does not name, or a data source Hopsworks does\nnot list; 409 while the file keeps changing; 422 as\n``POST /api/sources``, and for an entry that selects nothing, since\n``DELETE /api/sources`` removes a source.",
+        "operationId": "change_source_api_sources_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DataSourceBody"
+                  },
+                  {
+                    "$ref": "#/components/schemas/FeatureGroupsBody"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcesWritten"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change Source",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/available/feature-groups": {
+      "get": {
+        "description": "Every feature group of the system's feature store but its spine\ngroups, by name and version, each with whether the ``feature_groups``\nentry of ``ontology.yaml`` selects it now. 502 when Hopsworks cannot\nlist them.",
+        "operationId": "list_available_feature_groups_api_sources_available_feature_groups_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvailableFeatureGroups"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Available Feature Groups",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/available/tables": {
+      "get": {
+        "description": "The databases a Hopsworks data source lists and, of ``database`` or\nof the only one it lists, the tables a source may select, each with\nwhether the data source's entry in ``ontology.yaml`` selects it now,\nand the tables that entry names beyond them.\nThe system's own tables are left out and, in the project's online\ndatabase, the tables that hold no data of the project's: an app's, an\nagent's, the platform's. 404 for a data source Hopsworks does not list,\n422 for a database it does not list, 502 when Hopsworks cannot list\nit.",
+        "operationId": "list_available_tables_api_sources_available_tables_get",
+        "parameters": [
+          {
+            "description": "The data source's name in Hopsworks.",
+            "in": "query",
+            "name": "data_source",
+            "required": true,
+            "schema": {
+              "description": "The data source's name in Hopsworks.",
+              "minLength": 1,
+              "title": "Data Source",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The database of the data source to list.",
+            "in": "query",
+            "name": "database",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The database of the data source to list.",
+              "title": "Database"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvailableTables"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Available Tables",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/sources/ingest": {
+      "post": {
+        "description": "Start the ingest job now, so that the sources ``ontology.yaml`` names\nare taken in without waiting for its next scheduled run. Nothing is\nstarted while a run of it is queued or under way, or for a job under\nits name that is not this system's: the answer says which.",
+        "operationId": "run_ingest_api_sources_ingest_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Run Ingest",
         "tags": [
           "sources"
         ]

@@ -47,6 +47,15 @@ it changes the entries so that none selects the files any more, as removing
 an entry does, and the documents job's next run, started at once, takes
 their passages and what they stated out.
 
+Deleting documents' files (``POST /api/documents/delete``, HWORKS-4183) is
+the system's owner's alone, since the documents job deletes them from the
+project as its login, the owner: another Data owner asking would delete with
+the owner's rights what Hopsworks may refuse them. The request is recorded
+(:func:`~auto_ontology.dal.document_requests.ask_delete`) with what of each
+document stays in the system without its file, its passages and what it
+stated in the ontology, both or neither, and the job's next run, started at
+once, deletes the files and takes out what does not stay.
+
 Each route is plain ``def``: FastAPI runs it on a worker thread, away from
 the event loop, as the dataset and jobs API calls block.
 """
@@ -58,7 +67,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -387,6 +396,61 @@ class Removal(BaseModel):
 class RemovalResponse(BaseModel):
     data: Removal
     #: The documents job the removal started; never with ``dry_run``.
+    job: DocumentsJobView | None = None
+
+
+class DeleteBody(BaseModel):
+    """Documents whose files to delete from the project, by ``ids`` or
+    ``paths``, 1 to 200 in all. ``extracted`` names what was extracted from
+    them that goes with the files: ``passages``, their passages in the
+    passages feature group and the vector index, with their page ledger and
+    their row; and ``statements``, what they stated in the ontology. What
+    it leaves out stays in the system without the file. ``dry_run`` says
+    what would go, and changes nothing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[str] = Field(default_factory=list, max_length=MAX_REMOVE)
+    paths: list[str] = Field(default_factory=list, max_length=MAX_REMOVE)
+    extracted: list[Literal["passages", "statements"]] = Field(default_factory=list)
+    dry_run: bool = False
+
+    @model_validator(mode="after")
+    def _named(self) -> DeleteBody:
+        if not 1 <= len(self.ids) + len(self.paths) <= MAX_REMOVE:
+            raise ValueError(f"name 1 to {MAX_REMOVE} documents by id or path")
+        return self
+
+
+class FileDeletion(BaseModel):
+    """One document asked for, by the id or path it was asked by
+    (``asked``): whether its file ``deletes``, and why not when it does not;
+    ``kept`` is what stays of it, less than asked when an earlier deletion
+    of the same file let more go; with ``dry_run`` and its passages going,
+    how many leave the passages feature group and the vector index."""
+
+    asked: str
+    id: str | None = None
+    path: str | None = None
+    deletes: bool
+    reason: str | None = None
+    kept: list[str] | None = None
+    passages: int | None = None
+
+
+class Deletion(BaseModel):
+    dry_run: bool
+    #: What extracted from the files goes with them, as asked.
+    extracted: list[str]
+    files: list[FileDeletion]
+    #: With ``dry_run`` only: ``files`` are the files that delete, and the
+    #: other counts are of what was asked to go with them, zero for the rest.
+    counts: RemovalCounts | None = None
+
+
+class DeletionResponse(BaseModel):
+    data: Deletion
+    #: The documents job the deletion started; never with ``dry_run``.
     job: DocumentsJobView | None = None
 
 
@@ -905,6 +969,18 @@ class _DryRun(Exception):
         self.found = found
 
 
+def _uncounted() -> HTTPException:
+    """503: a dry run cannot say which passages would go while the documents
+    feature groups cannot be read, which is never a count of none."""
+    return HTTPException(
+        status_code=503,
+        detail=(
+            "The documents' passages cannot be counted right now, since the "
+            "documents feature groups cannot be read: try again shortly"
+        ),
+    )
+
+
 @router.post("/documents/remove", response_model=RemovalResponse)
 def remove_documents(request: Request, body: RemoveBody) -> dict:
     """Take documents out of the index and the ontology: each file asked
@@ -925,23 +1001,34 @@ def remove_documents(request: Request, body: RemoveBody) -> dict:
     /api/documents`` shows the files ``removing`` until then.
 
     ``files`` answers each id or path in the order asked: whether it
-    ``leaves``, and why not (no such document, the path guard, or an entry
-    that cannot take the pattern). A file no entry selects already leaves
-    and changes nothing.
+    ``leaves``, and why not (no such document, the path guard, a file
+    ``POST /api/documents/delete`` deletes, or an entry that cannot take the
+    pattern). A file no entry selects already leaves and changes nothing.
 
     With ``dry_run`` nothing changes, and ``counts`` says what the run would
     take out of the documents that leave, from that same removal run on the
     graph and then discarded: their passages, each file's in ``files``, and
     the statements that leave the graph by kind, with those that stay. A dry
-    run holds the ontology's write while it runs: 423 while a job holds it.
+    run holds the ontology's write while it runs: 423 while a job holds it,
+    and 503 while the documents feature groups cannot be read, its passages
+    not counted.
     403 for a member who may not manage documents, 409 while
     ``ontology.yaml`` keeps changing, 422 for no or more than 200 files."""
+    from auto_ontology.dal import document_requests
     from auto_ontology.dal import documents as graph
     from auto_ontology.hopsworks.ontology_yaml import without_files
 
     entries = _config().documents
     guard = _guard()
-    rows = _rows() or {}
+    rows = _rows()
+    if rows is None and body.dry_run:
+        raise _uncounted()
+    rows = rows or {}
+    deleting = {
+        identifier
+        for identifier, asked in document_requests.requests().items()
+        if asked.get("delete_requested_at") is not None
+    }
     with graph_binding.reading(request):
         held = graph.document_paths()
     asked = [(asked, True) for asked in body.ids] + [
@@ -952,11 +1039,17 @@ def remove_documents(request: Request, body: RemoveBody) -> dict:
         identifier = name if by_id else document_id(name.strip().strip("/"))
         row = rows.get(identifier)
         path = row.path if row is not None else held.get(identifier)
-        refused = (
-            "No document has this id or path"
-            if path is None
-            else guarded(path, entries, guard)
-        )
+        if path is None:
+            refused = "No document has this id or path"
+        elif identifier in deleting:
+            # No entry's pattern takes out what a deletion kept: the job keeps
+            # it by the request, whatever the entries say.
+            refused = (
+                "Its file is deleted, or about to be: what stays of it leaves "
+                "with POST /api/documents/delete"
+            )
+        else:
+            refused = guarded(path, entries, guard)
         if path is not None and refused is None:
             try:
                 leaving(path, entries)
@@ -1004,33 +1097,207 @@ def _dry_run(
     counts of what removing them would do: the passages from the document
     store's own removal, the statements from the graph's, in a write that
     is then discarded."""
-    from auto_ontology.dal import documents as graph
-
-    store = _store() if any(i in rows for i in leaves) else None
-    passages: dict[str, int] = {}
-    for identifier in leaves:
-        if store is not None and identifier in rows:
-            passages[identifier] = store.delete_document(identifier, dry_run=True)
-    found = graph.Removal()
-    if leaves:
-        try:
-            with graph_binding.writing(request), graph_binding.transaction():
-                raise _DryRun(graph.take_out(leaves))
-        except _DryRun as dry:
-            found = dry.found
+    passages, counts = _would_go(request, leaves, rows)
     for answer in files:
         if answer["leaves"]:
             answer["passages"] = passages.get(answer["id"], 0)
+    return {"dry_run": True, "files": files, "counts": counts}
+
+
+def _would_go(
+    request: Request,
+    documents: dict[str, str],
+    rows: dict[str, Any],
+    *,
+    passages: bool = True,
+    statements: bool = True,
+) -> tuple[dict[str, int], dict[str, Any]]:
+    """What taking ``documents`` out would take: each one's passages by its
+    id, from the document store's own removal, and the counts of a
+    removal, its statements from the graph's in a write that is then
+    discarded; without ``passages`` or ``statements``, none of those. 503
+    when the passages cannot be counted (:func:`_uncounted`)."""
+    from auto_ontology.dal import documents as graph
+
+    going: dict[str, int] = {}
+    if passages and any(i in rows for i in documents):
+        store = _store()
+        if store is None:
+            raise _uncounted()
+        try:
+            for identifier in documents:
+                if identifier in rows:
+                    going[identifier] = store.delete_document(identifier, dry_run=True)
+        except Exception as error:
+            logger.warning("Cannot count the documents' passages", exc_info=True)
+            raise _uncounted() from error
+    found = graph.Removal()
+    if statements and documents:
+        try:
+            with graph_binding.writing(request), graph_binding.transaction():
+                raise _DryRun(graph.take_out(documents))
+        except _DryRun as dry:
+            found = dry.found
+    return going, {
+        "files": len(documents),
+        "passages": sum(going.values()),
+        "removed": dict(found.removed),
+        "statements": sum(found.removed.values()),
+        "certified": found.certified,
+        "shared": found.shared,
+        "kept": found.kept,
+    }
+
+
+@router.post("/documents/delete", response_model=DeletionResponse)
+def delete_documents(request: Request, body: DeleteBody) -> dict:
+    """Delete the files of documents from the project: each file asked
+    for, by its document id or path, is deleted by the documents job on its
+    next run, as the system's owner, and is gone from the project for good.
+    ``extracted`` says what of each document goes with its file: its
+    ``passages``, out of the passages feature group and the vector index
+    with its page ledger and its row, and its ``statements``, out of the
+    ontology as for a removed document (one only it stated goes, one other
+    documents state too loses it as a source, and a certified one stays,
+    without its source and certified). What ``extracted`` leaves out stays
+    in the system without the file, and no later run takes it out: a
+    document asked for again, its file already deleted, loses what this
+    request no longer keeps. Until the run, ``GET /api/documents`` shows
+    each ``deleting``, and then ``deleted`` with what was ``kept`` while
+    something is. An entry of a deleted file itself goes from
+    ``ontology.yaml``; every other entry stays as it is, so a file put at
+    the same path later is read as a new one. The documents job is started
+    as for a removal, and ``job.error`` says why it could not be.
+
+    ``files`` answers each id or path in the order asked: whether its file
+    ``deletes``, and why not (no such document, or the path guard). A
+    directory is never deleted.
+
+    With ``dry_run`` nothing changes, and ``counts`` says what would go:
+    the files, and of what ``extracted`` names, their passages, each
+    file's in ``files``, and the statements that leave the graph by kind,
+    with those that stay. A dry run that counts statements holds the
+    ontology's write while it runs: 423 while a job holds it. One that
+    counts passages answers 503 while the documents feature groups cannot
+    be read.
+
+    403 for a member who may not manage documents, and for one other than
+    the system's owner, as whom the job deletes the files; 409 while
+    ``ontology.yaml`` keeps changing, and nothing is then asked to be
+    deleted; 422 for no or more than 200 files."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.hopsworks.ontology_yaml import without_entries_at
+
+    guard = _guard()
+    caller = current_caller(request).username
+    if guard.owner is None or caller != guard.owner:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"Only {guard.owner or 'the owner of the system'} deletes files "
+                "through the app, since the documents job deletes them as the "
+                "system's owner. Delete the file in Hopsworks instead, or take "
+                "it out of the index with the remove action."
+            ),
+        )
+    entries = _config().documents
+    rows = _rows()
+    if rows is None and body.dry_run and "passages" in body.extracted:
+        raise _uncounted()
+    rows = rows or {}
+    asked_before = document_requests.requests()
+    with graph_binding.reading(request):
+        held = graph.document_paths()
+    keeps = [keep for keep in document_requests.KEEPS if keep not in body.extracted]
+    asked = [(asked, True) for asked in body.ids] + [
+        (asked, False) for asked in body.paths
+    ]
+    files: list[dict[str, Any]] = []
+    for name, by_id in asked:
+        identifier = name if by_id else document_id(name.strip().strip("/"))
+        row = rows.get(identifier)
+        earlier = asked_before.get(identifier) or {}
+        already = earlier.get("delete_requested_at") is not None
+        path = (
+            row.path
+            if row is not None
+            else held.get(identifier) or (earlier.get("path") if already else None)
+        )
+        refused = (
+            "No document has this id or path"
+            if path is None
+            else guarded(path, entries, guard)
+        )
+        files.append(
+            {
+                "asked": name,
+                "id": identifier,
+                "path": path,
+                "deletes": refused is None,
+                "reason": refused,
+                # What an earlier deletion of the file let go stays gone.
+                "kept": [
+                    keep
+                    for keep in keeps
+                    if not already or keep in (earlier.get("delete_keeps") or [])
+                ]
+                if refused is None
+                else None,
+            }
+        )
+    deletes = {f["id"]: f["path"] for f in files if f["deletes"]}
+    if body.dry_run:
+        passages, counts = _would_go(
+            request,
+            deletes,
+            rows,
+            passages="passages" in body.extracted,
+            statements="statements" in body.extracted,
+        )
+        if "passages" in body.extracted:
+            for answer in files:
+                if answer["deletes"]:
+                    answer["passages"] = passages.get(answer["id"], 0)
+        return {
+            "data": {
+                "dry_run": True,
+                "extracted": body.extracted,
+                "files": files,
+                "counts": counts,
+            }
+        }
+    job = None
+    if deletes:
+        _job()
+        document_requests.ask_delete(deletes, keeps, by=caller)
+        dropped: set[str] = set()
+
+        def change(document: dict[str, Any]) -> None:
+            dropped.clear()
+            dropped.update(without_entries_at(document, deletes.values()))
+
+        try:
+            _update(change)
+        except HTTPException:
+            # Nothing left ontology.yaml, so the files asked for here stay
+            # too. One asked for before this call keeps its request.
+            document_requests.undo_delete(
+                document_id
+                for document_id in deletes
+                if (asked_before.get(document_id) or {}).get("delete_requested_at")
+                is None
+            )
+            raise
+        entry_kinds.forget(dropped)
+        job = _job(create=True, start=True)
+        logger.info(
+            "Files %s to be deleted, keeping %s, asked by %s",
+            sorted(deletes.values()),
+            keeps or "nothing",
+            caller,
+        )
     return {
-        "dry_run": True,
-        "files": files,
-        "counts": {
-            "files": len(leaves),
-            "passages": sum(passages.values()),
-            "removed": dict(found.removed),
-            "statements": sum(found.removed.values()),
-            "certified": found.certified,
-            "shared": found.shared,
-            "kept": found.kept,
-        },
+        "data": {"dry_run": False, "extracted": body.extracted, "files": files},
+        "job": job,
     }

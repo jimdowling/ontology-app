@@ -459,7 +459,8 @@ def test_a_system_resumes_at_the_command_history_alteration_under_the_prefix(
     prefix: str, ddl: str
 ) -> None:
     """A system whose start created the command history's two tables and
-    stopped at the alteration replaces the check its create made."""
+    stopped at the alteration replaces the check its create made, and goes
+    on with the steps after it."""
     stopped = _migrate_prefixed(prefix, ddl, refused=s.COMMAND_APPLYING_STEP)
     assert stopped["error"] == f"refused {s.COMMAND_APPLYING_STEP}"
     recorded = set(stopped["recorded"])
@@ -469,6 +470,7 @@ def test_a_system_resumes_at_the_command_history_alteration_under_the_prefix(
 
     resumed = _migrate_prefixed(prefix, ddl)
     assert resumed["error"] is None
-    assert resumed["applied"] == [s.COMMAND_APPLYING_STEP]
+    ids = [step.id for step in migrations.steps()]
+    assert resumed["applied"] == ids[ids.index(s.COMMAND_APPLYING_STEP) :]
     assert "operation_id" in resumed["columns"]
     assert resumed["checks"] == [f"ck_{prefix}command_history_states"]
