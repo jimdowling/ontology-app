@@ -62,3 +62,17 @@ def test_the_first_login_imports_the_feature_store_package_under_its_lock(
     # Once, and while no other caller can be past the login: two threads that
     # first use a feature store at once would import it at once.
     assert package.imported == [True]
+
+
+def test_a_client_without_a_feature_store_package_still_logs_in(
+    package: _FeatureStorePackage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sys.meta_path.remove(package)
+    monkeypatch.setitem(sys.modules, "hsfs", None)
+    try:
+        assert client.login() == "the project"
+        assert client.login() == "the project"
+    finally:
+        sys.meta_path.insert(0, package)
+
+    assert package.imported == []

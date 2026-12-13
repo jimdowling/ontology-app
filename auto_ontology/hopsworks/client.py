@@ -30,8 +30,12 @@ def login() -> Any:
             # The client imports its feature store package at the first use
             # of a feature store. Two threads doing that at once leave the
             # package half imported for as long as the process lives, so it
-            # is imported here, under the lock every caller takes first.
-            import hsfs  # noqa: F401
+            # is imported here, under the lock every caller takes first. A
+            # client that ships no such package has no import to keep apart.
+            try:
+                import hsfs  # noqa: F401
+            except ImportError:
+                pass
         return _project
 
 
