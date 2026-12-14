@@ -386,7 +386,10 @@ def test_migrate_resumes_after_a_failure(recorded_steps) -> None:
 
     resumed = RecordingDDL()
     assert migrations.migrate(resumed) == [tail[1].id, tail[2].id]
-    assert resumed.calls == [s.schema_version.name, tail[1].table, tail[2].table]
+    # A step that names its columns adds none the session's tables have.
+    assert resumed.calls == [s.schema_version.name] + [
+        step.table for step in tail[1:] if not step.columns
+    ]
 
 
 def test_schema_state_reports_a_step_not_yet_recorded(recorded_steps) -> None:
@@ -534,3 +537,80 @@ def test_a_system_migrated_before_the_pending_deletion_columns_gets_them(
     assert set(fresh["requests_columns"]) == {
         column.name for column in s.document_requests.columns
     }
+
+
+#: The three columns as the build pinned before added them, under
+#: :data:`~auto_ontology.dal.schema.DOCUMENT_DELETE_FILE_STEP`.
+_ADDED_BEFORE = (
+    "ADD COLUMN `delete_hold_by` VARCHAR(64) CHARACTER SET utf8mb4 "
+    "COLLATE utf8mb4_bin NULL, "
+    "ADD COLUMN `delete_hold_keeps` VARCHAR(64) CHARACTER SET utf8mb4 "
+    "COLLATE utf8mb4_bin NULL, "
+    "ADD COLUMN `delete_hold_file_id` BIGINT NULL"
+)
+
+
+def _migrated_before(prefix: str, ddl: str, added: str = "") -> None:
+    """A system migrated up to the step that adds the pending deletion's
+    columns, the earlier one recorded, with ``added`` run on its requests'
+    table as an earlier build ran it."""
+    before = _migrate_prefixed(prefix, ddl, refused=s.DOCUMENT_DELETE_PENDING_STEP)
+    assert before["error"] == f"refused {s.DOCUMENT_DELETE_PENDING_STEP}"
+    assert s.DOCUMENT_DELETE_FILE_STEP in before["recorded"]
+    if added:
+        store().query_write(f"ALTER TABLE `{prefix}document_requests` {added}")
+
+
+@pytest.mark.parametrize("ddl", ["direct", "app"])
+def test_a_system_that_has_the_pending_deletion_columns_records_their_step(
+    prefix: str, fresh_prefix: str, ddl: str
+) -> None:
+    """The build pinned before added the three columns under the earlier
+    step: the migrator adds none, records the step, and the requests read,
+    in the shape a new system has."""
+    _migrated_before(prefix, ddl, _ADDED_BEFORE)
+
+    after = _migrate_prefixed(prefix, ddl)
+
+    assert (after["error"], after["applied"]) == (
+        None,
+        [s.DOCUMENT_DELETE_PENDING_STEP],
+    )
+    assert after["requests_error"] is None
+    assert _migrate_prefixed(prefix, ddl)["applied"] == []
+    fresh = _migrate_prefixed(fresh_prefix, ddl)
+    assert after["requests_columns"] == fresh["requests_columns"]
+
+
+def test_a_system_with_one_pending_deletion_column_gets_the_other_two(
+    prefix: str, fresh_prefix: str
+) -> None:
+    _migrated_before(prefix, "direct", "ADD COLUMN `delete_hold_file_id` BIGINT NULL")
+
+    after = _migrate_prefixed(prefix, "direct")
+
+    assert (after["error"], after["applied"]) == (
+        None,
+        [s.DOCUMENT_DELETE_PENDING_STEP],
+    )
+    assert after["requests_error"] is None
+    fresh = _migrate_prefixed(fresh_prefix, "direct")
+    assert after["requests_columns"] == fresh["requests_columns"]
+
+
+def test_a_pending_deletion_column_of_another_type_stops_the_migration(
+    prefix: str,
+) -> None:
+    _migrated_before(prefix, "direct", "ADD COLUMN `delete_hold_by` BIGINT NULL")
+
+    after = _migrate_prefixed(prefix, "direct")
+
+    assert "document_requests.delete_hold_by is bigint" in after["error"]
+    assert s.DOCUMENT_DELETE_PENDING_STEP not in after["recorded"]
+
+
+def test_an_integer_s_display_width_is_not_another_type() -> None:
+    assert migrations._type("bigint(20)") == migrations._type("BIGINT NULL")
+    assert migrations._type("varchar(64)") == migrations._type(
+        "VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL"
+    )
