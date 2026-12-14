@@ -677,9 +677,12 @@ metric_drafts = _table(
 #: The alteration that adds the columns of a file's deletion to
 #: ``document_requests``.
 DOCUMENT_DELETE_STEP = "alter:document_requests:delete"
-#: The alteration that adds the confirmed file's inode id and the pending
+#: The alteration that adds the confirmed file's inode id and the hold of a
 #: deletion being asked to ``document_requests``.
 DOCUMENT_DELETE_FILE_STEP = "alter:document_requests:delete_file"
+#: The alteration that adds what a pending deletion asks to
+#: ``document_requests``.
+DOCUMENT_DELETE_PENDING_STEP = "alter:document_requests:delete_pending"
 
 # What an owner asked of one document of the system (HWORKS-3942 plan D11,
 # D12), which its documents job reads on its next run: a scan of its pages
@@ -749,19 +752,22 @@ document_requests = _table(
         info={ADDED_BY: DOCUMENT_DELETE_FILE_STEP},
     ),
     Column(
-        "delete_hold_by", ID, nullable=True, info={ADDED_BY: DOCUMENT_DELETE_FILE_STEP}
+        "delete_hold_by",
+        ID,
+        nullable=True,
+        info={ADDED_BY: DOCUMENT_DELETE_PENDING_STEP},
     ),
     Column(
         "delete_hold_keeps",
         JSONList(64),
         nullable=True,
-        info={ADDED_BY: DOCUMENT_DELETE_FILE_STEP},
+        info={ADDED_BY: DOCUMENT_DELETE_PENDING_STEP},
     ),
     Column(
         "delete_hold_file_id",
         BigInteger,
         nullable=True,
-        info={ADDED_BY: DOCUMENT_DELETE_FILE_STEP},
+        info={ADDED_BY: DOCUMENT_DELETE_PENDING_STEP},
     ),
 )
 

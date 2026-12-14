@@ -1224,8 +1224,9 @@ def delete_documents(request: Request, body: DeleteBody) -> dict:
     was, and while another call is asking the deletion of one of the files;
     422 for no or more than 200 files; 503 while a file asked for cannot be
     read. A deletion an earlier call left pending, its request not
-    recorded, is recorded first when ``ontology.yaml`` no longer holds the
-    entries that call took out, and dropped when it does."""
+    recorded, is decided first for each document: recorded when
+    ``ontology.yaml`` no longer holds an entry of the document itself, and
+    dropped when it does."""
     from auto_ontology.dal import document_requests
     from auto_ontology.dal import documents as graph
     from auto_ontology.hopsworks.ontology_yaml import without_entries_at

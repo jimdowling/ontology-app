@@ -261,10 +261,10 @@ def test_a_pending_deletion_is_decided_by_ontology_yaml_once_past_the_hold(
 
         return found
 
-    first = requests.hold_delete(
+    requests.hold_delete(
         {FIRST: "Resources/a.pdf"}, ["statements"], by="anna", file_ids={FIRST: 7001}
     )
-    second = requests.hold_delete(
+    requests.hold_delete(
         {SECOND: "Resources/b.md"}, [], by="anna", file_ids={SECOND: 7002}
     )
     assert requests.reconcile_deletes(entries("Resources")) == {}
@@ -274,15 +274,98 @@ def test_a_pending_deletion_is_decided_by_ontology_yaml_once_past_the_hold(
     monkeypatch.setattr(requests, "utcnow", lambda: later)
     assert requests.reconcile_deletes(lambda: None) == {}
     assert requests.reconcile_deletes(entries("Resources/b.md"), [FIRST]) == {
-        first: "completed"
+        FIRST: "completed"
     }
     found = requests.requests()[FIRST]
     assert (found["delete_keeps"], found["delete_file_id"]) == (["statements"], 7001)
 
     assert requests.reconcile_deletes(entries("Resources", "/Resources/b.md/")) == {
-        second: "dropped"
+        SECOND: "dropped"
     }
     assert SECOND not in requests.requests()
+
+
+def _two_pending(monkeypatch) -> str:
+    """The deletion of both documents' files pending, keeping everything,
+    and older than the hold time; its token."""
+    from datetime import timedelta
+
+    from auto_ontology.dal.types import utcnow
+
+    hold = requests.hold_delete(
+        {FIRST: "Resources/a.pdf", SECOND: "Resources/b.md"},
+        requests.KEEPS,
+        by="anna",
+        file_ids={FIRST: 7001, SECOND: 7002},
+    )
+    later = utcnow() + timedelta(seconds=requests.HOLD_SECONDS + 1)
+    monkeypatch.setattr(requests, "utcnow", lambda: later)
+    return hold
+
+
+def test_each_document_of_a_pending_deletion_is_decided_on_its_own(
+    monkeypatch,
+) -> None:
+    """Both entries were taken out, and then the second document's entry
+    was added again: its pending deletion is dropped, and the first's is
+    completed as asked."""
+    _two_pending(monkeypatch)
+
+    done = requests.reconcile_deletes(lambda: {"Resources", "Resources/b.md"})
+
+    assert done == {FIRST: "completed", SECOND: "dropped"}
+    found = requests.requests()
+    assert (found[FIRST]["delete_keeps"], found[FIRST]["delete_file_id"]) == (
+        ["passages", "statements"],
+        7001,
+    )
+    assert SECOND not in found
+
+
+@pytest.mark.parametrize(
+    ("entries", "expected"),
+    [
+        ({"Resources/a.pdf", "Resources/b.md"}, ("dropped", "dropped")),
+        (set(), ("completed", "completed")),
+    ],
+)
+def test_a_pending_deletion_of_two_documents_with_both_or_neither_entry(
+    monkeypatch, entries: set[str], expected: tuple[str, str]
+) -> None:
+    _two_pending(monkeypatch)
+
+    done = requests.reconcile_deletes(lambda: entries)
+
+    assert (done[FIRST], done[SECOND]) == expected
+    found = requests.requests()
+    for document_id in (FIRST, SECOND):
+        completed = expected[0] == "completed"
+        assert (document_id in found) is completed
+        if completed:
+            assert found[document_id]["delete_held"] is False
+
+
+def test_completing_or_dropping_some_documents_leaves_the_others_pending(
+    monkeypatch,
+) -> None:
+    hold = _two_pending(monkeypatch)
+
+    first = requests.complete_delete(hold, [FIRST])
+
+    assert list(first) == [FIRST]
+    found = requests.requests()
+    assert found[FIRST]["delete_held"] is False
+    assert found[SECOND]["delete_held"] is True
+    assert found[SECOND]["delete_requested_at"] is None
+    # Again, the first is no longer pending and nothing changes.
+    assert requests.complete_delete(hold, [FIRST]) == {}
+    assert requests.requests() == found
+
+    requests.drop_delete(hold, [SECOND])
+    dropped = requests.requests()
+    assert SECOND not in dropped and dropped[FIRST] == found[FIRST]
+    requests.drop_delete(hold, [SECOND])
+    assert requests.requests() == dropped
 
 
 def test_a_pending_deletion_written_without_its_choices_keeps_everything() -> None:

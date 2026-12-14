@@ -33,9 +33,10 @@ the job keeps a document with a pending deletion as it is, though no entry
 selects it. A pending deletion the app neither completed nor dropped is
 decided by ``ontology.yaml`` once it is older than :data:`HOLD_SECONDS`
 (:func:`reconcile_deletes`), by the job when a run starts and by the app
-when it is asked to delete one of its documents again: completed when no
-document of it has an entry of its own there any more, since the update
-was written, and dropped otherwise.
+when it is asked to delete one of its documents again, each document on its
+own: completed for a document without an entry of its own there, which the
+update took out, and dropped for one with one, which the update never took
+out or someone added again.
 
 A run of the documents job asked for after the app changed the
 ``documents`` entries is counted in the ``configurations`` row
@@ -234,19 +235,31 @@ def hold_delete(
     return hold
 
 
-def complete_delete(hold: str) -> dict[str, dict[str, Any]]:
+def _pending(hold: str, document_ids: Iterable[str] | None) -> Any:
+    """Which rows are pending under ``hold``: those of ``document_ids`` when
+    given, else all."""
+    held = _TABLE.c.delete_hold == hold
+    if document_ids is None:
+        return held
+    return held & _TABLE.c.document_id.in_(sorted(set(document_ids)))
+
+
+def complete_delete(
+    hold: str, document_ids: Iterable[str] | None = None
+) -> dict[str, dict[str, Any]]:
     """Make the deletion pending under ``hold`` the requests of its
-    documents, asked when it was written, and clear it; returns their
-    requests by id, none when nothing is pending under ``hold``, so that
-    completing it again changes nothing. A document whose file was asked to
-    be deleted before keeps only what both requests keep, since what the
-    first let go may be gone, and the id of a file already deleted. One
-    pending without what it keeps, as written before those columns, keeps
-    everything and names no file."""
+    documents, of ``document_ids`` when given and else of all, asked when it
+    was written, and clear it of them, the others staying pending; returns
+    their requests by id, none of a document no longer pending under
+    ``hold``, so that completing it again changes nothing. A document whose
+    file was asked to be deleted before keeps only what both requests keep,
+    since what the first let go may be gone, and the id of a file already
+    deleted. One pending without what it keeps, as written before those
+    columns, keeps everything and names no file."""
     now = utcnow()
     with write_transaction():
         rows = store().query_read(
-            select(*_TABLE.c).where(_TABLE.c.delete_hold == hold).with_for_update()
+            select(*_TABLE.c).where(_pending(hold, document_ids)).with_for_update()
         )
         for row in rows:
             wanted = row["delete_hold_keeps"]
@@ -279,62 +292,63 @@ def complete_delete(hold: str) -> dict[str, dict[str, Any]]:
     return {document_id: found[document_id] for document_id in ids}
 
 
-def drop_delete(hold: str) -> None:
-    """Drop the deletion pending under ``hold``, which is not asked after
-    all: every request of its documents stays as it was, and a row that
-    holds no request goes."""
-    held = _TABLE.c.delete_hold == hold
+def drop_delete(hold: str, document_ids: Iterable[str] | None = None) -> None:
+    """Drop the deletion pending under ``hold`` of its documents, of
+    ``document_ids`` when given and else of all, the others staying
+    pending: it is not asked after all, every request of them stays as it
+    was, and a row that holds no request goes."""
+    pending = _pending(hold, document_ids)
     with write_transaction():
         store().query_write(
             _TABLE.delete().where(
-                held,
+                pending,
                 _TABLE.c.scan.is_(False),
                 _TABLE.c.kinds.is_(None),
                 _TABLE.c.delete_requested_at.is_(None),
             )
         )
-        store().query_write(_TABLE.update().where(held).values(_CLEARED))
+        store().query_write(_TABLE.update().where(pending).values(_CLEARED))
 
 
 def reconcile_deletes(
     own_entries: Callable[[], Collection[str] | None],
     document_ids: Iterable[str] | None = None,
 ) -> dict[str, str]:
-    """Complete or drop each deletion pending for longer than
-    :data:`HOLD_SECONDS`, of one of ``document_ids`` when given, by the paths
-    of ``ontology.yaml``'s ``documents`` entries as it is now, which
+    """Complete or drop, document by document, each deletion pending for
+    longer than :data:`HOLD_SECONDS`, of ``document_ids`` when given, by the
+    paths of ``ontology.yaml``'s ``documents`` entries as it is now, which
     ``own_entries`` reads only when there is one, ``None`` while it cannot:
-    dropped while one of its documents still has an entry of its own, which
-    the update it was written for takes out, else completed. Returns what
-    became of each, ``completed`` or ``dropped``, by token; nothing while
-    ``ontology.yaml`` cannot be read."""
+    dropped for a document with an entry of its own there, which the update
+    it was written for took out or never did, and completed for one
+    without. Returns what became of each, ``completed`` or ``dropped``, by
+    document id; nothing while ``ontology.yaml`` cannot be read."""
     since = utcnow() - timedelta(seconds=HOLD_SECONDS)
     rows = store().query_read(
         select(_TABLE.c.document_id, _TABLE.c.path, _TABLE.c.delete_hold).where(
             _TABLE.c.delete_hold.is_not(None), _TABLE.c.delete_held_at <= since
         )
     )
-    paths: dict[str, set[str]] = {}
-    for row in rows:
-        paths.setdefault(row["delete_hold"], set()).add(row["path"].strip().strip("/"))
     if document_ids is not None:
         wanted = set(document_ids)
-        named = {row["delete_hold"] for row in rows if row["document_id"] in wanted}
-        paths = {hold: found for hold, found in paths.items() if hold in named}
-    if not paths:
+        rows = [row for row in rows if row["document_id"] in wanted]
+    if not rows:
         return {}
     entries = own_entries()
     if entries is None:
         return {}
     present = {path.strip().strip("/") for path in entries}
     done: dict[str, str] = {}
-    for hold, found in sorted(paths.items()):
-        if found & present:
-            drop_delete(hold)
-            done[hold] = "dropped"
-        else:
-            complete_delete(hold)
-            done[hold] = "completed"
+    by_hold: dict[str, tuple[list[str], list[str]]] = {}
+    for row in rows:
+        kept, gone = by_hold.setdefault(row["delete_hold"], ([], []))
+        listed = row["path"].strip().strip("/") in present
+        (kept if listed else gone).append(row["document_id"])
+        done[row["document_id"]] = "dropped" if listed else "completed"
+    for hold, (kept, gone) in sorted(by_hold.items()):
+        if kept:
+            drop_delete(hold, kept)
+        if gone:
+            complete_delete(hold, gone)
     return done
 
 

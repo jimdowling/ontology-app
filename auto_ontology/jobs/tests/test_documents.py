@@ -2697,6 +2697,49 @@ def test_a_pending_deletion_whose_entry_is_still_there_is_dropped_by_the_job(
     assert graph.list_items(kinds=["BusinessRule"]) == stated
 
 
+def test_an_entry_added_again_drops_only_its_own_documents_pending_deletion(
+    world, monkeypatch, tmp_path, request
+) -> None:
+    """The handbook and the order guide, each with an entry of its own, were
+    asked to be deleted together, keeping everything; both entries left
+    ontology.yaml, the request was not recorded, and the guide's entry was
+    added again. Past the hold time the job completes the handbook's as
+    asked and drops the guide's, which stays a document like any other."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.jobs import documents as job
+
+    guide_path = f"{ROOT}/wwi_order_guide.docx"
+    own = [NAMED[0], {"path": guide_path, "kinds": ["guide"]}, NAMED[1]]
+    _job_main(world, monkeypatch, tmp_path, own)
+    assert job.main([]) == 0
+    handbook, guide = document_id(HANDBOOK), document_id(guide_path)
+    passages = {i: world.store().passages(i) for i in (handbook, guide)}
+    assert passages[handbook] != [] and passages[guide] != []
+    inode = world.files.inode(HANDBOOK)
+    document_requests.hold_delete(
+        {handbook: HANDBOOK, guide: guide_path},
+        document_requests.KEEPS,
+        by="anna",
+        file_ids={handbook: inode, guide: world.files.inode(guide_path)},
+    )
+    request.addfinalizer(lambda: document_requests.forget([handbook, guide]))
+    _job_main(world, monkeypatch, tmp_path, own[1:])
+    _past_the_hold(monkeypatch)
+
+    assert job.main([]) == 0
+
+    found = document_requests.requests()
+    assert (found[handbook]["delete_keeps"], found[handbook]["delete_file_id"]) == (
+        ["passages", "statements"],
+        inode,
+    )
+    assert world.files.deleted == [HANDBOOK]
+    assert world.store().passages(handbook) == passages[handbook]
+    assert guide not in found
+    assert guide_path in world.files.files
+    assert world.store().passages(guide) == passages[guide]
+
+
 def test_a_pending_deletion_younger_than_the_hold_is_left_to_its_call(
     world, monkeypatch, tmp_path, request
 ) -> None:
