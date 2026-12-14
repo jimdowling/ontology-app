@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import time
+from typing import Any
 
 import pytest
 
@@ -180,10 +181,11 @@ def test_a_deletion_records_the_confirmed_file_until_it_is_deleted_or_undone() -
     assert requests.requests()[FIRST]["delete_file_id"] is None
 
 
-def test_a_held_document_shows_no_change_until_its_deletion_is_recorded() -> None:
+def test_a_pending_deletion_shows_no_change_until_it_is_completed() -> None:
     """A first request of the second document and a second request of the
-    first, held while ontology.yaml is updated: a read finds the requests as
-    they were, and the documents held, until the deletion is recorded."""
+    first, pending while ontology.yaml is updated: a read finds the requests
+    as they were, and the documents held, until the deletion is completed;
+    completed again, nothing changes."""
     requests.set_kinds(FIRST, "Resources/a.pdf", ["guide"], by="bo")
     requests.ask_delete(
         {FIRST: "Resources/a.pdf"}, ["passages", "statements"], by="anna"
@@ -192,45 +194,111 @@ def test_a_held_document_shows_no_change_until_its_deletion_is_recorded() -> Non
     assert before[FIRST]["delete_held"] is False
     documents = {FIRST: "Resources/a.pdf", SECOND: "Resources/b.md"}
 
-    hold = requests.hold_delete(documents)
+    hold = requests.hold_delete(
+        documents, ["passages"], by="bo", file_ids={FIRST: 7001, SECOND: 7002}
+    )
 
     during = requests.requests()
     assert during[FIRST] == {**before[FIRST], "delete_held": True}
     assert during[SECOND]["delete_requested_at"] is None
     assert during[SECOND]["delete_held"] is True
+    with pytest.raises(requests.DeletePending):
+        requests.hold_delete({SECOND: "Resources/b.md"}, [], by="bo", file_ids={})
 
-    asked = requests.ask_delete(documents, [], by="anna", hold=hold)
+    completed = requests.complete_delete(hold)
 
-    assert asked[FIRST]["delete_keeps"] == asked[SECOND]["delete_keeps"] == []
-    assert not asked[FIRST]["delete_held"] and not asked[SECOND]["delete_held"]
+    assert completed[FIRST]["delete_keeps"] == completed[SECOND]["delete_keeps"]
+    assert completed[SECOND]["delete_keeps"] == ["passages"]
+    assert (
+        completed[FIRST]["delete_file_id"],
+        completed[SECOND]["delete_file_id"],
+    ) == (
+        7001,
+        7002,
+    )
+    assert completed[SECOND]["delete_requested_by"] == "bo"
+    assert not completed[FIRST]["delete_held"] and not completed[SECOND]["delete_held"]
+    after = requests.requests()
+    assert requests.complete_delete(hold) == {}
+    assert requests.requests() == after
 
 
-def test_a_dropped_hold_leaves_every_request_as_it_was() -> None:
+def test_a_dropped_pending_deletion_leaves_every_request_as_it_was() -> None:
     requests.ask_delete(
         {FIRST: "Resources/a.pdf"}, ["passages", "statements"], by="anna"
     )
     before = requests.requests()
     documents = {FIRST: "Resources/a.pdf", SECOND: "Resources/b.md"}
 
-    requests.drop_hold(documents, requests.hold_delete(documents))
+    requests.drop_delete(requests.hold_delete(documents, [], by="bo", file_ids={}))
 
     assert requests.requests() == before
 
-    # Another caller's hold is not dropped by this one's token.
-    theirs = requests.hold_delete(documents)
-    requests.drop_hold(documents, "someone else's")
+    # Another call's pending deletion is not dropped by this one's token.
+    theirs = requests.hold_delete(documents, [], by="bo", file_ids={})
+    requests.drop_delete("someone else's")
     assert requests.requests()[FIRST]["delete_held"] is True
-    requests.drop_hold(documents, theirs)
+    requests.drop_delete(theirs)
     assert requests.requests() == before
 
 
-def test_a_hold_older_than_the_hold_seconds_holds_nothing(monkeypatch) -> None:
+def test_a_pending_deletion_is_decided_by_ontology_yaml_once_past_the_hold(
+    monkeypatch,
+) -> None:
+    """Younger than the hold time it is left to its call; older, it is
+    dropped while one of its documents keeps an entry of its own, and
+    completed once none does; while ontology.yaml cannot be read, neither."""
     from datetime import timedelta
 
     from auto_ontology.dal.types import utcnow
 
-    requests.hold_delete({FIRST: "Resources/a.pdf"})
+    read: list[bool] = []
+
+    def entries(*paths: str) -> Any:
+        def found() -> set[str]:
+            read.append(True)
+            return set(paths)
+
+        return found
+
+    first = requests.hold_delete(
+        {FIRST: "Resources/a.pdf"}, ["statements"], by="anna", file_ids={FIRST: 7001}
+    )
+    second = requests.hold_delete(
+        {SECOND: "Resources/b.md"}, [], by="anna", file_ids={SECOND: 7002}
+    )
+    assert requests.reconcile_deletes(entries("Resources")) == {}
+    assert read == []
+
     later = utcnow() + timedelta(seconds=requests.HOLD_SECONDS + 1)
     monkeypatch.setattr(requests, "utcnow", lambda: later)
+    assert requests.reconcile_deletes(lambda: None) == {}
+    assert requests.reconcile_deletes(entries("Resources/b.md"), [FIRST]) == {
+        first: "completed"
+    }
+    found = requests.requests()[FIRST]
+    assert (found["delete_keeps"], found["delete_file_id"]) == (["statements"], 7001)
 
-    assert requests.requests()[FIRST]["delete_held"] is False
+    assert requests.reconcile_deletes(entries("Resources", "/Resources/b.md/")) == {
+        second: "dropped"
+    }
+    assert SECOND not in requests.requests()
+
+
+def test_a_pending_deletion_written_without_its_choices_keeps_everything() -> None:
+    from auto_ontology.dal import schema as s
+    from auto_ontology.dal.session import store
+
+    hold = requests.hold_delete(
+        {FIRST: "Resources/a.pdf"}, [], by="anna", file_ids={FIRST: 7001}
+    )
+    store().query_write(
+        s.document_requests.update().values(
+            delete_hold_by=None, delete_hold_keeps=None, delete_hold_file_id=None
+        )
+    )
+
+    completed = requests.complete_delete(hold)[FIRST]
+
+    assert completed["delete_keeps"] == ["passages", "statements"]
+    assert completed["delete_file_id"] is None

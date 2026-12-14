@@ -24,12 +24,18 @@ stays (:func:`forget`), or once a file is at its path again
 (:func:`undo_delete`).
 
 The app asks for a deletion only once ``ontology.yaml`` no longer holds
-the file's own entry, so a request the update refuses is never seen. While
-it updates the file it holds the documents (:func:`hold_delete`): the job
-keeps a held document as it is, though no entry selects it, and sees no
-change of its request until :func:`ask_delete` records it and drops the
-hold, or :func:`drop_hold` drops it. A hold older than
-:data:`HOLD_SECONDS` holds nothing.
+the file's own entry, so a request the update refuses is never seen. Before
+it updates the file it writes the deletion as pending (:func:`hold_delete`),
+with everything the request needs; once the update is written it completes
+it (:func:`complete_delete`), and when the update is refused it drops it
+(:func:`drop_delete`). Until then no reader sees the request change, and
+the job keeps a document with a pending deletion as it is, though no entry
+selects it. A pending deletion the app neither completed nor dropped is
+decided by ``ontology.yaml`` once it is older than :data:`HOLD_SECONDS`
+(:func:`reconcile_deletes`), by the job when a run starts and by the app
+when it is asked to delete one of its documents again: completed when no
+document of it has an entry of its own there any more, since the update
+was written, and dropped otherwise.
 
 A run of the documents job asked for after the app changed the
 ``documents`` entries is counted in the ``configurations`` row
@@ -53,7 +59,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -67,6 +73,17 @@ from auto_ontology.dal.types import utcnow
 from auto_ontology.store import _db
 
 _TABLE = s.document_requests
+#: The columns of a pending deletion (:func:`hold_delete`).
+_PENDING = (
+    "delete_hold",
+    "delete_held_at",
+    "delete_hold_by",
+    "delete_hold_keeps",
+    "delete_hold_file_id",
+)
+#: Assigned to itself, else the column's onupdate stamps it, though a
+#: pending deletion changes no request.
+_CLEARED = {name: None for name in _PENDING} | {"updated_at": _TABLE.c.updated_at}
 #: The ``configurations`` key of the runs asked for, ``{"asked": <count>,
 #: "open": <bool>, "holder": <token>, "claimed": <epoch seconds>}``:
 #: ``holder`` names the claim or the run that holds the open run,
@@ -78,9 +95,9 @@ _CLOSED = {"open": False, "holder": None, "claimed": None}
 #: Hopsworks job submission takes, after which the execution it made shows
 #: active and keeps the run from being taken over.
 CLAIM_SECONDS = 120
-#: Seconds a hold of a deletion being asked holds its documents: far longer
-#: than an update of ``ontology.yaml`` takes, after which the hold of an app
-#: that stopped between the update and the record holds nothing.
+#: Seconds a pending deletion is taken to be still in the app's hands: far
+#: longer than an update of ``ontology.yaml`` takes. An older one was left
+#: by an app that stopped or failed between its writes, and is reconciled.
 HOLD_SECONDS = 300
 _clock = time.time
 
@@ -92,15 +109,13 @@ def requests() -> dict[str, dict[str, Any]]:
     for one whose file is to be deleted ``delete_requested_by`` and ``_at``,
     ``delete_keeps`` (what stays of it), ``delete_file_id`` (the inode id of
     the file to delete) and ``file_deleted_at`` once the job deleted it;
-    ``delete_held`` while a deletion is being asked (:func:`hold_delete`)."""
+    ``delete_held`` while a deletion of it is pending (:func:`hold_delete`),
+    whose content no reader sees."""
     rows = store().query_read(select(*_TABLE.c))
-    since = utcnow() - timedelta(seconds=HOLD_SECONDS)
     found: dict[str, dict[str, Any]] = {}
     for row in rows:
-        request = dict(row)
-        del request["delete_hold"]
-        held_at = request.pop("delete_held_at")
-        request["delete_held"] = held_at is not None and held_at > since
+        request = {k: v for k, v in dict(row).items() if k not in _PENDING}
+        request["delete_held"] = row["delete_hold"] is not None
         found[row["document_id"]] = request
     return found
 
@@ -166,61 +181,161 @@ STATEMENTS = "statements"
 KEEPS = (PASSAGES, STATEMENTS)
 
 
-def hold_delete(documents: Mapping[str, str]) -> str:
-    """Hold ``documents``, each document's path by its id, while the
-    deletion of their files is being asked; returns the hold's token, which
-    :func:`ask_delete` or :func:`drop_hold` takes. Changes none of their
-    requests."""
+class DeletePending(Exception):
+    """A deletion of one of the documents is pending, asked by another call
+    that has not completed or dropped it yet."""
+
+
+def hold_delete(
+    documents: Mapping[str, str],
+    keeps: Iterable[str],
+    *,
+    by: str | None,
+    file_ids: Mapping[str, int | None],
+) -> str:
+    """Write the deletion of the files of ``documents``, each document's
+    path by its id, as pending: asked by ``by``, keeping ``keeps`` of each
+    (of :data:`KEEPS`), of the files whose inode ids are ``file_ids``, by
+    document id, ``None`` for a document with no file at its path. Returns
+    its token, which :func:`complete_delete` or :func:`drop_delete` takes.
+    Changes none of their requests. Raises :class:`DeletePending` when one
+    of them has a pending deletion already."""
     hold = uuid.uuid4().hex
+    wanted = [keep for keep in KEEPS if keep in set(keeps)]
     now = utcnow()
-    ops.upsert(
-        _TABLE,
-        [
-            {
-                "document_id": document_id,
-                "path": path,
-                "delete_hold": hold,
-                "delete_held_at": now,
-            }
-            for document_id, path in documents.items()
-        ],
-        key=["document_id"],
-        set_=lambda new: {
-            "delete_hold": new.delete_hold,
-            "delete_held_at": new.delete_held_at,
-        },
-    )
+    with write_transaction():
+        busy = store().query_read(
+            select(_TABLE.c.document_id)
+            .where(
+                _TABLE.c.document_id.in_(sorted(documents)),
+                _TABLE.c.delete_hold.is_not(None),
+            )
+            .with_for_update()
+        )
+        if busy:
+            raise DeletePending(sorted(row["document_id"] for row in busy))
+        ops.upsert(
+            _TABLE,
+            [
+                {
+                    "document_id": document_id,
+                    "path": path,
+                    "delete_hold": hold,
+                    "delete_held_at": now,
+                    "delete_hold_by": by,
+                    "delete_hold_keeps": wanted,
+                    "delete_hold_file_id": file_ids.get(document_id),
+                }
+                for document_id, path in documents.items()
+            ],
+            key=["document_id"],
+            set_=lambda new: {name: getattr(new, name) for name in _PENDING},
+        )
     return hold
 
 
-def _unheld(document_ids: Iterable[str], hold: str) -> None:
-    store().query_write(
-        _TABLE.update()
-        .where(_TABLE.c.document_id.in_(sorted(set(document_ids))))
-        .where(_TABLE.c.delete_hold == hold)
-        # Assigned to itself, else the column's onupdate stamps it, though the
-        # hold changed no request.
-        .values(delete_hold=None, delete_held_at=None, updated_at=_TABLE.c.updated_at)
-    )
+def complete_delete(hold: str) -> dict[str, dict[str, Any]]:
+    """Make the deletion pending under ``hold`` the requests of its
+    documents, asked when it was written, and clear it; returns their
+    requests by id, none when nothing is pending under ``hold``, so that
+    completing it again changes nothing. A document whose file was asked to
+    be deleted before keeps only what both requests keep, since what the
+    first let go may be gone, and the id of a file already deleted. One
+    pending without what it keeps, as written before those columns, keeps
+    everything and names no file."""
+    now = utcnow()
+    with write_transaction():
+        rows = store().query_read(
+            select(*_TABLE.c).where(_TABLE.c.delete_hold == hold).with_for_update()
+        )
+        for row in rows:
+            wanted = row["delete_hold_keeps"]
+            file_id = row["delete_hold_file_id"]
+            if wanted is None:
+                wanted, file_id = list(KEEPS), None
+            if row["delete_requested_at"] is not None:
+                wanted = [k for k in wanted if k in (row["delete_keeps"] or [])]
+            if row["file_deleted_at"] is not None:
+                file_id = row["delete_file_id"]
+            store().query_write(
+                _TABLE.update()
+                .where(
+                    _TABLE.c.document_id == row["document_id"],
+                    _TABLE.c.delete_hold == hold,
+                )
+                .values(
+                    {
+                        **_CLEARED,
+                        "delete_requested_by": row["delete_hold_by"],
+                        "delete_requested_at": row["delete_held_at"],
+                        "delete_keeps": wanted,
+                        "delete_file_id": file_id,
+                        "updated_at": now,
+                    }
+                )
+            )
+        ids = [row["document_id"] for row in rows]
+        found = requests()
+    return {document_id: found[document_id] for document_id in ids}
 
 
-def drop_hold(document_ids: Iterable[str], hold: str) -> None:
-    """Drop ``hold`` (:func:`hold_delete`) of ``document_ids``, whose
-    deletion is not asked after all: a row that holds no request goes."""
-    ids = sorted(set(document_ids))
-    if not ids:
-        return
+def drop_delete(hold: str) -> None:
+    """Drop the deletion pending under ``hold``, which is not asked after
+    all: every request of its documents stays as it was, and a row that
+    holds no request goes."""
+    held = _TABLE.c.delete_hold == hold
     with write_transaction():
         store().query_write(
             _TABLE.delete().where(
-                _TABLE.c.document_id.in_(ids),
-                _TABLE.c.delete_hold == hold,
+                held,
                 _TABLE.c.scan.is_(False),
                 _TABLE.c.kinds.is_(None),
                 _TABLE.c.delete_requested_at.is_(None),
             )
         )
-        _unheld(ids, hold)
+        store().query_write(_TABLE.update().where(held).values(_CLEARED))
+
+
+def reconcile_deletes(
+    own_entries: Callable[[], Collection[str] | None],
+    document_ids: Iterable[str] | None = None,
+) -> dict[str, str]:
+    """Complete or drop each deletion pending for longer than
+    :data:`HOLD_SECONDS`, of one of ``document_ids`` when given, by the paths
+    of ``ontology.yaml``'s ``documents`` entries as it is now, which
+    ``own_entries`` reads only when there is one, ``None`` while it cannot:
+    dropped while one of its documents still has an entry of its own, which
+    the update it was written for takes out, else completed. Returns what
+    became of each, ``completed`` or ``dropped``, by token; nothing while
+    ``ontology.yaml`` cannot be read."""
+    since = utcnow() - timedelta(seconds=HOLD_SECONDS)
+    rows = store().query_read(
+        select(_TABLE.c.document_id, _TABLE.c.path, _TABLE.c.delete_hold).where(
+            _TABLE.c.delete_hold.is_not(None), _TABLE.c.delete_held_at <= since
+        )
+    )
+    paths: dict[str, set[str]] = {}
+    for row in rows:
+        paths.setdefault(row["delete_hold"], set()).add(row["path"].strip().strip("/"))
+    if document_ids is not None:
+        wanted = set(document_ids)
+        named = {row["delete_hold"] for row in rows if row["document_id"] in wanted}
+        paths = {hold: found for hold, found in paths.items() if hold in named}
+    if not paths:
+        return {}
+    entries = own_entries()
+    if entries is None:
+        return {}
+    present = {path.strip().strip("/") for path in entries}
+    done: dict[str, str] = {}
+    for hold, found in sorted(paths.items()):
+        if found & present:
+            drop_delete(hold)
+            done[hold] = "dropped"
+        else:
+            complete_delete(hold)
+            done[hold] = "completed"
+    return done
 
 
 def ask_delete(
@@ -229,54 +344,13 @@ def ask_delete(
     *,
     by: str | None,
     file_ids: Mapping[str, int | None] | None = None,
-    hold: str | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Ask, as ``by``, for the deletion of the files of ``documents``, each
-    document's path by its id, keeping ``keeps`` of each (of :data:`KEEPS`).
-    ``file_ids`` are the inode ids of the files the owner confirmed, by
-    document id, ``None`` for a document with no file at its path; the job
-    deletes no other file. A document whose file was asked to be deleted
-    before keeps only what both requests keep, since what the first let go
-    may be gone, and the id of a file already deleted. With ``hold``, the
-    token of :func:`hold_delete`, drops that hold of ``documents`` in the
-    same write. Returns their requests by id."""
-    wanted = [keep for keep in KEEPS if keep in set(keeps)]
-    file_ids = file_ids or {}
-    now = utcnow()
-    with write_transaction():
-        before = requests()
-        for document_id, path in documents.items():
-            earlier = before.get(document_id) or {}
-            kept = wanted
-            file_id = file_ids.get(document_id)
-            if earlier.get("delete_requested_at") is not None:
-                kept = [k for k in wanted if k in (earlier.get("delete_keeps") or [])]
-            if earlier.get("file_deleted_at") is not None:
-                file_id = earlier.get("delete_file_id")
-            ops.upsert(
-                _TABLE,
-                {
-                    "document_id": document_id,
-                    "path": path,
-                    "delete_requested_by": by,
-                    "delete_requested_at": now,
-                    "delete_keeps": kept,
-                    "delete_file_id": file_id,
-                },
-                key=["document_id"],
-                set_=lambda new: {
-                    "path": new.path,
-                    "delete_requested_by": new.delete_requested_by,
-                    "delete_requested_at": new.delete_requested_at,
-                    "delete_keeps": new.delete_keeps,
-                    "delete_file_id": new.delete_file_id,
-                    "updated_at": now,
-                },
-            )
-        if hold is not None:
-            _unheld(documents, hold)
-        after = requests()
-    return {document_id: after[document_id] for document_id in documents}
+    """Ask, as ``by``, for the deletion of the files of ``documents`` at
+    once, as :func:`hold_delete` writes it and :func:`complete_delete`
+    completes it; returns their requests by id."""
+    return complete_delete(
+        hold_delete(documents, keeps, by=by, file_ids=file_ids or {})
+    )
 
 
 def files_deleted(document_ids: Iterable[str]) -> int:

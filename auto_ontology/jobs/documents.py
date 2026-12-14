@@ -48,9 +48,12 @@ owner confirmed is deleted, told by its inode id: a directory or another
 file at the path is left there, and the request is done as for a file
 found gone. One the path guard refuses now is left where it is and its
 request dropped, and one that could not be deleted is a failure of the run,
-tried again by the next, its document staying until then. A document the
-app holds while it asks for the deletion of its file is kept as it is,
-though no entry selects it. What the request keeps of
+tried again by the next, its document staying until then. A document
+whose deletion the app is asking, pending until it is recorded, is kept as
+it is, though no entry selects it; one the app left pending for longer
+than :data:`~auto_ontology.dal.document_requests.HOLD_SECONDS` is decided
+first, as ``ontology.yaml`` holds it then
+(:func:`~auto_ontology.dal.document_requests.reconcile_deletes`). What the request keeps of
 the document then stays as it is though its file is gone: its passages,
 ledger rows and row when it keeps the passages, what it stated in the graph
 when it keeps the statements. The rest goes as a missing file's does, and
@@ -409,8 +412,8 @@ class DocumentsRun:
         }
         #: The documents the run keeps as they are though no entry selects
         #: them, by id: those whose file an owner asked to delete and this
-        #: run could not, and those the app holds while it asks for the
-        #: deletion of their file, having taken their entries out first.
+        #: run could not, and those with a pending deletion, whose entries
+        #: the app may have taken out before it records the request.
         self.undeleted: set[str] = {
             identifier
             for identifier, request in self._requests.items()
@@ -1483,6 +1486,13 @@ def config_now() -> OntologyConfig | None:
     return None
 
 
+def _entry_paths() -> set[str] | None:
+    """The paths of ``ontology.yaml``'s ``documents`` entries as HopsFS holds
+    it now (:func:`config_now`); ``None`` when it could not be read."""
+    now = config_now()
+    return None if now is None else {entry.path for entry in now.documents}
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="documents")
     parser.add_argument(
@@ -1548,6 +1558,7 @@ def main(argv: list[str]) -> int:
     failed = False
     for number in range(1, RUNS + 1):
         with held(DOCUMENTS_LEASE):
+            document_requests.reconcile_deletes(_entry_paths)
             asked = document_requests.requests()
             run = DocumentsRun(
                 config,

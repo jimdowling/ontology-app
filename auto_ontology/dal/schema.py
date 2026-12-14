@@ -677,7 +677,7 @@ metric_drafts = _table(
 #: The alteration that adds the columns of a file's deletion to
 #: ``document_requests``.
 DOCUMENT_DELETE_STEP = "alter:document_requests:delete"
-#: The alteration that adds the confirmed file's inode id and the hold of a
+#: The alteration that adds the confirmed file's inode id and the pending
 #: deletion being asked to ``document_requests``.
 DOCUMENT_DELETE_FILE_STEP = "alter:document_requests:delete_file"
 
@@ -694,9 +694,11 @@ DOCUMENT_DELETE_FILE_STEP = "alter:document_requests:delete_file"
 # no file was there and in a row written before the column), which alone
 # the job deletes, and when the job deleted the file. A row whose file is
 # deleted is what keeps the later runs from taking out what stays, so it
-# lasts while anything does. ``delete_hold`` and ``delete_held_at`` mark a
-# deletion the app is asking while it updates ontology.yaml, which the job
-# does not see until it is recorded.
+# lasts while anything does. ``delete_hold`` (its token), ``delete_held_at``,
+# ``delete_hold_by``, ``delete_hold_keeps`` and ``delete_hold_file_id`` are a
+# deletion the app is asking, written before it updates ontology.yaml: what
+# the request becomes once completed, which the job does not see until
+# then. The keep list is a short VARCHAR, as no column added here is TEXT.
 document_requests = _table(
     "document_requests",
     Column("document_id", String(32), primary_key=True),
@@ -743,6 +745,21 @@ document_requests = _table(
     Column(
         "delete_held_at",
         UTCDateTime,
+        nullable=True,
+        info={ADDED_BY: DOCUMENT_DELETE_FILE_STEP},
+    ),
+    Column(
+        "delete_hold_by", ID, nullable=True, info={ADDED_BY: DOCUMENT_DELETE_FILE_STEP}
+    ),
+    Column(
+        "delete_hold_keeps",
+        JSONList(64),
+        nullable=True,
+        info={ADDED_BY: DOCUMENT_DELETE_FILE_STEP},
+    ),
+    Column(
+        "delete_hold_file_id",
+        BigInteger,
         nullable=True,
         info={ADDED_BY: DOCUMENT_DELETE_FILE_STEP},
     ),

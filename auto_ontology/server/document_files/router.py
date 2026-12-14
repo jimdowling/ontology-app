@@ -1173,6 +1173,18 @@ def _file_ids(paths: dict[str, str]) -> dict[str, int | None]:
     return found
 
 
+def _own_entries() -> set[str] | None:
+    """The paths of ``ontology.yaml``'s ``documents`` entries as it is now;
+    ``None`` while it cannot be read."""
+    from auto_ontology.hopsworks.config import ConfigError, read_now
+
+    try:
+        return {entry.path for entry in read_now().documents}
+    except ConfigError:
+        logger.warning("Cannot read ontology.yaml now", exc_info=True)
+        return None
+
+
 @router.post("/documents/delete", response_model=DeletionResponse)
 def delete_documents(request: Request, body: DeleteBody) -> dict:
     """Delete the files of documents from the project: each file asked
@@ -1209,8 +1221,11 @@ def delete_documents(request: Request, body: DeleteBody) -> dict:
     403 for a member who may not manage documents, and for one other than
     the system's owner, as whom the job deletes the files; 409 while
     ``ontology.yaml`` keeps changing, and every request then stays as it
-    was; 422 for no or more than 200 files; 503 while a file asked for
-    cannot be read."""
+    was, and while another call is asking the deletion of one of the files;
+    422 for no or more than 200 files; 503 while a file asked for cannot be
+    read. A deletion an earlier call left pending, its request not
+    recorded, is recorded first when ``ontology.yaml`` no longer holds the
+    entries that call took out, and dropped when it does."""
     from auto_ontology.dal import document_requests
     from auto_ontology.dal import documents as graph
     from auto_ontology.hopsworks.ontology_yaml import without_entries_at
@@ -1232,16 +1247,22 @@ def delete_documents(request: Request, body: DeleteBody) -> dict:
     if rows is None and body.dry_run and "passages" in body.extracted:
         raise _uncounted()
     rows = rows or {}
+    asked = [(asked, True) for asked in body.ids] + [
+        (asked, False) for asked in body.paths
+    ]
+    identifiers = [
+        name if by_id else document_id(name.strip().strip("/")) for name, by_id in asked
+    ]
+    if not body.dry_run:
+        # A deletion of one of them an earlier call left pending is decided
+        # first, so that this one answers what stays of it.
+        document_requests.reconcile_deletes(_own_entries, identifiers)
     asked_before = document_requests.requests()
     with graph_binding.reading(request):
         held = graph.document_paths()
     keeps = [keep for keep in document_requests.KEEPS if keep not in body.extracted]
-    asked = [(asked, True) for asked in body.ids] + [
-        (asked, False) for asked in body.paths
-    ]
     files: list[dict[str, Any]] = []
-    for name, by_id in asked:
-        identifier = name if by_id else document_id(name.strip().strip("/"))
+    for (name, _), identifier in zip(asked, identifiers, strict=True):
         row = rows.get(identifier)
         earlier = asked_before.get(identifier) or {}
         already = earlier.get("delete_requested_at") is not None
@@ -1297,7 +1318,18 @@ def delete_documents(request: Request, body: DeleteBody) -> dict:
     if deletes:
         _job()
         file_ids = _file_ids(deletes)
-        hold = document_requests.hold_delete(deletes)
+        try:
+            hold = document_requests.hold_delete(
+                deletes, keeps, by=caller, file_ids=file_ids
+            )
+        except document_requests.DeletePending as pending:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "The deletion of a file asked for is being asked by another "
+                    "call; try again shortly"
+                ),
+            ) from pending
         dropped: set[str] = set()
 
         def change(document: dict[str, Any]) -> None:
@@ -1307,11 +1339,9 @@ def delete_documents(request: Request, body: DeleteBody) -> dict:
         try:
             _update(change)
         except Exception:
-            document_requests.drop_hold(deletes, hold)
+            document_requests.drop_delete(hold)
             raise
-        document_requests.ask_delete(
-            deletes, keeps, by=caller, file_ids=file_ids, hold=hold
-        )
+        document_requests.complete_delete(hold)
         entry_kinds.forget(dropped)
         job = _job(create=True, start=True)
         logger.info(

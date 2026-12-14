@@ -2588,6 +2588,138 @@ def test_a_document_whose_deletion_is_being_asked_keeps_what_it_has(world) -> No
     assert world.run([], requests={}).removed == 1
 
 
+def _handbook_pending(
+    world, monkeypatch, tmp_path, request
+) -> tuple[str, int, list, list]:
+    """The handbook read and extracted by the job under its own entry, and
+    then its deletion written as pending, keeping everything, by an app that
+    stopped before it completed it: its document id, its file's inode id,
+    its passages and the rules it stated."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.jobs import documents as job
+
+    _job_main(world, monkeypatch, tmp_path, NAMED)
+    assert job.main([]) == 0
+    handbook = document_id(HANDBOOK)
+    passages = world.store().passages(handbook)
+    stated = graph.list_items(kinds=["BusinessRule"])
+    assert passages != [] and stated != []
+    inode = world.files.inode(HANDBOOK)
+    document_requests.hold_delete(
+        {handbook: HANDBOOK},
+        document_requests.KEEPS,
+        by="anna",
+        file_ids={handbook: inode},
+    )
+    request.addfinalizer(lambda: document_requests.forget([handbook]))
+    return handbook, inode, passages, stated
+
+
+def _past_the_hold(monkeypatch) -> None:
+    from datetime import timedelta
+
+    from auto_ontology.dal import document_requests
+    from auto_ontology.dal.types import utcnow
+
+    later = utcnow() + timedelta(seconds=document_requests.HOLD_SECONDS + 1)
+    monkeypatch.setattr(document_requests, "utcnow", lambda: later)
+
+
+def test_a_pending_deletion_whose_entry_is_gone_is_completed_by_the_job(
+    world, monkeypatch, tmp_path, request
+) -> None:
+    """The app took the handbook's own entry out of ontology.yaml and could
+    not record the deletion, which asked to keep everything. Past the hold
+    time the job completes it as asked: the confirmed file goes, its
+    passages and statements stay."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.jobs import documents as job
+
+    handbook, inode, passages, stated = _handbook_pending(
+        world, monkeypatch, tmp_path, request
+    )
+    _job_main(world, monkeypatch, tmp_path, NAMED[1:])
+    _past_the_hold(monkeypatch)
+
+    assert job.main([]) == 0
+
+    found = document_requests.requests()[handbook]
+    assert (found["delete_keeps"], found["delete_file_id"]) == (
+        ["passages", "statements"],
+        inode,
+    )
+    assert found["file_deleted_at"] is not None and found["delete_held"] is False
+    assert world.files.deleted == [HANDBOOK]
+    assert world.store().passages(handbook) == passages
+    assert graph.list_items(kinds=["BusinessRule"]) == stated
+
+
+def test_a_completed_pending_deletion_leaves_a_file_put_at_the_path_since(
+    world, monkeypatch, tmp_path, request
+) -> None:
+    from auto_ontology.dal import document_requests
+    from auto_ontology.jobs import documents as job
+
+    handbook, _, passages, _ = _handbook_pending(world, monkeypatch, tmp_path, request)
+    data, _ = world.files.files[HANDBOOK]
+    world.files.put(HANDBOOK, data, datetime(2026, 12, 2, tzinfo=UTC))
+    _job_main(world, monkeypatch, tmp_path, NAMED[1:])
+    _past_the_hold(monkeypatch)
+
+    assert job.main([]) == 0
+
+    assert world.files.deleted == [] and HANDBOOK in world.files.files
+    assert document_requests.requests()[handbook]["file_deleted_at"] is not None
+    assert world.store().passages(handbook) == passages
+
+
+def test_a_pending_deletion_whose_entry_is_still_there_is_dropped_by_the_job(
+    world, monkeypatch, tmp_path, request
+) -> None:
+    """The update of ontology.yaml never happened: past the hold time the
+    job drops the pending deletion, and nothing changes."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.jobs import documents as job
+
+    handbook, _, passages, stated = _handbook_pending(
+        world, monkeypatch, tmp_path, request
+    )
+    _past_the_hold(monkeypatch)
+
+    assert job.main([]) == 0
+
+    assert handbook not in document_requests.requests()
+    assert world.files.deleted == [] and HANDBOOK in world.files.files
+    assert world.store().passages(handbook) == passages
+    assert graph.list_items(kinds=["BusinessRule"]) == stated
+
+
+def test_a_pending_deletion_younger_than_the_hold_is_left_to_its_call(
+    world, monkeypatch, tmp_path, request
+) -> None:
+    """The app is between its writes: its entry is gone and the request not
+    recorded yet. The job decides nothing and keeps the document as it is."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.jobs import documents as job
+
+    handbook, _, passages, stated = _handbook_pending(
+        world, monkeypatch, tmp_path, request
+    )
+    _job_main(world, monkeypatch, tmp_path, NAMED[1:])
+
+    assert job.main([]) == 0
+
+    found = document_requests.requests()[handbook]
+    assert found["delete_held"] is True and found["delete_requested_at"] is None
+    assert world.files.deleted == [] and HANDBOOK in world.files.files
+    assert world.store().passages(handbook) == passages
+    assert graph.list_items(kinds=["BusinessRule"]) == stated
+
+
 def test_a_file_asked_to_be_deleted_goes_with_its_passages_ledger_and_row(
     world,
 ) -> None:

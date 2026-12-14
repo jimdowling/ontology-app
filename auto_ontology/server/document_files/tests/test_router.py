@@ -1783,6 +1783,153 @@ def test_the_job_reads_no_new_request_while_the_yaml_update_runs(
     assert not after[document_id(glossary)]["delete_held"]
 
 
+def _handbook_with_its_own_entry(client, monkeypatch) -> tuple[str, str]:
+    """The handbook, with an entry of its own beside the directory's, and a
+    documents row; its path and document id."""
+    handbook = f"{ROOT}/wwi_handbook.md"
+    added = client.post(
+        "/api/documents/entries",
+        json={"entries": [{"path": handbook, "kinds": ["guide"]}], "run": False},
+        headers=_signed(OWNER),
+    )
+    assert added.status_code == 200, added.text
+    identifier = document_id(handbook)
+    monkeypatch.setattr(files_router, "_rows", lambda: {identifier: _row(handbook, 1)})
+    return handbook, identifier
+
+
+def _record_fails_after_the_update(monkeypatch) -> Any:
+    """Every write of the requests fails once ontology.yaml was updated;
+    returns the write as it was, to set back."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks import ontology_yaml
+
+    updated: list[bool] = []
+    update = ontology_yaml.update
+
+    def updating(change: Any) -> Any:
+        written = update(change)
+        updated.append(True)
+        return written
+
+    write = document_requests.write_transaction
+
+    def failing() -> Any:
+        if updated:
+            raise ConnectionError("RonDB is not answering")
+        return write()
+
+    monkeypatch.setattr(ontology_yaml, "update", updating)
+    monkeypatch.setattr(document_requests, "write_transaction", failing)
+    return write
+
+
+def _later(monkeypatch, seconds: float) -> None:
+    from datetime import timedelta
+
+    from auto_ontology.dal import document_requests
+    from auto_ontology.dal.types import utcnow
+
+    later = utcnow() + timedelta(seconds=seconds)
+    monkeypatch.setattr(document_requests, "utcnow", lambda: later)
+
+
+def test_a_deletion_whose_record_failed_after_the_yaml_update_stays_pending(
+    client, files: Files, system: Path, monkeypatch, no_requests
+) -> None:
+    """The handbook, which has an entry of its own, is asked to be deleted
+    keeping everything; ontology.yaml loses the entry, and the write that
+    records the request fails. Past the hold time the document is still held,
+    so no run takes it out, and the job's reconciliation records the request
+    as asked: what it keeps and the file it deletes."""
+    from auto_ontology.dal import document_requests
+
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    handbook, identifier = _handbook_with_its_own_entry(client, monkeypatch)
+    write = _record_fails_after_the_update(monkeypatch)
+
+    with pytest.raises(ConnectionError):
+        _delete(client, {"paths": [handbook]})
+
+    monkeypatch.setattr(document_requests, "write_transaction", write)
+    entries = yaml.safe_load((system / "ontology.yaml").read_text())["documents"]
+    assert [entry["path"] for entry in entries] == [ROOT]
+    _later(monkeypatch, document_requests.HOLD_SECONDS + 1)
+    found = document_requests.requests()[identifier]
+    assert found["delete_held"] is True and found["delete_requested_at"] is None
+
+    done = document_requests.reconcile_deletes(lambda: {ROOT})
+
+    assert list(done.values()) == ["completed"]
+    found = document_requests.requests()[identifier]
+    assert found["delete_keeps"] == ["passages", "statements"]
+    assert found["delete_file_id"] == files.inode(handbook)
+    assert (found["delete_requested_by"], found["delete_held"]) == (OWNER, False)
+
+
+def test_a_deletion_asked_again_completes_the_one_left_pending_first(
+    client, files: Files, system: Path, monkeypatch, no_requests
+) -> None:
+    """The first deletion of the handbook, keeping its statements, took its
+    entry out of ontology.yaml and could not be recorded. Asked again past
+    the hold time, keeping everything, the route records the first as it
+    was asked, and the second keeps only what both keep."""
+    from auto_ontology.dal import document_requests
+
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    handbook, identifier = _handbook_with_its_own_entry(client, monkeypatch)
+    write = _record_fails_after_the_update(monkeypatch)
+    with pytest.raises(ConnectionError):
+        _delete(client, {"paths": [handbook], "extracted": ["passages"]})
+    monkeypatch.setattr(document_requests, "write_transaction", write)
+    _later(monkeypatch, document_requests.HOLD_SECONDS + 1)
+
+    again = _delete(client, {"paths": [handbook]})
+
+    assert again.status_code == 200, again.text
+    assert again.json()["data"]["files"][0]["kept"] == ["statements"]
+    found = document_requests.requests()[identifier]
+    assert (found["delete_keeps"], found["delete_held"]) == (["statements"], False)
+    assert found["delete_file_id"] == files.inode(handbook)
+
+
+def test_a_deletion_asked_again_drops_the_one_whose_update_never_happened(
+    client, system: Path, monkeypatch, no_requests
+) -> None:
+    """The first deletion of the handbook, keeping nothing, was refused by
+    the update of ontology.yaml, and the app could not drop it. Asked again
+    past the hold time, keeping everything, the route drops the first, whose
+    entry is still there, and records the second as asked."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks import ontology_yaml
+
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    handbook, identifier = _handbook_with_its_own_entry(client, monkeypatch)
+    update, drop = ontology_yaml.update, document_requests.drop_delete
+
+    def kept_changing(change: object) -> None:
+        raise ontology_yaml.KeptChanging("three tries")
+
+    def undroppable(hold: str) -> None:
+        raise ConnectionError("RonDB is not answering")
+
+    monkeypatch.setattr(ontology_yaml, "update", kept_changing)
+    monkeypatch.setattr(document_requests, "drop_delete", undroppable)
+    with pytest.raises(ConnectionError):
+        _delete(client, {"paths": [handbook], "extracted": ["passages", "statements"]})
+    monkeypatch.setattr(ontology_yaml, "update", update)
+    monkeypatch.setattr(document_requests, "drop_delete", drop)
+    entries = yaml.safe_load((system / "ontology.yaml").read_text())["documents"]
+    assert handbook in [entry["path"] for entry in entries]
+    _later(monkeypatch, document_requests.HOLD_SECONDS + 1)
+
+    again = _delete(client, {"paths": [handbook]})
+
+    assert again.status_code == 200, again.text
+    found = document_requests.requests()[identifier]
+    assert found["delete_keeps"] == ["passages", "statements"]
+
+
 def test_a_deletion_whose_file_cannot_be_read_asks_for_nothing(
     client, system: Path, monkeypatch, no_requests
 ) -> None:
