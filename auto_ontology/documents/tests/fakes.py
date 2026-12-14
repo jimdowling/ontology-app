@@ -27,6 +27,9 @@ import pytest
 
 from auto_ontology.documents.reader import MAX_BYTES
 from auto_ontology.documents.sources import (
+    DELETED,
+    GONE,
+    LEFT,
     DatasetFiles,
     FileInfo,
     Keep,
@@ -210,23 +213,31 @@ class Files:
     #: The files deleted, in order, and those a delete of which fails.
     deleted: list[str] = field(default_factory=list)
     undeletable: set[str] = field(default_factory=set)
+    #: Each file's inode id, new each time a file is put at a path, and the
+    #: last one issued.
+    inodes: dict[str, int] = field(default_factory=dict)
+    issued: int = 1000
 
-    def delete(self, path: str) -> bool:
+    def inode(self, path: str) -> int:
+        return self.inodes[path]
+
+    def delete(self, path: str, file_id: int | None) -> str:
         if path in self.undeletable:
             raise ConnectionError(f"deleting {path} failed")
         own = self.stat(path)
         if own is None:
-            return False
-        if own.directory:
-            raise ValueError(f"{path} is a directory")
+            return GONE
+        if own.directory or file_id is None or own.id != file_id:
+            return LEFT
         del self.files[path]
+        del self.inodes[path]
         self.deleted.append(path)
-        return True
+        return DELETED
 
     def stat(self, path: str) -> FileInfo | None:
         if path in self.files:
             data, when = self.files[path]
-            return FileInfo(path, len(data), when)
+            return FileInfo(path, len(data), when, id=self.inodes[path])
         if any(name.startswith(f"{path}/") for name in self.files):
             return FileInfo(path, 0, None, directory=True)
         return None
@@ -251,6 +262,8 @@ class Files:
 
     def put(self, path: str, data: bytes, when: datetime | None = None) -> None:
         self.files[path] = (data, when or datetime(2026, 12, 1, tzinfo=UTC))
+        self.issued += 1
+        self.inodes[path] = self.issued
 
     def list(
         self,
@@ -263,7 +276,7 @@ class Files:
         if path in self.unlistable:
             raise ConnectionError(f"listing {path} failed")
         found = [
-            FileInfo(name, len(data), when)
+            FileInfo(name, len(data), when, id=self.inodes[name])
             for name, (data, when) in sorted(self.files.items())
             if name == path
             or (
@@ -370,6 +383,7 @@ class DatasetApi:
             if path not in self.files.files:
                 raise ApiError(path)
             del self.files.files[path]
+            del self.files.inodes[path]
             self.files.deleted.append(path)
             return None
         assert method == "GET"
@@ -412,6 +426,7 @@ class DatasetApi:
         data, when = self.files.files[path]
         return {
             **found,
+            "id": self.files.inode(path),
             "size": self.sizes.get(path, len(data)),
             "modificationTime": int(when.timestamp() * 1000),
         }

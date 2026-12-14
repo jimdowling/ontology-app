@@ -43,10 +43,14 @@ directory between them, when it loses them.
 A file an owner asked to delete (:func:`~auto_ontology.dal.document_requests.ask_delete`,
 HWORKS-4183) is deleted from the project before the entries are listed, as
 the member who runs the job and under the run's lease, so no run reads it
-half gone, and each deletion is recorded as it is done; a directory is
-never deleted, one the path guard refuses now is left where it is and its
+half gone, and each deletion is recorded as it is done. Only the file the
+owner confirmed is deleted, told by its inode id: a directory or another
+file at the path is left there, and the request is done as for a file
+found gone. One the path guard refuses now is left where it is and its
 request dropped, and one that could not be deleted is a failure of the run,
-tried again by the next, its document staying until then. What the request keeps of
+tried again by the next, its document staying until then. A document the
+app holds while it asks for the deletion of its file is kept as it is,
+though no entry selects it. What the request keeps of
 the document then stays as it is though its file is gone: its passages,
 ledger rows and row when it keeps the passages, what it stated in the graph
 when it keeps the statements. The rest goes as a missing file's does, and
@@ -189,6 +193,8 @@ from auto_ontology.documents.scan import (
     scan_pages,
 )
 from auto_ontology.documents.sources import (
+    DELETED,
+    LEFT,
     FileInfo,
     Files,
     covered,
@@ -285,7 +291,8 @@ class Report:
     #: The entries whose kinds say ``auto`` this run classified: each
     #: ``path``, the ``kinds`` answered (null for none) and the ``reason``.
     classified: list[dict[str, Any]] = field(default_factory=list)
-    #: Document ids whose file this run deleted as asked, or found gone.
+    #: Document ids whose file this run deleted as asked, or found gone or
+    #: replaced.
     files_deleted: list[str] = field(default_factory=list)
     #: Document ids whose deletion is off: a file is at the path again, or
     #: the path guard refuses the file now.
@@ -400,19 +407,28 @@ class DocumentsRun:
             for identifier, request in self._requests.items()
             if request.get("file_deleted_at") is not None
         }
-        #: The documents whose file an owner asked to delete and this run
-        #: could not, by id.
-        self.undeleted: set[str] = set()
+        #: The documents the run keeps as they are though no entry selects
+        #: them, by id: those whose file an owner asked to delete and this
+        #: run could not, and those the app holds while it asks for the
+        #: deletion of their file, having taken their entries out first.
+        self.undeleted: set[str] = {
+            identifier
+            for identifier, request in self._requests.items()
+            if request.get("delete_held")
+        }
 
     # region The run
 
     def _delete_files(self) -> None:
         """Delete each file an owner asked to and the job has not deleted
-        yet, and record each deletion as it is done. One the guard refuses
-        now stays, and its deletion is off; one that cannot be deleted
-        fails the run and is tried again by the next, its document read
-        until then as any other, and kept as it is when no entry selects
-        it (:attr:`undeleted`)."""
+        yet, and record each deletion as it is done. Only the file the owner
+        confirmed goes: a directory or another file at its path, put there
+        since or found by a run that retries a deletion it did not record,
+        stays, named in ``skipped``, and the request is done all the same.
+        One the guard refuses now stays, and its deletion is off; one that
+        cannot be deleted fails the run and is tried again by the next, its
+        document read until then as any other, and kept as it is when no
+        entry selects it (:attr:`undeleted`)."""
         for identifier, request in sorted(self._requests.items()):
             if (
                 request.get("delete_requested_at") is None
@@ -425,19 +441,32 @@ class DocumentsRun:
                 self.skip(path, f"not deleted: {reason}")
                 self.report.deletions_off.append(identifier)
                 continue
+            # A request recorded before the app kept the file's inode id has
+            # none, and so leaves whatever file is at its path.
+            file_id = request.get("delete_file_id")
             try:
-                self.files.delete(path)
+                found = self.files.delete(path, file_id)
             except Exception as error:
                 logger.exception("Could not delete %s", path)
                 self.report.fail(path, f"not deleted: {type(error).__name__}: {error}")
                 self.undeleted.add(identifier)
                 continue
+            if found == LEFT:
+                self.skip(
+                    path,
+                    "not deleted: the file at the path was replaced after its "
+                    "deletion was asked"
+                    if file_id is not None
+                    else "not deleted: the request does not say which file it "
+                    "was, so the file at the path is left",
+                )
             # Recorded before the rest of the run: after a run that ends
             # early, the next takes a file at the path for a new one.
             self._record_deleted(identifier)
-            logger.info(
-                "Deleted %s, as %s asked", path, request.get("delete_requested_by")
-            )
+            if found == DELETED:
+                logger.info(
+                    "Deleted %s, as %s asked", path, request.get("delete_requested_by")
+                )
             self.report.files_deleted.append(identifier)
             self.deleted[identifier] = frozenset(request.get("delete_keeps") or ())
 
@@ -1195,8 +1224,8 @@ def extract_and_write(
 ) -> dict[str, Any]:
     """The second half of ``run``, on the bound graph: take the documents
     that are gone or failed out of it, but one whose file was deleted with
-    its statements asked to stay (:attr:`DocumentsRun.deleted`) or could not
-    be deleted (:attr:`DocumentsRun.undeleted`), extract the
+    its statements asked to stay (:attr:`DocumentsRun.deleted`), could not
+    be deleted or is held by the app (:attr:`DocumentsRun.undeleted`), extract the
     readable ones whose
     statements are not of their current version, within ``budget`` model
     calls, in the order ``history`` (the ``extraction`` of recent run
@@ -1230,7 +1259,7 @@ def extract_and_write(
     # Nothing stays of these: neither their rows, taken out by the run, nor
     # their statements, taken out above.
     run.report.deletions_done = sorted(
-        i for i, keeps in run.deleted.items() if not keeps
+        i for i, keeps in run.deleted.items() if not keeps and i not in run.undeleted
     )
     last_failed, was_held = _history(history)
     waiting = sorted(

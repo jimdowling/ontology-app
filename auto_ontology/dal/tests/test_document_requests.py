@@ -150,3 +150,87 @@ def test_a_deletion_leaves_a_scan_and_kinds_asked_for_and_goes_with_its_row() ->
     requests.ask_delete({FIRST: "Resources/a.pdf"}, [], by="anna")
     assert requests.forget([FIRST, SECOND]) == 1
     assert FIRST not in requests.requests()
+
+
+def test_a_deletion_records_the_confirmed_file_until_it_is_deleted_or_undone() -> None:
+    asked = requests.ask_delete(
+        {FIRST: "Resources/a.pdf", SECOND: "Resources/b.md"},
+        [],
+        by="anna",
+        file_ids={FIRST: 7001, SECOND: None},
+    )
+    assert (asked[FIRST]["delete_file_id"], asked[SECOND]["delete_file_id"]) == (
+        7001,
+        None,
+    )
+
+    # Asked again before the job ran, the file at the path now is the one.
+    again = requests.ask_delete(
+        {FIRST: "Resources/a.pdf"}, [], by="anna", file_ids={FIRST: 7002}
+    )
+    assert again[FIRST]["delete_file_id"] == 7002
+    # Once deleted, the id of the file deleted stays.
+    requests.files_deleted([FIRST])
+    later = requests.ask_delete(
+        {FIRST: "Resources/a.pdf"}, [], by="anna", file_ids={FIRST: 7003}
+    )
+    assert later[FIRST]["delete_file_id"] == 7002
+
+    requests.undo_delete([FIRST])
+    assert requests.requests()[FIRST]["delete_file_id"] is None
+
+
+def test_a_held_document_shows_no_change_until_its_deletion_is_recorded() -> None:
+    """A first request of the second document and a second request of the
+    first, held while ontology.yaml is updated: a read finds the requests as
+    they were, and the documents held, until the deletion is recorded."""
+    requests.set_kinds(FIRST, "Resources/a.pdf", ["guide"], by="bo")
+    requests.ask_delete(
+        {FIRST: "Resources/a.pdf"}, ["passages", "statements"], by="anna"
+    )
+    before = requests.requests()
+    assert before[FIRST]["delete_held"] is False
+    documents = {FIRST: "Resources/a.pdf", SECOND: "Resources/b.md"}
+
+    hold = requests.hold_delete(documents)
+
+    during = requests.requests()
+    assert during[FIRST] == {**before[FIRST], "delete_held": True}
+    assert during[SECOND]["delete_requested_at"] is None
+    assert during[SECOND]["delete_held"] is True
+
+    asked = requests.ask_delete(documents, [], by="anna", hold=hold)
+
+    assert asked[FIRST]["delete_keeps"] == asked[SECOND]["delete_keeps"] == []
+    assert not asked[FIRST]["delete_held"] and not asked[SECOND]["delete_held"]
+
+
+def test_a_dropped_hold_leaves_every_request_as_it_was() -> None:
+    requests.ask_delete(
+        {FIRST: "Resources/a.pdf"}, ["passages", "statements"], by="anna"
+    )
+    before = requests.requests()
+    documents = {FIRST: "Resources/a.pdf", SECOND: "Resources/b.md"}
+
+    requests.drop_hold(documents, requests.hold_delete(documents))
+
+    assert requests.requests() == before
+
+    # Another caller's hold is not dropped by this one's token.
+    theirs = requests.hold_delete(documents)
+    requests.drop_hold(documents, "someone else's")
+    assert requests.requests()[FIRST]["delete_held"] is True
+    requests.drop_hold(documents, theirs)
+    assert requests.requests() == before
+
+
+def test_a_hold_older_than_the_hold_seconds_holds_nothing(monkeypatch) -> None:
+    from datetime import timedelta
+
+    from auto_ontology.dal.types import utcnow
+
+    requests.hold_delete({FIRST: "Resources/a.pdf"})
+    later = utcnow() + timedelta(seconds=requests.HOLD_SECONDS + 1)
+    monkeypatch.setattr(requests, "utcnow", lambda: later)
+
+    assert requests.requests()[FIRST]["delete_held"] is False

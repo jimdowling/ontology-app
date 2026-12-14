@@ -2444,11 +2444,12 @@ def test_a_removed_file_leaves_and_is_read_again_only_once_added_again(
 
 
 def _delete_asked(
-    path: str, keeps: list[str], *, deleted: bool = False
+    path: str, keeps: list[str], *, file_id: int | None = None, deleted: bool = False
 ) -> dict[str, dict[str, Any]]:
     """The requests of one document whose file an owner asked to delete,
     keeping ``keeps`` of it, as the job reads them: before it deleted the
-    file, or after."""
+    file, or after. ``file_id`` is the inode id of the file the owner
+    confirmed; ``None`` as in a request recorded before the app kept it."""
     when = datetime(2026, 12, 1, 14, tzinfo=UTC)
     return {
         document_id(path): {
@@ -2456,9 +2457,135 @@ def _delete_asked(
             "delete_requested_by": "anna",
             "delete_requested_at": when,
             "delete_keeps": keeps,
+            "delete_file_id": file_id,
             "file_deleted_at": when if deleted else None,
         }
     }
+
+
+def test_a_file_replaced_while_its_deletion_waits_stays_and_the_request_ends(
+    world,
+) -> None:
+    """The owner asked for the notice's file to be deleted, and before the
+    run another file was put at its path, which no entry selects since the
+    app took the notice's own entry out: the run leaves that file, takes out
+    what the request did not keep of the document, and says why."""
+    world.run([{"path": NOTICE, "kinds": ["guide"]}])
+    notice = document_id(NOTICE)
+    asked = _delete_asked(NOTICE, [], file_id=world.files.inode(NOTICE))
+    world.files.put(
+        NOTICE, b"%PDF-1.4 another notice", datetime(2026, 12, 2, tzinfo=UTC)
+    )
+    replacement = world.files.files[NOTICE]
+    recorded: list[str] = []
+
+    report = world.run([], requests=asked, record_deleted=recorded.append)
+
+    assert world.files.deleted == [] and world.files.files[NOTICE] == replacement
+    assert recorded == report.files_deleted == [notice]
+    assert (report.failures, report.removed) == ([], 1)
+    assert notice not in world.store().documents()
+    assert report.skipped == [
+        {
+            "path": NOTICE,
+            "reason": "not deleted: the file at the path was replaced after "
+            "its deletion was asked",
+        }
+    ]
+
+
+def test_a_file_replaced_while_its_deletion_waits_is_read_where_an_entry_selects_it(
+    world,
+) -> None:
+    world.run(ENTRIES)
+    notice = document_id(NOTICE)
+    asked = _delete_asked(NOTICE, [], file_id=world.files.inode(NOTICE))
+    data, _ = world.files.files[NOTICE]
+    world.files.put(NOTICE, data, datetime(2026, 12, 2, tzinfo=UTC))
+
+    report = world.run(ENTRIES, requests=asked)
+
+    assert world.files.deleted == [] and NOTICE in world.files.files
+    assert report.deletions_off == [notice] and world.last.deleted == {}
+    assert (report.removed, report.failures) == (0, [])
+    assert world.store().passages(notice) != []
+
+
+def test_a_retried_deletion_leaves_a_file_put_at_the_path_since(world) -> None:
+    """The run deleted the notice's file and could not record it; another
+    file is put at the path before the next run, which finds the request
+    still to do and leaves that file."""
+    world.run(ENTRIES)
+    notice = document_id(NOTICE)
+    data, _ = world.files.files[NOTICE]
+    asked = _delete_asked(NOTICE, [], file_id=world.files.inode(NOTICE))
+
+    def unrecorded(identifier: str) -> None:
+        raise ConnectionError("RonDB is not answering")
+
+    with pytest.raises(ConnectionError):
+        world.run(ENTRIES, requests=asked, record_deleted=unrecorded)
+    assert world.files.deleted == [NOTICE]
+    world.files.put(NOTICE, data, datetime(2026, 12, 2, tzinfo=UTC))
+
+    report = world.run(ENTRIES, requests=asked)
+
+    assert world.files.deleted == [NOTICE] and NOTICE in world.files.files
+    assert report.failures == [] and report.deletions_off == [notice]
+
+
+def test_a_deletion_that_names_no_file_leaves_the_file_at_its_path(world) -> None:
+    """A request recorded before the app kept which file the owner confirmed
+    names none: the run deletes no file, keeps what the request keeps of the
+    document, ends the request and says why."""
+    world.run([{"path": NOTICE, "kinds": ["guide"]}])
+    notice = document_id(NOTICE)
+    passages = world.store().passages(notice)
+
+    report = world.run([], requests=_delete_asked(NOTICE, ["passages"]))
+
+    assert NOTICE in world.files.files and world.files.deleted == []
+    assert report.files_deleted == [notice] and report.failures == []
+    assert world.store().passages(notice) == passages
+    assert report.skipped == [
+        {
+            "path": NOTICE,
+            "reason": "not deleted: the request does not say which file it was, "
+            "so the file at the path is left",
+        }
+    ]
+
+
+def test_a_document_whose_deletion_is_being_asked_keeps_what_it_has(world) -> None:
+    """The app took the handbook's own entry out of ontology.yaml and has
+    not recorded the deletion of its file yet: the run, which finds no
+    entry of it, keeps its passages and statements; without the hold it
+    leaves as a document no entry names."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.infra.mysql import store_configured
+    from auto_ontology.jobs.documents import extract_and_write
+
+    if not store_configured():
+        pytest.skip("MYSQL_* not set")
+    handbook = document_id(HANDBOOK)
+    world.run(NAMED[:1])
+    extract_and_write(world.last, oracle_model())
+    passages = world.store().passages(handbook)
+    stated = graph.list_items(kinds=["BusinessRule"])
+    assert passages != [] and stated != []
+    held = {handbook: {"path": HANDBOOK, "delete_held": True}}
+
+    report = world.run([], requests=held)
+    extraction = extract_and_write(world.last, oracle_model())
+
+    assert (report.removed, extraction["documents_removed"]) == (0, 0)
+    assert (report.files_deleted, report.deletions_done) == ([], [])
+    assert world.store().passages(handbook) == passages
+    assert graph.list_items(kinds=["BusinessRule"]) == stated
+    assert HANDBOOK in world.files.files
+
+    assert world.run([], requests={}).removed == 1
 
 
 def test_a_file_asked_to_be_deleted_goes_with_its_passages_ledger_and_row(
@@ -2467,7 +2594,9 @@ def test_a_file_asked_to_be_deleted_goes_with_its_passages_ledger_and_row(
     world.run(ENTRIES)
     notice = document_id(NOTICE)
 
-    report = world.run(ENTRIES, requests=_delete_asked(NOTICE, []))
+    report = world.run(
+        ENTRIES, requests=_delete_asked(NOTICE, [], file_id=world.files.inode(NOTICE))
+    )
 
     assert world.files.deleted == [NOTICE] and NOTICE not in world.files.files
     assert report.files_deleted == [notice]
@@ -2486,7 +2615,8 @@ def test_a_deleted_file_keeps_its_passages_while_they_are_asked_to_stay(
     notice = document_id(NOTICE)
     before = world.store().passages(notice)
 
-    report = world.run(ENTRIES, requests=_delete_asked(NOTICE, ["passages"]))
+    asked = _delete_asked(NOTICE, ["passages"], file_id=world.files.inode(NOTICE))
+    report = world.run(ENTRIES, requests=asked)
 
     assert world.files.deleted == [NOTICE]
     assert (report.files_deleted, report.removed) == ([notice], 0)
@@ -2514,7 +2644,9 @@ def test_a_file_that_cannot_be_deleted_fails_the_run_and_stays_a_document(
     world.run(ENTRIES)
     world.files.undeletable.add(NOTICE)
 
-    report = world.run(ENTRIES, requests=_delete_asked(NOTICE, []))
+    report = world.run(
+        ENTRIES, requests=_delete_asked(NOTICE, [], file_id=world.files.inode(NOTICE))
+    )
 
     assert NOTICE in world.files.files and report.files_deleted == []
     assert report.failures == [
@@ -2547,7 +2679,9 @@ def test_a_file_that_cannot_be_deleted_keeps_its_document_though_no_entry_names_
     stated = graph.list_items(kinds=["BusinessRule"])
     assert passages != [] and stated != []
     world.files.undeletable.add(HANDBOOK)
-    asked = _delete_asked(HANDBOOK, ["passages", "statements"])
+    asked = _delete_asked(
+        HANDBOOK, ["passages", "statements"], file_id=world.files.inode(HANDBOOK)
+    )
 
     report = world.run([], requests=asked)
     extraction = extract_and_write(world.last, oracle_model())
@@ -2578,7 +2712,9 @@ def test_a_files_deletion_is_recorded_though_the_run_fails_after_it(
     _job_main(world, monkeypatch, tmp_path, ENTRIES[1:])
     notice = document_id(NOTICE)
     data, _ = world.files.files[NOTICE]
-    document_requests.ask_delete({notice: NOTICE}, [], by="anna")
+    document_requests.ask_delete(
+        {notice: NOTICE}, [], by="anna", file_ids={notice: world.files.inode(NOTICE)}
+    )
     request.addfinalizer(lambda: document_requests.forget([notice]))
 
     def unreadable(store: DocumentStore) -> dict:
@@ -2622,7 +2758,12 @@ def test_a_file_at_a_deleted_path_again_is_a_document_like_any_other(world) -> N
     world.run(ENTRIES)
     notice = document_id(NOTICE)
     data, _ = world.files.files[NOTICE]
-    world.run(ENTRIES, requests=_delete_asked(NOTICE, ["passages", "statements"]))
+    world.run(
+        ENTRIES,
+        requests=_delete_asked(
+            NOTICE, ["passages", "statements"], file_id=world.files.inode(NOTICE)
+        ),
+    )
     assert NOTICE not in world.files.files
 
     world.files.put(NOTICE, data, datetime(2026, 12, 2, tzinfo=UTC))
@@ -2653,9 +2794,8 @@ def test_a_deleted_files_statements_stay_or_go_as_asked(world, monkeypatch) -> N
     assert handbook in graph.extracted() and stated != []
 
     # The file goes, its passages too; what it stated stays.
-    report = world.run(
-        entries, files=listed, requests=_delete_asked(HANDBOOK, ["statements"])
-    )
+    asked = _delete_asked(HANDBOOK, ["statements"], file_id=world.files.inode(HANDBOOK))
+    report = world.run(entries, files=listed, requests=asked)
     kept = extract_and_write(world.last, oracle_model())
 
     assert world.files.deleted == [HANDBOOK] and report.removed == 1
@@ -2703,9 +2843,8 @@ def test_a_deleted_files_passages_stay_while_its_statements_go(
     passages = world.store().passages(handbook)
     assert handbook in graph.extracted() and passages != []
 
-    report = world.run(
-        entries, files=listed, requests=_delete_asked(HANDBOOK, ["passages"])
-    )
+    asked = _delete_asked(HANDBOOK, ["passages"], file_id=world.files.inode(HANDBOOK))
+    report = world.run(entries, files=listed, requests=asked)
     extraction = extract_and_write(world.last, oracle_model())
 
     assert (report.removed, report.deletions_done) == (0, [])

@@ -53,8 +53,10 @@ project as its login, the owner: another Data owner asking would delete with
 the owner's rights what Hopsworks may refuse them. The request is recorded
 (:func:`~auto_ontology.dal.document_requests.ask_delete`) with what of each
 document stays in the system without its file, its passages and what it
-stated in the ontology, both or neither, and the job's next run, started at
-once, deletes the files and takes out what does not stay.
+stated in the ontology, both or neither, and the inode id of the file at its
+path, once ``ontology.yaml`` no longer holds the files' own entries; the
+job's next run, started at once, deletes those files and takes out what
+does not stay.
 
 Each route is plain ``def``: FastAPI runs it on a worker thread, away from
 the event loop, as the dataset and jobs API calls block.
@@ -1149,6 +1151,28 @@ def _would_go(
     }
 
 
+def _file_ids(paths: dict[str, str]) -> dict[str, int | None]:
+    """The inode id of the file at each of ``paths``, by document id, as
+    the dataset API answers now, which is the file the documents job
+    deletes; ``None`` where no file is. 503 while it cannot answer."""
+    files = _files()
+    found: dict[str, int | None] = {}
+    for identifier, path in paths.items():
+        try:
+            info = files.stat(path)
+        except Exception as error:
+            logger.warning("Cannot read %s", path, exc_info=True)
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    f"{path} cannot be read right now, so nothing was asked to "
+                    "be deleted: try again shortly"
+                ),
+            ) from error
+        found[identifier] = None if info is None or info.directory else info.id
+    return found
+
+
 @router.post("/documents/delete", response_model=DeletionResponse)
 def delete_documents(request: Request, body: DeleteBody) -> dict:
     """Delete the files of documents from the project: each file asked
@@ -1171,7 +1195,8 @@ def delete_documents(request: Request, body: DeleteBody) -> dict:
 
     ``files`` answers each id or path in the order asked: whether its file
     ``deletes``, and why not (no such document, or the path guard). A
-    directory is never deleted.
+    directory is never deleted, nor a file put at the path after the
+    request: the job deletes only the file that was there when asked.
 
     With ``dry_run`` nothing changes, and ``counts`` says what would go:
     the files, and of what ``extracted`` names, their passages, each
@@ -1183,8 +1208,9 @@ def delete_documents(request: Request, body: DeleteBody) -> dict:
 
     403 for a member who may not manage documents, and for one other than
     the system's owner, as whom the job deletes the files; 409 while
-    ``ontology.yaml`` keeps changing, and nothing is then asked to be
-    deleted; 422 for no or more than 200 files."""
+    ``ontology.yaml`` keeps changing, and every request then stays as it
+    was; 422 for no or more than 200 files; 503 while a file asked for
+    cannot be read."""
     from auto_ontology.dal import document_requests
     from auto_ontology.dal import documents as graph
     from auto_ontology.hopsworks.ontology_yaml import without_entries_at
@@ -1270,7 +1296,8 @@ def delete_documents(request: Request, body: DeleteBody) -> dict:
     job = None
     if deletes:
         _job()
-        document_requests.ask_delete(deletes, keeps, by=caller)
+        file_ids = _file_ids(deletes)
+        hold = document_requests.hold_delete(deletes)
         dropped: set[str] = set()
 
         def change(document: dict[str, Any]) -> None:
@@ -1279,16 +1306,12 @@ def delete_documents(request: Request, body: DeleteBody) -> dict:
 
         try:
             _update(change)
-        except HTTPException:
-            # Nothing left ontology.yaml, so the files asked for here stay
-            # too. One asked for before this call keeps its request.
-            document_requests.undo_delete(
-                document_id
-                for document_id in deletes
-                if (asked_before.get(document_id) or {}).get("delete_requested_at")
-                is None
-            )
+        except Exception:
+            document_requests.drop_hold(deletes, hold)
             raise
+        document_requests.ask_delete(
+            deletes, keeps, by=caller, file_ids=file_ids, hold=hold
+        )
         entry_kinds.forget(dropped)
         job = _job(create=True, start=True)
         logger.info(

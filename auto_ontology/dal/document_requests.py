@@ -14,13 +14,22 @@ entry's again.
 
 The deletion of a document's file (HWORKS-4183) is asked for here too
 (:func:`ask_delete`), with what of the document stays in the system without
-it: its passages, the statements it made in the ontology, both or neither.
-The job deletes the file on its next run (:func:`files_deleted`), under the
+it: its passages, the statements it made in the ontology, both or neither,
+and the inode id of the file the owner confirmed, which alone the job
+deletes. The job deletes the file on its next run (:func:`files_deleted`), under the
 lease that keeps it the only writer of the index. From then on the row is
 what tells every run that the document's file is gone on purpose, so that
 what stays is not taken out as a missing file's is; it goes once nothing
 stays (:func:`forget`), or once a file is at its path again
 (:func:`undo_delete`).
+
+The app asks for a deletion only once ``ontology.yaml`` no longer holds
+the file's own entry, so a request the update refuses is never seen. While
+it updates the file it holds the documents (:func:`hold_delete`): the job
+keeps a held document as it is, though no entry selects it, and sees no
+change of its request until :func:`ask_delete` records it and drops the
+hold, or :func:`drop_hold` drops it. A hold older than
+:data:`HOLD_SECONDS` holds nothing.
 
 A run of the documents job asked for after the app changed the
 ``documents`` entries is counted in the ``configurations`` row
@@ -46,6 +55,7 @@ import time
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -68,6 +78,10 @@ _CLOSED = {"open": False, "holder": None, "claimed": None}
 #: Hopsworks job submission takes, after which the execution it made shows
 #: active and keeps the run from being taken over.
 CLAIM_SECONDS = 120
+#: Seconds a hold of a deletion being asked holds its documents: far longer
+#: than an update of ``ontology.yaml`` takes, after which the hold of an app
+#: that stopped between the update and the record holds nothing.
+HOLD_SECONDS = 300
 _clock = time.time
 
 
@@ -76,10 +90,19 @@ def requests() -> dict[str, dict[str, Any]]:
     scan is asked for), ``scan_requested_by`` and ``_at``, ``kinds`` (the
     owner's, ``None`` for its entry's), ``kinds_set_by`` and ``_at``, and
     for one whose file is to be deleted ``delete_requested_by`` and ``_at``,
-    ``delete_keeps`` (what stays of it) and ``file_deleted_at`` once the job
-    deleted it."""
+    ``delete_keeps`` (what stays of it), ``delete_file_id`` (the inode id of
+    the file to delete) and ``file_deleted_at`` once the job deleted it;
+    ``delete_held`` while a deletion is being asked (:func:`hold_delete`)."""
     rows = store().query_read(select(*_TABLE.c))
-    return {row["document_id"]: dict(row) for row in rows}
+    since = utcnow() - timedelta(seconds=HOLD_SECONDS)
+    found: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        request = dict(row)
+        del request["delete_hold"]
+        held_at = request.pop("delete_held_at")
+        request["delete_held"] = held_at is not None and held_at > since
+        found[row["document_id"]] = request
+    return found
 
 
 def ask_scan(document_id: str, path: str, *, by: str | None) -> dict[str, Any]:
@@ -143,23 +166,93 @@ STATEMENTS = "statements"
 KEEPS = (PASSAGES, STATEMENTS)
 
 
+def hold_delete(documents: Mapping[str, str]) -> str:
+    """Hold ``documents``, each document's path by its id, while the
+    deletion of their files is being asked; returns the hold's token, which
+    :func:`ask_delete` or :func:`drop_hold` takes. Changes none of their
+    requests."""
+    hold = uuid.uuid4().hex
+    now = utcnow()
+    ops.upsert(
+        _TABLE,
+        [
+            {
+                "document_id": document_id,
+                "path": path,
+                "delete_hold": hold,
+                "delete_held_at": now,
+            }
+            for document_id, path in documents.items()
+        ],
+        key=["document_id"],
+        set_=lambda new: {
+            "delete_hold": new.delete_hold,
+            "delete_held_at": new.delete_held_at,
+        },
+    )
+    return hold
+
+
+def _unheld(document_ids: Iterable[str], hold: str) -> None:
+    store().query_write(
+        _TABLE.update()
+        .where(_TABLE.c.document_id.in_(sorted(set(document_ids))))
+        .where(_TABLE.c.delete_hold == hold)
+        # Assigned to itself, else the column's onupdate stamps it, though the
+        # hold changed no request.
+        .values(delete_hold=None, delete_held_at=None, updated_at=_TABLE.c.updated_at)
+    )
+
+
+def drop_hold(document_ids: Iterable[str], hold: str) -> None:
+    """Drop ``hold`` (:func:`hold_delete`) of ``document_ids``, whose
+    deletion is not asked after all: a row that holds no request goes."""
+    ids = sorted(set(document_ids))
+    if not ids:
+        return
+    with write_transaction():
+        store().query_write(
+            _TABLE.delete().where(
+                _TABLE.c.document_id.in_(ids),
+                _TABLE.c.delete_hold == hold,
+                _TABLE.c.scan.is_(False),
+                _TABLE.c.kinds.is_(None),
+                _TABLE.c.delete_requested_at.is_(None),
+            )
+        )
+        _unheld(ids, hold)
+
+
 def ask_delete(
-    documents: Mapping[str, str], keeps: Iterable[str], *, by: str | None
+    documents: Mapping[str, str],
+    keeps: Iterable[str],
+    *,
+    by: str | None,
+    file_ids: Mapping[str, int | None] | None = None,
+    hold: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Ask, as ``by``, for the deletion of the files of ``documents``, each
     document's path by its id, keeping ``keeps`` of each (of :data:`KEEPS`).
-    A document whose file was asked to be deleted before keeps only what
-    both requests keep, since what the first let go may be gone. Returns
-    their requests by id."""
+    ``file_ids`` are the inode ids of the files the owner confirmed, by
+    document id, ``None`` for a document with no file at its path; the job
+    deletes no other file. A document whose file was asked to be deleted
+    before keeps only what both requests keep, since what the first let go
+    may be gone, and the id of a file already deleted. With ``hold``, the
+    token of :func:`hold_delete`, drops that hold of ``documents`` in the
+    same write. Returns their requests by id."""
     wanted = [keep for keep in KEEPS if keep in set(keeps)]
+    file_ids = file_ids or {}
     now = utcnow()
     with write_transaction():
         before = requests()
         for document_id, path in documents.items():
             earlier = before.get(document_id) or {}
             kept = wanted
+            file_id = file_ids.get(document_id)
             if earlier.get("delete_requested_at") is not None:
                 kept = [k for k in wanted if k in (earlier.get("delete_keeps") or [])]
+            if earlier.get("file_deleted_at") is not None:
+                file_id = earlier.get("delete_file_id")
             ops.upsert(
                 _TABLE,
                 {
@@ -168,6 +261,7 @@ def ask_delete(
                     "delete_requested_by": by,
                     "delete_requested_at": now,
                     "delete_keeps": kept,
+                    "delete_file_id": file_id,
                 },
                 key=["document_id"],
                 set_=lambda new: {
@@ -175,9 +269,12 @@ def ask_delete(
                     "delete_requested_by": new.delete_requested_by,
                     "delete_requested_at": new.delete_requested_at,
                     "delete_keeps": new.delete_keeps,
+                    "delete_file_id": new.delete_file_id,
                     "updated_at": now,
                 },
             )
+        if hold is not None:
+            _unheld(documents, hold)
         after = requests()
     return {document_id: after[document_id] for document_id in documents}
 
@@ -224,6 +321,7 @@ def undo_delete(document_ids: Iterable[str]) -> int:
             delete_requested_by=None,
             delete_requested_at=None,
             delete_keeps=None,
+            delete_file_id=None,
             file_deleted_at=None,
             updated_at=utcnow(),
         )

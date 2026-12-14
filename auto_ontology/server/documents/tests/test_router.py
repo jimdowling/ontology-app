@@ -502,7 +502,12 @@ def test_a_document_whose_file_is_deleted_says_so_and_what_stays_of_it(
     monkeypatch.setattr(documents, "_config", lambda: parse(configured))
     notice = document_id(NOTICE)
 
-    document_requests.ask_delete({notice: NOTICE}, ["passages"], by=OWNER)
+    document_requests.ask_delete(
+        {notice: NOTICE},
+        ["passages"],
+        by=OWNER,
+        file_ids={notice: world.files.inode(NOTICE)},
+    )
     asked = _by_name(client)["wwi_returns_notice.pdf"]
     assert (asked["state"], asked["delete_requested_by"]) == ("deleting", OWNER)
     assert (asked["kept"], asked["file_deleted_at"]) == (None, None)

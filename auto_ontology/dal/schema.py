@@ -677,6 +677,9 @@ metric_drafts = _table(
 #: The alteration that adds the columns of a file's deletion to
 #: ``document_requests``.
 DOCUMENT_DELETE_STEP = "alter:document_requests:delete"
+#: The alteration that adds the confirmed file's inode id and the hold of a
+#: deletion being asked to ``document_requests``.
+DOCUMENT_DELETE_FILE_STEP = "alter:document_requests:delete_file"
 
 # What an owner asked of one document of the system (HWORKS-3942 plan D11,
 # D12), which its documents job reads on its next run: a scan of its pages
@@ -686,9 +689,14 @@ DOCUMENT_DELETE_STEP = "alter:document_requests:delete"
 #
 # And the deletion of its file (HWORKS-4183): who asked for it and when,
 # what of the document stays in the system without its file
-# (``delete_keeps``, of ``passages`` and ``statements``), and when the job
-# deleted the file. A row whose file is deleted is what keeps the later runs
-# from taking out what stays, so it lasts while anything does.
+# (``delete_keeps``, of ``passages`` and ``statements``), the HopsFS inode id
+# of the file at the path when it was asked (``delete_file_id``, null when
+# no file was there and in a row written before the column), which alone
+# the job deletes, and when the job deleted the file. A row whose file is
+# deleted is what keeps the later runs from taking out what stays, so it
+# lasts while anything does. ``delete_hold`` and ``delete_held_at`` mark a
+# deletion the app is asking while it updates ontology.yaml, which the job
+# does not see until it is recorded.
 document_requests = _table(
     "document_requests",
     Column("document_id", String(32), primary_key=True),
@@ -719,6 +727,24 @@ document_requests = _table(
         UTCDateTime,
         nullable=True,
         info={ADDED_BY: DOCUMENT_DELETE_STEP},
+    ),
+    Column(
+        "delete_file_id",
+        BigInteger,
+        nullable=True,
+        info={ADDED_BY: DOCUMENT_DELETE_FILE_STEP},
+    ),
+    Column(
+        "delete_hold",
+        String(32),
+        nullable=True,
+        info={ADDED_BY: DOCUMENT_DELETE_FILE_STEP},
+    ),
+    Column(
+        "delete_held_at",
+        UTCDateTime,
+        nullable=True,
+        info={ADDED_BY: DOCUMENT_DELETE_FILE_STEP},
     ),
 )
 
