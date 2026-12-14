@@ -3,7 +3,9 @@
 
 import { requests } from './requests';
 import type { ResponseWithCount } from './types';
+import type { Extracted } from '@/enums/documents';
 import type {
+	DocumentDeletion,
 	DocumentGraph,
 	DocumentItem,
 	DocumentItemQuery,
@@ -111,6 +113,18 @@ export const documentsApi = {
 	remove: (ids: string[], dryRun: boolean) =>
 		requests.post<{ data: DocumentRemoval; job: DocumentsJob | null }>('documents/remove', {
 			ids,
+			dry_run: dryRun,
+		}),
+
+	/**
+	 * Asks for the files of up to `DOCUMENT_REMOVE_LIMIT` documents to be deleted from the project,
+	 * which the documents job's next run, started now, does, with what `extracted` names of them;
+	 * the rest stays in the system. `dryRun` only counts what goes. The system's owner only.
+	 */
+	deleteFiles: (ids: string[], extracted: Extracted[], dryRun: boolean) =>
+		requests.post<{ data: DocumentDeletion; job: DocumentsJob | null }>('documents/delete', {
+			ids,
+			extracted,
 			dry_run: dryRun,
 		}),
 };

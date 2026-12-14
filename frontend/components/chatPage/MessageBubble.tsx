@@ -81,6 +81,9 @@ type MessageBubbleProps = {
 	highlighted?: boolean;
 	/** Its rows are a graph query's, each naming an item that links to its page. */
 	graphItems?: boolean;
+	/** An answer's parts without its text, which is shown elsewhere. */
+	hideText?: boolean;
+	hideTime?: boolean;
 };
 
 /** The id of the element of the message the server keeps under `persistedId`. */
@@ -97,6 +100,8 @@ export const MessageBubble = ({
 	footer,
 	highlighted = false,
 	graphItems = false,
+	hideText = false,
+	hideTime = false,
 }: MessageBubbleProps) => {
 	const isUser = message.role === 'user';
 	const elementId =
@@ -120,7 +125,7 @@ export const MessageBubble = ({
 	const draft = isUser ? undefined : (message.draft ?? message.semanticQuery?.draft ?? undefined);
 	const showSql = !isUser && Boolean(message.sql) && !showCharts && !semanticQuery;
 	const showQueryResults = !isUser && !showCharts && Boolean(message.sqlResponse);
-	const showText = Boolean(message.content.trim());
+	const showText = Boolean(message.content.trim()) && (!hideText || showCharts);
 	const sources = isUser ? undefined : message.sources;
 
 	const time = (
@@ -172,7 +177,7 @@ export const MessageBubble = ({
 			{showSql && <SqlBlock sql={message.sql!} />}
 			{sources && <AnswerSourcesSection sources={sources} />}
 			{footer}
-			{time}
+			{!hideTime && time}
 		</div>
 	);
 };

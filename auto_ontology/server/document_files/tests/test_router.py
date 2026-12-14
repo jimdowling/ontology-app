@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, datetime
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1505,3 +1506,546 @@ def test_a_dry_run_on_the_apps_graph_discards_its_write(
     with leases.held(app_graph.lease_name, "documents#4@job", poll_seconds=0.05):
         busy = _remove(client, {"ids": [document_id(glossary)], "dry_run": True})
     assert busy.status_code == 423, busy.text
+
+
+# region Deleting documents' files
+
+
+def _delete(client, body: dict, who: str = OWNER) -> Any:
+    return client.post("/api/documents/delete", json=body, headers=_signed(who))
+
+
+@pytest.fixture
+def no_requests() -> Iterator[None]:
+    """RonDB with no document's requests, before the test and after it."""
+    if not os.environ.get("MYSQL_USER"):
+        pytest.skip("MYSQL_* not set")
+    from auto_ontology.dal import schema as s
+    from auto_ontology.dal.session import store
+
+    store().query_write(s.document_requests.delete())
+    yield
+    store().query_write(s.document_requests.delete())
+
+
+def test_a_files_deletion_is_recorded_for_the_job_after_a_dry_run_says_what_goes(
+    client, files: Files, system: Path, monkeypatch, no_requests
+) -> None:
+    """The owner deletes the wwi glossary, under the directory's entry, and
+    the handbook, which has an entry of its own: the dry run counts what
+    was asked to go with the files and changes nothing; the deletion
+    records what stays of each for the documents job, which it starts,
+    takes the handbook's own entry out, and deletes no file itself."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.dal import documents as graph
+
+    api = job_api(monkeypatch, ingest_job(), _documents_job())
+    glossary, handbook = f"{ROOT}/wwi_glossary.pdf", f"{ROOT}/wwi_handbook.md"
+    added = client.post(
+        "/api/documents/entries",
+        json={"entries": [{"path": handbook, "kinds": ["guide"]}], "run": False},
+        headers=_signed(OWNER),
+    )
+    assert added.status_code == 200, added.text
+    rows = {document_id(p): _row(p, 1) for p in (glossary, handbook)}
+    monkeypatch.setattr(files_router, "_rows", lambda: rows)
+    store = PassageStore({document_id(glossary): 7, document_id(handbook): 3})
+    monkeypatch.setattr(files_router, "_store", lambda: store)
+    _stated(glossary, "Backorder", "Pick wave")
+    _stated(handbook, "Backorder")
+    path = system / "ontology.yaml"
+    before, stated = path.read_text(), graph.list_items()
+
+    dry = _delete(
+        client,
+        {
+            "paths": [glossary, handbook],
+            "extracted": ["passages", "statements"],
+            "dry_run": True,
+        },
+    )
+
+    assert dry.status_code == 200, dry.text
+    assert (path.read_text(), graph.list_items()) == (before, stated)
+    assert document_requests.requests() == {}
+    assert len(api.jobs["sales-ontology-documents"].executions) == 0
+    data = dry.json()["data"]
+    assert data["counts"] == {
+        "files": 2,
+        "passages": 10,
+        "removed": {"Term": 2, "BusinessRule": 2, "ABOUT": 2},
+        "statements": 6,
+        "certified": 0,
+        "shared": 0,
+        "kept": 0,
+    }
+    assert [
+        (f["path"], f["deletes"], f["kept"], f["passages"]) for f in data["files"]
+    ] == [
+        (glossary, True, [], 7),
+        (handbook, True, [], 3),
+    ]
+
+    # With nothing asked to go, a dry run counts the files alone and takes no
+    # write of the graph.
+    kept = _delete(client, {"ids": [document_id(glossary)], "dry_run": True})
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["data"]["counts"] == {
+        "files": 1,
+        "passages": 0,
+        "removed": {},
+        "statements": 0,
+        "certified": 0,
+        "shared": 0,
+        "kept": 0,
+    }
+    (answer,) = kept.json()["data"]["files"]
+    assert (answer["kept"], answer["passages"]) == (["passages", "statements"], None)
+
+    done = _delete(client, {"paths": [glossary, handbook], "extracted": ["passages"]})
+
+    assert done.status_code == 200, done.text
+    body = done.json()
+    assert [(f["deletes"], f["kept"]) for f in body["data"]["files"]] == [
+        (True, ["statements"]),
+        (True, ["statements"]),
+    ]
+    assert (body["data"]["extracted"], body["data"]["counts"]) == (["passages"], None)
+    assert body["job"]["started"] is True
+    assert len(api.jobs["sales-ontology-documents"].executions) == 1
+    asked = document_requests.requests()
+    assert set(asked) == {document_id(glossary), document_id(handbook)}
+    for request in asked.values():
+        assert request["delete_requested_by"] == OWNER
+        assert request["delete_keeps"] == ["statements"]
+        assert request["file_deleted_at"] is None
+        # The file at the path now is the one the job deletes.
+        assert request["delete_file_id"] == files.inode(request["path"])
+        assert request["delete_held"] is False
+    # The handbook's own entry goes; the directory's stays as it is, so a file
+    # put at the glossary's path later is read as a new one.
+    assert yaml.safe_load(path.read_text())["documents"] == [
+        {"path": ROOT, "kinds": ["glossary", "guide"]}
+    ]
+    # The job deletes the files, not the app.
+    assert files.deleted == [] and glossary in files.files
+    assert graph.list_items() == stated
+
+
+def test_a_deletion_answers_each_file_and_records_only_those_that_delete(
+    client, system: Path, monkeypatch, no_requests
+) -> None:
+    from auto_ontology.dal import document_requests
+
+    api = job_api(monkeypatch, ingest_job(), _documents_job())
+    glossary = f"{ROOT}/wwi_glossary.pdf"
+    private = "Users/colleague/private/notes.md"
+    rows = {document_id(p): _row(p, 1) for p in (glossary, private)}
+    monkeypatch.setattr(files_router, "_rows", lambda: rows)
+
+    done = _delete(
+        client, {"ids": [document_id(private)], "paths": [f"{ROOT}/gone.md", glossary]}
+    )
+
+    assert done.status_code == 200, done.text
+    by_asked = {f["asked"]: f for f in done.json()["data"]["files"]}
+    assert by_asked[document_id(private)]["deletes"] is False
+    assert "a member's home" in by_asked[document_id(private)]["reason"]
+    assert by_asked[f"{ROOT}/gone.md"]["reason"] == "No document has this id or path"
+    assert by_asked[glossary]["deletes"] is True
+    assert set(document_requests.requests()) == {document_id(glossary)}
+    assert len(api.jobs["sales-ontology-documents"].executions) == 1
+
+    nothing = _delete(client, {"paths": [f"{ROOT}/gone.md"]})
+    assert nothing.status_code == 200, nothing.text
+    assert nothing.json()["job"] is None
+    assert len(api.jobs["sales-ontology-documents"].executions) == 1
+
+    # Removing it from the entries would not take out what the deletion keeps.
+    removed = _remove(client, {"paths": [glossary]})
+    assert removed.status_code == 200, removed.text
+    (answer,) = removed.json()["data"]["files"]
+    assert (
+        answer["leaves"] is False and "is deleted, or about to be" in answer["reason"]
+    )
+    assert len(api.jobs["sales-ontology-documents"].executions) == 1
+
+
+def test_a_deletion_refused_by_the_yaml_update_asks_for_nothing(
+    client, system: Path, monkeypatch, no_requests
+) -> None:
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks import ontology_yaml
+
+    api = job_api(monkeypatch, ingest_job(), _documents_job())
+    glossary, handbook = f"{ROOT}/wwi_glossary.pdf", f"{ROOT}/wwi_handbook.md"
+    rows = {document_id(p): _row(p, 1) for p in (glossary, handbook)}
+    monkeypatch.setattr(files_router, "_rows", lambda: rows)
+    first = _delete(client, {"paths": [glossary], "extracted": ["passages"]})
+    assert first.status_code == 200, first.text
+    started = len(api.jobs["sales-ontology-documents"].executions)
+
+    def kept_changing(change: object) -> None:
+        raise ontology_yaml.KeptChanging("three tries")
+
+    monkeypatch.setattr(ontology_yaml, "update", kept_changing)
+
+    refused = _delete(client, {"paths": [glossary, handbook]})
+
+    assert refused.status_code == 409
+    # The file asked for now is not deleted by a later run; the one asked
+    # for before this call keeps its request.
+    asked = document_requests.requests()
+    assert document_id(handbook) not in {
+        identifier
+        for identifier, request in asked.items()
+        if request["delete_requested_at"] is not None
+    }
+    assert asked[document_id(glossary)]["delete_requested_at"] is not None
+    assert len(api.jobs["sales-ontology-documents"].executions) == started
+
+
+def test_a_repeat_deletion_refused_by_the_yaml_update_leaves_the_first_request(
+    client, system: Path, monkeypatch, no_requests
+) -> None:
+    """The glossary's file is asked to be deleted keeping its passages and
+    statements; asked again to take both out, the update of ontology.yaml is
+    refused: the first request stays as it was, what it keeps included."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks import ontology_yaml
+
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    glossary = f"{ROOT}/wwi_glossary.pdf"
+    monkeypatch.setattr(
+        files_router, "_rows", lambda: {document_id(glossary): _row(glossary, 1)}
+    )
+    first = _delete(client, {"paths": [glossary]})
+    assert first.status_code == 200, first.text
+    before = document_requests.requests()
+    assert before[document_id(glossary)]["delete_keeps"] == ["passages", "statements"]
+
+    def kept_changing(change: object) -> None:
+        raise ontology_yaml.KeptChanging("three tries")
+
+    monkeypatch.setattr(ontology_yaml, "update", kept_changing)
+
+    refused = _delete(
+        client, {"paths": [glossary], "extracted": ["passages", "statements"]}
+    )
+
+    assert refused.status_code == 409
+    assert document_requests.requests() == before
+
+
+def test_the_job_reads_no_new_request_while_the_yaml_update_runs(
+    client, files: Files, system: Path, monkeypatch, no_requests
+) -> None:
+    """While ontology.yaml is updated, a read of the requests, as the
+    documents job makes one, finds them as they were before the call: no
+    request of the handbook, and the glossary's first one with what it
+    keeps. Once the update is written, both are there."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks import ontology_yaml
+
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    glossary, handbook = f"{ROOT}/wwi_glossary.pdf", f"{ROOT}/wwi_handbook.md"
+    rows = {document_id(p): _row(p, 1) for p in (glossary, handbook)}
+    monkeypatch.setattr(files_router, "_rows", lambda: rows)
+    first = _delete(client, {"paths": [glossary]})
+    assert first.status_code == 200, first.text
+    before = document_requests.requests()
+    seen: list[dict[str, dict[str, Any]]] = []
+    update = ontology_yaml.update
+
+    def reading(change: Any) -> Any:
+        seen.append(document_requests.requests())
+        return update(change)
+
+    monkeypatch.setattr(ontology_yaml, "update", reading)
+
+    done = _delete(client, {"paths": [glossary, handbook], "extracted": ["statements"]})
+
+    assert done.status_code == 200, done.text
+    (during,) = seen
+    assert during.get(document_id(handbook), {}).get("delete_requested_at") is None
+    assert (
+        during[document_id(glossary)]["delete_keeps"]
+        == before[document_id(glossary)]["delete_keeps"]
+        == ["passages", "statements"]
+    )
+    # Both held, so a run then keeps them as they are.
+    assert during[document_id(handbook)]["delete_held"] is True
+    assert during[document_id(glossary)]["delete_held"] is True
+    after = document_requests.requests()
+    assert after[document_id(glossary)]["delete_keeps"] == ["passages"]
+    assert after[document_id(handbook)]["delete_keeps"] == ["passages"]
+    assert not after[document_id(handbook)]["delete_held"]
+    assert not after[document_id(glossary)]["delete_held"]
+
+
+def _handbook_with_its_own_entry(client, monkeypatch) -> tuple[str, str]:
+    """The handbook, with an entry of its own beside the directory's, and a
+    documents row; its path and document id."""
+    handbook = f"{ROOT}/wwi_handbook.md"
+    added = client.post(
+        "/api/documents/entries",
+        json={"entries": [{"path": handbook, "kinds": ["guide"]}], "run": False},
+        headers=_signed(OWNER),
+    )
+    assert added.status_code == 200, added.text
+    identifier = document_id(handbook)
+    monkeypatch.setattr(files_router, "_rows", lambda: {identifier: _row(handbook, 1)})
+    return handbook, identifier
+
+
+def _record_fails_after_the_update(monkeypatch) -> Any:
+    """Every write of the requests fails once ontology.yaml was updated;
+    returns the write as it was, to set back."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks import ontology_yaml
+
+    updated: list[bool] = []
+    update = ontology_yaml.update
+
+    def updating(change: Any) -> Any:
+        written = update(change)
+        updated.append(True)
+        return written
+
+    write = document_requests.write_transaction
+
+    def failing() -> Any:
+        if updated:
+            raise ConnectionError("RonDB is not answering")
+        return write()
+
+    monkeypatch.setattr(ontology_yaml, "update", updating)
+    monkeypatch.setattr(document_requests, "write_transaction", failing)
+    return write
+
+
+def _later(monkeypatch, seconds: float) -> None:
+    from datetime import timedelta
+
+    from auto_ontology.dal import document_requests
+    from auto_ontology.dal.types import utcnow
+
+    later = utcnow() + timedelta(seconds=seconds)
+    monkeypatch.setattr(document_requests, "utcnow", lambda: later)
+
+
+def test_a_deletion_whose_record_failed_after_the_yaml_update_stays_pending(
+    client, files: Files, system: Path, monkeypatch, no_requests
+) -> None:
+    """The handbook, which has an entry of its own, is asked to be deleted
+    keeping everything; ontology.yaml loses the entry, and the write that
+    records the request fails. Past the hold time the document is still held,
+    so no run takes it out, and the job's reconciliation records the request
+    as asked: what it keeps and the file it deletes."""
+    from auto_ontology.dal import document_requests
+
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    handbook, identifier = _handbook_with_its_own_entry(client, monkeypatch)
+    write = _record_fails_after_the_update(monkeypatch)
+
+    with pytest.raises(ConnectionError):
+        _delete(client, {"paths": [handbook]})
+
+    monkeypatch.setattr(document_requests, "write_transaction", write)
+    entries = yaml.safe_load((system / "ontology.yaml").read_text())["documents"]
+    assert [entry["path"] for entry in entries] == [ROOT]
+    _later(monkeypatch, document_requests.HOLD_SECONDS + 1)
+    found = document_requests.requests()[identifier]
+    assert found["delete_held"] is True and found["delete_requested_at"] is None
+
+    done = document_requests.reconcile_deletes(lambda: {ROOT})
+
+    assert list(done.values()) == ["completed"]
+    found = document_requests.requests()[identifier]
+    assert found["delete_keeps"] == ["passages", "statements"]
+    assert found["delete_file_id"] == files.inode(handbook)
+    assert (found["delete_requested_by"], found["delete_held"]) == (OWNER, False)
+
+
+def test_a_deletion_asked_again_completes_the_one_left_pending_first(
+    client, files: Files, system: Path, monkeypatch, no_requests
+) -> None:
+    """The first deletion of the handbook, keeping its statements, took its
+    entry out of ontology.yaml and could not be recorded. Asked again past
+    the hold time, keeping everything, the route records the first as it
+    was asked, and the second keeps only what both keep."""
+    from auto_ontology.dal import document_requests
+
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    handbook, identifier = _handbook_with_its_own_entry(client, monkeypatch)
+    write = _record_fails_after_the_update(monkeypatch)
+    with pytest.raises(ConnectionError):
+        _delete(client, {"paths": [handbook], "extracted": ["passages"]})
+    monkeypatch.setattr(document_requests, "write_transaction", write)
+    _later(monkeypatch, document_requests.HOLD_SECONDS + 1)
+
+    again = _delete(client, {"paths": [handbook]})
+
+    assert again.status_code == 200, again.text
+    assert again.json()["data"]["files"][0]["kept"] == ["statements"]
+    found = document_requests.requests()[identifier]
+    assert (found["delete_keeps"], found["delete_held"]) == (["statements"], False)
+    assert found["delete_file_id"] == files.inode(handbook)
+
+
+def test_a_deletion_asked_again_drops_the_one_whose_update_never_happened(
+    client, system: Path, monkeypatch, no_requests
+) -> None:
+    """The first deletion of the handbook, keeping nothing, was refused by
+    the update of ontology.yaml, and the app could not drop it. Asked again
+    past the hold time, keeping everything, the route drops the first, whose
+    entry is still there, and records the second as asked."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.hopsworks import ontology_yaml
+
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    handbook, identifier = _handbook_with_its_own_entry(client, monkeypatch)
+    update, drop = ontology_yaml.update, document_requests.drop_delete
+
+    def kept_changing(change: object) -> None:
+        raise ontology_yaml.KeptChanging("three tries")
+
+    def undroppable(hold: str) -> None:
+        raise ConnectionError("RonDB is not answering")
+
+    monkeypatch.setattr(ontology_yaml, "update", kept_changing)
+    monkeypatch.setattr(document_requests, "drop_delete", undroppable)
+    with pytest.raises(ConnectionError):
+        _delete(client, {"paths": [handbook], "extracted": ["passages", "statements"]})
+    monkeypatch.setattr(ontology_yaml, "update", update)
+    monkeypatch.setattr(document_requests, "drop_delete", drop)
+    entries = yaml.safe_load((system / "ontology.yaml").read_text())["documents"]
+    assert handbook in [entry["path"] for entry in entries]
+    _later(monkeypatch, document_requests.HOLD_SECONDS + 1)
+
+    again = _delete(client, {"paths": [handbook]})
+
+    assert again.status_code == 200, again.text
+    found = document_requests.requests()[identifier]
+    assert found["delete_keeps"] == ["passages", "statements"]
+
+
+def test_a_deletion_whose_file_cannot_be_read_asks_for_nothing(
+    client, system: Path, monkeypatch, no_requests
+) -> None:
+    """Without the file's id the job could not tell it from one put at the
+    path later: 503, and nothing written."""
+    from auto_ontology.dal import document_requests
+
+    api = job_api(monkeypatch, ingest_job(), _documents_job())
+    glossary = f"{ROOT}/wwi_glossary.pdf"
+    monkeypatch.setattr(
+        files_router, "_rows", lambda: {document_id(glossary): _row(glossary, 1)}
+    )
+
+    class Down:
+        def stat(self, path: str) -> None:
+            raise ConnectionError("Hopsworks is not answering")
+
+    monkeypatch.setattr(files_router, "_files", Down)
+    before = (system / "ontology.yaml").read_text()
+
+    refused = _delete(client, {"paths": [glossary]})
+
+    assert refused.status_code == 503, refused.text
+    assert document_requests.requests() == {}
+    assert (system / "ontology.yaml").read_text() == before
+    assert len(api.jobs["sales-ontology-documents"].executions) == 0
+
+
+def test_a_document_asked_again_keeps_only_what_both_requests_keep(
+    client, system: Path, monkeypatch, no_requests
+) -> None:
+    """A document whose file is deleted, its row and passages with it, is
+    found by its request alone: asked again it loses what the new request
+    lets go, and gets back nothing the first did."""
+    from auto_ontology.dal import document_requests
+
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    glossary = f"{ROOT}/wwi_glossary.pdf"
+    identifier = document_id(glossary)
+    monkeypatch.setattr(files_router, "_rows", lambda: {identifier: _row(glossary, 1)})
+    first = _delete(client, {"paths": [glossary], "extracted": ["passages"]})
+    assert first.json()["data"]["files"][0]["kept"] == ["statements"]
+    document_requests.files_deleted([identifier])
+    monkeypatch.setattr(files_router, "_rows", lambda: {})
+
+    wider = _delete(client, {"ids": [identifier]})
+
+    assert wider.status_code == 200, wider.text
+    (answer,) = wider.json()["data"]["files"]
+    assert (answer["path"], answer["deletes"], answer["kept"]) == (
+        glossary,
+        True,
+        ["statements"],
+    )
+    narrower = _delete(client, {"ids": [identifier], "extracted": ["statements"]})
+    assert narrower.json()["data"]["files"][0]["kept"] == []
+    found = document_requests.requests()[identifier]
+    assert found["delete_keeps"] == [] and found["file_deleted_at"] is not None
+
+
+def test_only_the_systems_owner_deletes_files_one_to_two_hundred_at_a_time(
+    client, system: Path, monkeypatch, no_requests
+) -> None:
+    from auto_ontology.dal import document_requests
+
+    job_api(monkeypatch, ingest_job(), _documents_job())
+    glossary = f"{ROOT}/wwi_glossary.pdf"
+    rows = {document_id(glossary): _row(glossary, 1)}
+    monkeypatch.setattr(files_router, "_rows", lambda: rows)
+
+    # Another Data owner may remove documents, and may not delete their files.
+    other = _delete(client, {"paths": [glossary], "dry_run": True}, CURATOR)
+    assert other.status_code == 403, other.text
+    assert f"Only {OWNER} deletes files through the app" in other.json()["detail"]
+    for who in (SCIENTIST, OBSERVER):
+        assert _delete(client, {"paths": [glossary]}, who).status_code == 403
+    assert document_requests.requests() == {}
+
+    for body in (
+        {},
+        {"paths": []},
+        {"paths": [glossary], "extracted": ["everything"]},
+        {"paths": [glossary], "keep": ["statements"]},
+        {"ids": ["a" * 32] * 150, "paths": [glossary] * 51},
+    ):
+        assert _delete(client, body).status_code == 422, body
+
+
+def test_a_dry_run_that_cannot_count_the_passages_answers_503(
+    client, system: Path, monkeypatch, no_requests
+) -> None:
+    """The documents feature groups cannot be read, and the glossary is
+    found by what it stated in the graph: a dry run that counts passages
+    answers 503, never a count of none; one that counts none is answered."""
+    glossary = f"{ROOT}/wwi_glossary.pdf"
+    _stated(glossary, "Backorder")
+    asked = {"paths": [glossary], "extracted": ["passages"], "dry_run": True}
+
+    class Unreadable(PassageStore):
+        def delete_document(self, identifier: str, *, dry_run: bool = False) -> int:
+            raise ConnectionError("the passages feature group cannot be read")
+
+    rows = {document_id(glossary): _row(glossary, 1)}
+    for found, store in ((None, None), (rows, None), (rows, Unreadable({}))):
+        monkeypatch.setattr(files_router, "_rows", lambda found=found: found)
+        monkeypatch.setattr(files_router, "_store", lambda store=store: store)
+        for refused in (
+            _delete(client, asked),
+            _remove(client, {"paths": [glossary], "dry_run": True}),
+        ):
+            assert refused.status_code == 503, refused.text
+            assert "cannot be counted right now" in refused.json()["detail"]
+
+    kept = _delete(client, {"paths": [glossary], "dry_run": True})
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["data"]["counts"]["passages"] == 0
+
+
+# endregion

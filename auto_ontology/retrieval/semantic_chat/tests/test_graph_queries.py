@@ -389,6 +389,44 @@ def test_the_items_missing_a_definition_or_a_source_or_that_lost_it() -> None:
     assert lost.text == "1 process has lost its source:"
 
 
+@WWI
+def test_the_steps_no_role_performs_and_the_processes_with_such_a_step() -> None:
+    def steps_of(process: str) -> list[dict[str, Any]]:
+        rows = run(query="process", name=process).rows
+        return [row for row in rows if row["type"] == "Step"]
+
+    every_step = run(query="gaps", type="Step", missing="role")
+    every_process = run(query="gaps", type="Process", missing="role")
+    # None found among some of the items says which, not that every item has one.
+    held = run(query="gaps", type="Step", missing="role", contains="clerk")
+    certified = run(query="gaps", type="Process", missing="role", state="certified")
+    registers = steps_of("Handling a return")[0]
+    approves = steps_of("Closing a month")[2]
+    # A performer somebody rejected, and a role somebody rejected.
+    cypher.write(
+        "MATCH (:Role)-[x:PERFORMS]->(:Step {id: $id}) SET x.state = 'rejected'",
+        id=registers["id"],
+    )
+    statements.reject("Role", node_id("Role", "Sales manager"), by="mira")
+
+    steps = run(query="gaps", type="Step", missing="role")
+    processes = run(query="gaps", type="Process", missing="role")
+    returns = run(query="gaps", type="Process", missing="role", contains="return")
+
+    assert every_step.text == "Every step has a role."
+    assert every_process.text == "Every step of every process has a role."
+    assert held.text == 'Every step whose name holds "clerk" has a role.'
+    assert certified.text == "Every step of every certified process has a role."
+    assert names(steps) == [registers["name"], approves["name"]]
+    assert steps.text == "2 steps have no role:"
+    assert {row["missing"] for row in steps.rows} == {"role"}
+    assert names(processes) == ["Closing a month", "Handling a return"]
+    assert processes.text == "2 processes have a step with no role:"
+    assert returns.text == (
+        '1 process whose name holds "return" has a step with no role:'
+    )
+
+
 # endregion
 # region what a member is never shown
 
@@ -579,6 +617,10 @@ def test_each_statement_runs_with_what_is_left_of_the_time_limit() -> None:
         (
             {"query": "gaps", "type": "Process", "missing": "definition"},
             "processes have no definition to miss",
+        ),
+        (
+            {"query": "gaps", "type": "Term", "missing": "role"},
+            "Terms have no role to miss",
         ),
         ({"query": "neighbours"}, "a neighbours query needs name"),
         ({"query": "neighbours", "name": "x", "depth": 3}, "depth is 1 or 2, not 3"),

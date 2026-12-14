@@ -5,14 +5,14 @@
 	"analytics.columns.sql": "SQL",
 	"analytics.columns.timestamp": "Timestamp",
 	"analytics.columns.user": "User",
-	"analytics.empty.description": "Analytics are captured automatically when you send messages in a conversation.",
-	"analytics.empty.title": "No Analytics Recorded Yet",
-	"analytics.errors.downloadFailed": "Failed to download analytics",
-	"analytics.errors.downloadTitle": "Couldn't download analytics",
-	"analytics.errors.loadFailed": "Failed to load analytics",
-	"analytics.errors.loadTitle": "Couldn't load analytics",
+	"analytics.empty.description": "A question is recorded here when it is asked in the chat.",
+	"analytics.empty.title": "No Questions Asked Yet",
+	"analytics.errors.downloadFailed": "Failed to download the history",
+	"analytics.errors.downloadTitle": "Couldn't download the history",
+	"analytics.errors.loadFailed": "Failed to load the history",
+	"analytics.errors.loadTitle": "Couldn't load the history",
 	"analytics.page.description": "Every question asked in the chat, with its reasoning and SQL.",
 	"analytics.page.downloadCsv": "Download CSV",
-	"analytics.page.loading": "Loading analytics",
-	"analytics.page.title": "Analytics"
+	"analytics.page.loading": "Loading the history",
+	"analytics.page.title": "History"
 }

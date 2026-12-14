@@ -4,12 +4,7 @@
 
 import { pageQuery, requests } from './requests';
 import type { AnalysisBulkAction, AnalysisState } from '@/enums/analysis';
-import type {
-	CustomAnalysis,
-	SavedQueryRows,
-	SuggestionDecision,
-	SuggestionsBulkResult,
-} from '@/types/analysis';
+import type { CustomAnalysis, SuggestionDecision, SuggestionsBulkResult } from '@/types/analysis';
 import type { ApiPagedResponse, PageParams, ResponseWithCount, ResponseWithError } from './types';
 
 /** One page of the list: `count` is this page, `total` every match. */
@@ -23,7 +18,6 @@ export type CustomAnalysesListParams = PageParams & {
 
 type SuggestionsResponse = ResponseWithError<ResponseWithCount<CustomAnalysis[]>>;
 type DecisionResponse = ResponseWithError<{ data: SuggestionDecision }>;
-type RunResponse = ResponseWithError<{ data: SavedQueryRows }>;
 type BulkResponse = ResponseWithError<{ data: SuggestionsBulkResult }>;
 
 /** At most this many questions in one bulk request. */
@@ -51,7 +45,4 @@ export const analyses = {
 	/** Certifies or rejects up to `ANALYSIS_BULK_LIMIT` suggestions in one write of the ontology. */
 	bulk: (action: AnalysisBulkAction, ids: string[]): Promise<BulkResponse> =>
 		requests.post<{ data: SuggestionsBulkResult }>('custom-analyses/bulk', { action, ids }),
-	/** Runs a suggestion's saved query in the semantic layer. */
-	run: (id: string): Promise<RunResponse> =>
-		requests.post<{ data: SavedQueryRows }>(`custom-analyses/${encodeURIComponent(id)}/run`),
 };

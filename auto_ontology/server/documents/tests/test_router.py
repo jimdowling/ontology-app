@@ -36,6 +36,14 @@ from auto_ontology.server.entities.tests.test_router import KEY, _signed
 
 OWNER, EDITOR, READER = "owner", "editor", "reader"
 VISION_REFUSAL = documents._vision_refusal
+
+
+def _no_gateway(models: dict[str, str]) -> None:
+    from auto_ontology.hopsworks.models import ModelConfigError
+
+    raise ModelConfigError("the LLM gateway is not available on this cluster")
+
+
 PATH = "Resources/docs/guide.md"
 
 
@@ -115,6 +123,25 @@ def test_a_reader_lists_what_documents_state_without_quotes(client, stated) -> N
     assert quoted["passage_id"] == "p1"
     bad = client.get("/api/documents/items?state=proposed", headers=_signed(READER))
     assert bad.status_code == 422
+
+
+def test_a_statement_of_a_deleted_file_is_cited_without_a_link_to_it(
+    client, stated, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from auto_ontology.dal import document_requests
+
+    monkeypatch.setattr(documents, "_project_id", lambda: 119)
+
+    def link() -> str | None:
+        items = client.get("/api/documents/items?kind=Term", headers=_signed(READER))
+        assert items.status_code == 200, items.text
+        return items.json()["data"][0]["citations"][0]["link"]
+
+    assert link() == "/p/119/settings/fb/path/Resources/docs?file=guide.md"
+    document_requests.ask_delete({document_id(PATH): PATH}, ["statements"], by=OWNER)
+    assert link() is not None
+    document_requests.files_deleted([document_id(PATH)])
+    assert link() is None
 
 
 def test_an_editor_certifies_and_rejects_and_a_reader_may_not(client, stated) -> None:
@@ -243,10 +270,10 @@ def test_a_scan_is_refused_at_once_when_no_model_reads_images(
     from auto_ontology.hopsworks.config import parse
     from auto_ontology.hopsworks.tests.test_config import DOCUMENT
 
-    external = copy.deepcopy(DOCUMENT)
-    external["llm"] = {"mode": "external", "model": "a-text-model"}
-    monkeypatch.setattr(documents, "_config", lambda: parse(external))
-    monkeypatch.delenv("LLM_URL", raising=False)
+    on_gateway = copy.deepcopy(DOCUMENT)
+    on_gateway["llm"] = {"mode": "gateway", "model": "a-text-model"}
+    monkeypatch.setattr(documents, "_config", lambda: parse(on_gateway))
+    monkeypatch.setattr("auto_ontology.hopsworks.models._gateway", _no_gateway)
     monkeypatch.setattr(documents, "_vision_refusal", VISION_REFUSAL)
 
     refused = client.post(
@@ -255,7 +282,9 @@ def test_a_scan_is_refused_at_once_when_no_model_reads_images(
 
     assert refused.status_code == 409
     detail = refused.json()["detail"]
-    assert detail.startswith("pages without text are not scanned: llm mode is external")
+    assert detail.startswith(
+        "pages without text are not scanned: the LLM gateway is not available"
+    )
     assert detail.endswith(
         "Set llm.vision_model in ontology.yaml to a model that reads images "
         "(now llm.model)."
@@ -274,13 +303,13 @@ def test_a_scan_reads_the_vision_model_ontology_yaml_names_now(
 
     def named(model: str) -> config.OntologyConfig:
         found = copy.deepcopy(DOCUMENT)
-        found["llm"] = {"mode": "external", "model": "a-text-model"}
+        found["llm"] = {"mode": "gateway", "model": "a-text-model"}
         found["llm"]["vision_model"] = model
         return config.parse(found)
 
     now = [named("openai/gpt-5.4")]
     monkeypatch.setattr(config, "current", lambda: now[0])
-    monkeypatch.delenv("LLM_URL", raising=False)
+    monkeypatch.setattr("auto_ontology.hopsworks.models._gateway", _no_gateway)
     monkeypatch.setattr(documents, "_vision_refusal", VISION_REFUSAL)
     scan = f"/api/documents/{document_id(NOTICE)}/scan"
 
@@ -451,6 +480,65 @@ def test_each_document_says_where_it_is_on_its_way_into_the_ontology(
     monkeypatch.setattr(documents, "_store", lambda: None)
     assert {d["state"] for d in _by_name(client).values()} == {None}
     assert NOTICE.endswith("wwi_returns_notice.pdf")
+
+
+def test_a_document_whose_file_is_deleted_says_so_and_what_stays_of_it(
+    client, world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner asks for the notice's file to be deleted, its passages
+    kept: it is ``deleting`` until the documents job ran, then ``deleted``
+    with what stays, without a link to its file, and neither scanned nor
+    read as other kinds; with nothing kept, it leaves the list."""
+    import copy
+
+    from auto_ontology.dal import document_requests
+    from auto_ontology.documents.tests.world import NOTICE, ROOT
+    from auto_ontology.hopsworks.config import parse
+    from auto_ontology.hopsworks.tests.test_config import DOCUMENT
+
+    entries = [{"path": ROOT, "kinds": ["guide"]}]
+    configured = copy.deepcopy(DOCUMENT)
+    configured["documents"] = entries
+    monkeypatch.setattr(documents, "_config", lambda: parse(configured))
+    notice = document_id(NOTICE)
+
+    document_requests.ask_delete(
+        {notice: NOTICE},
+        ["passages"],
+        by=OWNER,
+        file_ids={notice: world.files.inode(NOTICE)},
+    )
+    asked = _by_name(client)["wwi_returns_notice.pdf"]
+    assert (asked["state"], asked["delete_requested_by"]) == ("deleting", OWNER)
+    assert (asked["kept"], asked["file_deleted_at"]) == (None, None)
+
+    report = world.run(entries, requests=document_requests.requests())
+    assert report.files_deleted == [notice] and NOTICE not in world.files.files
+    document_requests.files_deleted(report.files_deleted)
+
+    deleted = _by_name(client)["wwi_returns_notice.pdf"]
+    assert (deleted["state"], deleted["kept"]) == ("deleted", ["passages"])
+    assert deleted["file_deleted_at"] is not None and deleted["link"] is None
+    assert deleted["passages"] > 0
+    # Not counted as indexed, though its row still says read.
+    row = world.store().documents()[notice]
+    request = document_requests.requests()[notice]
+    assert documents._state(row, NOTICE, None, (), None) != "deleted"
+    assert documents._state(row, NOTICE, None, (), request) == "deleted"
+    scan = client.post(f"/api/documents/{notice}/scan", headers=_signed(OWNER))
+    kinds = client.put(
+        f"/api/documents/{notice}/kinds",
+        json={"kinds": ["other"]},
+        headers=_signed(OWNER),
+    )
+    assert (scan.status_code, kinds.status_code) == (409, 409)
+    assert "is deleted, or about to be" in scan.json()["detail"]
+
+    document_requests.ask_delete({notice: NOTICE}, [], by=OWNER)
+    last = world.run(entries, requests=document_requests.requests())
+    assert last.removed == 1
+    document_requests.forget([notice])
+    assert "wwi_returns_notice.pdf" not in _by_name(client)
 
 
 class _Open(Guard):

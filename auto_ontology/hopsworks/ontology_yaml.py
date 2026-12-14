@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 # SPDX-License-Identifier: Apache-2.0
 
-"""The running app's changes to ``ontology.yaml``: its ``documents`` entries
-and the name of its documents job.
+"""The running app's changes to ``ontology.yaml``: its ``documents`` entries,
+its ``sources`` and the name of its documents job.
 
 A change is made as every writer of ``system.yaml`` makes one
 (:func:`~auto_ontology.hopsworks.system_record.update_file`), under its own lock
@@ -35,8 +35,12 @@ __all__ = [
     "KeptChanging",
     "entry_document",
     "readded",
+    "source_document",
+    "source_schemas",
     "update",
+    "with_source",
     "without_files",
+    "without_source",
 ]
 
 
@@ -82,6 +86,78 @@ def entry_document(entry: configuration.DocumentsEntry) -> dict[str, Any]:
     if entry.added_by:
         document["added_by"] = entry.added_by
     return document
+
+
+def source_document(entry: configuration.SourceEntry) -> dict[str, Any]:
+    """``entry`` as ``ontology.yaml`` writes it, without the keys at their
+    defaults."""
+    if isinstance(entry, configuration.FeatureGroupsEntry):
+        if entry.feature_groups is None:
+            every: dict[str, Any] = {"feature_groups": "all"}
+            if entry.exclude:
+                every["exclude"] = list(entry.exclude)
+            return every
+        return {
+            "feature_groups": [
+                {"name": ref.name, "version": ref.version}
+                for ref in entry.feature_groups
+            ]
+        }
+    document: dict[str, Any] = {"data_source": entry.data_source}
+    if entry.database:
+        document["database"] = entry.database
+    document["tables"] = "all" if entry.tables is None else list(entry.tables)
+    if entry.exclude:
+        document["exclude"] = list(entry.exclude)
+    return document
+
+
+def _schema(item: Any) -> str | None:
+    """The catalog schema a ``sources`` item is filed under, as
+    :func:`~auto_ontology.hopsworks.config.parse` files it; ``None`` for
+    one that names neither a data source nor feature groups."""
+    if not isinstance(item, dict):
+        return None
+    if "feature_groups" in item:
+        return configuration.FEATURE_GROUPS_SCHEMA
+    if "data_source" in item:
+        return str(item["data_source"]).strip()
+    return None
+
+
+def source_schemas(document: dict[str, Any]) -> list[str]:
+    """The catalog schemas ``document``'s ``sources`` are filed under, each
+    once, in the file's order: a data source's name, and
+    :data:`~auto_ontology.hopsworks.config.FEATURE_GROUPS_SCHEMA` for its
+    ``feature_groups`` items together."""
+    found = (_schema(item) for item in document.get("sources") or ())
+    return list(dict.fromkeys(schema for schema in found if schema is not None))
+
+
+def with_source(document: dict[str, Any], entry: configuration.SourceEntry) -> None:
+    """Change ``document``, ``ontology.yaml``, so that ``entry`` is its
+    source of ``entry``'s schema: in place of the items filed under that
+    schema, where the first of them was, or after its other sources when it
+    has none."""
+    kept: list[Any] = []
+    placed = False
+    for item in document.get("sources") or ():
+        if _schema(item) != entry.schema:
+            kept.append(item)
+        elif not placed:
+            kept.append(source_document(entry))
+            placed = True
+    if not placed:
+        kept.append(source_document(entry))
+    document["sources"] = kept
+
+
+def without_source(document: dict[str, Any], schema: str) -> None:
+    """Change ``document``, ``ontology.yaml``, so that it has no source
+    filed under ``schema``; every other source stays as it is."""
+    document["sources"] = [
+        item for item in document.get("sources") or () if _schema(item) != schema
+    ]
 
 
 def _path(entry: Any) -> str:
@@ -130,6 +206,26 @@ def without_files(
     if document.get("documents") is not None or kept:
         document["documents"] = kept
     return dropped, refused
+
+
+def without_entries_at(document: dict[str, Any], paths: Iterable[str]) -> set[str]:
+    """Change ``document``, ``ontology.yaml``, so that it has no
+    ``documents`` entry of one of the files at ``paths`` itself, files that
+    are being deleted: such an entry would list nothing from then on. Every
+    other entry stays as it is, so a file put at one of the paths later is
+    read as any file of its entry. Returns the paths of the entries that
+    went."""
+    gone = {path.strip().strip("/") for path in paths}
+    dropped: set[str] = set()
+    kept = []
+    for entry in document.get("documents") or []:
+        if _path(entry) in gone:
+            dropped.add(_path(entry))
+            continue
+        kept.append(entry)
+    if dropped:
+        document["documents"] = kept
+    return dropped
 
 
 def readded(entry: Any, added: Iterable[configuration.DocumentsEntry]) -> Any:

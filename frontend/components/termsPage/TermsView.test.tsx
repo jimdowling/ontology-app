@@ -5,13 +5,19 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { commandsApi } from '@/api/commands';
+import { documentsApi } from '@/api/documents';
+import { entitiesApi } from '@/api/entities';
 import { ownersApi } from '@/api/owners';
+import { tagsApi } from '@/api/tags';
 import { termsApi } from '@/api/terms';
 import { CertificationStatus } from '@/enums/certification';
+import { CommandState, CommandTab } from '@/enums/commands';
 import { BulkAction, TermSource, TermsView as View } from '@/enums/terms';
-import { ADMIN, READER, renderWithMe } from '@/test/renderWithMe';
+import { ADMIN, EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
 import type { Me } from '@/types/auth';
-import type { Term } from '@/types/terms';
+import type { CommandHistoryEntry } from '@/types/commands';
+import type { ColumnAttribute, Term, TermDetail } from '@/types/terms';
 import { TermsView } from './TermsView';
 
 const term = (id: string, name: string, glossary: boolean): Term => ({
@@ -34,8 +40,15 @@ const page = (terms: Term[], glossary: number, data: number) => ({
 	view_totals: { [View.Glossary]: glossary, [View.Data]: data },
 });
 
+const thread = (...entries: CommandHistoryEntry[]) => ({
+	data: entries,
+	count: entries.length,
+	total: entries.length,
+});
+
 beforeEach(() => {
 	vi.spyOn(ownersApi, 'list').mockResolvedValue({ data: [], count: 0 });
+	vi.spyOn(commandsApi, 'history').mockResolvedValue(thread());
 	vi.stubGlobal(
 		'IntersectionObserver',
 		class {
@@ -330,5 +343,187 @@ describe('the compact Terms', () => {
 		await new Promise((settle) => setTimeout(settle, 0));
 		expect(glossaryTab().textContent).toContain('2');
 		expect(glossaryTab().textContent).not.toContain('7');
+	});
+});
+
+describe('the commands of the Terms page', () => {
+	const DEFINED = 'An order line that waits for stock.';
+	const PROPOSED: CommandHistoryEntry = {
+		id: 'e-define',
+		tab: CommandTab.Terms,
+		command: 'define Backorder as an order line that waits for stock',
+		answer: '1 change, 1 object: Apply to make it.',
+		operations: [
+			{
+				op: 'define_term',
+				summary: `Define Backorder as '${DEFINED}'`,
+				text: DEFINED,
+				count: 1,
+			},
+		],
+		count: 1,
+		preview: 'preview-1',
+		state: CommandState.Proposed,
+		generation: null,
+		done: [],
+		skipped: [],
+		reason: null,
+		created_at: '2026-12-05T10:00:00+00:00',
+		decided_at: null,
+	};
+	const APPLIED: CommandHistoryEntry = {
+		...PROPOSED,
+		preview: null,
+		state: CommandState.Applied,
+		generation: 7,
+		done: [PROPOSED.operations[0].summary],
+		decided_at: '2026-12-05T10:01:00+00:00',
+	};
+	const backorder = fromDocument('t-back', 'Backorder');
+	const detail = (description: string | null): TermDetail => ({
+		...backorder,
+		description,
+		table_count: 0,
+		tables: [],
+		related_terms: [],
+		tags: [],
+	});
+
+	/** A proposed command, which Apply writes and the history then shows applied. */
+	const proposed = () => {
+		const read = vi.spyOn(commandsApi, 'history').mockResolvedValue(thread(PROPOSED));
+		const apply = vi.spyOn(commandsApi, 'apply').mockImplementation(async () => {
+			read.mockResolvedValue(thread(APPLIED));
+			return { data: { done: APPLIED.done, skipped: [] } };
+		});
+		return apply;
+	};
+
+	const applyIt = async () => {
+		const preview = await screen.findByRole('region', { name: 'Preview' });
+		fireEvent.click(within(preview).getByRole('button', { name: 'Apply' }));
+	};
+
+	/** What the page of a Term reads beside the Term itself. */
+	const aroundTheTerm = (attributes: ColumnAttribute[] = []) => {
+		vi.spyOn(termsApi, 'list').mockResolvedValue(page([backorder], 1, 0));
+		vi.spyOn(termsApi, 'getColumnAttributes').mockResolvedValue({
+			data: attributes,
+			count: attributes.length,
+			total: attributes.length,
+		});
+		vi.spyOn(termsApi, 'getMetrics').mockResolvedValue({
+			data: { metrics: [], dimensions: [] },
+		});
+		vi.spyOn(tagsApi, 'getAll').mockResolvedValue({ data: [], count: 0, total: 0 });
+		vi.spyOn(entitiesApi, 'columns').mockResolvedValue({ data: [], count: 0 });
+		vi.spyOn(entitiesApi, 'list').mockResolvedValue({ data: [], count: 0, total: 0 });
+		return vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
+	};
+
+	it.each([
+		['a Data owner', ADMIN],
+		['a member who may edit the catalog', EDITOR],
+	])('are beside the list for %s', async (_who, me) => {
+		vi.spyOn(termsApi, 'list').mockResolvedValue(page([backorder], 1, 0));
+		renderTerms('/terms', me);
+
+		expect(await screen.findByRole('complementary', { name: 'Commands' })).toBeTruthy();
+		expect(await screen.findByText('Applies to Terms')).toBeTruthy();
+		expect(commandsApi.history).toHaveBeenCalledWith(CommandTab.Terms, { limit: 50 });
+		expect(screen.getByRole('list', { name: 'Terms' })).toBeTruthy();
+	});
+
+	it('are not there for a member who may not edit the catalog', async () => {
+		vi.spyOn(termsApi, 'list').mockResolvedValue(page([backorder], 1, 0));
+		renderTerms('/terms', READER);
+
+		expect(await screen.findByRole('list', { name: 'Terms' })).toBeTruthy();
+		expect(screen.queryByRole('complementary', { name: 'Commands' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Show commands' })).toBeNull();
+		expect(commandsApi.history).not.toHaveBeenCalled();
+	});
+
+	it('read the list again once one is applied', async () => {
+		const list = vi.spyOn(termsApi, 'list').mockResolvedValue(page([backorder], 1, 0));
+		const apply = proposed();
+		renderTerms();
+		expect(await screen.findByRole('list', { name: 'Terms' })).toBeTruthy();
+		const calls = list.mock.calls.length;
+
+		await applyIt();
+
+		await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(calls));
+		expect(apply).toHaveBeenCalledWith(CommandTab.Terms, 'preview-1');
+		expect(await screen.findByText('Applied in generation 7')).toBeTruthy();
+		expect(await screen.findByRole('list', { name: 'Terms' })).toBeTruthy();
+	});
+
+	it('leave the list as it is when the apply fails', async () => {
+		const list = vi.spyOn(termsApi, 'list').mockResolvedValue(page([backorder], 1, 0));
+		vi.spyOn(commandsApi, 'history').mockResolvedValue(thread(PROPOSED));
+		vi.spyOn(commandsApi, 'apply').mockResolvedValue({
+			error: true,
+			status: 423,
+			message: 'The ontology is being updated by a job; try again in 30 s.',
+		} as Awaited<ReturnType<typeof commandsApi.apply>>);
+		renderTerms();
+		expect(await screen.findByRole('list', { name: 'Terms' })).toBeTruthy();
+		const calls = list.mock.calls.length;
+
+		await applyIt();
+
+		expect(await screen.findByRole('alert')).toBeTruthy();
+		expect(list.mock.calls.length).toBe(calls);
+	});
+
+	it('are beside an open Term, which shows what one changed', async () => {
+		const items = aroundTheTerm();
+		const get = vi.spyOn(termsApi, 'get').mockResolvedValue({ data: detail(null) });
+		const apply = proposed();
+		const errors = vi.spyOn(console, 'error');
+		renderTerms('/terms?focus=t-back');
+
+		expect(await screen.findByRole('heading', { name: 'Backorder' })).toBeTruthy();
+		expect(await screen.findByText('Applies to Terms')).toBeTruthy();
+		expect(screen.queryByText(DEFINED, { selector: 'main *' })).toBeNull();
+		const reads = get.mock.calls.length;
+		const statements = items.mock.calls.length;
+
+		get.mockResolvedValue({ data: detail(DEFINED) });
+		await applyIt();
+
+		expect(await screen.findByText(DEFINED, { selector: 'main *' })).toBeTruthy();
+		expect(apply).toHaveBeenCalledWith(CommandTab.Terms, 'preview-1');
+		expect(get.mock.calls.length).toBeGreaterThan(reads);
+		expect(items.mock.calls.length).toBeGreaterThan(statements);
+		expect(items).toHaveBeenLastCalledWith({ node_id: 't-back' });
+		// The page's parts are siblings that read again together: none may share a key.
+		expect(errors.mock.calls.flat().join(' ')).not.toContain('same key');
+	});
+
+	it('are not on the page of a column attribute', async () => {
+		const attribute: ColumnAttribute = {
+			id: 'a-quantity',
+			name: 'Backordered quantity',
+			description: null,
+			term_name: 'Backorder',
+			source_column: 'quantity',
+			datatype: 'int',
+			table_id: 'tb-lines',
+			sample_values: null,
+			tags: [],
+			primary_column: null,
+			referenced_columns: [],
+			certified: false,
+		};
+		aroundTheTerm([attribute]);
+		vi.spyOn(termsApi, 'get').mockResolvedValue({ data: detail(null) });
+		renderTerms('/terms?focus=t-back&colAttr=a-quantity');
+
+		expect(await screen.findByRole('heading', { name: 'Backordered quantity' })).toBeTruthy();
+		expect(screen.queryByRole('complementary', { name: 'Commands' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Show commands' })).toBeNull();
+		expect(commandsApi.history).not.toHaveBeenCalled();
 	});
 });

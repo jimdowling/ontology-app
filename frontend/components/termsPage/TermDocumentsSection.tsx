@@ -39,6 +39,8 @@ type TermDocumentsSectionProps = {
 	/** May certify and reject. */
 	canDecide: boolean;
 	onOpenTerm: (termId: string) => void;
+	/** Changes when the Term was changed outside this section, so its statements are read again. */
+	epoch?: number;
 };
 
 /**
@@ -50,6 +52,7 @@ export const TermDocumentsSection = ({
 	termId,
 	canDecide,
 	onOpenTerm,
+	epoch = 0,
 }: TermDocumentsSectionProps) => {
 	const [items, setItems] = useState<DocumentItem[]>([]);
 
@@ -61,7 +64,7 @@ export const TermDocumentsSection = ({
 		return () => {
 			cancelled = true;
 		};
-	}, [termId]);
+	}, [termId, epoch]);
 
 	if (items.length === 0) return null;
 	const decided = (next: DocumentItem) =>

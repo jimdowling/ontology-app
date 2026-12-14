@@ -18,7 +18,8 @@ Cypher of the model's own.
   as the Terms page relates them, else the shortest path of at most
   :data:`MAX_PATH` steps;
 * ``gaps``: the items of a type with no definition, no source, or whose
-  source was lost.
+  source was lost; the steps no role performs, and the processes with such
+  a step.
 
 A Term reaches a table as the Terms page's "Related" reads it
 (:func:`auto_ontology.dal.terms.fetch_term_table_pairs`): the table
@@ -92,7 +93,11 @@ STATES = (EXTRACTED, CERTIFIED)
 DEFINITION = "definition"
 SOURCE = "source"
 SOURCE_LOST = "source_lost"
-MISSING = (DEFINITION, SOURCE, SOURCE_LOST)
+ROLE = "role"
+MISSING = (DEFINITION, SOURCE, SOURCE_LOST, ROLE)
+#: What a list cut at its page tells its reader, which a caller that holds
+#: no earlier turn words its own way.
+NEXT_PAGE = "ask for the next page for more"
 
 #: Items a resolution names beside the one it took, at most.
 OTHERS = 5
@@ -195,6 +200,22 @@ def _source_lost(v: str) -> str:
     return f"coalesce({v}.source_lost, false)"
 
 
+def _step_no_role(v: str) -> str:
+    """No role a member sees performs the step ``v``."""
+    return (
+        f"size([(_r:{gs.ROLE})-[_x:{gs.PERFORMS}]->({v}) WHERE {_reviewed('_r')}"
+        f" AND {_related('_x')} | _r.id]) = 0"
+    )
+
+
+def _process_no_role(v: str) -> str:
+    """A step of the process ``v`` that a member sees has no role."""
+    return (
+        f"EXISTS {{ MATCH ({v})-[:{gs.HAS_STEP}]->(_s:{gs.PROCESS_STEP})"
+        f" WHERE {_reviewed('_s')} AND {_step_no_role('_s')} }}"
+    )
+
+
 def _name(v: str) -> str:
     return f"{v}.name"
 
@@ -225,6 +246,7 @@ class ItemType:
     no_definition: V | None = None
     no_source: V | None = None
     source_lost: V | None = None
+    no_role: V | None = None
     synonyms: bool = False
     #: Whether the ontology's vectors hold it, so that it is found by meaning.
     vectors: bool = False
@@ -292,8 +314,15 @@ TYPES: dict[str, ItemType] = {
             synonyms=True,
             vectors=True,
         ),
-        _reviewed_type(gs.PROCESS, "process", "processes"),
-        _reviewed_type(gs.PROCESS_STEP, "step", "steps", visible=_step, name=_text),
+        _reviewed_type(gs.PROCESS, "process", "processes", no_role=_process_no_role),
+        _reviewed_type(
+            gs.PROCESS_STEP,
+            "step",
+            "steps",
+            visible=_step,
+            name=_text,
+            no_role=_step_no_role,
+        ),
         _reviewed_type(gs.ROLE, "role", "roles"),
         _reviewed_type(gs.SYSTEM, "system", "systems"),
         _reviewed_type(gs.BUSINESS_RULE, "business rule", "business rules", name=_text),
@@ -1000,7 +1029,7 @@ def _page(asked: Asked, resolved: Mapping[str, Resolution], run: _Run) -> Answer
         if asked.capped:
             text += f", the most an answer shows ({ROW_CAP:,})"
         if cut:
-            text += "; the list is cut there, ask for the next page for more"
+            text += f"; the list is cut there, {NEXT_PAGE}"
         text += ":"
     columns = list(rows[0]) if rows else ["name", "type", "id"]
     return Answer(asked, text, columns, rows, cut, total)
@@ -1009,6 +1038,18 @@ def _page(asked: Asked, resolved: Mapping[str, Resolution], run: _Run) -> Answer
 def _gaps_head(
     t: ItemType, asked: Asked, resolved: Mapping[str, Resolution], total: int
 ) -> str:
+    # A sentence about none of the items still says which were asked about.
+    one = f"{asked.state} {t.one}" if asked.state else t.one
+    one += _filtered(asked, resolved)
+    if asked.missing == ROLE:
+        # A process lacks a role where one of its steps does.
+        of_process = t.label == gs.PROCESS
+        if total == 0:
+            steps = f"step of every {one}" if of_process else one
+            return f"Every {steps} has a role"
+        have = "has" if total == 1 else "have"
+        what = "a step with no role" if of_process else "no role"
+        return f"{_which(t, asked, resolved, total)} {have} {what}"
     what = {
         DEFINITION: "no definition",
         SOURCE: "no source",
@@ -1016,8 +1057,8 @@ def _gaps_head(
     }[str(asked.missing)]
     if total == 0:
         if asked.missing == SOURCE_LOST:
-            return f"No {t.one} has lost its source"
-        return f"Every {t.one} has a {str(asked.missing)}"
+            return f"No {one} has lost its source"
+        return f"Every {one} has a {str(asked.missing)}"
     have = "has" if total == 1 else "have"
     if asked.missing == SOURCE_LOST and total == 1:
         what = "lost its source"
@@ -1507,6 +1548,7 @@ __all__ = [
     "Answer",
     "Asked",
     "GraphQueries",
+    "NEXT_PAGE",
     "QUERIES",
     "RELATIONSHIPS",
     "TYPES",

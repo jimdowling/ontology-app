@@ -5,7 +5,13 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { documentsApi } from '@/api/documents';
-import { AppClassificationState, KindFilter, ReviewState } from '@/enums/documents';
+import {
+	AppClassificationState,
+	DocumentState,
+	Extracted,
+	KindFilter,
+	ReviewState,
+} from '@/enums/documents';
 import { item, summary } from '@/test/documents';
 import { DOCS, DOCUMENTS, ENTRIES, fileLink } from '@/test/documentsData';
 import { EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
@@ -157,6 +163,51 @@ describe("an indexed file's details", () => {
 		expect(field(panel, 'Entry')).toBe('In no entry; the next documents run takes it out');
 		expect(within(panel).queryByRole('link', { name: 'Open in the file browser' })).toBeNull();
 		expect(within(panel).queryByRole('button', { name: /^Close/ })).toBeNull();
+	});
+
+	it('says a file is deleted and what stays of it, and offers no kinds or scan for it', () => {
+		const { panel } = details(
+			summary({
+				state: DocumentState.Deleted,
+				link: null,
+				delete_requested_by: 'meb10000',
+				delete_requested_at: '2026-12-12T10:00:00Z',
+				file_deleted_at: '2026-12-12T10:05:00Z',
+				kept: [Extracted.Passages, Extracted.Statements],
+				pages_skipped: 1,
+			}),
+			EDITOR,
+		);
+
+		expect(field(panel, 'State')).toBe('File deleted');
+		expect(field(panel, 'File')).toMatch(
+			/^Deleted on .+\. Staying in the system: its passages in the search index and what it states in the ontology\.$/,
+		);
+		expect(within(panel).queryByRole('button', { name: /^Save the kinds of/ })).toBeNull();
+		expect(within(panel).queryByRole('button', { name: /^Ask for a scan of/ })).toBeNull();
+		expect(within(panel).queryByRole('link', { name: 'Open in the file browser' })).toBeNull();
+	});
+
+	it('says who asked for a file to be deleted until the run deletes it', () => {
+		vi.spyOn(documentsApi, 'items').mockResolvedValue({ data: [], count: 0 });
+		renderWithMe(
+			<DocumentDetails
+				document={summary({
+					state: DocumentState.Deleting,
+					delete_requested_by: 'meb10000',
+					delete_requested_at: '2026-12-12T10:00:00Z',
+				})}
+				entry={null}
+			/>,
+			READER,
+		);
+		const panel = screen.getByRole('region', { name: /^Details of / });
+
+		expect(field(panel, 'State')).toBe('File deleted at the next run');
+		expect(field(panel, 'File')).toBe(
+			'meb10000 asked for the file to be deleted; the next documents run deletes it.',
+		);
+		expect(field(panel, 'Entry')).toBe('In no entry');
 	});
 
 	it('lists what it gave the ontology, by kind with counts, each linking to where it is shown', async () => {

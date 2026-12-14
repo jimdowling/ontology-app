@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-/** The views a command can change. */
+/** The views and pages a command can change. */
 export enum CommandTab {
 	Taxonomy = 'taxonomy',
 	Processes = 'processes',
+	Terms = 'terms',
+	Analysis = 'analysis',
 }
 
 /** What became of a command of the chat. */
@@ -20,7 +22,7 @@ export enum CommandState {
 	 */
 	Unknown = 'unknown',
 	Cancelled = 'cancelled',
-	/** It planned nothing, or the apply refused it. */
+	/** It planned nothing, as a question that was answered does, or the apply refused it. */
 	Refused = 'refused',
 	/** An object it read changed before the apply. */
 	Stale = 'stale',

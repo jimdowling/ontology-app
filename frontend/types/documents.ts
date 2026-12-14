@@ -6,6 +6,7 @@
 import type {
 	AppClassificationState,
 	DocumentState,
+	Extracted,
 	FileChange,
 	ReviewState,
 } from '@/enums/documents';
@@ -98,8 +99,15 @@ export type DocumentSummary = {
 	state?: DocumentState | null;
 	extracted_at?: string | null;
 	extraction_version?: number | null;
-	/** Opens the file in the Hopsworks file browser; null when the project is not known. */
+	/** Opens the file in the Hopsworks file browser; null when the project is not known or the file is deleted. */
 	link?: string | null;
+	/** Who asked for its file to be deleted, and when; null when no one did. */
+	delete_requested_by?: string | null;
+	delete_requested_at?: string | null;
+	/** When the documents job deleted its file. */
+	file_deleted_at?: string | null;
+	/** Of a `deleted` document: what was extracted from it that stays. */
+	kept?: Extracted[] | null;
 };
 
 /** A file or directory of the project, as `GET api/project-files` lists it. */
@@ -246,6 +254,29 @@ export type DocumentRemoval = {
 	dry_run: boolean;
 	files: FileRemoval[];
 	/** With a dry run only. */
+	counts: RemovalCounts | null;
+};
+
+/**
+ * One document asked for by `POST documents/delete`, by its id or path (`asked`): whether its
+ * file `deletes`, and why not; `kept` is what stays of it; with a dry run that takes passages,
+ * how many.
+ */
+export type FileDeletion = {
+	asked: string;
+	id: string | null;
+	path: string | null;
+	deletes: boolean;
+	reason: string | null;
+	kept: Extracted[] | null;
+	passages: number | null;
+};
+
+/** `counts`, with a dry run only, are of what `extracted` names; `files` in them are the files that delete. */
+export type DocumentDeletion = {
+	dry_run: boolean;
+	extracted: Extracted[];
+	files: FileDeletion[];
 	counts: RemovalCounts | null;
 };
 

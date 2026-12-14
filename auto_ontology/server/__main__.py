@@ -31,6 +31,10 @@ from auto_ontology.dal import close_store  # noqa: E402
 from auto_ontology.dal.schema_version import require_current_schema  # noqa: E402
 from auto_ontology.hopsworks import embedding_cpu, ontology_store  # noqa: E402
 from auto_ontology.infra import chat_files, dashboard_files  # noqa: E402
+from auto_ontology.server.agent_chat import service as agent_chat  # noqa: E402
+from auto_ontology.server.agent_chat.router import (  # noqa: E402
+    router as agent_chat_router,
+)
 from auto_ontology.server.chat.router import router as chat_router  # noqa: E402
 from auto_ontology.server.chat.worker import (  # noqa: E402
     shutdown_pool,
@@ -105,6 +109,8 @@ async def lifespan(_app: FastAPI):
     # The dashboard's results hold data as the transcripts do, and are kept
     # beside them.
     dashboard_files.install(dashboard_files.DashboardFiles(chats.root))
+    # The chat agent reaches the app over a link kept beside the transcripts.
+    agent_chat.start(chats.root)
     graph_lifecycle.start(_app)
     # The workers read the generations this service serves, and search the
     # app's vectors; the pool is shut down before the service stops.
@@ -118,6 +124,7 @@ async def lifespan(_app: FastAPI):
         # Tear down warm subprocesses before exiting so we don't leak them.
         shutdown_pool()
         graph_lifecycle.stop(_app)
+        agent_chat.stop()
         dashboard_files.install(None)
         chat_files.install(None)
         close_store()
@@ -150,6 +157,7 @@ def create_app() -> FastAPI:
     app.include_router(suggestions_router, prefix="/api", tags=["custom-analyses"])
     app.include_router(exploration_router, prefix="/api", tags=["exploration"])
     app.include_router(chat_router, prefix="/api", tags=["chat"])
+    app.include_router(agent_chat_router, prefix="/api", tags=["chat"])
     app.include_router(metric_drafts_router, prefix="/api", tags=["metric-drafts"])
     app.include_router(conversations_router, prefix="/api", tags=["conversations"])
     app.include_router(dashboard_router, prefix="/api", tags=["dashboard"])

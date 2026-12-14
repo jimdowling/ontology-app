@@ -13,8 +13,9 @@ Migrates the database ``MYSQL_*`` names through ``<ddl>``: ``direct``, or
 stand-in of the Hopsworks app that runs what the platform runs. The step
 named is refused, as the platform refused one. Prints, as one line of JSON,
 the steps the run applied (null when it failed), its error, the steps
-``schema_version`` holds after it, and the command history's columns and
-check constraints.
+``schema_version`` holds after it, the command history's columns and check
+constraints, the columns of the documents' requests with their types, and
+why reading those requests fails, null when it does not.
 """
 
 from __future__ import annotations
@@ -79,6 +80,26 @@ def _command_history(column: str, table: str, where: str = "") -> list[str]:
     return sorted(row["name"] for row in rows)
 
 
+def _requests_columns() -> dict[str, str]:
+    rows = store().query_read(
+        "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type "
+        "FROM information_schema.COLUMNS "
+        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :name",
+        {"name": s.document_requests.name},
+    )
+    return {row["name"]: str(row["type"]) for row in rows}
+
+
+def _requests_error() -> str | None:
+    from auto_ontology.dal import document_requests
+
+    try:
+        document_requests.requests()
+    except Exception as failure:
+        return str(failure)
+    return None
+
+
 def main(ddl_name: str, refused: str | None = None) -> dict[str, Any]:
     ddl: migrations.DDL = (
         migrations.AppTablesDDL(_Platform())
@@ -104,6 +125,8 @@ def main(ddl_name: str, refused: str | None = None) -> dict[str, Any]:
             "TABLE_CONSTRAINTS",
             " AND CONSTRAINT_TYPE = 'CHECK'",
         ),
+        "requests_columns": _requests_columns(),
+        "requests_error": _requests_error(),
     }
 
 

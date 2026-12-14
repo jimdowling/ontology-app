@@ -16,7 +16,10 @@ import pytest
 from auto_ontology.documents import sources
 from auto_ontology.documents.model import DocumentError
 from auto_ontology.documents.sources import (
+    DELETED,
     DOWNLOAD_CHUNK,
+    GONE,
+    LEFT,
     SPLIT_VERSION,
     FileInfo,
     covered,
@@ -251,6 +254,37 @@ def test_a_path_the_dataset_api_finds_nothing_at_lists_no_file(monkeypatch) -> N
         api.errors["Resources/docs/a.md"] = ApiError("a.md", status, code)
         with pytest.raises(ApiError):
             listed.list("Resources/docs/a.md")
+
+
+def test_a_file_is_deleted_and_a_directory_never(monkeypatch) -> None:
+    files = Files()
+    files.put("Resources/docs/a.md", b"a")
+    files.put("Resources/docs/deep/b.md", b"b")
+    listed, _ = dataset_files(monkeypatch, files)
+    confirmed = listed.stat("Resources/docs/a.md").id
+    assert confirmed == files.inode("Resources/docs/a.md")
+
+    assert listed.delete("Resources/docs/a.md", confirmed) == DELETED
+    assert files.deleted == ["Resources/docs/a.md"]
+    # Gone already: nothing to delete, and no error.
+    assert listed.delete("Resources/docs/a.md", confirmed) == GONE
+    assert listed.delete("Resources/docs", listed.stat("Resources/docs").id) == LEFT
+    assert "Resources/docs/deep/b.md" in files.files
+
+
+def test_only_the_file_of_the_id_asked_for_is_deleted(monkeypatch) -> None:
+    """A file put at the path in place of the one asked for has another
+    inode id and stays, as does any file when no id is given."""
+    files = Files()
+    files.put("Resources/docs/a.md", b"a")
+    listed, _ = dataset_files(monkeypatch, files)
+    confirmed = files.inode("Resources/docs/a.md")
+    files.put("Resources/docs/a.md", b"another a")
+
+    assert listed.delete("Resources/docs/a.md", confirmed) == LEFT
+    assert listed.delete("Resources/docs/a.md", None) == LEFT
+    assert files.files["Resources/docs/a.md"][0] == b"another a"
+    assert files.deleted == []
 
 
 def test_a_top_level_dataset_is_listed_as_the_directory_it_is(monkeypatch) -> None:

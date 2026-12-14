@@ -31,6 +31,18 @@ export enum DocumentState {
 	Failed = 'failed',
 	/** No entry covers it any more, or its file is gone: the next run takes it out. */
 	Removing = 'removing',
+	/** The system's owner asked for its file to be deleted: the next run deletes it. */
+	Deleting = 'deleting',
+	/** Its file is deleted; `kept` on the document says what of it stays. */
+	Deleted = 'deleted',
+}
+
+/** What was extracted from a document, which goes with its file or stays when the file is deleted. */
+export enum Extracted {
+	/** Its passages in the search index, with its page counts. */
+	Passages = 'passages',
+	/** What it states in the ontology. */
+	Statements = 'statements',
 }
 
 /** What the app made of a documents entry whose kinds say `auto`. */

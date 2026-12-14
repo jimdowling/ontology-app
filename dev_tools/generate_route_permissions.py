@@ -29,6 +29,14 @@ EXTRA: dict[str, list[str]] = {
     # The UI's own text, which every member's UI reads before it renders.
     "GET /api/ui/messages": ["catalog:read"],
     "GET /api/sources": ["connection:read"],
+    # Changing the sources has the owner's ingest job mount tables and
+    # delete from the catalog: a Data owner's, as connection:manage.
+    "GET /api/sources/available/tables": ["connection:manage"],
+    "GET /api/sources/available/feature-groups": ["connection:manage"],
+    "POST /api/sources": ["connection:manage"],
+    "PUT /api/sources": ["connection:manage"],
+    "DELETE /api/sources": ["connection:manage"],
+    "POST /api/sources/ingest": ["connection:manage"],
     "POST /api/semantic-compilation/trigger": ["semanticCompilation:manage"],
     "GET /api/graph": ["catalog:read"],
     "GET /api/graph/history": ["checkpoint:read"],
@@ -45,6 +53,8 @@ EXTRA: dict[str, list[str]] = {
     "GET /api/commands/history": ["catalog:edit"],
     "DELETE /api/commands/history": ["catalog:edit"],
     "GET /api/custom-analyses/suggestions": ["chat:use"],
+    # Whether the app serves the chat of the system's agent deployment.
+    "GET /api/agent-chat": ["chat:use"],
     "POST /api/custom-analyses/{}/run": ["chat:use"],
     "POST /api/custom-analyses/{}/certify": ["analysis:manage"],
     "POST /api/custom-analyses/{}/reject": ["analysis:manage"],
@@ -90,6 +100,9 @@ EXTRA: dict[str, list[str]] = {
     "DELETE /api/documents/entries": ["document:manage"],
     "POST /api/documents/run": ["document:manage"],
     "POST /api/documents/remove": ["document:manage"],
+    # The route itself answers 403 for a member other than the system's owner,
+    # who alone holds document:delete, with what to do instead.
+    "POST /api/documents/delete": ["document:manage"],
     "POST /api/documents/files/count": ["document:manage"],
     "POST /api/documents/classify": ["document:manage"],
     "POST /api/documents/patterns": ["document:manage"],

@@ -405,8 +405,7 @@ def test_schema_state_reports_a_step_not_yet_recorded(recorded_steps) -> None:
 _REPOSITORY = Path(__file__).parents[3]
 
 
-@pytest.fixture
-def prefix() -> Iterator[str]:
+def _prefixed_tables() -> Iterator[str]:
     """A prefix as long as Hopsworks makes one (``app_<app>__``, 30 characters)
     that nothing else uses; its tables are dropped afterwards."""
     if not os.environ.get("MYSQL_USER"):
@@ -425,6 +424,16 @@ def prefix() -> Iterator[str]:
         store().query_write(
             f"DROP TABLE IF EXISTS {', '.join(f'`{table}`' for table in tables)}"
         )
+
+
+@pytest.fixture
+def prefix() -> Iterator[str]:
+    yield from _prefixed_tables()
+
+
+@pytest.fixture
+def fresh_prefix() -> Iterator[str]:
+    yield from _prefixed_tables()
 
 
 def _migrate_prefixed(prefix: str, ddl: str, refused: str | None = None) -> Any:
@@ -459,7 +468,8 @@ def test_a_system_resumes_at_the_command_history_alteration_under_the_prefix(
     prefix: str, ddl: str
 ) -> None:
     """A system whose start created the command history's two tables and
-    stopped at the alteration replaces the check its create made."""
+    stopped at the alteration replaces the check its create made, and goes
+    on with the steps after it."""
     stopped = _migrate_prefixed(prefix, ddl, refused=s.COMMAND_APPLYING_STEP)
     assert stopped["error"] == f"refused {s.COMMAND_APPLYING_STEP}"
     recorded = set(stopped["recorded"])
@@ -469,6 +479,58 @@ def test_a_system_resumes_at_the_command_history_alteration_under_the_prefix(
 
     resumed = _migrate_prefixed(prefix, ddl)
     assert resumed["error"] is None
-    assert resumed["applied"] == [s.COMMAND_APPLYING_STEP]
+    ids = [step.id for step in migrations.steps()]
+    assert resumed["applied"] == ids[ids.index(s.COMMAND_APPLYING_STEP) :]
     assert "operation_id" in resumed["columns"]
     assert resumed["checks"] == [f"ck_{prefix}command_history_states"]
+
+
+#: The columns of a pending deletion that the build before
+#: :data:`~auto_ontology.dal.schema.DOCUMENT_DELETE_PENDING_STEP` lacked.
+_PENDING_COLUMNS = {"delete_hold_by", "delete_hold_keeps", "delete_hold_file_id"}
+
+
+def test_the_pending_deletion_columns_have_a_step_of_their_own() -> None:
+    """The alteration the build before them recorded stays as it ran there."""
+    steps = {step.id: step for step in migrations.ALTERATIONS}
+    assert steps[s.DOCUMENT_DELETE_FILE_STEP].sql == (
+        "ADD COLUMN `delete_file_id` BIGINT NULL, "
+        "ADD COLUMN `delete_hold` VARCHAR(32) CHARACTER SET utf8mb4 "
+        "COLLATE utf8mb4_bin NULL, "
+        "ADD COLUMN `delete_held_at` DATETIME(6) NULL"
+    )
+    added = steps[s.DOCUMENT_DELETE_PENDING_STEP].sql
+    assert all(f"ADD COLUMN `{column}`" in added for column in _PENDING_COLUMNS)
+    ids = [step.id for step in migrations.ALTERATIONS]
+    assert ids.index(s.DOCUMENT_DELETE_PENDING_STEP) > ids.index(
+        s.DOCUMENT_DELETE_FILE_STEP
+    )
+
+
+@pytest.mark.parametrize("ddl", ["direct", "app"])
+def test_a_system_migrated_before_the_pending_deletion_columns_gets_them(
+    prefix: str, fresh_prefix: str, ddl: str
+) -> None:
+    """A system the build before them migrated recorded every step up to
+    the one that adds the pending deletion's columns, whose requests do not
+    read: the migrator applies that one step, and they read, in the shape a
+    new system has."""
+    before = _migrate_prefixed(prefix, ddl, refused=s.DOCUMENT_DELETE_PENDING_STEP)
+    assert before["error"] == f"refused {s.DOCUMENT_DELETE_PENDING_STEP}"
+    assert s.DOCUMENT_DELETE_FILE_STEP in before["recorded"]
+    assert s.DOCUMENT_DELETE_PENDING_STEP not in before["recorded"]
+    assert {"delete_file_id", "delete_hold", "delete_held_at"} <= set(
+        before["requests_columns"]
+    )
+    assert not _PENDING_COLUMNS & set(before["requests_columns"])
+    assert "delete_hold_by" in before["requests_error"]
+
+    after = _migrate_prefixed(prefix, ddl)
+
+    assert after["applied"] == [s.DOCUMENT_DELETE_PENDING_STEP]
+    assert after["requests_error"] is None
+    fresh = _migrate_prefixed(fresh_prefix, ddl)
+    assert after["requests_columns"] == fresh["requests_columns"]
+    assert set(fresh["requests_columns"]) == {
+        column.name for column in s.document_requests.columns
+    }

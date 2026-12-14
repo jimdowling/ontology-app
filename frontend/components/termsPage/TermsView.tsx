@@ -21,6 +21,8 @@ import { Text } from '@/common/Text';
 import { TabsVariant } from '@/enums/tabs';
 import { TermsView as View } from '@/enums/terms';
 import { TextVariant } from '@/enums/text';
+import { CommandPanel } from '@/components/commands/CommandPanel';
+import { CommandTab } from '@/enums/commands';
 import { termsApi } from '@/api/terms';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { DEFAULT_PAGE_SIZE, useInfiniteList } from '@/hooks/useInfiniteList';
@@ -262,6 +264,7 @@ export const TermsView = () => {
 	 */
 	const [focusedTermDetail, setFocusedTermDetail] = useState<TermDetail | null>(null);
 	const [termEpoch, setTermEpoch] = useState(0);
+	const [commandEpoch, setCommandEpoch] = useState(0);
 	const [columnAttrsEpoch, setColumnAttrsEpoch] = useState(0);
 	const [termEditing, setTermEditing] = useState(false);
 	const [columnAttrEditing, setColumnAttrEditing] = useState(false);
@@ -367,6 +370,13 @@ export const TermsView = () => {
 		},
 		[setTerms],
 	);
+
+	/** A command wrote the ontology: the list is read again, and the Term that is open with it. */
+	const handleCommandApplied = useCallback(() => {
+		reloadTerms();
+		setTermEpoch((prev) => prev + 1);
+		setCommandEpoch((prev) => prev + 1);
+	}, [reloadTerms]);
 
 	const handleCardClick = useCallback(
 		(term: Term) => {
@@ -860,6 +870,12 @@ export const TermsView = () => {
 	const canEditFocusedTerm = canEditCatalog;
 	const canEditFocusedColAttr = canEditCatalog;
 	const canCertifyAttributeRow = (): boolean => canEditCatalog;
+	// Beside the list and an open Term, not a column attribute: no command changes one.
+	const commands = canEditCatalog ? (
+		<div className="flex shrink-0 py-6 pr-6">
+			<CommandPanel tab={CommandTab.Terms} onApplied={handleCommandApplied} />
+		</div>
+	) : null;
 
 	if (focusId != null && colAttrId != null) {
 		const colAttrTitle = focusedColAttr?.name ?? colAttrId;
@@ -921,8 +937,8 @@ export const TermsView = () => {
 
 	if (focusId != null) {
 		return (
-			<div className="flex h-full w-full flex-col bg-background">
-				<main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+			<div className="flex h-full w-full bg-background">
+				<main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
 					<SinglePageView
 						key={focusId}
 						dataId={focusId}
@@ -965,14 +981,16 @@ export const TermsView = () => {
 						onOpenTerm={(termId) =>
 							navigate(`/terms?focus=${encodeURIComponent(termId)}`)
 						}
+						epoch={commandEpoch}
 					/>
-					<TermMetricsSection key={focusId} termId={focusId} />
+					<TermMetricsSection key={`metrics-${focusId}`} termId={focusId} />
 					<TermEntitiesSection
-						key={focusId}
+						key={`entities-${focusId}`}
 						termId={focusId}
 						canEdit={canEditFocusedTerm}
 					/>
 				</main>
+				{commands}
 				<Toast
 					open={writeError != null}
 					message={writeError ?? ''}
@@ -991,159 +1009,164 @@ export const TermsView = () => {
 				description={t('terms.page.description')}
 			/>
 
-			<InfiniteScroll
-				className="flex-1 px-6 py-6"
-				onLoadMore={loadMoreTerms}
-				isLoading={loadingMoreTerms}
-				hasMore={hasMoreTerms}
-				// Only a failed *first* page is shown below — a failed later page
-				// keeps the cards already loaded and gets its own retry control
-				// instead (see `error` on `InfiniteScroll`).
-				error={terms.length > 0 ? error : null}
-			>
-				<div className="mb-4">
-					<TabList label={t('terms.tabs.label')} variant={TabsVariant.Segmented}>
-						{[
-							{ id: View.Glossary, label: t('terms.tabs.glossary') },
-							{ id: View.Data, label: t('terms.tabs.fromData') },
-						].map((tab) => (
-							<Tab
-								key={tab.id}
-								selected={view === tab.id}
-								variant={TabsVariant.Segmented}
-								onClick={() =>
-									navigate(tab.id === View.Data ? '/terms?view=data' : '/terms')
-								}
-							>
-								{tab.label}
-								{viewTotals[tab.id] != null && (
-									<span className="text-muted-foreground">
-										{formatNumber(viewTotals[tab.id] ?? 0)}
-									</span>
-								)}
-							</Tab>
-						))}
-					</TabList>
-					<p className="mt-2 text-xs text-muted-foreground">
-						{view === View.Glossary
-							? t('terms.tabs.glossaryHelp')
-							: t('terms.tabs.fromDataHelp')}
-					</p>
-				</div>
-
-				{hasLoadedTerms && (
-					<div className="mb-6 flex flex-wrap items-center gap-x-5 gap-y-2">
-						<SearchInput
-							value={searchQuery}
-							onChange={setSearchQuery}
-							placeholder={t('terms.list.searchPlaceholder')}
-							aria-label={t('terms.list.searchLabel')}
-							className="min-w-64 flex-1"
-						/>
-						<div className="flex items-center gap-2 text-sm text-foreground">
-							<Toggle
-								checked={notCertified}
-								onChange={setNotCertified}
-								aria-label={t('terms.list.notCertified')}
-							/>
-							{t('terms.list.notCertified')}
-						</div>
-						<div className="flex items-center gap-2 text-sm text-foreground">
-							<Toggle
-								checked={detailed}
-								onChange={setDetailed}
-								aria-label={t('terms.list.detailed')}
-							/>
-							{t('terms.list.detailed')}
-						</div>
+			<div className="flex min-h-0 flex-1">
+				<InfiniteScroll
+					className="min-w-0 flex-1 px-6 py-6"
+					onLoadMore={loadMoreTerms}
+					isLoading={loadingMoreTerms}
+					hasMore={hasMoreTerms}
+					// Only a failed *first* page is shown below — a failed later page
+					// keeps the cards already loaded and gets its own retry control
+					// instead (see `error` on `InfiniteScroll`).
+					error={terms.length > 0 ? error : null}
+				>
+					<div className="mb-4">
+						<TabList label={t('terms.tabs.label')} variant={TabsVariant.Segmented}>
+							{[
+								{ id: View.Glossary, label: t('terms.tabs.glossary') },
+								{ id: View.Data, label: t('terms.tabs.fromData') },
+							].map((tab) => (
+								<Tab
+									key={tab.id}
+									selected={view === tab.id}
+									variant={TabsVariant.Segmented}
+									onClick={() =>
+										navigate(
+											tab.id === View.Data ? '/terms?view=data' : '/terms',
+										)
+									}
+								>
+									{tab.label}
+									{viewTotals[tab.id] != null && (
+										<span className="text-muted-foreground">
+											{formatNumber(viewTotals[tab.id] ?? 0)}
+										</span>
+									)}
+								</Tab>
+							))}
+						</TabList>
+						<p className="mt-2 text-xs text-muted-foreground">
+							{view === View.Glossary
+								? t('terms.tabs.glossaryHelp')
+								: t('terms.tabs.fromDataHelp')}
+						</p>
 					</div>
-				)}
 
-				{loading && <TermsLoadingSkeleton />}
+					{hasLoadedTerms && (
+						<div className="mb-6 flex flex-wrap items-center gap-x-5 gap-y-2">
+							<SearchInput
+								value={searchQuery}
+								onChange={setSearchQuery}
+								placeholder={t('terms.list.searchPlaceholder')}
+								aria-label={t('terms.list.searchLabel')}
+								className="min-w-64 flex-1"
+							/>
+							<div className="flex items-center gap-2 text-sm text-foreground">
+								<Toggle
+									checked={notCertified}
+									onChange={setNotCertified}
+									aria-label={t('terms.list.notCertified')}
+								/>
+								{t('terms.list.notCertified')}
+							</div>
+							<div className="flex items-center gap-2 text-sm text-foreground">
+								<Toggle
+									checked={detailed}
+									onChange={setDetailed}
+									aria-label={t('terms.list.detailed')}
+								/>
+								{t('terms.list.detailed')}
+							</div>
+						</div>
+					)}
 
-				{!loading && error != null && terms.length === 0 && (
-					<div className="mx-auto max-w-lg rounded-lg border border-destructive/30 bg-card px-8 py-10 text-center shadow-xl dark:shadow-none">
-						<h2 className="text-lg font-semibold tracking-tight text-destructive-foreground">
-							{t('terms.list.loadErrorTitle')}
-						</h2>
-						<pre className="mt-4 max-w-full overflow-x-auto rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-left text-xs text-destructive-foreground/80">
-							{error}
-						</pre>
-						{/* `reload`, not `loadMore`: a failed first page leaves
+					{loading && <TermsLoadingSkeleton />}
+
+					{!loading && error != null && terms.length === 0 && (
+						<div className="mx-auto max-w-lg rounded-lg border border-destructive/30 bg-card px-8 py-10 text-center shadow-xl dark:shadow-none">
+							<h2 className="text-lg font-semibold tracking-tight text-destructive-foreground">
+								{t('terms.list.loadErrorTitle')}
+							</h2>
+							<pre className="mt-4 max-w-full overflow-x-auto rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-left text-xs text-destructive-foreground/80">
+								{error}
+							</pre>
+							{/* `reload`, not `loadMore`: a failed first page leaves
 						    nothing fetched, so `loadMore` sees the list as ended
 						    and returns without asking for anything. */}
-						<div className="mt-4 flex justify-center">
-							<Button
-								theme={ButtonTheme.Secondary}
-								size={Size.SMALL}
-								type="button"
-								onClick={reloadTerms}
-							>
-								{t('common.actions.retry')}
-							</Button>
+							<div className="mt-4 flex justify-center">
+								<Button
+									theme={ButtonTheme.Secondary}
+									size={Size.SMALL}
+									type="button"
+									onClick={reloadTerms}
+								>
+									{t('common.actions.retry')}
+								</Button>
+							</div>
 						</div>
-					</div>
-				)}
+					)}
 
-				{!loading && error == null && terms.length === 0 && (
-					<EmptyState
-						illustration={<Placeholders.NoTerms />}
-						title={
-							debouncedSearchQuery
-								? t('terms.list.emptySearch')
-								: notCertified
-									? t('terms.list.emptyNotCertified')
-									: view === View.Glossary
-										? t('terms.list.emptyGlossary')
-										: t('terms.list.emptyData')
-						}
-						description={
-							!debouncedSearchQuery && !notCertified && view === View.Glossary
-								? t('terms.list.emptyGlossaryHelp')
-								: undefined
-						}
-						action={
-							!debouncedSearchQuery && !notCertified && view === View.Glossary
-								? {
-										label: t('terms.tabs.fromData'),
-										onClick: () => navigate('/terms?view=data'),
+					{!loading && error == null && terms.length === 0 && (
+						<EmptyState
+							illustration={<Placeholders.NoTerms />}
+							title={
+								debouncedSearchQuery
+									? t('terms.list.emptySearch')
+									: notCertified
+										? t('terms.list.emptyNotCertified')
+										: view === View.Glossary
+											? t('terms.list.emptyGlossary')
+											: t('terms.list.emptyData')
+							}
+							description={
+								!debouncedSearchQuery && !notCertified && view === View.Glossary
+									? t('terms.list.emptyGlossaryHelp')
+									: undefined
+							}
+							action={
+								!debouncedSearchQuery && !notCertified && view === View.Glossary
+									? {
+											label: t('terms.tabs.fromData'),
+											onClick: () => navigate('/terms?view=data'),
+										}
+									: undefined
+							}
+						/>
+					)}
+
+					{!loading && terms.length > 0 && !detailed && (
+						<CompactTermList
+							key={`${view}|${debouncedSearchQuery}|${notCertified}`}
+							terms={terms}
+							canEdit={canEditCatalog}
+							onOpen={handleCardClick}
+							selection={selection}
+							onSelect={(next) => setTermSelection({ ...next, key: listKey })}
+							onChanged={reloadTerms}
+						/>
+					)}
+
+					{!loading && terms.length > 0 && detailed && (
+						<ul className="flex flex-col gap-4">
+							{terms.map((term) => (
+								<TermCard
+									key={term.id}
+									term={term}
+									owners={owners}
+									columnAttributeCount={
+										badgeCounts.columnAttributes.get(term.id) ?? 0
 									}
-								: undefined
-						}
-					/>
-				)}
-
-				{!loading && terms.length > 0 && !detailed && (
-					<CompactTermList
-						key={`${view}|${debouncedSearchQuery}|${notCertified}`}
-						terms={terms}
-						canEdit={canEditCatalog}
-						onOpen={handleCardClick}
-						selection={selection}
-						onSelect={(next) => setTermSelection({ ...next, key: listKey })}
-						onChanged={reloadTerms}
-					/>
-				)}
-
-				{!loading && terms.length > 0 && detailed && (
-					<ul className="flex flex-col gap-4">
-						{terms.map((term) => (
-							<TermCard
-								key={term.id}
-								term={term}
-								owners={owners}
-								columnAttributeCount={
-									badgeCounts.columnAttributes.get(term.id) ?? 0
-								}
-								metricCount={badgeCounts.metrics.get(term.id) ?? 0}
-								relatedCount={badgeCounts.related.get(term.id) ?? 0}
-								certificationStatus={term.certification}
-								onClick={handleCardClick}
-							/>
-						))}
-					</ul>
-				)}
-			</InfiniteScroll>
+									metricCount={badgeCounts.metrics.get(term.id) ?? 0}
+									relatedCount={badgeCounts.related.get(term.id) ?? 0}
+									certificationStatus={term.certification}
+									onClick={handleCardClick}
+								/>
+							))}
+						</ul>
+					)}
+				</InfiniteScroll>
+				{commands}
+			</div>
 		</div>
 	);
 };

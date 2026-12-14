@@ -1,0 +1,232 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
+# SPDX-License-Identifier: Apache-2.0
+
+"""The system's chat agent, as a Hopsworks agent deployment serves it.
+
+:func:`build_app` makes the ``AgentApp`` of the Hopsworks agent SDK. One
+handler serves AG-UI (``/v1/run``), ``/v1/chat`` and A2A: it asks the app's
+chat for whoever is chatting (:mod:`.engine`) and streams what comes back
+(:mod:`.turn`). The SDK keeps the conversation's memory as the deployment's
+policy says, traces every turn and records the feedback given on it; each
+step of the app's chat is a span of the turn's trace, and so a tool call in
+the chat page.
+
+The deployment's entry script is two lines::
+
+    from auto_ontology.agent.app import build_app
+
+    agent_app = build_app("my-system")
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any, Protocol
+
+from auto_ontology.agent import link
+from auto_ontology.agent import turn as turns
+from auto_ontology.agent.engine import Engine, EngineError, conversation_of
+
+logger = logging.getLogger("ontology_agent")
+
+HOME_ENV = "HOPSFS_USER_HOME_DIR"
+#: The name of the deployment the agent runs as, which Hopsworks gives its pod.
+DEPLOYMENT_ENV = "DEPLOYMENT_NAME"
+_NO_MEMBER = (
+    "I answer for a member of this project, and this conversation names none. "
+    "Open the chat from the ontology app in Hopsworks."
+)
+_SPAN_KIND = "openinference.span.kind"
+
+
+def system_directory(system: str) -> Path:
+    """The directory of the system named ``system`` in its owner's home,
+    which the deployment mounts; ``system`` itself when it is a path."""
+    given = Path(system)
+    if given.is_absolute():
+        return given
+    return Path(os.environ.get(HOME_ENV) or Path.home()) / system
+
+
+def announce(directory: Path) -> None:
+    """Record in the system's directory which deployment this agent is, so
+    that the app finds the agent's chat app; nothing outside a deployment."""
+    deployment = os.environ.get(DEPLOYMENT_ENV)
+    if not deployment:
+        return
+    try:
+        link.write_agent(directory, deployment)
+    except OSError:
+        logger.warning(
+            "Could not record the agent in %s: the app serves its own chat",
+            directory,
+            exc_info=True,
+        )
+
+
+class Steps(Protocol):
+    """Where a turn's steps are shown as they open and close."""
+
+    async def open(self, opened: turns.Opened) -> None: ...
+
+    async def close(self, closed: turns.Closed) -> None: ...
+
+
+async def run_turn(
+    chat: Engine, question: str, *, member: str, thread: str, steps: Steps
+) -> AsyncIterator[str | turns.Reply]:
+    """One question of ``member`` in the agent's conversation ``thread``:
+    the reply's text as the app sends it, then the whole :class:`~.turn.Reply`.
+
+    A turn that ends before the app is done, because the asker stopped it,
+    stops the app's work on the question too, which then keeps nothing of it.
+    """
+    conversation = conversation_of(thread)
+    turn = turns.Turn(conversation, chat.public_address())
+    done = False
+
+    async def act(actions: list[turns.Action]) -> list[str]:
+        said = []
+        for action in actions:
+            if isinstance(action, turns.Opened):
+                await steps.open(action)
+            elif isinstance(action, turns.Closed):
+                await steps.close(action)
+            else:
+                said.append(action.text)
+        return said
+
+    try:
+        try:
+            async for event in chat.ask(
+                question, member=member, conversation=conversation
+            ):
+                for text in await act(turn.take(event)):
+                    yield text
+            for text in await act(turn.closing()):
+                yield text
+        except EngineError as error:
+            logger.warning("The app did not take a question: %s", error)
+            done = True
+            yield turns.Reply(
+                text=str(error),
+                citations=[],
+                metadata={"ontology": {"failed": True}},
+                failed=True,
+            )
+            return
+        done = True
+        yield turn.reply()
+    finally:
+        if not done:
+            # Shielded: the turn's own task is the one being cancelled.
+            await asyncio.shield(chat.stop(member=member, conversation=conversation))
+
+
+class _Shown:
+    """A turn's steps as spans of its trace, which the SDK shows as tool
+    calls; as the SDK's own step events where tracing is off."""
+
+    def __init__(self, provider: Any, ctx: Any, question: str) -> None:
+        self._tracer = provider.get_tracer("ontology_agent") if provider else None
+        self._ctx = ctx
+        self._question = question
+        self._spans: dict[str, Any] = {}
+        self._labels: dict[str, str] = {}
+
+    async def open(self, opened: turns.Opened) -> None:
+        if self._tracer is None:
+            self._labels[opened.key] = opened.label
+            await self._ctx.emit_event(
+                opened.label, status="running", event_id=opened.key
+            )
+            return
+        self._spans[opened.key] = self._tracer.start_span(
+            opened.node,
+            attributes={
+                _SPAN_KIND: "RETRIEVER" if opened.lookup else "TOOL",
+                "tool.name": opened.node,
+                "tool.description": opened.label,
+                "input.value": turns.step_input(self._question, opened),
+            },
+        )
+
+    async def close(self, closed: turns.Closed) -> None:
+        if self._tracer is None:
+            await self._ctx.emit_event(
+                self._labels.pop(closed.key, closed.key),
+                status="failed" if closed.failed else "done",
+                message=closed.thought,
+                data=closed.detail or None,
+                event_id=closed.key,
+            )
+            return
+        span = self._spans.pop(closed.key, None)
+        if span is None:
+            return
+        span.set_attribute("output.value", turns.step_output(closed))
+        if closed.failed:
+            from opentelemetry.trace import Status, StatusCode
+
+            span.set_status(Status(StatusCode.ERROR, closed.thought or "failed"))
+        span.end()
+
+    def end(self) -> None:
+        """Close what a turn that was cut short left open."""
+        for span in self._spans.values():
+            span.end()
+        self._spans.clear()
+
+
+def build_app(system: str, *, engine: Engine | None = None) -> Any:
+    """The ``AgentApp`` of the system ``system``: its directory's name in the
+    owner's home, or the directory's absolute path."""
+    from hopsworks_agents.protocol import AgentApp, AgentResponse
+
+    directory = system_directory(system)
+    chat = engine or Engine(directory)
+    announce(directory)
+    agent_app = AgentApp(
+        name=f"{directory.name} ontology",
+        description=(
+            "Answers questions about the project's data from its ontology: the "
+            "metrics and definitions of its semantic layer, and the documents "
+            "that describe them."
+        ),
+        # The steps are its own spans, which no framework instrumentation makes.
+        framework="custom",
+        # No memory= here: the deployment's policy configures it.
+        welcome_message="Ask a question about your data.",
+        tool_events=True,
+    )
+    provider = getattr(agent_app, "tracer_provider", None)
+
+    @agent_app.stream
+    async def stream(request: Any, ctx: Any) -> AsyncIterator[Any]:
+        if not ctx.has_subject:
+            yield AgentResponse.text(_NO_MEMBER)
+            return
+        question = (request.text or "").strip()
+        shown = _Shown(provider, ctx, question)
+        try:
+            async for part in run_turn(
+                chat,
+                question,
+                member=ctx.subject,
+                thread=ctx.conversation_id,
+                steps=shown,
+            ):
+                if isinstance(part, turns.Reply):
+                    yield AgentResponse.text(
+                        part.text, citations=part.citations, metadata=part.metadata
+                    )
+                else:
+                    yield part
+        finally:
+            shown.end()
+
+    return agent_app

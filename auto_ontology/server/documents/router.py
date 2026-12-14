@@ -156,9 +156,10 @@ def _located(payload: Any, store: Any, *, readable: bool) -> Any:
     """``payload`` with each citation in it given its passage's place
     (``page``, ``heading``, ``sheet``, ``cell_range``, ``origin``) and the
     ``link`` that opens its file there; a passage the feature group cannot
-    give leaves its place null and links to the file. Unless the passages
-    are ``readable`` to the caller, a citation keeps its document and the
-    link to its file only: its quote, passage id and place are null."""
+    give leaves its place null and links to the file, and one of a
+    document whose file is deleted has no link. Unless the passages are
+    ``readable`` to the caller, a citation keeps its document and the link
+    to its file only: its quote, passage id and place are null."""
     from auto_ontology.retrieval.semantic_chat.citations import link
 
     found = list(_citations_in(payload))
@@ -172,6 +173,7 @@ def _located(payload: Any, store: Any, *, readable: bool) -> Any:
         except Exception:
             logger.warning("Cannot read the cited passages", exc_info=True)
     project_id = _project_id()
+    gone = document_requests.files_gone()
     for citation in found:
         passage = passages.get(citation.get("passage_id") or "")
         page = (passage.page or None) if passage else None
@@ -183,7 +185,9 @@ def _located(payload: Any, store: Any, *, readable: bool) -> Any:
             sheet=(passage.sheet or None) if passage else None,
             cell_range=(passage.cell_range or None) if passage else None,
             origin=passage.origin if passage else None,
-            link=link(project_id, citation.get("path") or "", page),
+            link=None
+            if citation.get("document_id") in gone
+            else link(project_id, citation.get("path") or "", page),
         )
     return payload
 
@@ -251,8 +255,12 @@ def _state(
     path: str,
     extracted: tuple[Any, ...] | None,
     entries: tuple[Any, ...],
+    request: dict[str, Any] | None = None,
 ) -> str:
-    """Where the document is on its way into the ontology: ``removing``
+    """Where the document is on its way into the ontology: ``deleting``
+    when an owner asked for its file to be deleted, which the next run
+    does, and ``deleted`` once it did, for as long as something stays of
+    the document; ``removing``
     when no entry covers it any more, or its file is gone, which the next
     run takes out; ``failed`` when it could not be read; ``pending`` while
     a glossary or guide waits for its statements to be extracted from its
@@ -262,6 +270,8 @@ def _state(
     from auto_ontology.documents.sources import entry_of
     from auto_ontology.jobs.documents import extraction_key
 
+    if request and request.get("delete_requested_at") is not None:
+        return "deleted" if request.get("file_deleted_at") is not None else "deleting"
     if row is None or entry_of(path, entries) is None:
         return "removing"
     if row.status != "read":
@@ -333,11 +343,21 @@ def _summaries(store: Any, *, reads_passages: bool) -> list[dict[str, Any]]:
             "scan_requested_at": request.get("scan_requested_at")
             if request.get("scan")
             else None,
-            "state": _state(row, path, extracted, entries) if known else None,
+            "state": _state(row, path, extracted, entries, request) if known else None,
             "extracted_at": node.get("extracted_at"),
             "extraction_version": extracted[1] if extracted else None,
             "link": link(project_id, path, None),
         }
+        if request.get("delete_requested_at") is not None:
+            gone = request.get("file_deleted_at") is not None
+            summary |= {
+                "delete_requested_by": request.get("delete_requested_by"),
+                "delete_requested_at": request["delete_requested_at"],
+                "file_deleted_at": request.get("file_deleted_at"),
+                "kept": list(request.get("delete_keeps") or []) if gone else None,
+            }
+            if gone:
+                summary["link"] = None
         if row is not None:
             summary |= {
                 "pages": row.pages,
@@ -369,12 +389,16 @@ def _indexed(store: Any) -> int | None:
     done = graph.extracted()
     entries = _entries()
     guard = _guard()
+    asked = document_requests.requests()
     return sum(
         1
         for document_id, row in rows.items()
         if row.path
         and guarded(row.path, entries, guard) is None
-        and _state(row, row.path, done.get(document_id), entries) == "indexed"
+        and _state(
+            row, row.path, done.get(document_id), entries, asked.get(document_id)
+        )
+        == "indexed"
     )
 
 
@@ -415,8 +439,10 @@ def list_documents(request: Request) -> dict:
     passages, whether a scan of it is asked for, and how many of its
     statements are extracted, certified and, for a caller with
     ``catalog:edit``, rejected; its ``state`` (``indexed``, ``pending``
-    extraction, ``failed``, or ``removing`` from the ontology at the next
-    run), and when its statements were extracted, at which extraction
+    extraction, ``failed``, ``removing`` from the ontology at the next
+    run, ``deleting`` when its file is deleted at the next run, or
+    ``deleted`` with what was ``kept`` of it), and when its statements were
+    extracted, at which extraction
     version. The page counts and the state are null when the feature group
     cannot be read. ``link`` opens the file in the Hopsworks file browser."""
     rows = _summaries(_store(), reads_passages=_reads_passages(request))
@@ -435,15 +461,27 @@ def count_documents() -> dict:
     return {"data": {"indexed": _indexed(_store())}}
 
 
+def _with_a_file(document: dict[str, Any]) -> dict[str, Any]:
+    """``document``, unless its file is deleted or about to be: 409, since
+    no run reads it again."""
+    if document.get("state") in ("deleting", "deleted"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"The file of {document['name']} is deleted, or about to be",
+        )
+    return document
+
+
 @router.post("/documents/{document_id}/scan", response_model=DocumentResponse)
 def ask_for_a_scan(request: Request, document_id: str) -> dict:
     """Ask, as the caller, for a scan of the document's pages without text:
     the documents job reads them with ``llm.vision_model`` on its next run,
     within its page budget, and a page it scanned is never sent again. 404
     for an unknown document; 409 with the reason when no model that reads
-    images can be used, or when the document has no page left to scan."""
+    images can be used, when the document has no page left to scan, or when
+    its file is deleted or about to be."""
     store = _store()
-    document = _one(document_id, store, request)
+    document = _with_a_file(_one(document_id, store, request))
     refused = _vision_refusal()
     if refused is not None:
         raise HTTPException(status_code=409, detail=refused)
@@ -468,7 +506,8 @@ def change_kinds(request: Request, document_id: str, body: KindsBody) -> dict:
     ``documents`` entry's, or, for an entry whose kinds say ``auto``, what
     the app classified the entry as. ``other`` alone has it searched and never
     extracted. The document returned has the kinds the next run reads it
-    as. 404 for an unknown document, 422 for an empty list, another kind
+    as. 404 for an unknown document, 409 for one whose file is deleted or
+    about to be, 422 for an empty list, another kind
     than ``glossary``, ``guide`` and ``other``, or ``other`` beside
     another."""
     from auto_ontology.hopsworks.config import DOCUMENT_KINDS, kinds_problem
@@ -478,7 +517,7 @@ def change_kinds(request: Request, document_id: str, body: KindsBody) -> dict:
     if refused is not None:
         raise HTTPException(status_code=422, detail=refused)
     store = _store()
-    document = _one(document_id, store, request)
+    document = _with_a_file(_one(document_id, store, request))
     ordered = [kind for kind in DOCUMENT_KINDS if kind in (kinds or ())]
     document_requests.set_kinds(
         document_id,

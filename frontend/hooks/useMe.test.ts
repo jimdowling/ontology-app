@@ -13,6 +13,12 @@ describe('hasPermission', () => {
 		expect(hasPermission(ADMIN, Permission.AnalysisManage)).toBe(true);
 	});
 
+	it("grants deleting documents' files only to a member whose list has it", () => {
+		expect(hasPermission(ADMIN, Permission.DocumentDelete)).toBe(false);
+		const owner = { ...EDITOR, permissions: [Permission.DocumentDelete] };
+		expect(hasPermission(owner, Permission.DocumentDelete)).toBe(true);
+	});
+
 	it('follows the permission list for other roles', () => {
 		expect(hasPermission(EDITOR, Permission.CatalogEdit)).toBe(true);
 		expect(hasPermission({ ...EDITOR, permissions: [] }, Permission.CatalogEdit)).toBe(false);

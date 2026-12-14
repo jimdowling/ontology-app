@@ -12,9 +12,23 @@ import pytest
 import yaml
 
 from auto_ontology.hopsworks import config, ontology_yaml, system_record
-from auto_ontology.hopsworks.config import ConfigError, DocumentsEntry
-from auto_ontology.hopsworks.ontology_yaml import KeptChanging, entry_document
+from auto_ontology.hopsworks.config import (
+    ConfigError,
+    DataSourceEntry,
+    DocumentsEntry,
+    FeatureGroupRef,
+    FeatureGroupsEntry,
+)
+from auto_ontology.hopsworks.ontology_yaml import (
+    KeptChanging,
+    entry_document,
+    source_document,
+    source_schemas,
+    with_source,
+    without_source,
+)
 from auto_ontology.hopsworks.tests.system_files import system_directory
+from auto_ontology.hopsworks.tests.test_config import DOCUMENT
 
 GLOSSARY = {"path": "Resources/wwi_documents/wwi_glossary.pdf", "kinds": ["glossary"]}
 
@@ -110,3 +124,56 @@ def test_an_entry_is_written_without_its_defaults() -> None:
         "removed": ["wwi_old.pdf"],
         "added_by": "curator",
     }
+
+
+def test_a_source_is_written_without_its_defaults_and_read_back_as_given() -> None:
+    entries = (
+        DataSourceEntry("sales_mysql", ("orders", "sales.order_lines")),
+        DataSourceEntry("crm_pg", None, "crm", ("tmp_*",)),
+        FeatureGroupsEntry((FeatureGroupRef("web_events", 2),)),
+    )
+
+    documents = [source_document(entry) for entry in entries]
+
+    assert documents == [
+        {"data_source": "sales_mysql", "tables": ["orders", "sales.order_lines"]},
+        {
+            "data_source": "crm_pg",
+            "database": "crm",
+            "tables": "all",
+            "exclude": ["tmp_*"],
+        },
+        {"feature_groups": [{"name": "web_events", "version": 2}]},
+    ]
+    assert source_document(FeatureGroupsEntry(None)) == {"feature_groups": "all"}
+    assert source_document(FeatureGroupsEntry(None, ("scratch",))) == {
+        "feature_groups": "all",
+        "exclude": ["scratch"],
+    }
+    assert config.parse({**DOCUMENT, "sources": documents}).sources == entries
+
+
+def test_a_source_takes_the_place_of_every_item_filed_under_its_schema() -> None:
+    document = {
+        "sources": [
+            {"feature_groups": [{"name": "web_events", "version": 2}]},
+            {"data_source": " sales_mysql ", "tables": "all"},
+            {"feature_groups": [{"name": "clicks"}]},
+        ]
+    }
+    assert source_schemas(document) == ["feature_groups", "sales_mysql"]
+
+    with_source(document, FeatureGroupsEntry(None))
+    with_source(document, DataSourceEntry("sales_mysql", ("orders",)))
+    with_source(document, DataSourceEntry("crm_pg", None, "crm"))
+
+    assert document["sources"] == [
+        {"feature_groups": "all"},
+        {"data_source": "sales_mysql", "tables": ["orders"]},
+        {"data_source": "crm_pg", "database": "crm", "tables": "all"},
+    ]
+
+    without_source(document, "feature_groups")
+    without_source(document, "hr_oracle")
+
+    assert source_schemas(document) == ["sales_mysql", "crm_pg"]

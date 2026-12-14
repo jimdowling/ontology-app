@@ -2438,3 +2438,597 @@ def test_a_removed_file_leaves_and_is_read_again_only_once_added_again(
     world.run(added_again)
     assert handbook in world.files.reads
     assert world.store().passages(gone)
+
+
+# region A file an owner asked to delete
+
+
+def _delete_asked(
+    path: str, keeps: list[str], *, file_id: int | None = None, deleted: bool = False
+) -> dict[str, dict[str, Any]]:
+    """The requests of one document whose file an owner asked to delete,
+    keeping ``keeps`` of it, as the job reads them: before it deleted the
+    file, or after. ``file_id`` is the inode id of the file the owner
+    confirmed; ``None`` as in a request recorded before the app kept it."""
+    when = datetime(2026, 12, 1, 14, tzinfo=UTC)
+    return {
+        document_id(path): {
+            "path": path,
+            "delete_requested_by": "anna",
+            "delete_requested_at": when,
+            "delete_keeps": keeps,
+            "delete_file_id": file_id,
+            "file_deleted_at": when if deleted else None,
+        }
+    }
+
+
+def test_a_file_replaced_while_its_deletion_waits_stays_and_the_request_ends(
+    world,
+) -> None:
+    """The owner asked for the notice's file to be deleted, and before the
+    run another file was put at its path, which no entry selects since the
+    app took the notice's own entry out: the run leaves that file, takes out
+    what the request did not keep of the document, and says why."""
+    world.run([{"path": NOTICE, "kinds": ["guide"]}])
+    notice = document_id(NOTICE)
+    asked = _delete_asked(NOTICE, [], file_id=world.files.inode(NOTICE))
+    world.files.put(
+        NOTICE, b"%PDF-1.4 another notice", datetime(2026, 12, 2, tzinfo=UTC)
+    )
+    replacement = world.files.files[NOTICE]
+    recorded: list[str] = []
+
+    report = world.run([], requests=asked, record_deleted=recorded.append)
+
+    assert world.files.deleted == [] and world.files.files[NOTICE] == replacement
+    assert recorded == report.files_deleted == [notice]
+    assert (report.failures, report.removed) == ([], 1)
+    assert notice not in world.store().documents()
+    assert report.skipped == [
+        {
+            "path": NOTICE,
+            "reason": "not deleted: the file at the path was replaced after "
+            "its deletion was asked",
+        }
+    ]
+
+
+def test_a_file_replaced_while_its_deletion_waits_is_read_where_an_entry_selects_it(
+    world,
+) -> None:
+    world.run(ENTRIES)
+    notice = document_id(NOTICE)
+    asked = _delete_asked(NOTICE, [], file_id=world.files.inode(NOTICE))
+    data, _ = world.files.files[NOTICE]
+    world.files.put(NOTICE, data, datetime(2026, 12, 2, tzinfo=UTC))
+
+    report = world.run(ENTRIES, requests=asked)
+
+    assert world.files.deleted == [] and NOTICE in world.files.files
+    assert report.deletions_off == [notice] and world.last.deleted == {}
+    assert (report.removed, report.failures) == (0, [])
+    assert world.store().passages(notice) != []
+
+
+def test_a_retried_deletion_leaves_a_file_put_at_the_path_since(world) -> None:
+    """The run deleted the notice's file and could not record it; another
+    file is put at the path before the next run, which finds the request
+    still to do and leaves that file."""
+    world.run(ENTRIES)
+    notice = document_id(NOTICE)
+    data, _ = world.files.files[NOTICE]
+    asked = _delete_asked(NOTICE, [], file_id=world.files.inode(NOTICE))
+
+    def unrecorded(identifier: str) -> None:
+        raise ConnectionError("RonDB is not answering")
+
+    with pytest.raises(ConnectionError):
+        world.run(ENTRIES, requests=asked, record_deleted=unrecorded)
+    assert world.files.deleted == [NOTICE]
+    world.files.put(NOTICE, data, datetime(2026, 12, 2, tzinfo=UTC))
+
+    report = world.run(ENTRIES, requests=asked)
+
+    assert world.files.deleted == [NOTICE] and NOTICE in world.files.files
+    assert report.failures == [] and report.deletions_off == [notice]
+
+
+def test_a_deletion_that_names_no_file_leaves_the_file_at_its_path(world) -> None:
+    """A request recorded before the app kept which file the owner confirmed
+    names none: the run deletes no file, keeps what the request keeps of the
+    document, ends the request and says why."""
+    world.run([{"path": NOTICE, "kinds": ["guide"]}])
+    notice = document_id(NOTICE)
+    passages = world.store().passages(notice)
+
+    report = world.run([], requests=_delete_asked(NOTICE, ["passages"]))
+
+    assert NOTICE in world.files.files and world.files.deleted == []
+    assert report.files_deleted == [notice] and report.failures == []
+    assert world.store().passages(notice) == passages
+    assert report.skipped == [
+        {
+            "path": NOTICE,
+            "reason": "not deleted: the request does not say which file it was, "
+            "so the file at the path is left",
+        }
+    ]
+
+
+def test_a_document_whose_deletion_is_being_asked_keeps_what_it_has(world) -> None:
+    """The app took the handbook's own entry out of ontology.yaml and has
+    not recorded the deletion of its file yet: the run, which finds no
+    entry of it, keeps its passages and statements; without the hold it
+    leaves as a document no entry names."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.infra.mysql import store_configured
+    from auto_ontology.jobs.documents import extract_and_write
+
+    if not store_configured():
+        pytest.skip("MYSQL_* not set")
+    handbook = document_id(HANDBOOK)
+    world.run(NAMED[:1])
+    extract_and_write(world.last, oracle_model())
+    passages = world.store().passages(handbook)
+    stated = graph.list_items(kinds=["BusinessRule"])
+    assert passages != [] and stated != []
+    held = {handbook: {"path": HANDBOOK, "delete_held": True}}
+
+    report = world.run([], requests=held)
+    extraction = extract_and_write(world.last, oracle_model())
+
+    assert (report.removed, extraction["documents_removed"]) == (0, 0)
+    assert (report.files_deleted, report.deletions_done) == ([], [])
+    assert world.store().passages(handbook) == passages
+    assert graph.list_items(kinds=["BusinessRule"]) == stated
+    assert HANDBOOK in world.files.files
+
+    assert world.run([], requests={}).removed == 1
+
+
+def _handbook_pending(
+    world, monkeypatch, tmp_path, request
+) -> tuple[str, int, list, list]:
+    """The handbook read and extracted by the job under its own entry, and
+    then its deletion written as pending, keeping everything, by an app that
+    stopped before it completed it: its document id, its file's inode id,
+    its passages and the rules it stated."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.jobs import documents as job
+
+    _job_main(world, monkeypatch, tmp_path, NAMED)
+    assert job.main([]) == 0
+    handbook = document_id(HANDBOOK)
+    passages = world.store().passages(handbook)
+    stated = graph.list_items(kinds=["BusinessRule"])
+    assert passages != [] and stated != []
+    inode = world.files.inode(HANDBOOK)
+    document_requests.hold_delete(
+        {handbook: HANDBOOK},
+        document_requests.KEEPS,
+        by="anna",
+        file_ids={handbook: inode},
+    )
+    request.addfinalizer(lambda: document_requests.forget([handbook]))
+    return handbook, inode, passages, stated
+
+
+def _past_the_hold(monkeypatch) -> None:
+    from datetime import timedelta
+
+    from auto_ontology.dal import document_requests
+    from auto_ontology.dal.types import utcnow
+
+    later = utcnow() + timedelta(seconds=document_requests.HOLD_SECONDS + 1)
+    monkeypatch.setattr(document_requests, "utcnow", lambda: later)
+
+
+def test_a_pending_deletion_whose_entry_is_gone_is_completed_by_the_job(
+    world, monkeypatch, tmp_path, request
+) -> None:
+    """The app took the handbook's own entry out of ontology.yaml and could
+    not record the deletion, which asked to keep everything. Past the hold
+    time the job completes it as asked: the confirmed file goes, its
+    passages and statements stay."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.jobs import documents as job
+
+    handbook, inode, passages, stated = _handbook_pending(
+        world, monkeypatch, tmp_path, request
+    )
+    _job_main(world, monkeypatch, tmp_path, NAMED[1:])
+    _past_the_hold(monkeypatch)
+
+    assert job.main([]) == 0
+
+    found = document_requests.requests()[handbook]
+    assert (found["delete_keeps"], found["delete_file_id"]) == (
+        ["passages", "statements"],
+        inode,
+    )
+    assert found["file_deleted_at"] is not None and found["delete_held"] is False
+    assert world.files.deleted == [HANDBOOK]
+    assert world.store().passages(handbook) == passages
+    assert graph.list_items(kinds=["BusinessRule"]) == stated
+
+
+def test_a_completed_pending_deletion_leaves_a_file_put_at_the_path_since(
+    world, monkeypatch, tmp_path, request
+) -> None:
+    from auto_ontology.dal import document_requests
+    from auto_ontology.jobs import documents as job
+
+    handbook, _, passages, _ = _handbook_pending(world, monkeypatch, tmp_path, request)
+    data, _ = world.files.files[HANDBOOK]
+    world.files.put(HANDBOOK, data, datetime(2026, 12, 2, tzinfo=UTC))
+    _job_main(world, monkeypatch, tmp_path, NAMED[1:])
+    _past_the_hold(monkeypatch)
+
+    assert job.main([]) == 0
+
+    assert world.files.deleted == [] and HANDBOOK in world.files.files
+    assert document_requests.requests()[handbook]["file_deleted_at"] is not None
+    assert world.store().passages(handbook) == passages
+
+
+def test_a_pending_deletion_whose_entry_is_still_there_is_dropped_by_the_job(
+    world, monkeypatch, tmp_path, request
+) -> None:
+    """The update of ontology.yaml never happened: past the hold time the
+    job drops the pending deletion, and nothing changes."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.jobs import documents as job
+
+    handbook, _, passages, stated = _handbook_pending(
+        world, monkeypatch, tmp_path, request
+    )
+    _past_the_hold(monkeypatch)
+
+    assert job.main([]) == 0
+
+    assert handbook not in document_requests.requests()
+    assert world.files.deleted == [] and HANDBOOK in world.files.files
+    assert world.store().passages(handbook) == passages
+    assert graph.list_items(kinds=["BusinessRule"]) == stated
+
+
+def test_an_entry_added_again_drops_only_its_own_documents_pending_deletion(
+    world, monkeypatch, tmp_path, request
+) -> None:
+    """The handbook and the order guide, each with an entry of its own, were
+    asked to be deleted together, keeping everything; both entries left
+    ontology.yaml, the request was not recorded, and the guide's entry was
+    added again. Past the hold time the job completes the handbook's as
+    asked and drops the guide's, which stays a document like any other."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.jobs import documents as job
+
+    guide_path = f"{ROOT}/wwi_order_guide.docx"
+    own = [NAMED[0], {"path": guide_path, "kinds": ["guide"]}, NAMED[1]]
+    _job_main(world, monkeypatch, tmp_path, own)
+    assert job.main([]) == 0
+    handbook, guide = document_id(HANDBOOK), document_id(guide_path)
+    passages = {i: world.store().passages(i) for i in (handbook, guide)}
+    assert passages[handbook] != [] and passages[guide] != []
+    inode = world.files.inode(HANDBOOK)
+    document_requests.hold_delete(
+        {handbook: HANDBOOK, guide: guide_path},
+        document_requests.KEEPS,
+        by="anna",
+        file_ids={handbook: inode, guide: world.files.inode(guide_path)},
+    )
+    request.addfinalizer(lambda: document_requests.forget([handbook, guide]))
+    _job_main(world, monkeypatch, tmp_path, own[1:])
+    _past_the_hold(monkeypatch)
+
+    assert job.main([]) == 0
+
+    found = document_requests.requests()
+    assert (found[handbook]["delete_keeps"], found[handbook]["delete_file_id"]) == (
+        ["passages", "statements"],
+        inode,
+    )
+    assert world.files.deleted == [HANDBOOK]
+    assert world.store().passages(handbook) == passages[handbook]
+    assert guide not in found
+    assert guide_path in world.files.files
+    assert world.store().passages(guide) == passages[guide]
+
+
+def test_a_pending_deletion_younger_than_the_hold_is_left_to_its_call(
+    world, monkeypatch, tmp_path, request
+) -> None:
+    """The app is between its writes: its entry is gone and the request not
+    recorded yet. The job decides nothing and keeps the document as it is."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.jobs import documents as job
+
+    handbook, _, passages, stated = _handbook_pending(
+        world, monkeypatch, tmp_path, request
+    )
+    _job_main(world, monkeypatch, tmp_path, NAMED[1:])
+
+    assert job.main([]) == 0
+
+    found = document_requests.requests()[handbook]
+    assert found["delete_held"] is True and found["delete_requested_at"] is None
+    assert world.files.deleted == [] and HANDBOOK in world.files.files
+    assert world.store().passages(handbook) == passages
+    assert graph.list_items(kinds=["BusinessRule"]) == stated
+
+
+def test_a_file_asked_to_be_deleted_goes_with_its_passages_ledger_and_row(
+    world,
+) -> None:
+    world.run(ENTRIES)
+    notice = document_id(NOTICE)
+
+    report = world.run(
+        ENTRIES, requests=_delete_asked(NOTICE, [], file_id=world.files.inode(NOTICE))
+    )
+
+    assert world.files.deleted == [NOTICE] and NOTICE not in world.files.files
+    assert report.files_deleted == [notice]
+    assert (report.removed, report.passages_deleted, report.failures) == (1, 2, [])
+    store = world.store()
+    assert notice not in store.documents()
+    assert store.passages(notice) == [] and store.pages(notice) == []
+    # The other documents are read as before.
+    assert report.unchanged == 4
+
+
+def test_a_deleted_file_keeps_its_passages_while_they_are_asked_to_stay(
+    world,
+) -> None:
+    world.run(ENTRIES)
+    notice = document_id(NOTICE)
+    before = world.store().passages(notice)
+
+    asked = _delete_asked(NOTICE, ["passages"], file_id=world.files.inode(NOTICE))
+    report = world.run(ENTRIES, requests=asked)
+
+    assert world.files.deleted == [NOTICE]
+    assert (report.files_deleted, report.removed) == ([notice], 0)
+    assert world.last.deleted == {notice: frozenset({"passages"})}
+    store = world.store()
+    assert store.documents()[notice].status == "read"
+    assert store.passages(notice) == before
+
+    # Every later run finds the file gone and leaves the document as it is.
+    later = world.run(
+        ENTRIES, requests=_delete_asked(NOTICE, ["passages"], deleted=True)
+    )
+    assert (later.files_deleted, later.removed, later.failures) == ([], 0, [])
+    assert world.store().passages(notice) == before
+
+    # Asked again without them, they go as a missing file's do.
+    purged = world.run(ENTRIES, requests=_delete_asked(NOTICE, [], deleted=True))
+    assert (purged.removed, purged.passages_deleted) == (1, 2)
+    assert notice not in world.store().documents()
+
+
+def test_a_file_that_cannot_be_deleted_fails_the_run_and_stays_a_document(
+    world,
+) -> None:
+    world.run(ENTRIES)
+    world.files.undeletable.add(NOTICE)
+
+    report = world.run(
+        ENTRIES, requests=_delete_asked(NOTICE, [], file_id=world.files.inode(NOTICE))
+    )
+
+    assert NOTICE in world.files.files and report.files_deleted == []
+    assert report.failures == [
+        {
+            "path": NOTICE,
+            "error": f"not deleted: ConnectionError: deleting {NOTICE} failed",
+        }
+    ]
+    assert report.failed == 1
+    assert (report.removed, world.last.deleted) == (0, {})
+    assert document_id(NOTICE) in world.store().documents()
+
+
+def test_a_file_that_cannot_be_deleted_keeps_its_document_though_no_entry_names_it(
+    world,
+) -> None:
+    """The app takes a file's own entry out as it records its deletion, so
+    the run that cannot delete the file finds it under no entry."""
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.infra.mysql import store_configured
+    from auto_ontology.jobs.documents import extract_and_write
+
+    if not store_configured():
+        pytest.skip("MYSQL_* not set")
+    handbook = document_id(HANDBOOK)
+    world.run(NAMED[:1])
+    extract_and_write(world.last, oracle_model())
+    passages = world.store().passages(handbook)
+    stated = graph.list_items(kinds=["BusinessRule"])
+    assert passages != [] and stated != []
+    world.files.undeletable.add(HANDBOOK)
+    asked = _delete_asked(
+        HANDBOOK, ["passages", "statements"], file_id=world.files.inode(HANDBOOK)
+    )
+
+    report = world.run([], requests=asked)
+    extraction = extract_and_write(world.last, oracle_model())
+
+    assert HANDBOOK in world.files.files and report.files_deleted == []
+    assert [failure["path"] for failure in report.failures] == [HANDBOOK]
+    assert (report.removed, extraction["documents_removed"]) == (0, 0)
+    assert world.store().passages(handbook) == passages
+    assert graph.list_items(kinds=["BusinessRule"]) == stated
+
+    # Its row gone, as after a run that ended before its second half, what
+    # it stated stays all the same.
+    world.store().delete_document(handbook)
+    world.run([], requests=asked)
+    assert extract_and_write(world.last, oracle_model())["documents_removed"] == 0
+    assert graph.list_items(kinds=["BusinessRule"]) == stated
+
+
+def test_a_files_deletion_is_recorded_though_the_run_fails_after_it(
+    world, monkeypatch, tmp_path, request
+) -> None:
+    """The run deletes the notice's file and then cannot read the documents
+    feature group: the deletion is recorded all the same, so the next run
+    reads a file put at the path since as a new one and deletes nothing."""
+    from auto_ontology.dal import document_requests
+    from auto_ontology.jobs import documents as job
+
+    _job_main(world, monkeypatch, tmp_path, ENTRIES[1:])
+    notice = document_id(NOTICE)
+    data, _ = world.files.files[NOTICE]
+    document_requests.ask_delete(
+        {notice: NOTICE}, [], by="anna", file_ids={notice: world.files.inode(NOTICE)}
+    )
+    request.addfinalizer(lambda: document_requests.forget([notice]))
+
+    def unreadable(store: DocumentStore) -> dict:
+        raise ConnectionError("the documents feature group cannot be read")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(DocumentStore, "documents", unreadable)
+        with pytest.raises(ConnectionError):
+            job.main([])
+
+    assert world.files.deleted == [NOTICE]
+    assert document_requests.requests()[notice]["file_deleted_at"] is not None
+
+    world.files.put(NOTICE, data, datetime(2026, 12, 2, tzinfo=UTC))
+    assert job.main([]) == 0
+
+    assert world.files.deleted == [NOTICE] and NOTICE in world.files.files
+    assert document_requests.requests()[notice]["delete_requested_at"] is None
+    assert notice in world.store().documents()
+
+
+def test_a_file_the_guard_refuses_now_is_not_deleted_and_its_deletion_is_off(
+    world,
+) -> None:
+    private = "Users/bo/notes.md"
+    world.files.put(private, b"# Notes\n")
+    world.run(ENTRIES)
+
+    report = world.run(
+        ENTRIES, requests=_delete_asked(private, []), guard=Guard("anna", None)
+    )
+
+    assert private in world.files.files and world.files.deleted == []
+    assert report.deletions_off == [document_id(private)]
+    assert report.files_deleted == [] and report.failures == []
+    assert [skipped["path"] for skipped in report.skipped] == [private]
+    assert report.skipped[0]["reason"].startswith("not deleted: ")
+
+
+def test_a_file_at_a_deleted_path_again_is_a_document_like_any_other(world) -> None:
+    world.run(ENTRIES)
+    notice = document_id(NOTICE)
+    data, _ = world.files.files[NOTICE]
+    world.run(
+        ENTRIES,
+        requests=_delete_asked(
+            NOTICE, ["passages", "statements"], file_id=world.files.inode(NOTICE)
+        ),
+    )
+    assert NOTICE not in world.files.files
+
+    world.files.put(NOTICE, data, datetime(2026, 12, 2, tzinfo=UTC))
+    report = world.run(
+        ENTRIES,
+        requests=_delete_asked(NOTICE, ["passages", "statements"], deleted=True),
+    )
+
+    assert report.deletions_off == [notice] and world.last.deleted == {}
+    assert notice in world.store().documents()
+    assert NOTICE not in world.files.deleted[1:]
+
+
+def test_a_deleted_files_statements_stay_or_go_as_asked(world, monkeypatch) -> None:
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.infra.mysql import store_configured
+    from auto_ontology.jobs.documents import extract_and_write
+
+    if not store_configured():
+        pytest.skip("MYSQL_* not set")
+    listed, _ = dataset_files(monkeypatch, world.files)
+    entries = NAMED[:1]
+    handbook = document_id(HANDBOOK)
+    world.run(entries, files=listed)
+    extract_and_write(world.last, oracle_model())
+    stated = graph.list_items(kinds=["BusinessRule"])
+    assert handbook in graph.extracted() and stated != []
+
+    # The file goes, its passages too; what it stated stays.
+    asked = _delete_asked(HANDBOOK, ["statements"], file_id=world.files.inode(HANDBOOK))
+    report = world.run(entries, files=listed, requests=asked)
+    kept = extract_and_write(world.last, oracle_model())
+
+    assert world.files.deleted == [HANDBOOK] and report.removed == 1
+    assert handbook not in world.store().documents()
+    assert (kept["documents_removed"], kept["failed"]) == (0, [])
+    assert handbook in graph.extracted()
+    assert graph.list_items(kinds=["BusinessRule"]) == stated
+    assert report.deletions_done == []
+
+    # No later run reads the document again or takes the statements out.
+    world.run(
+        entries,
+        files=listed,
+        requests=_delete_asked(HANDBOOK, ["statements"], deleted=True),
+    )
+    later = extract_and_write(world.last, oracle_model())
+    assert (later["documents_removed"], later["calls"]) == (0, 0)
+    assert graph.list_items(kinds=["BusinessRule"]) == stated
+
+    # Asked again with nothing kept, they leave, and the request is done.
+    last = world.run(
+        entries, files=listed, requests=_delete_asked(HANDBOOK, [], deleted=True)
+    )
+    gone = extract_and_write(world.last, oracle_model())
+    assert gone["documents_removed"] == 1
+    assert handbook not in graph.extracted() and graph.list_items() == []
+    assert last.deletions_done == [handbook]
+
+
+def test_a_deleted_files_passages_stay_while_its_statements_go(
+    world, monkeypatch
+) -> None:
+    from auto_ontology.dal import documents as graph
+    from auto_ontology.documents.tests.support import oracle_model
+    from auto_ontology.infra.mysql import store_configured
+    from auto_ontology.jobs.documents import extract_and_write
+
+    if not store_configured():
+        pytest.skip("MYSQL_* not set")
+    listed, _ = dataset_files(monkeypatch, world.files)
+    entries = NAMED[:1]
+    handbook = document_id(HANDBOOK)
+    world.run(entries, files=listed)
+    extract_and_write(world.last, oracle_model())
+    passages = world.store().passages(handbook)
+    assert handbook in graph.extracted() and passages != []
+
+    asked = _delete_asked(HANDBOOK, ["passages"], file_id=world.files.inode(HANDBOOK))
+    report = world.run(entries, files=listed, requests=asked)
+    extraction = extract_and_write(world.last, oracle_model())
+
+    assert (report.removed, report.deletions_done) == (0, [])
+    assert world.store().passages(handbook) == passages
+    assert extraction["documents_removed"] == 1
+    assert handbook not in graph.extracted() and graph.list_items() == []
+    # Its row still says read, and no run extracts it again.
+    again = extract_and_write(world.last, oracle_model())
+    assert (again["calls"], again["failed"]) == (0, [])
+
+
+# endregion

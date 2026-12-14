@@ -36,8 +36,10 @@ def test_the_systems_own_tables_are_its_app_tables_and_entity_tables() -> None:
         name="sales-ontology",
         app="sales-ontology",
         feature_store=None,
-        embedding=EmbeddingConfig(mode="external", dimension=1024),
-        llm=ModelConfig(mode="external"),
+        embedding=EmbeddingConfig(
+            mode="gateway", model="openai/text-embedding-3-small", dimension=1024
+        ),
+        llm=ModelConfig(mode="gateway", model="openai/gpt-5.4"),
     )
     own = re.compile(launch.own_tables(config, "app_sales_ontology__"))
 
@@ -110,7 +112,7 @@ def test_a_job_waits_for_the_embedding_model_before_its_step_and_the_app_does_no
         embedding=EmbeddingConfig(
             mode="cpu", model="e5", model_version=1, dimension=768
         ),
-        llm=ModelConfig(mode="external"),
+        llm=ModelConfig(mode="gateway", model="openai/gpt-5.4"),
     )
 
     if job:
@@ -170,7 +172,7 @@ def test_a_model_loaded_when_needed_is_installed_and_not_loaded_until_then(
         embedding=EmbeddingConfig(
             mode="cpu", model="e5", model_version=1, dimension=768
         ),
-        llm=ModelConfig(mode="external"),
+        llm=ModelConfig(mode="gateway", model="openai/gpt-5.4"),
     )
     try:
         launch.load_embedding_model(config, "files", job=True, now=False)

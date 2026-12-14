@@ -4,6 +4,7 @@
 import { useId, useMemo, useState } from 'react';
 
 import { IconName } from '@/common/icons';
+import { CommandPanel } from '@/components/commands/CommandPanel';
 import { ReviewStateChip } from '@/components/documents/ReviewStateChip';
 import { CommandTab } from '@/enums/commands';
 import { ReviewState } from '@/enums/documents';
@@ -15,7 +16,6 @@ import type {
 	DocumentProcessActor,
 	DocumentProcessStep,
 } from '@/types/documents';
-import { CommandPanel } from './CommandPanel';
 import { PANEL_CARD_CLASS, StatementCard } from './StatementCard';
 
 // Pixels: a header column naming each lane, a column per step.
@@ -150,7 +150,9 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 				</button>
 				<ReviewStateChip state={process.state} />
 				<span className="text-xs text-muted-foreground">
-					{process.documents.map(documentName).join(', ')}
+					{process.documents.length > 0
+						? process.documents.map(documentName).join(', ')
+						: t('exploration.processes.ofNoDocument')}
 				</span>
 			</header>
 			<div className="overflow-x-auto">
@@ -531,8 +533,6 @@ export const ProcessesView = ({
 					className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto"
 					aria-label={t('exploration.views.processes')}
 				>
-					{/* No command adds a process: before the first, the backend answers
-					every command with interpret.NO_PROCESS. */}
 					{shown.length === 0 && (
 						<p className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
 							{t(

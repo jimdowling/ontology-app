@@ -8,6 +8,13 @@ SPDX-License-Identifier: Apache-2.0
 
 This project is derived from NVIDIA Auto-Ontology, whose own release notes and text-to-SQL benchmarks (BEAVER, BIRD-Interact) are on the [upstream releases page](https://github.com/NVIDIA/auto-ontology/releases). These notes cover what changed for Hopsworks and what the changes measure. The work up to HWORKS-3940 was done in a fork of the upstream repository and imported here without its history.
 
+## HWORKS-4183: the chat agent
+
+Fork branch `HWORKS-4183`.
+
+- **The chat is served by an agent deployment** built on the Hopsworks agent SDK, which the factory deploys beside the app. It keeps each member's conversations, traces every turn and records the thumbs up or down given on a reply with the turn's trace. It asks the app for the answers, so a question is planned with the turns the app kept, and the Chat page frames the agent's chat app, which shows under each reply the answer's query, chart or table. Without the agent the Chat page is the app's own chat.
+- **A starting question is a turn of the conversation.** Asked as it is written, a question the ontology suggested is answered by its saved query and kept, so the next question can change it or ask about its result.
+
 ## HWORKS-3744: Auto Ontology as a Hopsworks factory
 
 Fork branch `HWORKS-3744`, upstream `v1.3.0` and `main` merged.

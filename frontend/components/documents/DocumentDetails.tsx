@@ -12,6 +12,7 @@ import { formatDate } from '@/common/date';
 import { Icon, IconName } from '@/common/icons';
 import { notify } from '@/common/notifier';
 import { SkeletonRows } from '@/common/Skeleton';
+import { keptLabel } from '@/components/documents/DeleteDocuments';
 import { StateBadge } from '@/components/documents/DocumentRows';
 import { ReviewStateChip } from '@/components/documents/ReviewStateChip';
 import { Permission } from '@/enums/auth';
@@ -19,6 +20,7 @@ import { ButtonTheme, Size } from '@/enums/button';
 import {
 	AppClassificationState,
 	DocumentKind,
+	DocumentState,
 	DocumentsTab,
 	KindFilter,
 	ReviewState,
@@ -318,7 +320,10 @@ type DocumentDetailsProps = {
 export const DocumentDetails = ({ document, entry, kind, onClose }: DocumentDetailsProps) => {
 	const queryClient = useQueryClient();
 	const { can } = useMe();
-	const canDecide = can(Permission.CatalogEdit);
+	/** Its file is deleted, or about to be: nothing reads it again, so its kinds and scan are settled. */
+	const fileGoing =
+		document.state === DocumentState.Deleting || document.state === DocumentState.Deleted;
+	const canDecide = can(Permission.CatalogEdit) && !fileGoing;
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<string | null>(null);
 	const name = document.name ?? fileName(document.path);
@@ -406,6 +411,8 @@ export const DocumentDetails = ({ document, entry, kind, onClose }: DocumentDeta
 						>
 							{entry.path}
 						</Link>
+					) : fileGoing ? (
+						t('documents.orphans.title')
 					) : (
 						t('documents.details.noEntry')
 					)}
@@ -413,6 +420,20 @@ export const DocumentDetails = ({ document, entry, kind, onClose }: DocumentDeta
 				{document.state != null && (
 					<Field label={t('documents.details.state')}>
 						<StateBadge state={document.state} />
+					</Field>
+				)}
+				{fileGoing && (
+					<Field label={t('documents.details.file')}>
+						{document.file_deleted_at != null
+							? t('documents.details.fileDeleted', {
+									date: formatDate(document.file_deleted_at, 'dateTime'),
+									kept: keptLabel(document.kept ?? []),
+								})
+							: t('documents.details.deleteAsked', {
+									name:
+										document.delete_requested_by ??
+										t('documents.details.someone'),
+								})}
 					</Field>
 				)}
 				{pages != null && <Field label={t('documents.details.pagesLabel')}>{pages}</Field>}

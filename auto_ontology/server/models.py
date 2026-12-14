@@ -1118,11 +1118,16 @@ class DocumentSummary(ApiModel):
     not read the document. ``scan_requested`` says a scan was asked for
     that the next run does. ``items`` counts its statements by state.
     ``state`` is ``indexed``, ``pending`` (its statements wait for a run
-    to extract them), ``failed`` or ``removing`` (the next run takes it
-    out), null when the feature group cannot be read; ``extracted_at`` and
+    to extract them), ``failed``, ``removing`` (the next run takes it
+    out), ``deleting`` (an owner asked for its file to be deleted, which
+    the next run does) or ``deleted`` (its file is deleted, and ``kept``
+    says what stays of it: ``passages``, ``statements`` or both), null when
+    the feature group cannot be read; ``delete_requested_by`` and ``_at``
+    say who asked for the deletion and when, ``file_deleted_at`` when the
+    file went; ``extracted_at`` and
     ``extraction_version`` say when and how its statements were extracted.
     ``link`` opens the file in the Hopsworks file browser, as a citation's
-    does; null when the project is not known.
+    does; null when the project is not known or the file is deleted.
     """
 
     id: str
@@ -1146,6 +1151,10 @@ class DocumentSummary(ApiModel):
     scan_requested_at: datetime | None = None
     items: dict[str, int] = Field(default_factory=dict)
     state: str | None = None
+    delete_requested_by: str | None = None
+    delete_requested_at: datetime | None = None
+    file_deleted_at: datetime | None = None
+    kept: list[str] | None = None
     extracted_at: datetime | None = None
     extraction_version: int | None = None
     link: str | None = None

@@ -120,6 +120,42 @@ ALTERATIONS: list[Step] = [
             + _replace_check(s.command_history, s.COMMAND_APPLYING_STEP)
         ),
     ),
+    Step(
+        id=s.DOCUMENT_DELETE_STEP,
+        table=s.document_requests.name,
+        kind="alter",
+        sql=(
+            "ADD COLUMN `delete_requested_by` VARCHAR(64) CHARACTER SET utf8mb4 "
+            "COLLATE utf8mb4_bin NULL, "
+            "ADD COLUMN `delete_requested_at` DATETIME(6) NULL, "
+            "ADD COLUMN `delete_keeps` TEXT CHARACTER SET utf8mb4 "
+            "COLLATE utf8mb4_bin NULL, "
+            "ADD COLUMN `file_deleted_at` DATETIME(6) NULL"
+        ),
+    ),
+    Step(
+        id=s.DOCUMENT_DELETE_FILE_STEP,
+        table=s.document_requests.name,
+        kind="alter",
+        sql=(
+            "ADD COLUMN `delete_file_id` BIGINT NULL, "
+            "ADD COLUMN `delete_hold` VARCHAR(32) CHARACTER SET utf8mb4 "
+            "COLLATE utf8mb4_bin NULL, "
+            "ADD COLUMN `delete_held_at` DATETIME(6) NULL"
+        ),
+    ),
+    Step(
+        id=s.DOCUMENT_DELETE_PENDING_STEP,
+        table=s.document_requests.name,
+        kind="alter",
+        sql=(
+            "ADD COLUMN `delete_hold_by` VARCHAR(64) CHARACTER SET utf8mb4 "
+            "COLLATE utf8mb4_bin NULL, "
+            "ADD COLUMN `delete_hold_keeps` VARCHAR(64) CHARACTER SET utf8mb4 "
+            "COLLATE utf8mb4_bin NULL, "
+            "ADD COLUMN `delete_hold_file_id` BIGINT NULL"
+        ),
+    ),
 ]
 
 

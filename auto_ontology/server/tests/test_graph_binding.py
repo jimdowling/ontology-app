@@ -42,6 +42,7 @@ _ALIAS_DECISION = (
     "resolve job rewrites under the same lease"
 )
 EXCEPTIONS: dict[str, str] = {
+    "GET /api/agent-chat": "whether this process runs the agent's chat server",
     "GET /api/analytics": "reads the chat files only",
     "GET /api/ui/messages": "the UI's catalog, read as the app started",
     "GET /api/chat/watch": "the chat runs this process holds",
@@ -117,6 +118,11 @@ EXCEPTIONS: dict[str, str] = {
         "ontology.yaml and the jobs; a dry run reads the graph and takes a "
         "write of its own that it discards"
     ),
+    "POST /api/documents/delete": (
+        "the requests in RonDB, ontology.yaml and the jobs; it reads the graph "
+        "for the documents' paths, and a dry run takes a write of its own that "
+        "it discards"
+    ),
     "POST /api/documents/files/count": "the project's files",
     "POST /api/documents/classify": "the project's files and the fast model",
     "POST /api/documents/patterns": "the project's files and the fast model",
@@ -134,10 +140,16 @@ EXCEPTIONS: dict[str, str] = {
     "POST /api/search/global-search": _POST_READS,
     "POST /api/search/global-search/count": _POST_READS,
     "POST /api/sql-attributes/validate": _POST_READS,
-    "POST /api/sources": (
-        "connects to the source before its write, so that the lease is not "
-        "held while a source that does not answer is waited for"
+    # Changing the sources touches ontology.yaml and the ingest job, which
+    # writes the catalog; the routes ask Hopsworks what a source may select.
+    "GET /api/sources/available/tables": "ontology.yaml and what Hopsworks lists",
+    "GET /api/sources/available/feature-groups": (
+        "ontology.yaml and what Hopsworks lists"
     ),
+    "POST /api/sources": "ontology.yaml, what Hopsworks lists and the jobs",
+    "PUT /api/sources": "ontology.yaml, what Hopsworks lists and the jobs",
+    "DELETE /api/sources": "ontology.yaml and the jobs",
+    "POST /api/sources/ingest": "the jobs",
     "POST /api/terms/{}/entities/merge": _ALIAS_DECISION,
     "POST /api/terms/{}/entities/{}/split": _ALIAS_DECISION,
     "POST /api/semantic-compilation/reset": _NO_STORE,

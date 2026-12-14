@@ -50,6 +50,16 @@ export const itemKindLabel = (kind: string | null | undefined): string => {
 	return key != null ? t(key) : kind;
 };
 
+/** Statements counted by kind, as `About 2, Business rule 1`, kinds without one left out. */
+export const kindCountsLabel = (counts: Record<string, number>) =>
+	Object.entries(counts)
+		.filter(([, count]) => count > 0)
+		.sort(([a], [b]) => itemKindLabel(a).localeCompare(itemKindLabel(b)))
+		.map(([kind, count]) =>
+			t('documents.remove.kindCount', { kind: itemKindLabel(kind), count }),
+		)
+		.join(', ');
+
 /** The file name of a project-relative path. */
 export const fileName = (path: string | null | undefined): string =>
 	path == null ? '' : (path.split('/').pop() ?? path);
@@ -279,10 +289,18 @@ export const appClassificationText = (classification: AppClassification): string
 	});
 };
 
+/** The states of a document no entry owns: leaving at the next run, or its file deleted. */
+const IN_NO_ENTRY: ReadonlySet<DocumentState> = new Set([
+	DocumentState.Removing,
+	DocumentState.Deleting,
+	DocumentState.Deleted,
+]);
+
 /**
  * Each entry with the listed documents it owns, and the listed documents no
- * entry owns that the next run takes out. A document an entry names that
- * the list leaves out is in no group.
+ * entry owns: those the next run takes out, and those whose file is deleted
+ * or about to be. A document an entry names that the list leaves out is in
+ * no group.
  */
 export const documentsByEntry = (
 	entries: readonly DocumentsEntryView[],
@@ -295,7 +313,10 @@ export const documentsByEntry = (
 			documents: documents.filter((document) => entry.document_ids.includes(document.id)),
 		})),
 		orphans: documents.filter(
-			(document) => !owned.has(document.id) && document.state === DocumentState.Removing,
+			(document) =>
+				!owned.has(document.id) &&
+				document.state != null &&
+				IN_NO_ENTRY.has(document.state),
 		),
 	};
 };

@@ -9,9 +9,12 @@ import { Button } from '@/common/Button';
 import { CHECKBOX_CLASS } from '@/common/fieldClasses';
 import { ConfirmModal } from '@/common/modal/ConfirmModal';
 import { notify } from '@/common/notifier';
+import { DeleteFiles } from '@/components/documents/DeleteDocuments';
+import { Permission } from '@/enums/auth';
 import { ButtonTheme, Size } from '@/enums/button';
 import { DocumentState } from '@/enums/documents';
-import { fileName, itemKindLabel, jobErrorTitle } from '@/lib/documents';
+import { useMe } from '@/hooks/useMe';
+import { fileName, jobErrorTitle, kindCountsLabel } from '@/lib/documents';
 import { t } from '@/lib/i18n';
 import type { DocumentSummary, DocumentsJob, RemovalCounts } from '@/types/documents';
 
@@ -25,8 +28,18 @@ export type DocumentSelection = {
 	clear: () => void;
 };
 
-/** Whether a file may be chosen: one already leaving at the next run may not. */
-export const removable = (document: DocumentSummary) => document.state !== DocumentState.Removing;
+/** Whether Remove takes a file: not one already leaving, nor one whose file is deleted or about to be. */
+export const removable = (document: DocumentSummary) =>
+	document.state !== DocumentState.Removing &&
+	document.state !== DocumentState.Deleting &&
+	document.state !== DocumentState.Deleted;
+
+/**
+ * Whether a file may be chosen: one Remove takes, and, by a member who may delete files, one whose
+ * file is deleted, of which Delete files takes what stays.
+ */
+const selectable = (document: DocumentSummary, canDelete: boolean) =>
+	removable(document) || (canDelete && document.state === DocumentState.Deleted);
 
 export const useDocumentSelection = (): DocumentSelection => {
 	const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
@@ -57,20 +70,23 @@ type RemovalCheckboxProps = {
 	selection: DocumentSelection;
 };
 
-export const RemovalCheckbox = ({ document, selection }: RemovalCheckboxProps) => (
-	<input
-		type="checkbox"
-		className={CHECKBOX_CLASS}
-		aria-label={t('documents.remove.selectFile', {
-			name: document.name ?? fileName(document.path),
-		})}
-		disabled={!removable(document)}
-		checked={selection.selected.has(document.id)}
-		// Inside a row whose click opens the file's details.
-		onClick={(event) => event.stopPropagation()}
-		onChange={(event) => selection.toggle(document.id, event.target.checked)}
-	/>
-);
+export const RemovalCheckbox = ({ document, selection }: RemovalCheckboxProps) => {
+	const { can } = useMe();
+	return (
+		<input
+			type="checkbox"
+			className={CHECKBOX_CLASS}
+			aria-label={t('documents.remove.selectFile', {
+				name: document.name ?? fileName(document.path),
+			})}
+			disabled={!selectable(document, can(Permission.DocumentDelete))}
+			checked={selection.selected.has(document.id)}
+			// Inside a row whose click opens the file's details.
+			onClick={(event) => event.stopPropagation()}
+			onChange={(event) => selection.toggle(document.id, event.target.checked)}
+		/>
+	);
+};
 
 type Outcome = {
 	counts: RemovalCounts | null;
@@ -112,16 +128,6 @@ const jobNotice = (job: DocumentsJob | null): string => {
 	return t('documents.job.notStarted');
 };
 
-/** The removed statements by kind, as `2 Terms, 1 Business rule`. */
-const byKind = (removed: Record<string, number>) =>
-	Object.entries(removed)
-		.filter(([, count]) => count > 0)
-		.sort(([a], [b]) => itemKindLabel(a).localeCompare(itemKindLabel(b)))
-		.map(([kind, count]) =>
-			t('documents.remove.kindCount', { kind: itemKindLabel(kind), count }),
-		)
-		.join(', ');
-
 /** What the dry run said removing the files takes out of the index and the graph, and keeps. */
 export const RemovalSummary = ({ counts }: { counts: RemovalCounts }) => (
 	<div className="space-y-2" aria-label={t('documents.remove.whatLeaves')}>
@@ -131,7 +137,7 @@ export const RemovalSummary = ({ counts }: { counts: RemovalCounts }) => (
 				? t('documents.remove.leavingByKind', {
 						passages: t('documents.count.passages', { count: counts.passages }),
 						statements: t('documents.count.statements', { count: counts.statements }),
-						kinds: byKind(counts.removed),
+						kinds: kindCountsLabel(counts.removed),
 					})
 				: t('documents.remove.leaving', {
 						passages: t('documents.count.passages', { count: counts.passages }),
@@ -157,10 +163,12 @@ type RemoveBarProps = {
  * of them with one dry run and asks to confirm removing exactly the files it said leave; the others
  * stay chosen for the next removal, those it refused with the reason. The removal then starts the
  * documents job, whose run takes the files out, and files it could not remove stay chosen with the
- * reason.
+ * reason. Beside it, for the system's owner, Delete files (`DeleteFiles`), which takes every file
+ * chosen; Remove leaves out those whose file is deleted.
  */
 export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 	const queryClient = useQueryClient();
+	const { can } = useMe();
 	const [open, setOpen] = useState(false);
 	const [counts, setCounts] = useState<RemovalCounts | null>(null);
 	/** The files `counts` is of, which confirming removes: those the dry run said leave. */
@@ -169,7 +177,8 @@ export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 	const [refused, setRefused] = useState<ReadonlyMap<string, string>>(() => new Map());
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
-	const ids = documents.filter((d) => selection.selected.has(d.id)).map((d) => d.id);
+	const chosen = documents.filter((d) => selection.selected.has(d.id));
+	const ids = chosen.filter(removable).map((d) => d.id);
 	const names = new Map(documents.map((d) => [d.id, d.name ?? fileName(d.path)]));
 	const failures = [...selection.failed].filter(([id]) => selection.selected.has(id));
 
@@ -221,7 +230,7 @@ export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 		<div className="space-y-1 rounded-md border border-border bg-muted/50 px-3 py-2 text-xs">
 			<div className="flex flex-wrap items-center gap-2">
 				<span className="text-foreground">
-					{t('documents.remove.selected', { count: ids.length })}
+					{t('documents.remove.selected', { count: chosen.length })}
 				</span>
 				<div className="ml-auto flex items-center gap-2">
 					<Button
@@ -241,6 +250,9 @@ export const RemoveBar = ({ documents, selection }: RemoveBarProps) => {
 					>
 						{t('common.actions.remove')}
 					</Button>
+					{can(Permission.DocumentDelete) && (
+						<DeleteFiles ids={chosen.map((d) => d.id)} selection={selection} />
+					)}
 				</div>
 			</div>
 			{failures.length > 0 && (

@@ -72,12 +72,19 @@ _INDEX_COLUMNS = {"file_id", "hopsfs_path", "content_hash"}
 class FileInfo:
     """A file of the project: its project-relative path, size in bytes and
     modification time; ``directory`` for a directory of a one-level listing
-    (:meth:`DatasetFiles.children`)."""
+    (:meth:`DatasetFiles.children`). ``id`` is its HopsFS inode id, which a
+    file put at the path in its place does not have."""
 
     path: str
     size: int
     modified: datetime | None
     directory: bool = False
+    id: int | None = None
+
+
+#: What :meth:`Files.delete` found at the path: the file asked for, which it
+#: deleted; nothing; or a directory or another file, which it left.
+DELETED, GONE, LEFT = "deleted", "gone", "left"
 
 
 #: Whether a listing keeps a file or directory it found below its path.
@@ -109,6 +116,14 @@ class Files(Protocol):
         """The bytes of the file at ``path``. Raises :class:`DocumentError`
         for one of more than ``max_bytes`` bytes, before holding much more
         than that."""
+        ...
+
+    def delete(self, path: str, file_id: int | None) -> str:
+        """Delete the file at ``path`` from the project when its inode id is
+        ``file_id``: :data:`DELETED`; :data:`GONE` when nothing is there,
+        and :data:`LEFT`, deleting nothing, for a directory or a file of
+        another id, any when ``file_id`` is ``None``. Raises when the file
+        cannot be deleted."""
         ...
 
 
@@ -400,11 +415,13 @@ class DatasetFiles:
         return client._get_instance()
 
     def _info(self, attributes: dict[str, Any]) -> FileInfo:
+        inode = attributes.get("id")
         return FileInfo(
             relative(attributes["path"], self._project.name),
             int(attributes.get("size") or 0),
             _time(attributes.get("modificationTime")),
             bool(attributes.get("dir")),
+            None if inode is None else int(inode),
         )
 
     def _get(
@@ -515,6 +532,25 @@ class DatasetFiles:
                 if len(data) > max_bytes:
                     raise too_large(max_bytes)
         return bytes(data)
+
+    def delete(self, path: str, file_id: int | None) -> str:
+        own = self.stat(path)
+        if own is None:
+            return GONE
+        if own.directory or file_id is None or own.id != file_id:
+            return LEFT
+        # The dataset API's delete takes no inode id and removes a directory
+        # with all it holds: the stat just above is the only check it allows.
+        client = self._client()
+        try:
+            client._send_request(
+                "DELETE", ["project", client._project_id, "dataset", path]
+            )
+        except Exception as error:
+            if _not_there(error):
+                return GONE
+            raise
+        return DELETED
 
 
 def _cut(found: Sequence[FileInfo], limit: int | None) -> bool:

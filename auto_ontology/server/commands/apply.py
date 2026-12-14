@@ -19,25 +19,31 @@ the others are written.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from auto_ontology.dal import commands as dal
+from auto_ontology.dal import custom_analyses as analyses_dal
 from auto_ontology.dal import documents as documents_dal
 from auto_ontology.dal import terms as terms_dal
-from auto_ontology.documents.items import CERTIFIED, REJECTED, name_key
+from auto_ontology.documents.items import CERTIFIED, REJECTED, name_key, term_id
 from auto_ontology.documents.taxonomy import kept
 from auto_ontology.server.commands.operations import (
+    ANALYSIS,
     MAX_OBJECTS,
     OPERATIONS,
     PROCESSES,
     TAXONOMY,
+    TERMS,
     Planned,
 )
-from auto_ontology.store import provenance
+from auto_ontology.store import context, provenance
 from auto_ontology.store.graph_schema import DOCUMENT_SOURCE
 from auto_ontology.store.provenance import Source
+
+logger = logging.getLogger(__name__)
 
 FROM_DATA = "It stands for a table; compile makes it again."
 #: Characters of the command kept as where its writes came from.
@@ -45,7 +51,9 @@ NOTE_CHARACTERS = 200
 
 _REVIEWED = {
     TAXONOMY: frozenset({dal.TERM, dal.IS_A, dal.PART_OF}),
-    PROCESSES: frozenset({dal.PROCESS, dal.STEP, dal.ROLE, dal.RULE}),
+    PROCESSES: frozenset({dal.PROCESS, dal.STEP, dal.ROLE, dal.SYSTEM, dal.RULE}),
+    TERMS: frozenset({dal.TERM}),
+    ANALYSIS: frozenset({dal.ANALYSIS}),
 }
 #: The labels each operation's targets may have, and how many it takes;
 #: ``None`` for any number.
@@ -62,6 +70,27 @@ _TARGETS: dict[str, tuple[frozenset[str] | None, int | None]] = {
     "add_rule": (frozenset(), 0),
     "edit_rule": (frozenset({dal.RULE}), 1),
     "remove_rule": (frozenset({dal.RULE}), 1),
+    "assign_role": (frozenset({dal.ROLE, dal.STEP}), None),
+    "unassign_role": (frozenset({dal.ROLE, dal.STEP}), 2),
+    "remove_role": (frozenset({dal.ROLE}), 1),
+    "add_process": (frozenset(), 0),
+    "remove_process": (frozenset({dal.PROCESS}), 1),
+    "assign_system": (frozenset({dal.SYSTEM, dal.STEP}), None),
+    "unassign_system": (frozenset({dal.SYSTEM, dal.STEP}), 2),
+    "rename_system": (frozenset({dal.SYSTEM}), 1),
+    "remove_system": (frozenset({dal.SYSTEM}), 1),
+    "add_term": (frozenset(), 0),
+    "rename_term": (frozenset({dal.TERM}), 1),
+    "define_term": (frozenset({dal.TERM}), 1),
+    "remove_term": (frozenset({dal.TERM}), 1),
+}
+#: The operations that tie a role or a system to a step, or untie it, with
+#: the label of what they tie.
+_TIES = {
+    "assign_role": dal.ROLE,
+    "unassign_role": dal.ROLE,
+    "assign_system": dal.SYSTEM,
+    "unassign_system": dal.SYSTEM,
 }
 #: The operations on a process's steps, which read the process and its
 #: steps in their order.
@@ -112,6 +141,21 @@ def check(tab: str, operations: Sequence[Planned]) -> None:
             raise Refused(f"{operation.summary!r} names nothing to change")
         if operation.op == "add_edge" and operation.relation not in dal.HIERARCHY:
             raise Refused(f"{operation.summary!r} names no IS_A or PART_OF")
+        if operation.op in _TIES:
+            labels = [target.label for target in operation.targets]
+            # One the apply adds is named by the text, not among the targets.
+            added = (
+                operation.op.startswith("assign")
+                and labels == [dal.STEP]
+                and (operation.text or "").strip()
+            )
+            if labels != [_TIES[operation.op], dal.STEP] and not added:
+                raise Refused(
+                    f"{operation.summary!r} names no "
+                    f"{_TIES[operation.op].lower()} and step"
+                )
+        if operation.op == "add_term" and not (operation.name or "").strip():
+            raise Refused(f"{operation.summary!r} names no Term")
         if (
             operation.op
             in (
@@ -127,7 +171,17 @@ def check(tab: str, operations: Sequence[Planned]) -> None:
             raise Refused(f"{operation.summary!r} names no process")
         if (
             operation.op
-            in ("rename_role", "edit_text", "add_step", "add_rule", "edit_rule")
+            in (
+                "rename_role",
+                "rename_system",
+                "rename_term",
+                "define_term",
+                "edit_text",
+                "add_step",
+                "add_rule",
+                "edit_rule",
+                "add_process",
+            )
             and not (operation.text or "").strip()
         ):
             raise Refused(f"{operation.summary!r} has no text")
@@ -211,9 +265,19 @@ def changed_objects(
                 order.remove(step)
                 order.insert((operation.position or 1) - 1, step)
             changed.append({step} | renumbered(order))
-        elif operation.op in ("add_edge", "link_steps", "add_rule"):
+        elif operation.op in (
+            "add_edge",
+            "link_steps",
+            "add_rule",
+            "assign_role",
+            "assign_system",
+            "add_process",
+            "add_term",
+        ):
             changed.append({added})
-        elif operation.op == "unlink_steps":
+        elif operation.op == "remove_process":
+            changed.append({*targets, *orders.get(targets[0], [])})
+        elif operation.op in ("unlink_steps", "unassign_role", "unassign_system"):
             changed.append({"->".join(targets)})
         else:
             changed.append(set(targets))
@@ -221,7 +285,8 @@ def changed_objects(
 
 
 def _cap(operations: Sequence[Planned]) -> None:
-    processes = dal.processes() if any(op.op in _STEP_OPS for op in operations) else []
+    counted = _STEP_OPS | {"remove_process"}
+    processes = dal.processes() if any(op.op in counted for op in operations) else []
     _members(operations, processes)
     total = len(set().union(*changed_objects(operations, processes)))
     if total > MAX_OBJECTS:
@@ -245,6 +310,48 @@ def apply(
 
 
 # region Writers
+
+
+def _once_accepted(what: str, effect: Callable[[], object]) -> None:
+    """Run ``effect`` once the apply's write is accepted. One that fails is
+    logged: the write stands without it, as it does for the pages' own edits."""
+
+    def run() -> None:
+        try:
+            effect()
+        except Exception:
+            logger.warning("After a command: could not %s", what, exc_info=True)
+
+    context.after_commit(run)
+
+
+def _term_changed(term: str, *, renamed: bool = False) -> None:
+    """Have the Term's vector follow the write, and with ``renamed`` those
+    of its attributes, whose text names it, as an edit on the Terms page
+    does: a search by meaning drops a vector older than its object."""
+    from auto_ontology.server.terms import service as term_service
+
+    _once_accepted(
+        f"refresh the vectors of Term {term}",
+        lambda: term_service.refresh_term_vectors(
+            term, refresh_dependent_attrs=renamed
+        ),
+    )
+
+
+def _suggestions_decided(ids: list[str]) -> None:
+    """What a decision on the Analysis page does once it is accepted: the
+    questions' vectors follow, and the compile job publishes the semantic
+    project's saved queries again."""
+    from auto_ontology.server.custom_analyses import router as suggestions
+    from auto_ontology.vectors import bound as bound_vectors
+    from auto_ontology.vectors import render
+
+    _once_accepted(
+        "refresh the vectors of the suggested questions",
+        lambda: bound_vectors.refresh({render.CUSTOM_ANALYSIS: ids}),
+    )
+    _once_accepted("start the publication of the saved queries", suggestions.republish)
 
 
 def _decide(operation: Planned, outcome: Outcome, by: str | None) -> None:
@@ -271,6 +378,12 @@ def _decide(operation: Planned, outcome: Outcome, by: str | None) -> None:
                 reasons.append(f"It would close a cycle of {label}.")
             ids = [link for link in ids if link not in closing]
             decided += len(dal.decide_links(label, ids, state, by=by))
+        elif label == dal.ANALYSIS:
+            # A suggested question's states are named as a statement's are.
+            moved = analyses_dal.set_suggestion_states(ids, state)
+            decided += len(moved)
+            if moved:
+                _suggestions_decided(moved)
         else:
             decided += len(dal.decide_nodes(label, ids, state, by=by))
     if decided:
@@ -305,20 +418,57 @@ def _add_link(operation: Planned, outcome: Outcome, by: str | None) -> None:
     outcome.done.append(operation.summary)
 
 
+def _ends(kind: str, tied: str, step: str) -> tuple[tuple[str, str], tuple[str, str]]:
+    """The start and the end of the relationship ``kind`` between a step
+    and what it is tied to: a role performs a step, a step uses a system."""
+    if kind == dal.USES:
+        return (dal.STEP, step), (dal.SYSTEM, tied)
+    return (dal.ROLE, tied), (dal.STEP, step)
+
+
+def _assign(operation: Planned, outcome: Outcome, by: str | None) -> None:
+    *named, step = operation.targets
+    of_system = operation.op == "assign_system"
+    kind = dal.USES if of_system else dal.PERFORMS
+    add = dal.add_system if of_system else dal.add_role
+    if not named and not dal.stands(dal.STEP, step.id):
+        # An earlier operation of the command removed the step: adding the
+        # role or the system would leave it tied to nothing.
+        outcome.skip(operation, "What it ties is gone.")
+        return
+    tied = named[0].id if named else add((operation.text or "").strip(), by=by)
+    source, target = _ends(kind, tied, step.id)
+    stated = dal.links_between(kind, source, target)
+    if any(link["state"] != REJECTED for link in stated):
+        outcome.skip(operation, "It is stated already.")
+        return
+    if stated:
+        dal.decide_links(kind, [link["id"] for link in stated], CERTIFIED, by=by)
+    elif dal.add_link(kind, source, target, by=by) is None:
+        outcome.skip(operation, "What it ties is gone.")
+        return
+    outcome.done.append(operation.summary)
+
+
 def _remove_links(operation: Planned, outcome: Outcome, by: str | None) -> None:
     if operation.op == "unlink_steps":
-        source, target = operation.targets
-        ids = [
-            link["id"]
-            for link in dal.links_between(
-                dal.NEXT, (dal.STEP, source.id), (dal.STEP, target.id)
-            )
-            if link["state"] != REJECTED
-        ]
+        first, second = operation.targets
         kind = dal.NEXT
+        ends = ((dal.STEP, first.id), (dal.STEP, second.id))
+    elif operation.op in _TIES:
+        tied, step = operation.targets
+        kind = dal.USES if operation.op == "unassign_system" else dal.PERFORMS
+        ends = _ends(kind, tied.id, step.id)
     else:
+        ends = None
         ids = [target.id for target in operation.targets]
         kind = operation.relation or operation.targets[0].label
+    if ends is not None:
+        ids = [
+            link["id"]
+            for link in dal.links_between(kind, *ends)
+            if link["state"] != REJECTED
+        ]
     if dal.remove_links(kind, ids, by=by):
         outcome.done.append(operation.summary)
     else:
@@ -328,12 +478,15 @@ def _remove_links(operation: Planned, outcome: Outcome, by: str | None) -> None:
 def _rewrite(operation: Planned, outcome: Outcome, by: str | None) -> None:
     (target,) = operation.targets
     text = (operation.text or "").strip()
-    if operation.op == "rename_role" and any(
-        name_key(role["name"] or "") == name_key(text) and role["id"] != target.id
-        for role in dal.roles()
-    ):
-        outcome.skip(operation, f"A role named {text!r} exists already.")
-        return
+    if operation.op in ("rename_role", "rename_system"):
+        held = dal.systems() if target.label == dal.SYSTEM else dal.roles()
+        if any(
+            name_key(row["name"] or "") == name_key(text) and row["id"] != target.id
+            for row in held
+        ):
+            word = target.label.lower()
+            outcome.skip(operation, f"A {word} named {text!r} exists already.")
+            return
     prop = "text" if target.label in (dal.STEP, dal.RULE) else "name"
     if dal.rewrite(target.label, target.id, {prop: text}, by=by):
         outcome.done.append(operation.summary)
@@ -359,6 +512,24 @@ def _add_step(operation: Planned, outcome: Outcome, by: str | None) -> None:
     order.insert((operation.position or len(order) + 1) - 1, step_id)
     dal.place_steps(process["id"], order)
     outcome.done.append(operation.summary)
+    for named, held, kind, add in (
+        (operation.role, dal.roles, dal.PERFORMS, dal.add_role),
+        (operation.system, dal.systems, dal.USES, dal.add_system),
+    ):
+        named = (named or "").strip()
+        if not named:
+            continue
+        # One the graph holds is tied as it stands, as assigning it does: the
+        # step does not decide it, and a rejected one stays rejected.
+        same = next(
+            (row for row in held() if name_key(row["name"] or "") == name_key(named)),
+            None,
+        )
+        if same is not None and same["state"] == REJECTED:
+            outcome.skip(operation, f"{same['name']} was rejected: it is not tied.")
+            continue
+        tied = same["id"] if same is not None else add(named, by=by)
+        dal.add_link(kind, *_ends(kind, tied, step_id), by=by)
 
 
 def _remove_step(operation: Planned, outcome: Outcome, by: str | None) -> None:
@@ -404,9 +575,91 @@ def _add_rule(operation: Planned, outcome: Outcome, by: str | None) -> None:
     outcome.done.append(operation.summary)
 
 
-def _remove_rule(operation: Planned, outcome: Outcome, by: str | None) -> None:
+def _remove_node(operation: Planned, outcome: Outcome, by: str | None) -> None:
     (target,) = operation.targets
-    if dal.remove_node(dal.RULE, target.id, by=by) is None:
+    if dal.remove_node(target.label, target.id, by=by) is None:
+        outcome.skip(operation, "It is gone.")
+    else:
+        outcome.done.append(operation.summary)
+
+
+def _add_term(operation: Planned, outcome: Outcome, by: str | None) -> None:
+    name = (operation.name or "").strip()
+    definition = (operation.text or "").strip() or None
+    if any(name_key(term["name"] or "") == name_key(name) for term in dal.terms()):
+        outcome.skip(operation, f"A Term named {name!r} exists already.")
+        return
+    term = term_id(name)
+    held = dal.term_held(term)
+    if held is not None and name_key(held["name"] or "") == name_key(name):
+        # A rejected Term of that name: it is brought back, not made twice.
+        if definition:
+            terms_dal.update_term(
+                term, description=definition, modified_by=by, touch=True
+            )
+    elif dal.term_taken(name, DOCUMENT_SOURCE):
+        outcome.skip(operation, "A rejected Term has that name.")
+        return
+    else:
+        # The id of the name can be held by a Term renamed since, which
+        # keeps it: the new Term then gets an id of its own.
+        term = dal.add_term(name, definition, by=by)
+    documents_dal.decide_terms([term], CERTIFIED, by=by)
+    _term_changed(term)
+    outcome.done.append(operation.summary)
+
+
+def _edit_term(operation: Planned, outcome: Outcome, by: str | None) -> None:
+    (target,) = operation.targets
+    text = (operation.text or "").strip()
+    origin = terms_dal.term_origins([target.id]).get(target.id)
+    if origin is None:
+        outcome.skip(operation, "It is gone.")
+        return
+    if operation.op == "rename_term":
+        if dal.term_taken(text, origin["source"], but=target.id):
+            outcome.skip(operation, f"A Term named {text!r} exists already.")
+            return
+        values = {"name": text}
+    else:
+        values = {"description": text}
+    terms_dal.update_term(target.id, **values, modified_by=by, touch=True)
+    _term_changed(target.id, renamed=operation.op == "rename_term")
+    outcome.done.append(operation.summary)
+
+
+def _remove_term(operation: Planned, outcome: Outcome, by: str | None) -> None:
+    (target,) = operation.targets
+    origin = terms_dal.term_origins([target.id]).get(target.id)
+    if origin is None:
+        outcome.skip(operation, "It is gone.")
+    elif origin["source"] != DOCUMENT_SOURCE:
+        outcome.skip(operation, FROM_DATA)
+    else:
+        if dal.term_stated(target.id):
+            documents_dal.decide_terms([target.id], REJECTED, by=by)
+        else:
+            dal.delete_term(target.id)
+        _term_changed(target.id)
+        outcome.done.append(operation.summary)
+
+
+def _add_process(operation: Planned, outcome: Outcome, by: str | None) -> None:
+    name = (operation.text or "").strip()
+    if any(
+        name_key(process["name"] or "") == name_key(name)
+        and process["state"] != REJECTED
+        for process in dal.processes()
+    ):
+        outcome.skip(operation, f"A process named {name!r} exists already.")
+        return
+    dal.add_process(name, by=by)
+    outcome.done.append(operation.summary)
+
+
+def _remove_process(operation: Planned, outcome: Outcome, by: str | None) -> None:
+    (target,) = operation.targets
+    if dal.remove_process(target.id, by=by) is None:
         outcome.skip(operation, "It is gone.")
     else:
         outcome.done.append(operation.summary)
@@ -428,7 +681,20 @@ _WRITERS: dict[str, Callable[[Planned, Outcome, str | None], None]] = {
     "remove_step": _remove_step,
     "move_step": _move_step,
     "add_rule": _add_rule,
-    "remove_rule": _remove_rule,
+    "remove_rule": _remove_node,
+    "assign_role": _assign,
+    "unassign_role": _remove_links,
+    "remove_role": _remove_node,
+    "add_process": _add_process,
+    "remove_process": _remove_process,
+    "assign_system": _assign,
+    "unassign_system": _remove_links,
+    "rename_system": _rewrite,
+    "remove_system": _remove_node,
+    "add_term": _add_term,
+    "rename_term": _edit_term,
+    "define_term": _edit_term,
+    "remove_term": _remove_term,
 }
 
 # endregion
