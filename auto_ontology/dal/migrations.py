@@ -53,12 +53,28 @@ _STRING_TYPE = re.compile(r"\b(VARCHAR\(\d+\)|MEDIUMTEXT|TEXT)(?! CHARACTER SET)
 @dataclass(frozen=True)
 class Step:
     """One recorded unit of DDL. ``sql`` is a column list for a create, or what
-    follows ``ALTER TABLE <name>`` for an alteration."""
+    follows ``ALTER TABLE <name>`` for an alteration. ``columns``, of an
+    alteration that adds columns an earlier build may have added under
+    another step, names them with their definitions: only those the table
+    lacks are added (:func:`_alteration`)."""
 
     id: str
     table: str
     kind: str
     sql: str
+    columns: tuple[tuple[str, str], ...] = ()
+
+
+def _adding(step_id: str, table: Table, columns: dict[str, str]) -> Step:
+    """The alteration ``step_id`` that adds ``columns``, definitions by name,
+    to ``table`` where it lacks them."""
+    return Step(
+        id=step_id,
+        table=table.name,
+        kind="alter",
+        sql=", ".join(f"ADD COLUMN `{name}` {kind}" for name, kind in columns.items()),
+        columns=tuple(columns.items()),
+    )
 
 
 def _constraint_name(constraint: Constraint) -> str:
@@ -144,17 +160,17 @@ ALTERATIONS: list[Step] = [
             "ADD COLUMN `delete_held_at` DATETIME(6) NULL"
         ),
     ),
-    Step(
-        id=s.DOCUMENT_DELETE_PENDING_STEP,
-        table=s.document_requests.name,
-        kind="alter",
-        sql=(
-            "ADD COLUMN `delete_hold_by` VARCHAR(64) CHARACTER SET utf8mb4 "
-            "COLLATE utf8mb4_bin NULL, "
-            "ADD COLUMN `delete_hold_keeps` VARCHAR(64) CHARACTER SET utf8mb4 "
-            "COLLATE utf8mb4_bin NULL, "
-            "ADD COLUMN `delete_hold_file_id` BIGINT NULL"
-        ),
+    # The build pinned before it added these three under the step above.
+    _adding(
+        s.DOCUMENT_DELETE_PENDING_STEP,
+        s.document_requests,
+        {
+            "delete_hold_by": "VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL",
+            "delete_hold_keeps": (
+                "VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL"
+            ),
+            "delete_hold_file_id": "BIGINT NULL",
+        },
     ),
 ]
 
@@ -326,6 +342,46 @@ def _seed(table: str) -> None:
             history.ensure_generation_zero(store_name)
 
 
+#: A type as ``information_schema`` writes it, an integer's display width
+#: left out, which MySQL before 8.0.19 still writes.
+_DISPLAY_WIDTH = re.compile(r"^(tinyint|smallint|mediumint|int|bigint)\(\d+\)")
+
+
+def _type(definition: str) -> str:
+    return _DISPLAY_WIDTH.sub(r"\1", definition.split()[0].lower())
+
+
+def _alteration(step: Step) -> str:
+    """What follows ``ALTER TABLE`` for ``step``: its ``sql``, or for one
+    that names its ``columns``, the ``ADD COLUMN`` of those its table lacks
+    as ``information_schema`` lists them, empty when it has them all.
+    Raises ``ValueError`` for one it has with another type."""
+    if not step.columns:
+        return step.sql
+    with get_engine().connect() as connection:
+        found = {
+            row.name: str(row.type)
+            for row in connection.execute(
+                text(
+                    "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type "
+                    "FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :table"
+                ),
+                {"table": step.table},
+            )
+        }
+    missing = []
+    for name, definition in step.columns:
+        if name not in found:
+            missing.append(f"ADD COLUMN `{name}` {definition}")
+        elif _type(found[name]) != _type(definition):
+            raise ValueError(
+                f"{step.table}.{name} is {found[name]}, not the "
+                f"{_type(definition)} {step.id} adds"
+            )
+    return ", ".join(missing)
+
+
 def migrate(ddl: DDL) -> list[str]:
     """Apply every unrecorded step through ``ddl``; return the ids applied.
 
@@ -344,7 +400,9 @@ def migrate(ddl: DDL) -> list[str]:
             ddl.create_table(step.table, step.sql)
             _seed(step.table)
         else:
-            ddl.alter_table(step.table, step.sql)
+            alteration = _alteration(step)
+            if alteration:
+                ddl.alter_table(step.table, alteration)
         with get_engine().begin() as connection:
             connection.execute(s.schema_version.insert().values(step=step.id))
         applied.append(step.id)
