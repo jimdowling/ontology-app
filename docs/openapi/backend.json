@@ -1,6 +1,28 @@
 {
   "components": {
     "schemas": {
+      "Acronym": {
+        "properties": {
+          "description": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description"
+        ],
+        "title": "Acronym",
+        "type": "object"
+      },
       "AcronymCreate": {
         "properties": {
           "description": {
@@ -71,6 +93,54 @@
           "enabled"
         ],
         "title": "AgentChatStatus",
+        "type": "object"
+      },
+      "AgentOperations": {
+        "properties": {
+          "acronyms": {
+            "items": {
+              "$ref": "#/components/schemas/Acronym"
+            },
+            "maxItems": 50,
+            "title": "Acronyms",
+            "type": "array"
+          },
+          "processes": {
+            "items": {
+              "$ref": "#/components/schemas/ProcessOperation"
+            },
+            "maxItems": 50,
+            "title": "Processes",
+            "type": "array"
+          },
+          "reason": {
+            "description": "Why, in one sentence: kept with each change in the graph.",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "synonyms": {
+            "items": {
+              "$ref": "#/components/schemas/Synonyms"
+            },
+            "maxItems": 50,
+            "title": "Synonyms",
+            "type": "array"
+          },
+          "terms": {
+            "items": {
+              "$ref": "#/components/schemas/TaxonomyOperation"
+            },
+            "maxItems": 50,
+            "title": "Terms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "AgentOperations",
         "type": "object"
       },
       "AnswerSources": {
@@ -1360,6 +1430,27 @@
           "command"
         ],
         "title": "CommandRequest",
+        "type": "object"
+      },
+      "ContextWrite": {
+        "properties": {
+          "body": {
+            "maxLength": 100000,
+            "title": "Body",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "body"
+        ],
+        "title": "ContextWrite",
         "type": "object"
       },
       "ConversationCreate": {
@@ -6290,6 +6381,206 @@
         "title": "PatternsBody",
         "type": "object"
       },
+      "ProcessOperation": {
+        "additionalProperties": false,
+        "properties": {
+          "broader": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An edge's broader Term: what it is a kind or a part of.",
+            "title": "Broader"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A Term's, role's or process's name, as the member wrote it.",
+            "title": "Name"
+          },
+          "narrower": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An edge's narrower Term: the kind or the part.",
+            "title": "Narrower"
+          },
+          "op": {
+            "enum": [
+              "rename_role",
+              "edit_text",
+              "certify",
+              "reject",
+              "certify_all",
+              "reject_all",
+              "add_step",
+              "remove_step",
+              "move_step",
+              "link_steps",
+              "unlink_steps",
+              "add_rule",
+              "edit_rule",
+              "remove_rule",
+              "assign_role",
+              "unassign_role",
+              "remove_role",
+              "add_process",
+              "remove_process",
+              "assign_system",
+              "unassign_system",
+              "rename_system",
+              "remove_system"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A step's number; for add_step where the new step goes.",
+            "title": "Position"
+          },
+          "process": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A process's name.",
+            "title": "Process"
+          },
+          "relation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "IS_A",
+                  "PART_OF"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of an edge.",
+            "title": "Relation"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Words of the business rule meant, as shown.",
+            "title": "Rule"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "tab",
+                  "process"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "certify_all and reject_all: everything shown, or one process.",
+            "title": "Scope"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A system's name, as the member wrote it: the system a step uses, or the one renamed, removed, certified or rejected.",
+            "title": "System"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "enum": [
+                  "term",
+                  "edge",
+                  "process",
+                  "step",
+                  "role",
+                  "system",
+                  "rule"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What certify or reject acts on, and what edit_text rewrites.",
+            "title": "Target"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new name or text, word for word.",
+            "title": "Text"
+          },
+          "to_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "move_step: the step's new number; link_steps and unlink_steps: the number of the step the link goes to.",
+            "title": "To Position"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "title": "ProcessOperation",
+        "type": "object"
+      },
       "ProjectFile": {
         "properties": {
           "dir": {
@@ -8047,6 +8338,32 @@
         "title": "SuggestionsBulkResult",
         "type": "object"
       },
+      "Synonyms": {
+        "properties": {
+          "synonyms": {
+            "description": "Every other name of the Term: they replace those it has.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Synonyms",
+            "type": "array"
+          },
+          "term": {
+            "description": "The Term's name.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Term",
+            "type": "string"
+          }
+        },
+        "required": [
+          "term",
+          "synonyms"
+        ],
+        "title": "Synonyms",
+        "type": "object"
+      },
       "SystemFileState": {
         "additionalProperties": true,
         "description": "How the app reads a file of the system directory that is replaced\nwhile it runs, ``ontology.yaml`` or ``system.yaml``, through the dataset\nAPI. ``current`` is false when the latest read failed or did not parse,\n``error`` says why, and the app goes on with the version it read at\n``read_at``, null for the one it read when it started.",
@@ -8605,6 +8922,193 @@
           "name"
         ],
         "title": "TagUpdate",
+        "type": "object"
+      },
+      "TaxonomyOperation": {
+        "additionalProperties": false,
+        "properties": {
+          "broader": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An edge's broader Term: what it is a kind or a part of.",
+            "title": "Broader"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A Term's, role's or process's name, as the member wrote it.",
+            "title": "Name"
+          },
+          "narrower": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An edge's narrower Term: the kind or the part.",
+            "title": "Narrower"
+          },
+          "op": {
+            "enum": [
+              "add_edge",
+              "remove_edge",
+              "certify",
+              "reject",
+              "certify_all",
+              "reject_all",
+              "add_term",
+              "rename_term",
+              "define_term",
+              "remove_term"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A step's number; for add_step where the new step goes.",
+            "title": "Position"
+          },
+          "process": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A process's name.",
+            "title": "Process"
+          },
+          "relation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "IS_A",
+                  "PART_OF"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of an edge.",
+            "title": "Relation"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Words of the business rule meant, as shown.",
+            "title": "Rule"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "tab",
+                  "process"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "certify_all and reject_all: everything shown, or one process.",
+            "title": "Scope"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A system's name, as the member wrote it: the system a step uses, or the one renamed, removed, certified or rejected.",
+            "title": "System"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "enum": [
+                  "term",
+                  "edge",
+                  "process",
+                  "step",
+                  "role",
+                  "system",
+                  "rule"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What certify or reject acts on, and what edit_text rewrites.",
+            "title": "Target"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new name or text, word for word.",
+            "title": "Text"
+          },
+          "to_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "move_step: the step's new number; link_steps and unlink_steps: the number of the step the link goes to.",
+            "title": "To Position"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "title": "TaxonomyOperation",
         "type": "object"
       },
       "Term": {
@@ -10002,6 +10506,50 @@
         ]
       }
     },
+    "/api/agent/operations": {
+      "post": {
+        "description": "Make the changes the body names, as the caller, in one write of the\nontology, published once: ``terms`` (Terms and their IS_A and PART_OF)\nand ``processes`` (processes, steps, roles, systems and business rules)\nas the operations of ``POST /api/commands/interpret``, ``synonyms`` (each\nreplaces a Term's other names) and new ``acronyms``.\n\nNames are resolved before anything is written, so a change cannot name\nwhat another of the same call adds. 422 with every name that matches\nnothing or several objects, for an acronym that exists, and above 200\nobjects changed; nothing is written then. ``done`` lists what was\nwritten and ``skipped`` what the graph does not allow, with the reason,\nas ``POST /api/commands/apply`` does; ``generation`` is the one that\nholds the changes, ``null`` when none was made.",
+        "operationId": "write_operations_api_agent_operations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentOperations"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Write Operations Api Agent Operations Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write Operations",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/analytics": {
       "get": {
         "description": "Questions asked in the last 30 days, newest first, with who asked them.",
@@ -10915,6 +11463,212 @@
         "summary": "Put Visualization",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/context": {
+      "get": {
+        "description": "Every context file without its body, by path: ``path``, ``kind``\n(``agents``, ``skill``, ``policy`` or ``guide``), ``size`` in characters\nand who created and last changed it, when.",
+        "operationId": "list_context_api_context_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Context Api Context Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Context",
+        "tags": [
+          "context"
+        ]
+      }
+    },
+    "/api/context/file": {
+      "delete": {
+        "description": "Delete the context file at ``path`` in a new generation. 404 when\nthere is none; 403 for a policy from a member who is not a Data owner.",
+        "operationId": "delete_context_api_context_file_delete",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Context Api Context File Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Context",
+        "tags": [
+          "context"
+        ]
+      },
+      "get": {
+        "description": "The context file at ``path`` with its ``body``. 404 when there is none.",
+        "operationId": "read_context_api_context_file_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Context Api Context File Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Context",
+        "tags": [
+          "context"
+        ]
+      },
+      "post": {
+        "description": "Make ``body`` the context file at ``path``, created when there is\nnone, in a new generation of the ontology; every project copy built from\nit holds the file. ``path`` is ``AGENTS.md``, ``skills/<name>/SKILL.md``,\n``skills/<name>/references/<file>.md``, ``policies/<file>.md`` or\n``guides/<file>.md``, in lower case. A ``SKILL.md`` starts with front\nmatter naming the skill and saying when it is used. 422 for another path\nor such a ``SKILL.md`` without it; 403 for a policy from a member who is\nnot a Data owner.",
+        "operationId": "write_context_api_context_file_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContextWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Write Context Api Context File Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write Context",
+        "tags": [
+          "context"
+        ]
+      }
+    },
+    "/api/context/review": {
+      "get": {
+        "description": "What the chat agent's answers that members marked wrong drew on: the\nnewest ``limit`` negative verdicts, ``items`` the metrics and context\nfiles their turns used, the most used first, each with ``negative``, how\nmany, and up to three of the questions; ``general`` the turns answered\nfrom the model's general knowledge, with the question and the member's\nnote. Read from the agent's feedback and traces in Hopsworks. 404 when\nthe system has no chat agent yet.",
+        "operationId": "review_context_api_context_review_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Review Context Api Context Review Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Context",
+        "tags": [
+          "context"
         ]
       }
     },

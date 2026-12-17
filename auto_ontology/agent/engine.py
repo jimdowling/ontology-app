@@ -101,14 +101,20 @@ class Engine:
         )
 
     async def call(
-        self, method: str, path: str, *, member: str, body: Any = None
+        self,
+        method: str,
+        path: str,
+        *,
+        member: str,
+        body: Any = None,
+        params: dict[str, str] | None = None,
     ) -> Any:
         """The JSON ``path`` answers ``member``. Raises :class:`EngineError`,
         with the app's reason, when it is not reached or refuses."""
         async with self._client(member) as client:
             try:
                 response = await client.request(
-                    method, path, json=body, timeout=_CALL_SECONDS
+                    method, path, json=body, params=params, timeout=_CALL_SECONDS
                 )
             except httpx.HTTPError as error:
                 raise EngineError(_NOT_RUNNING) from error

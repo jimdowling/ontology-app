@@ -47,6 +47,11 @@ EXCEPTIONS: dict[str, str] = {
     "GET /api/ui/messages": "the UI's catalog, read as the app started",
     "GET /api/chat/watch": "the chat runs this process holds",
     "POST /api/chat/cancel": "the chat runs this process holds",
+    "GET /api/context/review": "reads the agent's feedback and traces in Hopsworks",
+    "POST /api/agent/operations": (
+        "resolves the names in its own write and publishes it once, as "
+        "POST /api/commands/apply does"
+    ),
     "POST /api/chat/completions": (
         _POST_READS + "; the transcript is in the chat files"
     ),

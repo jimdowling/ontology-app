@@ -97,16 +97,21 @@ class _Recording:
         return self._job.execute(query, parameters)
 
 
-def _scans(node: dict[str, Any]) -> Iterator[str]:
+def _scans(node: dict[str, Any], in_body: bool = False) -> Iterator[str]:
     """The operators under *node* that read a whole label, relationship type
     or graph: a ``...Scan``, and an ``Expand`` nothing feeds, which walks
-    every relationship of its type."""
-    children = node.get("children") or []
+    every relationship of its type. The parts of a fused operator are listed
+    under it and feed nothing. In the body of a ``CALL`` subquery such an
+    ``Expand`` may start from an imported variable, which the plan does not
+    show, so it is not taken for a walk."""
+    in_body = in_body or node["body_of"] is not None
+    children = [c for c in node["children"] if c["fused_into"] is None]
     operator = node["operator"]
-    if operator.endswith("Scan") or (operator.startswith("Expand") and not children):
+    walks = operator.startswith("Expand") and not children and not in_body
+    if operator.endswith("Scan") or walks:
         yield f"{operator} {node.get('details') or ''}"
     for child in children:
-        yield from _scans(child)
+        yield from _scans(child, in_body)
 
 
 def scans(job: Writer, call: Callable[[], Any]) -> list[str]:
@@ -115,8 +120,9 @@ def scans(job: Writer, call: Callable[[], Any]) -> list[str]:
     label, relationship type or graph.
 
     The plan is relate's ``EXPLAIN``. It shows how each ``MATCH`` finds its
-    nodes and nothing of what a pattern comprehension walks, so an empty
-    answer says the lookups seek, not that the statement is fast.
+    nodes and nothing of what a pattern comprehension or an ``EXISTS``,
+    ``COUNT`` or ``COLLECT`` subquery walks, so an empty answer says the
+    lookups seek, not that the statement is fast.
     """
     recording = _Recording(job)
     with context.job(recording, "ingest"):  # type: ignore[arg-type]

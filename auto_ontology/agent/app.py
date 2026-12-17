@@ -26,6 +26,7 @@ The deployment's entry script is two lines::
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -226,6 +227,7 @@ async def think(
         tail = f"\n\n{tail}"
     yield tail
     used = {
+        **sources.answer,
         "conversation_id": str(conversation_of(thread)),
         "source": None if failure else sources.label(),
         "metrics": sources.metrics or None,
@@ -239,6 +241,22 @@ async def think(
         metadata={"ontology": {k: v for k, v in used.items() if v is not None}},
         failed=bool(failure),
     )
+
+
+#: What a turn drew on, on its span, where the app's review reads it
+#: (:mod:`auto_ontology.server.context.review`).
+USED = ("source", "metrics", "context_files")
+
+
+def record_used(reply: turns.Reply) -> None:
+    """Put what ``reply`` drew on onto the turn's span, as ``ontology.<key>``."""
+    from opentelemetry import trace
+
+    span = trace.get_current_span()
+    found = reply.metadata.get("ontology", {})
+    for key in USED:
+        if found.get(key):
+            span.set_attribute(f"ontology.{key}", json.dumps(found[key]))
 
 
 class _Minds:
@@ -381,6 +399,7 @@ def build_app(
         try:
             async for part in parts:
                 if isinstance(part, turns.Reply):
+                    record_used(part)
                     yield AgentResponse.text(
                         part.text, citations=part.citations, metadata=part.metadata
                     )

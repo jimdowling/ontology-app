@@ -1,0 +1,116 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
+# SPDX-License-Identifier: Apache-2.0
+
+"""The context files of the system's chat agent (HWORKS-3744): read by
+every member, written by those who edit the ontology, a policy by a Data
+owner alone (:mod:`auto_ontology.dal.context`)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
+from auto_ontology.dal import context
+from auto_ontology.server.authz import current_caller
+from auto_ontology.server.context import review
+from auto_ontology.server.identity import resolve_internal_user
+
+router = APIRouter()
+
+
+class ContextWrite(BaseModel):
+    path: str = Field(min_length=1, max_length=200)
+    body: str = Field(max_length=context.MAX_CHARS)
+
+
+def _may_write(request: Request, path: str) -> str:
+    try:
+        kind = context.kind_of(path)
+    except context.Refused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if kind == context.POLICY and current_caller(request).role != "admin":
+        raise HTTPException(
+            status_code=403, detail="Only a Data owner of the project writes a policy"
+        )
+    return kind
+
+
+@router.get("/context")
+def list_context() -> dict[str, Any]:
+    """Every context file without its body, by path: ``path``, ``kind``
+    (``agents``, ``skill``, ``policy`` or ``guide``), ``size`` in characters
+    and who created and last changed it, when."""
+    return {"data": context.files()}
+
+
+def _agent() -> review.Agent | None:
+    """The system's chat agent as the Hopsworks agent SDK reads it; ``None``
+    before the agent has said which deployment it is."""
+    from auto_ontology.agent import link
+    from auto_ontology.hopsworks.client import login
+    from auto_ontology.hopsworks.config import system_directory
+
+    deployment = link.read_agent(system_directory())
+    if deployment is None:
+        return None
+    return login().get_agent_serving().get_agent(deployment)
+
+
+@router.get("/context/review")
+def review_context(
+    limit: int = Query(default=review.LIMIT, ge=1, le=200),
+) -> dict[str, Any]:
+    """What the chat agent's answers that members marked wrong drew on: the
+    newest ``limit`` negative verdicts, ``items`` the metrics and context
+    files their turns used, the most used first, each with ``negative``, how
+    many, and up to three of the questions; ``general`` the turns answered
+    from the model's general knowledge, with the question and the member's
+    note. Read from the agent's feedback and traces in Hopsworks. 404 when
+    the system has no chat agent yet."""
+    agent = _agent()
+    if agent is None:
+        raise HTTPException(status_code=404, detail="The system has no chat agent yet")
+    return {"data": review.review(agent, limit=limit)}
+
+
+@router.get("/context/file")
+def read_context(path: str = Query(min_length=1, max_length=200)) -> dict[str, Any]:
+    """The context file at ``path`` with its ``body``. 404 when there is none."""
+    found = context.read(path)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"No context file {path}")
+    return {"data": found}
+
+
+@router.post("/context/file")
+def write_context(request: Request, body: ContextWrite) -> dict[str, Any]:
+    """Make ``body`` the context file at ``path``, created when there is
+    none, in a new generation of the ontology; every project copy built from
+    it holds the file. ``path`` is ``AGENTS.md``, ``skills/<name>/SKILL.md``,
+    ``skills/<name>/references/<file>.md``, ``policies/<file>.md`` or
+    ``guides/<file>.md``, in lower case. A ``SKILL.md`` starts with front
+    matter naming the skill and saying when it is used. 422 for another path
+    or such a ``SKILL.md`` without it; 403 for a policy from a member who is
+    not a Data owner."""
+    _may_write(request, body.path)
+    try:
+        written = context.write(
+            body.path, body.body, by=resolve_internal_user(request, required=False)
+        )
+    except context.Refused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"data": written}
+
+
+@router.delete("/context/file")
+def delete_context(
+    request: Request, path: str = Query(min_length=1, max_length=200)
+) -> dict[str, Any]:
+    """Delete the context file at ``path`` in a new generation. 404 when
+    there is none; 403 for a policy from a member who is not a Data owner."""
+    _may_write(request, path)
+    if not context.delete(path):
+        raise HTTPException(status_code=404, detail=f"No context file {path}")
+    return {"data": {"path": path}}

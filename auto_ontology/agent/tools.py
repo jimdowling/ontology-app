@@ -39,9 +39,13 @@ def build(chat: Engine, member: str, sources: Sources, *, plan: Plan) -> list[Ba
     # The app takes one question of a conversation at a time.
     asking = asyncio.Lock()
 
-    async def call(method: str, path: str, body: Any) -> Any:
+    async def call(
+        method: str, path: str, body: Any = None, params: dict[str, str] | None = None
+    ) -> Any:
         try:
-            return await chat.call(method, path, member=member, body=body)
+            return await chat.call(
+                method, path, member=member, body=body, params=params
+            )
         except EngineError as error:
             raise ToolException(str(error)) from error
 
@@ -84,6 +88,22 @@ def build(chat: Engine, member: str, sources: Sources, *, plan: Plan) -> list[Ba
         )
         return _json({key: found[key] for key in ("columns", "rows", "truncated")})
 
+    async def change_ontology(**change: Any) -> str:
+        found = await call(
+            "POST",
+            "/api/agent/operations",
+            Change.model_validate(change).model_dump(mode="json", exclude_none=True),
+        )
+        return _json(found["data"])
+
+    async def write_context(path: str, body: str) -> str:
+        await call("POST", "/api/context/file", {"path": path, "body": body})
+        return _json({"done": [f"Wrote the context file {path}"]})
+
+    async def delete_context(path: str) -> str:
+        await call("DELETE", "/api/context/file", params={"path": path})
+        return _json({"done": [f"Deleted the context file {path}"]})
+
     async def search_ontology(words: str) -> str:
         found = await call(
             "POST",
@@ -92,11 +112,22 @@ def build(chat: Engine, member: str, sources: Sources, *, plan: Plan) -> list[Ba
         )
         return _json(found)
 
-    def tool(function: Callable[..., Awaitable[str]], description: str) -> BaseTool:
+    # Imported here: the operations' models load the model settings, which
+    # Brain.load sets before the first turn.
+    from auto_ontology.server.agent_operations.router import AgentOperations as Change
+    from auto_ontology.server.commands.interpret import fields
+    from auto_ontology.server.commands.operations import PROCESSES, TAXONOMY
+
+    def tool(
+        function: Callable[..., Awaitable[str]],
+        description: str,
+        schema: type[Any] | None = None,
+    ) -> BaseTool:
         return StructuredTool.from_function(
             coroutine=function,
             name=function.__name__,
             description=description,
+            args_schema=schema,
             handle_tool_error=True,
         )
 
@@ -117,6 +148,33 @@ def build(chat: Engine, member: str, sources: Sources, *, plan: Plan) -> list[Ba
             "tables, columns, metrics, processes, business rules and how they "
             "relate. Not for the rows of the data.",
         ),
+        tool(
+            change_ontology,
+            "Change the ontology for the member, at once and in one change "
+            "that can be undone: add, rename, define or remove Terms, IS_A "
+            "and PART_OF between them, certify or reject what documents "
+            "stated (terms); processes, their steps, roles, systems and "
+            "business rules (processes); a Term's other names (synonyms); new "
+            "acronyms. Name things as the ontology names them; a change cannot "
+            "name what another change of the same call adds. Say what you "
+            "changed in your answer.\n\nThe operations of terms, and their "
+            f"fields:\n{fields(TAXONOMY)}\n\nThe operations of processes, and "
+            f"their fields:\n{fields(PROCESSES)}",
+            Change,
+        ),
+        tool(
+            write_context,
+            "Write a context file, replacing the one at the path: AGENTS.md "
+            "(read on every turn), skills/<name>/SKILL.md and its "
+            "skills/<name>/references/<file>.md (procedures for kinds of "
+            "questions), policies/<file>.md (rules every answer follows; a "
+            "Data owner's alone) or guides/<file>.md (how the organisation "
+            "works). Paths are lower case. A SKILL.md starts with front matter "
+            "between --- lines: name: <the skill's directory> and description: "
+            "when to use it. /context/ shows the change once the next copy of "
+            "the ontology is built, in about a minute. Write the whole file.",
+        ),
+        tool(delete_context, "Delete the context file at the path."),
         tool(
             search_ontology,
             "Find terms, tables, columns and suggested questions by words in "

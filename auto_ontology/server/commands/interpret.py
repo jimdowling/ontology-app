@@ -1265,6 +1265,15 @@ operations, and the fields each uses:
 }
 
 #: What a refusal says the view takes, so that the next command can be one.
+_FIELDS = "The operations, and the fields each uses:\n"
+
+
+def fields(tab: str) -> str:
+    """What each operation of the view ``tab`` takes, as the view's model is
+    told it."""
+    return _RULES[tab].partition(_FIELDS)[2]
+
+
 _TAKES = {
     TAXONOMY: (
         "This view takes: add, rename, define or remove a Term, add or remove "

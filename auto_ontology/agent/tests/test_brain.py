@@ -21,12 +21,18 @@ from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 
 from auto_ontology.agent import brain as brains
-from auto_ontology.agent import link
+from auto_ontology.agent import link, tools
 from auto_ontology.agent import turn as turns
 from auto_ontology.agent.app import think
 from auto_ontology.agent.brain import Brain
 from auto_ontology.agent.engine import Engine, EngineError, conversation_of
-from auto_ontology.agent.sources import GENERAL, Cited, Sources, unsigned
+from auto_ontology.agent.sources import (
+    GENERAL,
+    POLICY_OR_GENERAL,
+    Cited,
+    Sources,
+    unsigned,
+)
 
 MESSAGE = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
@@ -190,7 +196,13 @@ def test_a_question_about_the_data_is_planned_by_the_app_and_links_its_answer(
     )
     assert turns.REFERENCE.search(link_to).group("message") == MESSAGE
     assert app.sent[0][1]["question"] == "How many orders?"
-    assert reply.metadata["ontology"]["metrics"] == ["order_count"]
+    kept = reply.metadata["ontology"]
+    assert kept["metrics"] == ["order_count"]
+    assert (kept["kind"], kept["rows"], kept["message_id"]) == (
+        "metric_query",
+        1,
+        MESSAGE,
+    )
 
 
 def test_a_figure_no_tool_gave_is_named(ask) -> None:
@@ -218,6 +230,47 @@ def test_what_the_app_refuses_is_told_to_the_model_and_is_no_source(ask) -> None
     _, reply = ask(model, app)
 
     assert reply.text == f"No.\n\n*{GENERAL}*"
+
+
+def test_a_change_the_agent_makes_is_listed_after_the_answer(ask) -> None:
+    app = _App(
+        agent_operations=httpx.Response(
+            200,
+            json={
+                "data": {
+                    "done": ["Set the other names of Backorder"],
+                    "skipped": [],
+                    "generation": 7,
+                }
+            },
+        )
+    )
+    change = {
+        "reason": "the member gave Backorder another name",
+        "synonyms": [{"term": "Backorder", "synonyms": ["back order"]}],
+    }
+    model = [_calls(("change_ontology", change)), AIMessage("Done.")]
+
+    _, reply = ask(model, app)
+
+    assert reply.text == (
+        "Done.\n\n*From the ontology.*\n\n*Changed in the ontology (generation 7): "
+        "Set the other names of Backorder.*"
+    )
+    (sent,) = [body for name, body in app.sent if name == "agent_operations"]
+    assert sent == {**change, "terms": [], "processes": [], "acronyms": []}
+    assert unsigned(reply.text) == "Done."
+
+
+def test_the_change_tool_tells_the_fields_of_each_operation(tmp_path: Path) -> None:
+    (change,) = [
+        tool
+        for tool in tools.build(Engine(tmp_path), "sara", Sources(), plan=None)
+        if tool.name == "change_ontology"
+    ]
+
+    assert "- add_step: process, position" in change.description
+    assert "- add_edge: relation, narrower, broader." in change.description
 
 
 def test_citations_of_several_answers_are_numbered_on(ask) -> None:
@@ -300,6 +353,16 @@ def test_the_model_sees_the_conversation_without_what_was_written_after_answers(
     assert "(:Term)-[:IS_A|PART_OF]->(:Term)" in str(system.content)
 
 
+def test_a_turn_of_many_steps_is_finished(ask) -> None:
+    """More steps of the graph than LangGraph's default limit of 25."""
+    model = [_calls(("ls", {"path": "/"})) for _ in range(30)]
+
+    _, reply = ask([*model, AIMessage("Done.")])
+
+    assert not reply.failed, reply.text
+    assert reply.text.startswith("Done.")
+
+
 def test_a_turn_that_goes_on_too_long_gives_up(ask, monkeypatch) -> None:
     monkeypatch.setattr(brains, "MODEL_CALLS", 3)
 
@@ -374,3 +437,122 @@ def test_only_what_may_become_a_mark_is_held_back() -> None:
 
     assert cited.take("Sales rose [") == "Sales rose"
     assert cited.take("see below]") == " [see below]"
+
+
+def _copy(root: Path) -> Path:
+    """A project copy as :mod:`auto_ontology.store.outline` leaves one."""
+    copy = root / "checkpoint-000000000003-v7-abc"
+    skill = copy / "context" / "skills" / "month-end"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: month-end\ndescription: Month-end close questions.\n---\n"
+        "Use the fiscal calendar.\n"
+    )
+    (copy / "context" / "AGENTS.md").write_text("Answer in Swedish.\n")
+    (copy / "context" / "policies").mkdir()
+    (copy / "context" / "policies" / "refunds.md").write_text("Refunds need a receipt.")
+    (copy / "views").mkdir()
+    (copy / "views" / "terms.md").write_text("## Backorder\n\nWaits for stock.\n")
+    return copy
+
+
+def test_a_turn_reads_the_newest_copys_context_and_views(tmp_path: Path, ask) -> None:
+    root = tmp_path / "copies"
+    _copy(root)
+    model = _Model(
+        script=[
+            _calls(("read_file", {"file_path": "/views/terms.md"})),
+            _calls(("read_file", {"file_path": "/context/skills/month-end/SKILL.md"})),
+            _calls(("write_file", {"file_path": "/views/terms.md", "content": "x"})),
+            AIMessage("Backorder waits for stock."),
+        ]
+    )
+
+    async def run() -> list[Any]:
+        return [
+            part
+            async for part in think(
+                Brain(model, copies=root),
+                Engine(tmp_path, transport=httpx.MockTransport(_App())),
+                "What is a backorder?",
+                member="sara",
+                thread="t-1",
+                steps=_Steps(),
+                show=_show,
+            )
+        ]
+
+    *_, reply = asyncio.run(run())
+
+    system = str(model.asked[0][0].content)
+    assert "month-end" in system and "Answer in Swedish." in system
+    assert "Refunds need a receipt." in system
+    assert reply.text.endswith(
+        "*From the ontology and the context files skills/month-end/SKILL.md.*"
+    )
+    refused = [m for m in model.asked[-1] if m.type == "tool"][-1].content
+    assert "permission denied" in refused
+    assert (
+        root / "checkpoint-000000000003-v7-abc" / "views" / "terms.md"
+    ).read_text() == ("## Backorder\n\nWaits for stock.\n")
+
+
+def test_an_answer_with_policies_in_the_prompt_and_no_tool_says_so(
+    tmp_path: Path,
+) -> None:
+    """The model may answer from a policy it was given without any tool."""
+    root = tmp_path / "copies"
+    _copy(root)
+
+    async def run() -> turns.Reply:
+        parts = [
+            part
+            async for part in think(
+                Brain(_Model(script=[AIMessage("No.")]), copies=root),
+                Engine(tmp_path, transport=httpx.MockTransport(_App())),
+                "May I refund 700?",
+                member="sara",
+                thread="t-1",
+                steps=_Steps(),
+                show=_show,
+            )
+        ]
+        return parts[-1]
+
+    reply = asyncio.run(run())
+
+    assert reply.text == f"No.\n\n*{POLICY_OR_GENERAL}*"
+    assert "worked_out" not in reply.metadata["ontology"]
+
+
+def test_policies_past_the_budget_are_named_to_be_read(
+    tmp_path: Path, monkeypatch
+) -> None:
+    context = _copy(tmp_path) / "context"
+    (context / "policies" / "zz-long.md").write_text("y" * 50)
+    monkeypatch.setattr(brains, "POLICY_CHARS", 40)
+
+    found = brains.policies(context)
+
+    assert "Refunds need a receipt." in found
+    assert "/context/policies/zz-long.md: read it before answering." in found
+    assert "y" * 50 not in found
+
+
+def test_a_context_file_the_agent_writes_is_posted_to_the_app(ask) -> None:
+    app = _App(context_file=httpx.Response(200, json={"data": {"path": "x"}}))
+    model = [
+        _calls(("write_context", {"path": "guides/returns.md", "body": "How."})),
+        AIMessage("Written."),
+    ]
+
+    _, reply = ask(model, app)
+
+    assert (
+        app.sent
+        == [
+            ("me", None),
+            ("context_file", {"path": "guides/returns.md", "body": "How."}),
+        ][1:]
+    )
+    assert "Wrote the context file guides/returns.md" in reply.text

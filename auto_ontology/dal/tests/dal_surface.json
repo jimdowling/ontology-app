@@ -61,6 +61,15 @@
     "term_taken": "(name: 'str', source: 'str', *, but: 'str | None' = None) -> 'bool'",
     "terms": "() -> 'list[dict[str, Any]]'"
   },
+  "context": {
+    "Refused": "class(ValueError)",
+    "check": "(path: 'str', body: 'str') -> 'str'",
+    "delete": "(path: 'str') -> 'bool'",
+    "files": "() -> 'list[dict[str, Any]]'",
+    "kind_of": "(path: 'str') -> 'str'",
+    "read": "(path: 'str') -> 'dict[str, Any] | None'",
+    "write": "(path: 'str', body: 'str', *, by: 'str | None') -> 'dict[str, Any]'"
+  },
   "custom_analyses": {
     "CustomAnalysisNameConflict": "class(Exception)",
     "count_custom_analyses": "(*, search: 'str | None' = None) -> 'int'",
@@ -387,7 +396,7 @@
     "semantic_layer_calculated": "() -> 'bool'",
     "term_is_in_scope": "(term_id: 'str', zone_ids: 'list[str] | None' = None, data_ids_by_zone: 'dict[str, set[str]] | None' = None) -> 'bool'",
     "term_origins": "(term_ids: 'Iterable[str]') -> 'dict[str, dict[str, Any]]'",
-    "update_term": "(term_id: 'str', *, name: 'str | None' = None, description: 'str | None' = None, name_certified: 'bool | None' = None, description_certified: 'bool | None' = None, owner_id: 'str | None' = None, set_owner: 'bool' = False, modified_by: 'str | None' = None, touch: 'bool' = False) -> 'dict[str, Any] | None'",
+    "update_term": "(term_id: 'str', *, name: 'str | None' = None, description: 'str | None' = None, name_certified: 'bool | None' = None, description_certified: 'bool | None' = None, owner_id: 'str | None' = None, set_owner: 'bool' = False, modified_by: 'str | None' = None, touch: 'bool' = False, synonyms: 'list[str] | None' = None) -> 'dict[str, Any] | None'",
     "upsert_table_term": "(name: 'str', description: 'str', table_id: 'str', synonyms: 'list[str] | None' = None, fallback_reason: 'str | None' = None) -> 'tuple[str, str] | None'"
   },
   "types": {

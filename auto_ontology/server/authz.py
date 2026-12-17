@@ -77,6 +77,9 @@ AGENT_PATHS = frozenset(
         "/api/custom-analyses/suggestions",
         "/api/graph/query",
         "/api/search/global-search",
+        "/api/agent/operations",
+        "/api/context",
+        "/api/context/file",
     }
 )
 

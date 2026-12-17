@@ -82,6 +82,11 @@ const LanguageSettingsPage = lazy(() =>
 		default: m.LanguageSettingsPage,
 	})),
 );
+const ContextSettingsPage = lazy(() =>
+	import('@/pages/settings/context/ContextSettingsPage').then((m) => ({
+		default: m.ContextSettingsPage,
+	})),
+);
 const CypherSettingsPage = lazy(() =>
 	import('@/pages/settings/cypher/CypherSettingsPage').then((m) => ({
 		default: m.CypherSettingsPage,
@@ -219,6 +224,14 @@ export const router = createHashRouter([
 							},
 							{ path: 'agent-settings', element: admin(<AgentSettingsPage />) },
 							{ path: 'language', element: admin(<LanguageSettingsPage />) },
+							{
+								path: 'context',
+								element: (
+									<RequirePermission permission={Permission.CatalogEdit}>
+										<ContextSettingsPage />
+									</RequirePermission>
+								),
+							},
 							{
 								path: 'cypher',
 								element: (

@@ -378,9 +378,10 @@ def test_the_procedures_that_read_are_called_at_any_depth(ask) -> None:
 def test_relate_itself_refuses_load_csv_and_has_no_option_for_it(
     tmp_path: Path,
 ) -> None:
-    """relate 1.5.0, without ``RELATE_LOAD_CSV_DIR``, reads no local or
+    """relate 1.7.0, without ``RELATE_LOAD_CSV_DIR``, reads no local or
     remote file; its ``connect`` takes no option for that or for
-    procedures, so :func:`query.check` refuses them too."""
+    procedures, so :func:`query.check` refuses them too. ``create`` says
+    whether the open may create the store."""
     relate.connect(str(tmp_path / "store")).close()
     db = relate.connect(str(tmp_path / "store"), read_only=True)
     try:
@@ -397,6 +398,7 @@ def test_relate_itself_refuses_load_csv_and_has_no_option_for_it(
         "namespace",
         "read_only",
         "preview",
+        "create",
     }
 
 
@@ -444,7 +446,7 @@ def test_relate_materialises_a_subquery_so_wrapping_bounds_nothing(
     tmp_path: Path,
 ) -> None:
     """Why the cap is a ``LIMIT`` appended and not the statement wrapped in
-    ``CALL () { ... } RETURN * LIMIT n``: relate 1.5.0 builds the whole
+    ``CALL () { ... } RETURN * LIMIT n``: relate 1.7.0 builds the whole
     subquery first, and refuses one whose ``RETURN`` is not aliased."""
     relate.connect(str(tmp_path / "store")).close()
     db = relate.connect(str(tmp_path / "store"), read_only=True)
@@ -615,7 +617,6 @@ def seen(tmp_path: Path) -> Iterator[_Seen]:
             "LIMIT 4000000 is above the 10 rows asked for",
         ),
         ("CALL db.labels()", "give a procedure call YIELD and RETURN"),
-        ("CALL () { UNWIND range(1, 10) AS n RETURN n }", "ends with RETURN"),
         ("MATCH (t:Term) RETURN t LIMIT $rows", "without a LIMIT of its own"),
     ],
 )
@@ -631,6 +632,18 @@ def test_a_statement_that_cannot_take_the_limit_is_refused_unrun(
         f"EXPLAIN\n{statement}\nLIMIT 11",
         f"EXPLAIN\n{statement}",
     ]
+
+
+def test_relate_refuses_a_subquery_that_answers_no_clause_after_it(
+    ask, seen: _Seen
+) -> None:
+    statement = "CALL () { UNWIND range(1, 10) AS n RETURN n }"
+
+    with pytest.raises(relate.ProgrammingError, match="must conclude with RETURN"):
+        query.run(seen, statement, None, 10)
+
+    assert all(s.startswith("EXPLAIN\n") for s in seen.statements)
+    assert ask(OWNER, statement).status_code == 400
 
 
 def test_a_statement_with_a_limit_of_its_own_within_the_rows_asked_runs_as_written(
@@ -676,6 +689,8 @@ KEYWORD_NAMED_UNIONS = [
         "RETURN {desk: 'wwi'} AS m UNION RETURN {desk: 'order'} AS m",
         "RETURN count(*) AS n /* the desk */ UNION ALL RETURN 2 AS n",
         "CALL () { RETURN 1 AS n } RETURN n UNION RETURN 2 AS n",
+        f"RETURN 1 AS n LIMIT 1 NEXT {FOUR_ROWS}",
+        f"CALL () {{ RETURN 1 AS n }} RETURN n LIMIT 1 NEXT {FOUR_ROWS}",
         *KEYWORD_NAMED_UNIONS,
         *(f"{union} LIMIT 1" for union in KEYWORD_NAMED_UNIONS),
     ],
@@ -703,6 +718,11 @@ def test_a_union_of_the_statements_own_branches_is_refused(
         (
             "CALL () { RETURN 'order' AS desk UNION ALL RETURN 'line' AS desk } "
             "RETURN desk ORDER BY desk",
+            [["line"], ["order"]],
+        ),
+        (
+            "CALL () { CALL () { RETURN 'order' AS desk UNION RETURN 'line' AS desk } "
+            "RETURN desk } RETURN desk ORDER BY desk",
             [["line"], ["order"]],
         ),
         ("UNWIND [2] AS union RETURN union AS n", [[2]]),
@@ -883,7 +903,7 @@ def test_a_variable_named_call_before_an_operator_and_a_parenthesis_runs(
 
 
 def test_only_a_limit_last_in_the_top_operators_details_caps_the_rows() -> None:
-    """relate 1.5.0 lists a grouping key named ``limit`` among the
+    """relate 1.7.0 lists a grouping key named ``limit`` among the
     operator's details, before ``aggregation``."""
     grouped = "3 item(s), keys: limit, skip, aggregation"
     assert not query._limited({"operator": "EagerAggregation", "details": grouped})

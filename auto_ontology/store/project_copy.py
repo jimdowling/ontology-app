@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING, Any
 
 import relate
 
-from auto_ontology.store import history, manifest
+from auto_ontology.store import history, manifest, outline
 from auto_ontology.store.files import CHECKPOINT_PREFIX, UPLOAD_PREFIX, copy_tree
 from auto_ontology.store.history import Head
 from auto_ontology.store.lineage import Counts, new_checkpoint_id
@@ -364,6 +364,22 @@ def reconcile(root: Path, accepted: Accepted, version: int) -> Path | None:
     return None if kept is None else root / f"{CHECKPOINT_PREFIX}{kept}"
 
 
+def _outline(stage: Path, *, system: str, generation: int) -> None:
+    """Write the copy's Markdown (:mod:`.outline`) into ``stage``, its closed
+    store. One that fails is logged and left out: the store is the copy, and
+    its readers go on without the files."""
+    try:
+        db = relate.connect(str(stage), read_only=True)
+        try:
+            outline.write(db, stage, system=system, generation=generation)
+        finally:
+            db.close()
+    except Exception:
+        logger.exception("The copy of generation %s holds no Markdown", generation)
+        for name in (outline.VIEWS, outline.CONTEXT):
+            shutil.rmtree(stage / name, ignore_errors=True)
+
+
 def _place(incoming: Path, target: Path) -> bool:
     """Rename the complete upload ``incoming`` to ``target``; returns False,
     and leaves ``target`` as it is, when another builder's complete copy of
@@ -403,6 +419,7 @@ def _build(
             counts = filtered(checkpoint, stage, allowlist)
         else:
             counts = read(lambda db: _filtered_from(db, stage, allowlist))
+        _outline(stage, system=system, generation=head.generation)
         source, _ = manifest.read(checkpoint)
         document = manifest.Manifest(
             system=system,

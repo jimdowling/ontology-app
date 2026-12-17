@@ -263,10 +263,10 @@ def _state(
     the document; ``removing``
     when no entry covers it any more, or its file is gone, which the next
     run takes out; ``failed`` when it could not be read; ``pending`` while
-    a glossary or guide waits for its statements to be extracted from its
+    a glossary, guide or policy waits for its statements to be extracted from its
     passages as they are now; ``indexed`` otherwise."""
     from auto_ontology.documents.extract import EXTRACTION_VERSION
-    from auto_ontology.documents.items import GLOSSARY, GUIDE
+    from auto_ontology.documents.items import EXTRACTED_KINDS
     from auto_ontology.documents.sources import entry_of
     from auto_ontology.jobs.documents import extraction_key
 
@@ -277,7 +277,7 @@ def _state(
     if row.status != "read":
         return "failed"
     kinds = tuple(kind for kind in row.kinds.split(",") if kind)
-    if not {GLOSSARY, GUIDE} & set(kinds):
+    if not EXTRACTED_KINDS & set(kinds):
         return "indexed"
     if extracted == (extraction_key(row), EXTRACTION_VERSION, kinds):
         return "indexed"
