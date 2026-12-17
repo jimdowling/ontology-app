@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from auto_ontology.agent import link
 from auto_ontology.dal import commands as dal
@@ -74,6 +75,8 @@ def test_the_agents_changes_are_one_generation(
     client: TestClient, app_graph: AppGraph
 ) -> None:
     before = _generation(app_graph)
+    (backorder,) = [t for t in _read(app_graph, dal.terms) if t["name"] == "Backorder"]
+    assert backorder["synonyms"], "the fixture's Backorder has other names to keep"
 
     written = _changed(
         client,
@@ -82,7 +85,7 @@ def test_the_agents_changes_are_one_generation(
             {"op": "add_step", "process": "Picking", "text": "Seal the box."},
             {"op": "add_rule", "process": "Picking", "text": "Seal every box."},
         ],
-        synonyms=[{"term": "restorder", "synonyms": ["back order"]}],
+        synonyms=[{"term": "restorder", "add": ["back order"]}],
         acronyms=[{"name": "SKU", "description": "Stock keeping unit."}],
     )
 
@@ -93,7 +96,7 @@ def test_the_agents_changes_are_one_generation(
     assert data["generation"] == before + 1 == _generation(app_graph)
     terms = {t["name"]: t for t in _read(app_graph, dal.terms)}
     assert "Short pick" in terms
-    assert terms["Backorder"]["synonyms"] == ["back order"]
+    assert terms["Backorder"]["synonyms"] == [*backorder["synonyms"], "back order"]
     assert _read(app_graph, lambda: settings_dal.find_acronym("SKU")) is not None
     (picking,) = [p for p in _read(app_graph, dal.processes) if p["name"] == "Picking"]
     assert picking["steps"][-1]["text"] == "Seal the box."
@@ -141,3 +144,13 @@ def test_a_member_who_may_not_edit_changes_nothing_through_the_agent(
 
 def test_a_call_that_asks_nothing_is_refused(client: TestClient) -> None:
     assert _changed(client).status_code == 422
+
+
+def test_other_names_are_added_beside_those_of_the_term_and_taken_by_name() -> None:
+    edit = operations.Synonyms(
+        term="Backorder", add=["back order", "Late line"], remove=["RESTORDER"]
+    )
+
+    assert edit.applied(["restorder", "late line"]) == ["late line", "back order"]
+    with pytest.raises(ValidationError):
+        operations.Synonyms(term="Backorder")

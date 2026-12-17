@@ -238,7 +238,7 @@ def test_a_change_the_agent_makes_is_listed_after_the_answer(ask) -> None:
             200,
             json={
                 "data": {
-                    "done": ["Set the other names of Backorder"],
+                    "done": ["Changed the other names of Backorder"],
                     "skipped": [],
                     "generation": 7,
                 }
@@ -247,7 +247,7 @@ def test_a_change_the_agent_makes_is_listed_after_the_answer(ask) -> None:
     )
     change = {
         "reason": "the member gave Backorder another name",
-        "synonyms": [{"term": "Backorder", "synonyms": ["back order"]}],
+        "synonyms": [{"term": "Backorder", "add": ["back order"]}],
     }
     model = [_calls(("change_ontology", change)), AIMessage("Done.")]
 
@@ -255,10 +255,16 @@ def test_a_change_the_agent_makes_is_listed_after_the_answer(ask) -> None:
 
     assert reply.text == (
         "Done.\n\n*From the ontology.*\n\n*Changed in the ontology (generation 7): "
-        "Set the other names of Backorder.*"
+        "Changed the other names of Backorder.*"
     )
     (sent,) = [body for name, body in app.sent if name == "agent_operations"]
-    assert sent == {**change, "terms": [], "processes": [], "acronyms": []}
+    assert sent == {
+        **change,
+        "synonyms": [{"term": "Backorder", "add": ["back order"], "remove": []}],
+        "terms": [],
+        "processes": [],
+        "acronyms": [],
+    }
     assert unsigned(reply.text) == "Done."
 
 

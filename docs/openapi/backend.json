@@ -8340,13 +8340,22 @@
       },
       "Synonyms": {
         "properties": {
-          "synonyms": {
-            "description": "Every other name of the Term: they replace those it has.",
+          "add": {
+            "description": "Other names to give the Term, beside those it has.",
             "items": {
               "type": "string"
             },
             "maxItems": 50,
-            "title": "Synonyms",
+            "title": "Add",
+            "type": "array"
+          },
+          "remove": {
+            "description": "Other names of the Term to take away.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Remove",
             "type": "array"
           },
           "term": {
@@ -8358,8 +8367,7 @@
           }
         },
         "required": [
-          "term",
-          "synonyms"
+          "term"
         ],
         "title": "Synonyms",
         "type": "object"
@@ -10508,7 +10516,7 @@
     },
     "/api/agent/operations": {
       "post": {
-        "description": "Make the changes the body names, as the caller, in one write of the\nontology, published once: ``terms`` (Terms and their IS_A and PART_OF)\nand ``processes`` (processes, steps, roles, systems and business rules)\nas the operations of ``POST /api/commands/interpret``, ``synonyms`` (each\nreplaces a Term's other names) and new ``acronyms``.\n\nNames are resolved before anything is written, so a change cannot name\nwhat another of the same call adds. 422 with every name that matches\nnothing or several objects, for an acronym that exists, and above 200\nobjects changed; nothing is written then. ``done`` lists what was\nwritten and ``skipped`` what the graph does not allow, with the reason,\nas ``POST /api/commands/apply`` does; ``generation`` is the one that\nholds the changes, ``null`` when none was made.",
+        "description": "Make the changes the body names, as the caller, in one write of the\nontology, published once: ``terms`` (Terms and their IS_A and PART_OF)\nand ``processes`` (processes, steps, roles, systems and business rules)\nas the operations of ``POST /api/commands/interpret``, ``synonyms`` (other\nnames added to a Term or taken from it) and new ``acronyms``.\n\nNames are resolved before anything is written, so a change cannot name\nwhat another of the same call adds. 422 with every name that matches\nnothing or several objects, for an acronym that exists, and above 200\nobjects changed; nothing is written then. ``done`` lists what was\nwritten and ``skipped`` what the graph does not allow, with the reason,\nas ``POST /api/commands/apply`` does; ``generation`` is the one that\nholds the changes, ``null`` when none was made.",
         "operationId": "write_operations_api_agent_operations_post",
         "requestBody": {
           "content": {

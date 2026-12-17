@@ -40,10 +40,34 @@ router = APIRouter()
 
 class Synonyms(BaseModel):
     term: str = Field(min_length=1, max_length=200, description="The Term's name.")
-    synonyms: list[str] = Field(
+    add: list[str] = Field(
+        default_factory=list,
         max_length=50,
-        description="Every other name of the Term: they replace those it has.",
+        description="Other names to give the Term, beside those it has.",
     )
+    remove: list[str] = Field(
+        default_factory=list,
+        max_length=50,
+        description="Other names of the Term to take away.",
+    )
+
+    @model_validator(mode="after")
+    def _changes_something(self) -> Synonyms:
+        if not (self.add or self.remove):
+            raise ValueError("give the other names to add or to remove")
+        return self
+
+    def applied(self, synonyms: list[str]) -> list[str]:
+        """``synonyms`` with those of :attr:`add` it lacks after them, and
+        without those of :attr:`remove`, names compared as a command's are."""
+        gone = {name_key(name) for name in self.remove}
+        kept = [name for name in synonyms if name_key(name) not in gone]
+        known = {name_key(name) for name in kept}
+        for name in self.add:
+            if name.strip() and name_key(name) not in known | gone:
+                kept.append(name.strip())
+                known.add(name_key(name))
+        return kept
 
 
 class Acronym(BaseModel):
@@ -73,12 +97,12 @@ class AgentOperations(BaseModel):
         return self
 
 
-def _term(name: str, terms: list[dict[str, Any]]) -> str:
-    """The id of the Term the Terms list shows as ``name``, or else of the one
-    that has it as a synonym, as a command's names are found."""
+def _term(name: str, terms: list[dict[str, Any]]) -> dict[str, Any]:
+    """The Term the Terms list shows as ``name``, or else the one that has it
+    as a synonym, as a command's names are found."""
     key = name_key(name)
-    found = [term["id"] for term in terms if name_key(term["name"]) == key] or [
-        term["id"]
+    found = [term for term in terms if name_key(term["name"]) == key] or [
+        term
         for term in terms
         if key in {name_key(synonym) for synonym in term["synonyms"]}
     ]
@@ -107,8 +131,8 @@ def write_operations(request: Request, body: AgentOperations) -> dict[str, Any]:
     """Make the changes the body names, as the caller, in one write of the
     ontology, published once: ``terms`` (Terms and their IS_A and PART_OF)
     and ``processes`` (processes, steps, roles, systems and business rules)
-    as the operations of ``POST /api/commands/interpret``, ``synonyms`` (each
-    replaces a Term's other names) and new ``acronyms``.
+    as the operations of ``POST /api/commands/interpret``, ``synonyms`` (other
+    names added to a Term or taken from it) and new ``acronyms``.
 
     Names are resolved before anything is written, so a change cannot name
     what another of the same call adds. 422 with every name that matches
@@ -153,16 +177,19 @@ def write_operations(request: Request, body: AgentOperations) -> dict[str, Any]:
             skipped += outcome.skipped
         for term, edit in renamed:
             terms_dal.update_term(
-                term, synonyms=edit.synonyms, modified_by=member, touch=True
+                term["id"],
+                synonyms=edit.applied(term["synonyms"]),
+                modified_by=member,
+                touch=True,
             )
-            done.append(f"Set the other names of {edit.term}")
+            done.append(f"Changed the other names of {edit.term}")
         added = [
             settings_dal.create_acronym(a.name, a.description)["id"]
             for a in body.acronyms
         ]
         done += [f"Added the acronym {a.name}" for a in body.acronyms]
         if renamed or added:
-            terms = [term for term, _ in renamed]
+            terms = [term["id"] for term, _ in renamed]
             graph_binding.after_commit(lambda: _refresh_vectors(terms, added))
     generation = write.head.generation if write is not None and done else None
     return {"data": {"done": done, "skipped": skipped, "generation": generation}}
