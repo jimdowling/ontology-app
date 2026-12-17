@@ -20,9 +20,11 @@ import relate
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
+from auto_ontology.agent import link
 from auto_ontology.graph import reader
 from auto_ontology.hopsworks import identity
 from auto_ontology.server import authz, graph_binding
+from auto_ontology.server.agent_chat import service as agent_chat
 from auto_ontology.server.entities.tests.test_router import KEY, _signed
 from auto_ontology.server.graph import query
 from auto_ontology.server.graph import router as graph
@@ -1051,3 +1053,49 @@ def test_the_app_owner_is_the_member_whose_home_the_app_names(
     assert identity.app_owner() == "meb10000"
     monkeypatch.delenv(identity.HOME_ENV)
     assert identity.app_owner() is None
+
+
+def test_the_chat_agent_reads_the_served_graph_for_whoever_may_chat(
+    app: FastAPI, copied: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Data scientist reads it through the agent and not by themselves; an
+    Observer, who may not chat, reads nothing through the agent either."""
+    key = "ab" * 32
+    monkeypatch.setattr(agent_chat, "key", lambda: key)
+    client = TestClient(app)
+
+    def asked(who: str, **body: Any) -> Any:
+        return client.post(
+            "/api/graph/query",
+            json={"query": COUNT_RULES, **body},
+            headers=link.sign(who, key),
+        )
+
+    read = asked(SARA)
+    assert read.status_code == 200, read.text
+    assert (read.json()["store"], read.json()["rows"]) == ("graph", [[1]])
+    assert asked(SARA, store="copy").json()["rows"] == [[0]]
+
+    refused = asked(OLLE)
+    assert refused.status_code == 403
+    assert "cypher:query" in refused.json()["detail"]
+    assert asked("stranger").status_code == 403
+
+    forged = client.post(
+        "/api/graph/query",
+        json={"query": COUNT_RULES},
+        headers=link.sign(SARA, "cd" * 32),
+    )
+    assert forged.status_code == 401
+
+
+def test_the_chat_agents_signature_opens_no_other_graph_route(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = "ab" * 32
+    monkeypatch.setattr(agent_chat, "key", lambda: key)
+    client = TestClient(app)
+
+    for method, path in (("GET", "/api/graph/stores"), ("POST", "/api/graph/restore")):
+        refused = client.request(method, path, headers=link.sign(ANNA, key))
+        assert refused.status_code == 401, (path, refused.text)

@@ -1,0 +1,376 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
+# SPDX-License-Identifier: Apache-2.0
+
+"""A turn of the agent on its harness: a scripted model, the real deepagents
+agent, and the app faked at its HTTP routes."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import subprocess
+import sys
+from collections.abc import AsyncIterator, Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from langchain_core.outputs import ChatGenerationChunk, ChatResult
+
+from auto_ontology.agent import brain as brains
+from auto_ontology.agent import link
+from auto_ontology.agent import turn as turns
+from auto_ontology.agent.app import think
+from auto_ontology.agent.brain import Brain
+from auto_ontology.agent.engine import Engine, EngineError, conversation_of
+from auto_ontology.agent.sources import GENERAL, Cited, Sources, unsigned
+
+MESSAGE = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+
+class _Model(BaseChatModel):
+    """Answers with ``script`` in turn, and keeps what it was asked."""
+
+    script: list[Any]
+    asked: list[list[BaseMessage]] = []
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted"
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        return self
+
+    def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
+        raise NotImplementedError("the agent streams its model")
+
+    def _stream(
+        self, messages: list[BaseMessage], *args: Any, **kwargs: Any
+    ) -> Iterator[ChatGenerationChunk]:
+        self.asked.append(list(messages))
+        said = self.script.pop(0) if len(self.script) > 1 else self.script[0]
+        if isinstance(said, Exception):
+            raise said
+        calls = [
+            {
+                "name": c["name"],
+                "args": json.dumps(c["args"]),
+                "id": c["id"],
+                "index": i,
+            }
+            for i, c in enumerate(said.tool_calls)
+        ]
+        yield ChatGenerationChunk(
+            message=AIMessageChunk(content=said.content, tool_call_chunks=calls)
+        )
+
+
+def _calls(*calls: tuple[str, dict[str, Any]], says: str = "") -> AIMessage:
+    return AIMessage(
+        content=says,
+        tool_calls=[
+            {"name": name, "args": args, "id": f"call-{i}-{name}"}
+            for i, (name, args) in enumerate(calls)
+        ],
+    )
+
+
+def _planned(**answer: Any) -> httpx.Response:
+    sources = answer.pop("sources", None)
+    event = {"type": "result", "message_id": MESSAGE, "answer": answer}
+    if sources:
+        event["sources"] = sources
+    return httpx.Response(
+        200, content=f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n".encode()
+    )
+
+
+class _App:
+    """The app's routes the agent calls, with what it was sent."""
+
+    def __init__(self, **routes: Any) -> None:
+        self.routes = routes
+        self.sent: list[tuple[str, Any]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        name = request.url.path.removeprefix("/api/").replace("/", "_")
+        body = json.loads(request.content) if request.content else None
+        self.sent.append((name.replace("-", "_"), body))
+        found = self.routes[name.replace("-", "_")]
+        return found.pop(0) if isinstance(found, list) else found
+
+
+class _Steps:
+    async def open(self, opened: turns.Opened) -> None: ...
+
+    async def close(self, closed: turns.Closed) -> None: ...
+
+
+async def _show(events: AsyncIterator[dict[str, Any]]) -> AsyncIterator[str]:
+    """The text of the model, as the SDK's ``ctx.stream_langchain`` yields it."""
+    async for event in events:
+        if event["event"] == "on_chat_model_stream":
+            content = event["data"]["chunk"].content
+            if isinstance(content, str) and content:
+                yield content
+
+
+@pytest.fixture(autouse=True)
+def _own_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(brains.tempfile, "gettempdir", lambda: str(tmp_path / "pod"))
+
+
+@pytest.fixture
+def ask(tmp_path: Path) -> Callable[..., tuple[list[str], turns.Reply]]:
+    link.ensure_key(tmp_path)
+    link.write_address(
+        tmp_path, link.Address("http://app-svc:8080", "https://host/app/")
+    )
+
+    def asking(
+        script: list[Any], app: _App | None = None, question: str = "Q?", **more: Any
+    ) -> tuple[list[str], turns.Reply]:
+        async def run() -> list[Any]:
+            return [
+                part
+                async for part in think(
+                    Brain(_Model(script=script)),
+                    Engine(tmp_path, transport=httpx.MockTransport(app or _App())),
+                    question,
+                    member="sara",
+                    thread="t-1",
+                    steps=_Steps(),
+                    show=_show,
+                    **more,
+                )
+            ]
+
+        *said, reply = asyncio.run(run())
+        assert "".join(said) == reply.text
+        return said, reply
+
+    return asking
+
+
+def test_an_answer_with_no_tool_is_general_knowledge(ask) -> None:
+    _, reply = ask([AIMessage("Churn is usually 5% of customers lost in a month.")])
+
+    assert reply.text.endswith(f"\n\n*{GENERAL}*")
+    assert reply.metadata["ontology"]["source"] == GENERAL
+    assert not reply.failed
+
+
+def test_a_question_about_the_data_is_planned_by_the_app_and_links_its_answer(
+    ask,
+) -> None:
+    app = _App(
+        chat_completions=_planned(
+            response="There were 1,204 orders.",
+            semantic_query={
+                "kind": "metric_query",
+                "request": {"metrics": ["order_count"]},
+                "rows": 1,
+            },
+            sql_response_from_db=['[{"order_count": 1204}]'],
+        )
+    )
+    model = [
+        _calls(("ask_data", {"question": "How many orders?"}), says="Checking."),
+        AIMessage("You had 1,204 orders."),
+    ]
+
+    _, reply = ask(model, app)
+
+    link_to = reply.text.rpartition("\n\n")[2]
+    assert reply.text.startswith(
+        "Checking.\n\nYou had 1,204 orders.\n\n*From your data (order_count).*\n\n"
+    )
+    assert turns.REFERENCE.search(link_to).group("message") == MESSAGE
+    assert app.sent[0][1]["question"] == "How many orders?"
+    assert reply.metadata["ontology"]["metrics"] == ["order_count"]
+
+
+def test_a_figure_no_tool_gave_is_named(ask) -> None:
+    app = _App(
+        graph_query=httpx.Response(
+            200, json={"columns": ["n"], "rows": [[14]], "truncated": False}
+        )
+    )
+    model = [
+        _calls(("cypher", {"query": "MATCH (t:Term) RETURN count(t) AS n"})),
+        AIMessage("There are 14 terms, up 37% on last year, for 2 reasons."),
+    ]
+
+    _, reply = ask(model, app)
+
+    assert "*From the ontology.*\n\n*Worked out by the model" in reply.text
+    assert reply.metadata["ontology"]["worked_out"] == ["37%"]
+    assert app.sent[0][1]["store"] == "graph"
+
+
+def test_what_the_app_refuses_is_told_to_the_model_and_is_no_source(ask) -> None:
+    app = _App(graph_query=httpx.Response(400, json={"detail": "no label Trem"}))
+    model = [_calls(("cypher", {"query": "MATCH (t:Trem) RETURN t"})), AIMessage("No.")]
+
+    _, reply = ask(model, app)
+
+    assert reply.text == f"No.\n\n*{GENERAL}*"
+
+
+def test_citations_of_several_answers_are_numbered_on(ask) -> None:
+    def cited(name: str) -> httpx.Response:
+        return _planned(
+            response=f"As {name} says [1].",
+            semantic_query={"kind": "document"},
+            sources={"passages": [{"number": 1, "name": name, "quote": "q"}]},
+        )
+
+    app = _App(chat_completions=[cited("a.pdf"), cited("b.pdf")])
+    model = [
+        _calls(("ask_data", {"question": "a?"})),
+        _calls(("ask_data", {"question": "b?"})),
+        AIMessage("Both [1][2]."),
+    ]
+
+    _, reply = ask(model, app)
+
+    assert [(c["number"], c["title"]) for c in reply.citations] == [
+        (1, "a.pdf"),
+        (2, "b.pdf"),
+    ]
+    assert "*From your documents.*" in reply.text
+
+
+def test_the_shell_runs_in_the_conversations_directory(ask, tmp_path: Path) -> None:
+    model = [
+        _calls(("write_file", {"file_path": "/n.txt", "content": "forty-two"})),
+        _calls(("execute", {"command": "cat n.txt && pwd"})),
+        AIMessage("Done."),
+    ]
+
+    _, reply = ask(model)
+
+    assert "*From commands the agent ran.*" in reply.text
+    assert (brains.workplace("t-1") / "n.txt").read_text() == "forty-two"
+    assert brains.workplace("t-1") != brains.workplace("t-2")
+
+
+def test_a_subagents_words_are_not_the_reply(ask) -> None:
+    model = [
+        _calls(
+            ("task", {"description": "look", "subagent_type": "general-purpose"}),
+        ),
+        AIMessage("The subagent's report."),
+        AIMessage("The answer."),
+    ]
+
+    said, _ = ask(model)
+
+    assert "The answer." in said
+    assert "The subagent's report." not in said
+
+
+def test_the_model_sees_the_conversation_without_what_was_written_after_answers(
+    ask,
+) -> None:
+    earlier = "It is 12.\n\n*From your data (a_b).*\n\n" + turns.reference(
+        "https://host/app/", conversation_of("t"), MESSAGE
+    )
+    model = _Model(script=[AIMessage("Still 12.")])
+
+    async def run() -> None:
+        events = Brain(model).events(
+            [{"role": "assistant", "content": unsigned(earlier)}],
+            tools=[],
+            sources=Sources(),
+            thread="t",
+            about="The member prefers Swedish.",
+        )
+        async for _ in events:
+            pass
+
+    asyncio.run(run())
+
+    system, answered = model.asked[0][0], model.asked[0][1]
+    assert answered.content == "It is 12."
+    assert "The member prefers Swedish." in str(system.content)
+    assert "(:Term)-[:IS_A|PART_OF]->(:Term)" in str(system.content)
+
+
+def test_a_turn_that_goes_on_too_long_gives_up(ask, monkeypatch) -> None:
+    monkeypatch.setattr(brains, "MODEL_CALLS", 3)
+
+    _, reply = ask([_calls(("ls", {"path": "/"}))])
+
+    assert reply.failed
+    assert reply.text == brains.GAVE_UP
+
+
+def test_a_model_that_fails_is_tried_again_then_said(ask, monkeypatch) -> None:
+    monkeypatch.setattr(brains, "MODEL_RETRIES", 0)
+
+    _, reply = ask([RuntimeError("secret detail")])
+
+    assert reply.failed
+    assert "RuntimeError" in reply.text and "secret detail" not in reply.text
+
+
+def test_who_may_chat_is_asked_of_the_app(tmp_path: Path) -> None:
+    link.ensure_key(tmp_path)
+    link.write_address(tmp_path, link.Address("http://app", None))
+
+    def may(answer: httpx.Response) -> bool:
+        engine = Engine(tmp_path, transport=httpx.MockTransport(_App(me=answer)))
+        return asyncio.run(engine.may_chat("olle"))
+
+    assert may(httpx.Response(200, json={"permissions": ["chat:use"]}))
+    assert not may(httpx.Response(200, json={"permissions": ["catalog:read"]}))
+    with pytest.raises(EngineError, match="not a member"):
+        may(httpx.Response(403, json={"detail": "x is not a member of this project"}))
+
+
+def test_loading_the_agent_reads_no_model_settings() -> None:
+    """``llm_invoke`` reads them as it loads, so nothing may load it before
+    ``Brain.load`` has set them."""
+    script = (
+        "import sys, auto_ontology.agent.app;"
+        "sys.exit('auto_ontology.utils.llm_invoke' in sys.modules)"
+    )
+    assert subprocess.run([sys.executable, "-c", script]).returncode == 0
+
+
+def _written(sources: Sources, *parts: str) -> str:
+    cited = Cited(sources)
+    return "".join([*(cited.take(part) for part in parts), cited.rest()])
+
+
+def test_a_mark_that_cites_nothing_is_not_written() -> None:
+    sources = Sources(citations=[{"number": 2}])
+
+    parts = ("Up 5%", " [", "1", "], as ", "said [1]", "[2", "]. End [3]")
+    assert _written(sources, *parts) == "Up 5%, as said [2]. End"
+    assert _written(sources, *"Up 5% [1], as said [1][2].") == "Up 5%, as said [2]."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Take rows[0], then rows[0][1].",
+        "Use `x = [1]` here.",
+        "```python\nx = [1]\nprint(x [0])\n```\nDone.",
+        "See [the guide] and [x](http://a/b).",
+    ],
+)
+def test_code_and_indexes_are_written_as_they_are(text: str) -> None:
+    assert _written(Sources(), text) == text
+    assert _written(Sources(), *text) == text
+
+
+def test_only_what_may_become_a_mark_is_held_back() -> None:
+    cited = Cited(Sources())
+
+    assert cited.take("Sales rose [") == "Sales rose"
+    assert cited.take("see below]") == " [see below]"

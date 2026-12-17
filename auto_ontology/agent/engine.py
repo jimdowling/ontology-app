@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 # SPDX-License-Identifier: Apache-2.0
 
-"""The app's chat, asked by the agent for a member.
+"""The app, asked by the agent for a member.
 
-One question is one ``POST /api/chat/completions`` of the app, signed for
-the member (:mod:`.link`); the reply is the app's server-sent events, read
-here into the dicts the app's own page reads. The conversation is the app's:
+Every request is signed for the member (:mod:`.link`). :meth:`Engine.call`
+is one of the app's JSON routes. One question to the app's chat is one
+``POST /api/chat/completions``; the reply is the app's server-sent events,
+read here into the dicts the app's own page reads. The conversation is the app's:
 a UUID made from the agent's conversation id names it, so the app plans each
 question with the turns it kept of that conversation, and keeps the answer
 with the rows it showed.
@@ -28,6 +29,10 @@ _CONVERSATIONS = uuid.UUID("6f1d5c0e-3b0a-5d43-9c1e-5a8f0d6f4b21")
 #: What the app records as where a question came from.
 SOURCE = "agent"
 _DONE = "[DONE]"
+#: The permission a member needs for the app's chat, and so for the agent.
+CHAT = "chat:use"
+#: Seconds a JSON route has to answer: the Cypher route stops a statement at 10.
+_CALL_SECONDS = 30.0
 #: Seconds without a byte from the app before a question is given up. The
 #: app's stream sends a ping every 0.25 s; the margin is for what comes
 #: before the stream, where the app may start a chat worker.
@@ -94,6 +99,30 @@ class Engine:
             transport=self._transport,
             trust_env=False,
         )
+
+    async def call(
+        self, method: str, path: str, *, member: str, body: Any = None
+    ) -> Any:
+        """The JSON ``path`` answers ``member``. Raises :class:`EngineError`,
+        with the app's reason, when it is not reached or refuses."""
+        async with self._client(member) as client:
+            try:
+                response = await client.request(
+                    method, path, json=body, timeout=_CALL_SECONDS
+                )
+            except httpx.HTTPError as error:
+                raise EngineError(_NOT_RUNNING) from error
+        if response.status_code >= 400:
+            raise EngineError(
+                _detail(response.content, response.status_code), response.status_code
+            )
+        return response.json()
+
+    async def may_chat(self, member: str) -> bool:
+        """Whether the app lets ``member`` chat. Raises :class:`EngineError`
+        when it cannot be asked or does not know the member."""
+        found = await self.call("GET", "/api/me", member=member)
+        return CHAT in (found.get("permissions") or ())
 
     async def ask(
         self, question: str, *, member: str, conversation: uuid.UUID

@@ -48,6 +48,7 @@ dependencies = [
     "openpyxl==3.1.5",
     "pypdfium2==5.15.2",
     "python-pptx==1.0.2",
+    "deepagents>=0.7.32,<0.8",
 ]
 
 [project.optional-dependencies]

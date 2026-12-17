@@ -26,6 +26,9 @@ member, or ``None`` for an account that is no longer one.
 The system's chat agent asks for a member with its own signature
 (:mod:`auto_ontology.agent.link`), which is taken on :data:`AGENT_PATHS` only:
 there the member the agent names is the caller, with their own project role.
+A member who may chat reads the served graph through the agent whatever their
+role (HWORKS-3744): :func:`permissions_for` adds ``cypher:query`` to what they
+hold, for the agent's requests alone.
 
 For local runs without the proxy, ``ONTOLOGY_DEV_USER`` (and optionally
 ``ONTOLOGY_DEV_ROLE``, default ``admin``) names the caller; it is refused when
@@ -63,13 +66,17 @@ logger = logging.getLogger(__name__)
 #: Paths answered without a caller: the readiness and liveness probes.
 OPEN_PATHS = frozenset({"/health", "/api/health", "/api/health/live"})
 
-#: What the system's chat agent may ask for a member: a question, its stop,
-#: and the questions the chat page starts from.
+#: What the system's chat agent may ask for a member: who they are, a
+#: question, its stop, the questions the chat page starts from, and the reads
+#: of its tools.
 AGENT_PATHS = frozenset(
     {
+        "/api/me",
         "/api/chat/completions",
         "/api/chat/cancel",
         "/api/custom-analyses/suggestions",
+        "/api/graph/query",
+        "/api/search/global-search",
     }
 )
 
@@ -174,9 +181,12 @@ class IdentityMiddleware(BaseHTTPMiddleware):
         if request.url.path in OPEN_PATHS:
             return await call_next(request)
         caller = _dev_caller()
+        request.state.by_agent = False
         if caller is None:
             try:
-                caller = _agent_caller(request) or caller_from(request.headers)
+                caller = _agent_caller(request)
+                request.state.by_agent = caller is not None
+                caller = caller or caller_from(request.headers)
             except IdentityError as exc:
                 logger.warning(
                     "Refused %s %s: %s", request.method, request.url.path, exc
@@ -203,6 +213,11 @@ class IdentityMiddleware(BaseHTTPMiddleware):
         return JSONResponse(payload, status_code=response.status_code, headers=headers)
 
 
+def by_agent(request: Request) -> bool:
+    """Whether the system's chat agent asks, for the member who is the caller."""
+    return getattr(request.state, "by_agent", False)
+
+
 def current_caller(request: Request) -> Caller:
     """The verified caller. Raises 401 when the middleware set none."""
     caller = getattr(request.state, "caller", None)
@@ -226,6 +241,15 @@ def permissions_of(caller: Caller) -> list[str]:
     owner = app_owner()
     if owner is not None and caller.username == owner:
         found += [p for p in OWNER_PERMISSIONS if p not in found]
+    return found
+
+
+def permissions_for(request: Request) -> list[str]:
+    """What the caller holds for this request: :func:`permissions_of`, and
+    ``cypher:query`` when the agent asks for a member who may chat."""
+    found = permissions_of(current_caller(request))
+    if by_agent(request) and "chat:use" in found and "cypher:query" not in found:
+        found.append("cypher:query")
     return found
 
 
@@ -259,7 +283,7 @@ def authorize(request: Request) -> None:
         if caller.role != "admin":
             raise HTTPException(status_code=403, detail="Admins only")
         return
-    granted = set(permissions_of(caller))
+    granted = set(permissions_for(request))
     missing = sorted(required - granted)
     if missing:
         raise HTTPException(

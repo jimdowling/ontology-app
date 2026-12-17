@@ -4,12 +4,17 @@
 """The system's chat agent, as a Hopsworks agent deployment serves it.
 
 :func:`build_app` makes the ``AgentApp`` of the Hopsworks agent SDK. One
-handler serves AG-UI (``/v1/run``), ``/v1/chat`` and A2A: it asks the app's
-chat for whoever is chatting (:mod:`.engine`) and streams what comes back
-(:mod:`.turn`). The SDK keeps the conversation's memory as the deployment's
-policy says, traces every turn and records the feedback given on it; each
-step of the app's chat is a span of the turn's trace, and so a tool call in
-the chat page.
+handler serves AG-UI (``/v1/run``), ``/v1/chat`` and A2A. A turn of a member
+the app lets chat is :func:`think`: the system's model works on the question
+with its tools (:mod:`.brain`), of which the app's chat (:mod:`.engine`,
+:mod:`.turn`) is the one for the data. The answer ends with where it came from
+(:mod:`.sources`). Until the model can be reached, a turn is the app's chat
+alone (:func:`run_turn`).
+
+The SDK keeps the conversation's memory as the deployment's policy says,
+traces every turn and records the feedback given on it; each tool call, and
+each step of the app's chat, is a span of the turn's trace, and so a tool call
+in the chat page.
 
 The deployment's entry script is two lines::
 
@@ -23,13 +28,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
 from auto_ontology.agent import link
+from auto_ontology.agent import tools as own_tools
 from auto_ontology.agent import turn as turns
+from auto_ontology.agent.brain import Brain, GaveUp
 from auto_ontology.agent.engine import Engine, EngineError, conversation_of
+from auto_ontology.agent.sources import Cited, Sources, unsigned
 
 logger = logging.getLogger("ontology_agent")
 
@@ -40,7 +48,16 @@ _NO_MEMBER = (
     "I answer for a member of this project, and this conversation names none. "
     "Open the chat from the ontology app in Hopsworks."
 )
+_MAY_NOT_CHAT = (
+    "Your role in this project does not let you chat with its ontology. Ask a "
+    "Data owner of the project for the Data scientist role."
+)
+_NO_ANSWER = "The model gave no answer. Ask the question again."
 _SPAN_KIND = "openinference.span.kind"
+
+#: Shows the events of a turn's tool calls and yields the text of its model,
+#: as ``ctx.stream_langchain`` of the SDK does.
+Show = Callable[[AsyncIterator[dict[str, Any]]], AsyncIterator[str]]
 
 
 def system_directory(system: str) -> Path:
@@ -127,6 +144,126 @@ async def run_turn(
             await asyncio.shield(chat.stop(member=member, conversation=conversation))
 
 
+async def think(
+    brain: Brain,
+    chat: Engine,
+    question: str,
+    *,
+    member: str,
+    thread: str,
+    steps: Steps,
+    show: Show,
+    history: Sequence[dict[str, str]] = (),
+    about: str = "",
+) -> AsyncIterator[str | turns.Reply]:
+    """One question of ``member``, worked on by ``brain``: the reply's text as
+    it is written, then the whole :class:`~.turn.Reply`.
+
+    After the model's words come where they came from, the figures no tool
+    gave, and last the links to the answers the app kept: the chat page shows
+    the result of a reply that ends with such a link.
+    """
+    sources = Sources()
+    earlier = [
+        {"role": turn["role"], "content": unsigned(turn["content"])} for turn in history
+    ]
+
+    async def plan(asked: str) -> turns.Reply:
+        async for part in run_turn(
+            chat, asked, member=member, thread=thread, steps=steps
+        ):
+            if isinstance(part, turns.Reply):
+                return part
+        raise EngineError(_NO_ANSWER)
+
+    said: list[str] = []
+    speaks_again = False
+
+    async def watched() -> AsyncIterator[dict[str, Any]]:
+        nonlocal speaks_again
+        async for event in brain.events(
+            [*earlier, {"role": "user", "content": question}],
+            tools=own_tools.build(chat, member, sources, plan=plan),
+            sources=sources,
+            thread=thread,
+            about=about,
+        ):
+            if event.get("event") == "on_chat_model_start":
+                speaks_again = True
+            yield event
+
+    failure = ""
+    cited = Cited(sources)
+    try:
+        async for text in show(watched()):
+            if speaks_again and said:
+                text = f"{cited.rest()}\n\n{text}"
+            speaks_again = False
+            if text := cited.take(text):
+                said.append(text)
+                yield text
+        if text := cited.rest():
+            said.append(text)
+            yield text
+    except GaveUp as error:
+        failure = str(error)
+    except Exception as error:
+        logger.exception("A turn failed")
+        failure = (
+            f"The system's model did not answer ({type(error).__name__}). The "
+            "agent's log says why."
+        )
+    if not failure and not "".join(said).strip():
+        failure = _NO_ANSWER
+
+    answer = "".join(said)
+    figures = sources.worked_out(
+        answer, [question, about, *(turn["content"] for turn in earlier)]
+    )
+    closing = [failure] if failure else sources.signature(figures)
+    tail = "\n\n".join([*closing, *sources.links])
+    if said:
+        tail = f"\n\n{tail}"
+    yield tail
+    used = {
+        "conversation_id": str(conversation_of(thread)),
+        "source": None if failure else sources.label(),
+        "metrics": sources.metrics or None,
+        "context_files": sources.files or None,
+        "worked_out": figures or None,
+        "failed": bool(failure) or None,
+    }
+    yield turns.Reply(
+        text=answer + tail,
+        citations=sources.citations,
+        metadata={"ontology": {k: v for k, v in used.items() if v is not None}},
+        failed=bool(failure),
+    )
+
+
+class _Minds:
+    """The system's :class:`~.brain.Brain`, loaded by the first turn that
+    can, and none while its model cannot be reached."""
+
+    def __init__(self, directory: Path, brain: Brain | None) -> None:
+        self._directory = directory
+        self._brain = brain
+        self._loading = asyncio.Lock()
+
+    async def get(self) -> Brain | None:
+        async with self._loading:
+            if self._brain is None:
+                try:
+                    self._brain = await asyncio.to_thread(Brain.load, self._directory)
+                except Exception:
+                    logger.warning(
+                        "The system's model is not available: the app's chat "
+                        "answers this turn alone",
+                        exc_info=True,
+                    )
+            return self._brain
+
+
 class _Shown:
     """A turn's steps as spans of its trace, which the SDK shows as tool
     calls; as the SDK's own step events where tracing is off."""
@@ -182,23 +319,26 @@ class _Shown:
         self._spans.clear()
 
 
-def build_app(system: str, *, engine: Engine | None = None) -> Any:
+def build_app(
+    system: str, *, engine: Engine | None = None, brain: Brain | None = None
+) -> Any:
     """The ``AgentApp`` of the system ``system``: its directory's name in the
     owner's home, or the directory's absolute path."""
     from hopsworks_agents.protocol import AgentApp, AgentResponse
 
     directory = system_directory(system)
     chat = engine or Engine(directory)
+    minds = _Minds(directory, brain)
     announce(directory)
     agent_app = AgentApp(
         name=f"{directory.name} ontology",
         description=(
             "Answers questions about the project's data from its ontology: the "
             "metrics and definitions of its semantic layer, and the documents "
-            "that describe them."
+            "that describe them. Answers general questions too, and says which "
+            "an answer is."
         ),
-        # The steps are its own spans, which no framework instrumentation makes.
-        framework="custom",
+        framework="langgraph",
         # No memory= here: the deployment's policy configures it.
         welcome_message="Ask a question about your data.",
         tool_events=True,
@@ -211,15 +351,35 @@ def build_app(system: str, *, engine: Engine | None = None) -> Any:
             yield AgentResponse.text(_NO_MEMBER)
             return
         question = (request.text or "").strip()
-        shown = _Shown(provider, ctx, question)
+        # The harness answers without the app, whose routes refuse a member
+        # who may not chat.
         try:
-            async for part in run_turn(
+            allowed = await chat.may_chat(ctx.subject)
+        except EngineError as error:
+            yield AgentResponse.text(
+                str(error), metadata={"ontology": {"failed": True}}
+            )
+            return
+        if not allowed:
+            yield AgentResponse.text(_MAY_NOT_CHAT)
+            return
+        brain = await minds.get()
+        shown = _Shown(provider, ctx, question)
+        asked = {"member": ctx.subject, "thread": ctx.conversation_id, "steps": shown}
+        if brain is None:
+            parts = run_turn(chat, question, **asked)
+        else:
+            parts = think(
+                brain,
                 chat,
                 question,
-                member=ctx.subject,
-                thread=ctx.conversation_id,
-                steps=shown,
-            ):
+                **asked,
+                show=ctx.stream_langchain,
+                history=await ctx.ahistory(),
+                about=await ctx.asystem_context(),
+            )
+        try:
+            async for part in parts:
                 if isinstance(part, turns.Reply):
                     yield AgentResponse.text(
                         part.text, citations=part.citations, metadata=part.metadata
