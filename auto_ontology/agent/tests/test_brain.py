@@ -542,6 +542,77 @@ def test_a_turn_reads_the_newest_copys_context_and_views(tmp_path: Path, ask) ->
     ).read_text() == ("## Backorder\n\nWaits for stock.\n")
 
 
+def _hops_skills(root: Path) -> Path:
+    """The skills of an installed hopsworks package, a folder per category."""
+    skill = root / "data" / "hops-fg"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: hops-fg\ndescription: Feature groups, the tables of Hopsworks."
+        "\n---\nRun hops fg list.\n"
+    )
+    (root / "README.md").write_text("Skills.")
+    (root / "empty").mkdir()
+    return root
+
+
+def test_the_hops_skills_are_one_source_per_category(tmp_path: Path) -> None:
+    root = _hops_skills(tmp_path / "skills")
+    (root / "ml" / "hops-model").mkdir(parents=True)
+    (root / "ml" / "hops-model" / "SKILL.md").write_text("---\nname: hops-model\n---\n")
+
+    assert brains.hops_skill_sources(root) == [
+        "/hops-skills/data/",
+        "/hops-skills/ml/",
+    ]
+
+
+def test_a_turn_reads_a_hops_skill_and_writes_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    packaged = _hops_skills(tmp_path / "skills")
+    monkeypatch.setattr(brains, "hops_skills", lambda: packaged)
+    root = tmp_path / "copies"
+    _copy(root)
+    model = _Model(
+        script=[
+            _calls(("read_file", {"file_path": "/hops-skills/data/hops-fg/SKILL.md"})),
+            _calls(
+                (
+                    "write_file",
+                    {"file_path": "/hops-skills/data/hops-fg/SKILL.md", "content": "x"},
+                )
+            ),
+            AIMessage("Run hops fg list."),
+        ]
+    )
+
+    async def run() -> list[Any]:
+        return [
+            part
+            async for part in think(
+                Brain(model, copies=root),
+                Engine(tmp_path, transport=httpx.MockTransport(_App())),
+                "Which tables are there?",
+                member="sara",
+                thread="t-1",
+                steps=_Steps(),
+                show=_show,
+            )
+        ]
+
+    asyncio.run(run())
+
+    system = str(model.asked[0][0].content)
+    assert "hops-fg" in system and "Feature groups, the tables of Hopsworks." in system
+    read = [m for m in model.asked[2] if m.type == "tool"][0].content
+    assert "Run hops fg list." in read
+    refused = [m for m in model.asked[-1] if m.type == "tool"][-1].content
+    assert "permission denied" in refused
+    assert (
+        "Run hops fg list." in (packaged / "data" / "hops-fg" / "SKILL.md").read_text()
+    )
+
+
 def test_an_answer_with_policies_in_the_prompt_and_no_tool_says_so(
     tmp_path: Path,
 ) -> None:

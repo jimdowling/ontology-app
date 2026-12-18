@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import relate
 
 from auto_ontology.store import outline
@@ -67,25 +68,60 @@ def test_the_views_say_what_the_store_holds(tmp_path: Path) -> None:
     assert "1. Receive the parcel. (Clerk)" in (views / "processes.md").read_text()
     assert "Refund within 14 days. (about Order)" in (views / "rules.md").read_text()
     assert "- SKU: Stock keeping unit." in (views / "acronyms.md").read_text()
-    assert (
-        "[wwi.sales.orders](tables/wwi.sales.orders.md)"
-        in (views / "tables.md").read_text()
-    )
-    page = (views / "tables" / "wwi.sales.orders.md").read_text()
-    assert "| order_id | bigint |  |" in page
-    assert page.index("order_id") < page.index("status")
-    assert "| status | string | Where \\| it is |" in page
+
+
+def test_tables_are_read_as_feature_groups_not_from_the_views(tmp_path: Path) -> None:
+    views = _written(tmp_path) / outline.VIEWS
+
+    assert not (views / "tables.md").exists()
+    assert not (views / "tables").exists()
+    assert "`hops fg list`" in (views / "index.md").read_text()
 
 
 def test_the_context_files_are_at_their_paths_with_a_default_agents_file(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("HOPSWORKS_PROJECT_NAME", "shop")
+    monkeypatch.setenv("HADOOP_USER_NAME", "shop__meb10000")
     context = _written(tmp_path) / outline.CONTEXT
 
     assert (context / "policies" / "refunds.md").read_text() == (
         "Refunds need a receipt."
     )
-    assert (context / "AGENTS.md").read_text() == outline.DEFAULT_AGENTS
+    agents = (context / "AGENTS.md").read_text()
+    assert agents == outline.agents_file()
+    assert "You are in the Hopsworks project shop." in agents
+
+
+def test_the_default_agents_file_names_the_project_and_its_user() -> None:
+    found = outline.agents_file(
+        {"HOPSWORKS_PROJECT_NAME": "ontov2", "HADOOP_USER_NAME": "ontov2__meb10000"}
+    )
+
+    assert "# Working in Hopsworks" in found
+    assert "You are in the Hopsworks project ontov2." in found
+    assert "HDFS username) is ontov2__meb10000 and" in found
+    assert "FUSE dir: /hopsfs/Users/meb10000\n" in found
+    assert "`hops fg list`" in found
+    assert "{" not in found
+
+
+@pytest.mark.parametrize(
+    "environ",
+    [
+        {},
+        {"HOPSWORKS_PROJECT_NAME": "ontov2"},
+        {"HOPSWORKS_PROJECT_NAME": "ontov2", "HADOOP_USER_NAME": "other__meb10000"},
+    ],
+)
+def test_without_the_projects_user_the_default_agents_file_names_none(
+    environ: dict[str, str],
+) -> None:
+    found = outline.agents_file(environ)
+
+    assert "You are in the Hopsworks project" not in found
+    assert "# Working in Hopsworks\n\nUse the hops cli" in found
+    assert "hopsworks-api source" not in found
 
 
 def test_an_agents_file_written_is_the_one_the_copy_holds(tmp_path: Path) -> None:

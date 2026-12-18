@@ -178,7 +178,7 @@ def test_the_project_copy_holds_the_files_and_the_views(
     assert built is not None
     context = built / outline.CONTEXT
     assert (context / "skills" / "month-end" / "SKILL.md").read_text() == SKILL
-    assert (context / "AGENTS.md").read_text() == outline.DEFAULT_AGENTS
+    assert (context / "AGENTS.md").read_text() == outline.agents_file()
     assert (built / outline.VIEWS / "index.md").is_file()
     db = relate.connect(str(built), read_only=True)
     try:

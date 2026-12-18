@@ -9,11 +9,13 @@ manifest lists the files:
 
 ``views/``    the ontology as Markdown, for an agent to read a little at a
               time: ``index.md``, then ``terms.md``, ``metrics.md``,
-              ``tables.md`` with one ``tables/<table>.md`` per table,
-              ``processes.md``, ``rules.md`` and ``acronyms.md``
+              ``processes.md``, ``rules.md`` and ``acronyms.md``; no page
+              of tables, which are feature groups the agent reads with
+              ``hops fg``
 ``context/``  the ``ContextFile`` nodes at their paths, a default
-              ``AGENTS.md`` when none was written, and
-              ``policies/_documents.md``, the business rules of the
+              ``AGENTS.md`` when none was written, with the project and
+              the project user the copy is written as (:func:`agents_file`),
+              and ``policies/_documents.md``, the business rules of the
               documents read as policies
 
 A copy is never written again, so neither is a file of it.
@@ -21,9 +23,9 @@ A copy is never written again, so neither is a file of it.
 
 from __future__ import annotations
 
-import re
+import os
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -48,9 +50,41 @@ DEFAULT_AGENTS = """\
 - Skills in /context/skills/ are procedures for kinds of questions.
 - Change the ontology with change_ontology, and these files with
   write_context, when a member asks.
+
+# Working in Hopsworks
+{identity}
+Use the hops cli when you are exploring - searching for data, previewing data,
+connecting to data sources, and sending SQL to Trino. Load the appropriate hops
+skill (the skill names all start with "hops-") for the user's task. Write
+Python programs and use hopsworks-api when you want to build feature,
+training, or inference pipelines or streamlit apps or create Superset
+dashboards.
+
+If the user refers to a table, assume they mean a 'feature group' (feature
+groups are tables in Hopsworks): `hops fg list` lists them, and `hops fg info`,
+`hops fg features` and `hops fg preview` with its name describe one.
 """
 
-_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
+_IDENTITY = """
+You are in the Hopsworks project {project}. Your project_username (also your
+HDFS username) is {user} and your home directory for persistent files is the
+FUSE dir: /hopsfs/Users/{owner}
+"""
+
+
+def agents_file(environ: Mapping[str, str] = os.environ) -> str:
+    """The default ``AGENTS.md``, with the project and the project user of
+    ``environ`` (``HOPSWORKS_PROJECT_NAME``, ``HADOOP_USER_NAME`` as
+    ``<project>__<user>``): the app's and its jobs', the system's owner, whom
+    the chat agent runs as too. Without them it names neither."""
+    project = environ.get("HOPSWORKS_PROJECT_NAME") or ""
+    user = environ.get("HADOOP_USER_NAME") or ""
+    owner = user.removeprefix(f"{project}__")
+    if not project or owner in ("", user):
+        return DEFAULT_AGENTS.format(identity="")
+    return DEFAULT_AGENTS.format(
+        identity=_IDENTITY.format(project=project, user=user, owner=owner)
+    )
 
 
 def _rows(db: relate.Connection, statement: str) -> list[dict[str, Any]]:
@@ -59,10 +93,6 @@ def _rows(db: relate.Connection, statement: str) -> list[dict[str, Any]]:
 
 def _line(text: Any) -> str:
     return " ".join(str(text or "").split())
-
-
-def _cell(text: Any) -> str:
-    return _line(text).replace("|", "\\|")
 
 
 def _list(names: Iterable[Any]) -> str:
@@ -133,46 +163,6 @@ def _metrics(db: relate.Connection) -> str:
     return "\n".join(parts)
 
 
-def _tables(db: relate.Connection, target: Path) -> str:
-    tables = _rows(
-        db,
-        "MATCH (d:Database)-[:CONTAINS]->(s:Schema)-[:CONTAINS]->(x:Table) "
-        "RETURN x.id AS id, x.name AS name, x.description AS description, "
-        "s.name AS schema, d.name AS database ORDER BY database, schema, name",
-    )
-    columns: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in _rows(
-        db,
-        "MATCH (x:Table)-[:CONTAINS]->(c:Column) RETURN x.id AS id, c.name AS name, "
-        "c.data_type AS type, c.description AS description, "
-        "c.ordinal_position AS position ORDER BY id, position, name",
-    ):
-        columns[row["id"]].append(row)
-    (target / "tables").mkdir(parents=True, exist_ok=True)
-    taken: set[str] = set()
-    parts = ["# Tables\n", "One file per table under tables/, with its columns.\n"]
-    for table in tables:
-        qualified = ".".join(
-            str(part) for part in (table["database"], table["schema"], table["name"])
-        )
-        name = _UNSAFE.sub("_", qualified)
-        if name.lower() in taken:
-            name = f"{name}-{table['id']}"
-        taken.add(name.lower())
-        page = [f"# {qualified}\n"]
-        if table["description"]:
-            page.append(f"{_line(table['description'])}\n")
-        page += ["| Column | Type | Description |", "| --- | --- | --- |"]
-        page += [
-            f"| {_cell(c['name'])} | {_cell(c['type'])} | {_cell(c['description'])} |"
-            for c in columns[table["id"]]
-        ]
-        (target / "tables" / f"{name}.md").write_text("\n".join(page) + "\n")
-        about = f": {_line(table['description'])}" if table["description"] else ""
-        parts.append(f"- [{qualified}](tables/{name}.md){about}")
-    return "\n".join(parts) + "\n"
-
-
 def _processes(db: relate.Connection) -> str:
     steps: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in _rows(
@@ -229,7 +219,7 @@ def _acronyms(db: relate.Connection) -> str:
 def _index(db: relate.Connection, system: str, generation: int) -> str:
     counts = {
         label: _rows(db, f"MATCH (n:{label}) RETURN count(n) AS n")[0]["n"]
-        for label in ("Term", "Metric", "Table", "Process", "BusinessRule", "Acronym")
+        for label in ("Term", "Metric", "Process", "BusinessRule", "Acronym")
     }
     return (
         f"# The {system} ontology, generation {generation}\n\n"
@@ -238,12 +228,12 @@ def _index(db: relate.Connection, system: str, generation: int) -> str:
         "other names and how they relate\n"
         f"- [metrics.md](metrics.md): {counts['Metric']} metrics of the semantic "
         "layer\n"
-        f"- [tables.md](tables.md): {counts['Table']} tables, with a page of "
-        "columns each\n"
         f"- [processes.md](processes.md): {counts['Process']} processes, their "
         "steps and who performs them\n"
         f"- [rules.md](rules.md): {counts['BusinessRule']} business rules\n"
-        f"- [acronyms.md](acronyms.md): {counts['Acronym']} acronyms\n"
+        f"- [acronyms.md](acronyms.md): {counts['Acronym']} acronyms\n\n"
+        "Tables are feature groups: `hops fg list`, then `hops fg info`, "
+        "`hops fg features` or `hops fg preview` with a name.\n"
     )
 
 
@@ -278,7 +268,6 @@ def write(db: relate.Connection, target: Path, *, system: str, generation: int) 
         ("index.md", _index(db, system, generation)),
         ("terms.md", _terms(db)),
         ("metrics.md", _metrics(db)),
-        ("tables.md", _tables(db, views)),
         ("processes.md", _processes(db)),
         ("rules.md", _rules(db)),
         ("acronyms.md", _acronyms(db)),
@@ -292,7 +281,7 @@ def write(db: relate.Connection, target: Path, *, system: str, generation: int) 
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(row["body"] or "")
     if not (context / "AGENTS.md").exists():
-        (context / "AGENTS.md").write_text(DEFAULT_AGENTS)
+        (context / "AGENTS.md").write_text(agents_file())
     if found := _document_policies(db):
         (context / DOCUMENT_POLICIES).parent.mkdir(parents=True, exist_ok=True)
         (context / DOCUMENT_POLICIES).write_text(found)

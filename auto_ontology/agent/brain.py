@@ -80,10 +80,11 @@ not give you.
 - cypher or search_ontology for definitions, how items relate, processes and \
 business rules.
 - the semantic layer's tools to see which metrics and dimensions exist.
-- /views/ for the ontology as Markdown (start at /views/index.md), and \
-/context/ for its skills, policies and guides: both read only. The file tools \
-take these paths, not the paths on disk, which only the shell takes. When a \
-skill's description fits the question, read its SKILL.md before you answer.
+- /views/ for the ontology as Markdown (start at /views/index.md), \
+/context/ for its skills, policies and guides, and /hops-skills/ for the \
+hops- skills of working in Hopsworks: all read only. The file tools take these \
+paths, not the paths on disk, which only the shell takes. When a skill's \
+description fits the question, read its SKILL.md before you answer.
 - the shell (execute) and the file tools for anything else: the hops and \
 relate command lines and Python are installed. The file tools see the \
 directory the shell starts in as /, beside /views/ and /context/.
@@ -110,6 +111,32 @@ def graph_outline() -> str:
         for label, names in sorted(ALLOWLIST.nodes.items())
     ]
     return "\n".join([*labels, *RELATIONSHIPS])
+
+
+#: Where the file tools see the hops- skills of the installed hopsworks
+#: package, read only.
+HOPS_SKILLS = "/hops-skills/"
+
+
+def hops_skills() -> Path | None:
+    """The skills directory of the installed hopsworks package, a folder per
+    category of ``hops-`` skills; ``None`` without one."""
+    try:
+        import hopsworks
+    except ImportError:
+        return None
+    found = Path(hopsworks.__file__).parent / "skills"
+    return found if found.is_dir() else None
+
+
+def hops_skill_sources(root: Path) -> list[str]:
+    """The skill sources of ``root``, as the file tools see it: each category
+    folder that holds a skill."""
+    return [
+        f"{HOPS_SKILLS}{category.name}/"
+        for category in sorted(root.iterdir())
+        if category.is_dir() and any(category.glob("*/SKILL.md"))
+    ]
 
 
 def agents(context: Path) -> str:
@@ -310,6 +337,14 @@ class Brain:
                 VIEWS: _tree(self._copies, copy, outline.VIEWS),
             }
         )
+        skills = [f"{CONTEXT}skills/"] if context else []
+        if (packaged := hops_skills()) is not None:
+            from deepagents.backends import FilesystemBackend
+
+            routes[HOPS_SKILLS] = FilesystemBackend(
+                root_dir=packaged, virtual_mode=True
+            )
+            skills += hops_skill_sources(packaged)
         return create_deep_agent(
             self._model,
             [*tools, *self._tools],
@@ -321,13 +356,14 @@ class Brain:
                 ModelRetryMiddleware(max_retries=MODEL_RETRIES, on_failure="error"),
             ],
             backend=CompositeBackend(default=shell, routes=routes),
-            skills=[f"{CONTEXT}skills/"] if context else None,
-            # Their files are a copy of the graph's: write_context changes them.
-            # Only with the routes: deepagents refuses a rule over the shell's.
+            skills=skills or None,
+            # The copy's files change through write_context, the package's skills
+            # not at all. Only with routes: deepagents refuses a rule over the
+            # shell's.
             permissions=[
                 FilesystemPermission(
                     operations=["write"],
-                    paths=[f"{CONTEXT}**", f"{VIEWS}**"],
+                    paths=[f"{route}**" for route in routes],
                     mode="deny",
                 )
             ]
