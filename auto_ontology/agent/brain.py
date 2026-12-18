@@ -77,6 +77,8 @@ organisation:
 - ask_data for any number, trend, list of records or chart, and for what the \
 documents say. Never state a figure about the organisation that a tool did \
 not give you.
+- a table is a feature group: the shell's hops fg list for which tables there \
+are, and hops fg info, features and preview with a name for what one holds.
 - cypher or search_ontology for definitions, how items relate, processes and \
 business rules.
 - the semantic layer's tools to see which metrics and dimensions exist.

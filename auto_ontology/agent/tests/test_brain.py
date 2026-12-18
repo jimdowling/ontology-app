@@ -604,6 +604,7 @@ def test_a_turn_reads_a_hops_skill_and_writes_none(
 
     system = str(model.asked[0][0].content)
     assert "hops-fg" in system and "Feature groups, the tables of Hopsworks." in system
+    assert "a table is a feature group: the shell's hops fg list" in system
     read = [m for m in model.asked[2] if m.type == "tool"][0].content
     assert "Run hops fg list." in read
     refused = [m for m in model.asked[-1] if m.type == "tool"][-1].content
