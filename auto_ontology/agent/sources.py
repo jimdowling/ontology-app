@@ -7,7 +7,8 @@
 model says it used. :meth:`Sources.label` names them, and says so when the
 turn used none and the answer is the model's general knowledge; it says
 nothing when the app's chat found no answer in the data and nothing else
-gave one, since the reply then answers nothing.
+gave one, or when the reply only asks the member back, since the reply then
+answers nothing.
 :meth:`Sources.worked_out` lists the figures of the answer that no tool gave.
 """
 
@@ -30,6 +31,17 @@ POLICY_OR_GENERAL = (
     "From the organisation's policies or the model's general knowledge, not from "
     "your data or documents."
 )
+
+
+def asks_back(answer: str) -> bool:
+    """Whether ``answer`` only asks the member something: short, with no
+    figure, ending in a question."""
+    text = answer.strip()
+    return (
+        text.endswith("?")
+        and len(text) <= _ASKS_BACK_CHARS
+        and not re.search(r"\d", text)
+    )
 
 
 def is_general(label: str) -> bool:
@@ -59,6 +71,9 @@ _DEFINITIONS = frozenset(
 )
 _FILES = frozenset({"read_file", "grep", "glob", "ls"})
 _CHANGES = frozenset({"change_ontology", "write_context", "delete_context"})
+
+#: Characters of a reply that, ending in a question, asks the member back.
+_ASKS_BACK_CHARS = 200
 
 _WORKED_OUT = "Worked out by the model, not read from a source: "
 _CHANGED = "Changed in the ontology"
@@ -163,6 +178,8 @@ class Sources:
     policies: bool = False
     #: Whether the app's chat last said the data holds no answer.
     unanswered: bool = False
+    #: Whether the reply only asks the member back (:func:`asks_back`).
+    asked_back: bool = False
     held: list[str] = field(default_factory=list)
     answer: dict[str, Any] = field(default_factory=dict)
 
@@ -226,8 +243,8 @@ class Sources:
         self.metrics += [m for m in _names(metrics) if m not in self.metrics]
 
     def label(self) -> str:
-        """Where the answer came from; empty for a reply that relays the app's
-        chat finding no answer, with nothing else used."""
+        """Where the answer came from; empty, with nothing used, for a reply
+        that relays the app's chat finding no answer or asks the member back."""
         used = []
         if self.data:
             named = f" ({', '.join(self.metrics)})" if self.metrics else ""
@@ -240,7 +257,7 @@ class Sources:
             used.append(f"the context files {', '.join(self.files)}")
         if self.commands:
             used.append("commands the agent ran")
-        if not used and self.unanswered:
+        if not used and (self.unanswered or self.asked_back):
             return ""
         if not used:
             return POLICY_OR_GENERAL if self.policies else GENERAL

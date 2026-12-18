@@ -38,7 +38,7 @@ from auto_ontology.agent import tools as own_tools
 from auto_ontology.agent import turn as turns
 from auto_ontology.agent.brain import TURN_SECONDS, Brain, GaveUp, unreachable
 from auto_ontology.agent.engine import Engine, EngineError, conversation_of
-from auto_ontology.agent.sources import Cited, Sources, unsigned
+from auto_ontology.agent.sources import Cited, Sources, asks_back, unsigned
 
 logger = logging.getLogger("ontology_agent")
 
@@ -231,6 +231,7 @@ async def think(
         failure = _NO_ANSWER
 
     answer = "".join(said)
+    sources.asked_back = asks_back(answer)
     figures = sources.worked_out(
         answer, [question, about, *(turn["content"] for turn in earlier)]
     )

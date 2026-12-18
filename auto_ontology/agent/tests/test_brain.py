@@ -190,6 +190,24 @@ def test_a_reply_that_the_data_holds_no_answer_carries_no_source_line(ask) -> No
     assert not reply.failed
 
 
+@pytest.mark.parametrize(
+    ("said", "signed"),
+    [
+        ("Which metric do you want by week?", False),
+        ("Hello! How can I help?", False),
+        ("Paris.", True),
+        ("Is the 2025 figure the one you mean?", True),
+    ],
+)
+def test_a_reply_that_only_asks_back_carries_no_source_line(
+    ask, said: str, signed: bool
+) -> None:
+    _, reply = ask([AIMessage(said)])
+
+    assert reply.text == (f"{said}\n\n*{GENERAL}*" if signed else said)
+    assert ("source" in reply.metadata["ontology"]) is signed
+
+
 def test_a_question_about_the_data_is_planned_by_the_app_and_links_its_answer(
     ask,
 ) -> None:
