@@ -63,6 +63,12 @@ dashboards.
 If the user refers to a table, assume they mean a 'feature group' (feature
 groups are tables in Hopsworks): `hops fg list` lists them, and `hops fg info`,
 `hops fg features` and `hops fg preview` with its name describe one.
+
+When the user asks about tables, leave out the feature groups Hopsworks makes
+for itself: `otel_*` (traces), `agent_*` (agent memory and feedback),
+`time_spine_*` (the semantic layer's calendar), and the ontology's documents,
+`*_documents`, `*_passages` and `*_document_pages`. Name them only when the
+user asks for them.
 """
 
 _IDENTITY = """

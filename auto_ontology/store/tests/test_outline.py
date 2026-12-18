@@ -103,6 +103,7 @@ def test_the_default_agents_file_names_the_project_and_its_user() -> None:
     assert "HDFS username) is ontov2__meb10000 and" in found
     assert "FUSE dir: /hopsfs/Users/meb10000\n" in found
     assert "`hops fg list`" in found
+    assert "leave out the feature groups Hopsworks makes\nfor itself: `otel_*`" in found
     assert "{" not in found
 
 
