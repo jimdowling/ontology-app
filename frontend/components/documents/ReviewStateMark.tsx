@@ -4,22 +4,23 @@
 import { Icon, IconName } from '@/common/icons';
 import { ReviewState } from '@/enums/documents';
 import { t, type TextKey } from '@/lib/i18n';
+import { reviewStateLabel } from './ReviewStateChip';
 
-const MARK: Record<ReviewState, { icon: IconName; color: string; label: TextKey }> = {
+const MARK: Record<ReviewState, { icon: IconName; color: string; legend: TextKey }> = {
 	[ReviewState.Certified]: {
 		icon: IconName.Check,
 		color: 'text-success-foreground',
-		label: 'documents.review.certified',
+		legend: 'documents.review.certified',
 	},
 	[ReviewState.Extracted]: {
 		icon: IconName.ToReview,
-		color: 'text-warning-foreground',
-		label: 'exploration.review.toReview',
+		color: 'text-warning',
+		legend: 'exploration.review.toReview',
 	},
 	[ReviewState.Rejected]: {
 		icon: IconName.Close,
 		color: 'text-destructive-foreground',
-		label: 'documents.review.rejected',
+		legend: 'documents.review.rejected',
 	},
 };
 
@@ -46,11 +47,14 @@ export const reviewStroke = (
 	return { lineClass: 'stroke-primary', textClass: 'fill-muted-foreground', opacity: 0.85 };
 };
 
-/** The border style of a box for the review state of its statement. */
-export const reviewBorder = (state: ReviewState | null | undefined): string => {
-	if (state === ReviewState.Extracted) return 'border-dashed';
-	if (state === ReviewState.Rejected) return 'border-dotted';
-	return '';
+/**
+ * The border of a box for the review state of its statement: `certified`,
+ * the box's own border colour, also for what no document states.
+ */
+export const reviewBorder = (state: ReviewState | null | undefined, certified: string): string => {
+	if (state === ReviewState.Extracted) return 'border-dashed border-warning';
+	if (state === ReviewState.Rejected) return 'border-dotted border-muted-foreground';
+	return certified;
 };
 
 /**
@@ -65,9 +69,10 @@ export const ReviewStateMark = ({
 	className?: string;
 }) => {
 	const mark = state == null ? undefined : MARK[state];
-	if (mark == null) return null;
+	if (state == null || mark == null) return null;
+	const label = reviewStateLabel(state);
 	return (
-		<span role="img" aria-label={t(mark.label)} title={t(mark.label)} className="inline-flex">
+		<span role="img" aria-label={label} title={label} className="inline-flex">
 			<Icon name={mark.icon} aria-hidden className={`shrink-0 ${mark.color} ${className}`} />
 		</span>
 	);
@@ -100,7 +105,7 @@ export const ReviewLegend = () => (
 							strokeWidth={1.5}
 						/>
 					</svg>
-					{t(MARK[state].label)}
+					{t(MARK[state].legend)}
 				</li>
 			);
 		})}

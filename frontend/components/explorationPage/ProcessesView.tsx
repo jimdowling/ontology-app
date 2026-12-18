@@ -128,7 +128,7 @@ type Selection =
 	| { kind: 'rule'; ruleId: string };
 
 const CHIP =
-	'max-w-full truncate rounded-full border border-(--node-system)/50 bg-(--node-system)/15 px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-(--node-system)/25';
+	'max-w-full truncate rounded-full border bg-(--node-system)/15 px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-(--node-system)/25';
 
 type ProcessFlowProps = {
 	process: DocumentProcess;
@@ -251,10 +251,8 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 							key={step.id}
 							style={{ left: x, top: y, width: STEP_W, height: STEP_H }}
 							className={`absolute flex flex-col gap-1 rounded-md border bg-card p-2 shadow-sm ${
-								selectedId === step.id
-									? 'border-primary ring-2 ring-primary/40'
-									: 'border-input'
-							} ${reviewBorder(step.state)} ${step.state === ReviewState.Rejected ? 'opacity-60' : ''}`}
+								selectedId === step.id ? 'ring-2 ring-primary/40' : ''
+							} ${reviewBorder(step.state, selectedId === step.id ? 'border-primary' : 'border-input')} ${step.state === ReviewState.Rejected ? 'opacity-60' : ''}`}
 						>
 							<button
 								type="button"
@@ -296,7 +294,7 @@ const ProcessFlow = ({ process, documentName, onSelect, selectedId }: ProcessFlo
 													actorId: system.id,
 												})
 											}
-											className={`${CHIP} inline-flex items-center gap-1 ${reviewBorder(system.state)} ${
+											className={`${CHIP} inline-flex items-center gap-1 ${reviewBorder(system.state, 'border-(--node-system)/50')} ${
 												system.state === ReviewState.Rejected
 													? 'line-through opacity-60'
 													: ''

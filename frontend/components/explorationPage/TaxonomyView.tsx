@@ -254,9 +254,9 @@ export const TaxonomyView = ({
 									style={{ left: box.x, top: box.y, width: BOX_W, height: BOX_H }}
 									className={`absolute flex items-center gap-1.5 rounded-md border px-2 text-left text-xs font-medium text-foreground shadow-sm transition-colors ${
 										isSelected
-											? 'border-primary bg-primary/15 ring-2 ring-primary/40'
-											: 'border-(--node-term) bg-(--node-term)/15 hover:bg-(--node-term)/25'
-									} ${reviewBorder(state)} ${state === ReviewState.Rejected ? 'line-through opacity-60' : ''}`}
+											? 'bg-primary/15 ring-2 ring-primary/40'
+											: 'bg-(--node-term)/15 hover:bg-(--node-term)/25'
+									} ${reviewBorder(state, isSelected ? 'border-primary' : 'border-(--node-term)')} ${state === ReviewState.Rejected ? 'line-through opacity-60' : ''}`}
 								>
 									<Icon
 										name={IconName.Terms}

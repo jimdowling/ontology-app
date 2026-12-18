@@ -123,7 +123,7 @@ describe('the Taxonomy view', () => {
 			/>,
 		);
 		fireEvent.click(
-			screen.getAllByRole('button', { name: 'Backorder To review From documents' })[0],
+			screen.getAllByRole('button', { name: 'Backorder Extracted From documents' })[0],
 		);
 		expect(screen.getByRole('button', { name: 'Certify Backorder' })).toBeTruthy();
 		expect(
@@ -151,9 +151,10 @@ describe('the Taxonomy view', () => {
 		const [line] = screen.getAllByRole('button', { name: /^Order line/ });
 		expect(within(line).getByRole('img', { name: 'Certified' })).toBeTruthy();
 		expect(line.className).not.toMatch(/border-dashed|border-dotted/);
+		expect(line.className).toContain('border-(--node-term)');
 		const back = box(/^Backorder/);
-		expect(within(back).getByRole('img', { name: 'To review' })).toBeTruthy();
-		expect(back.className).toContain('border-dashed');
+		expect(within(back).getByRole('img', { name: 'Extracted' })).toBeTruthy();
+		expect(back.className).toContain('border-dashed border-warning');
 		const pick = box(/^Pick list/);
 		expect(within(pick).getByRole('img', { name: 'Rejected' })).toBeTruthy();
 		expect(pick.className).toContain('border-dotted');
@@ -168,7 +169,7 @@ describe('the Taxonomy view', () => {
 		// under Shipment: Order line (certified), Backorder, Pick list (rejected).
 		expect(dashes).toEqual(['5 4', '5 4', null, '5 4', '2 3']);
 		const legend = screen.getByRole('list', { name: 'Review state' });
-		expect(legend.textContent).toBe('CertifiedTo reviewRejected');
+		expect(legend.textContent).toBe('CertifiedExtracted, to reviewRejected');
 	});
 
 	it('says there is no IS_A or PART_OF yet, and where to ask for one when the member may', () => {
