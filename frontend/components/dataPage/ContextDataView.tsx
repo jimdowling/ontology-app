@@ -39,7 +39,7 @@ const readFile = async (path: string): Promise<string> => {
 	return res.data.body;
 };
 
-const ROW = 'flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-muted';
+const ROW = 'flex w-full gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-muted';
 
 type FolderProps = {
 	folder: ContextFolder;
@@ -55,7 +55,7 @@ const Folder = ({ folder, open, depth }: FolderProps) => {
 				type="button"
 				aria-expanded={expanded}
 				onClick={() => setExpanded((was) => !was)}
-				className={`${ROW} font-medium text-foreground`}
+				className={`${ROW} items-center font-medium text-foreground`}
 			>
 				<Icon
 					name={expanded ? IconName.ChevronDown : IconName.ChevronRight}
@@ -74,7 +74,8 @@ const Folder = ({ folder, open, depth }: FolderProps) => {
 							<Link
 								to={contextHref(file.path)}
 								aria-current={file.path === open ? 'page' : undefined}
-								className={`${ROW} ${
+								title={`/${file.path}`}
+								className={`${ROW} items-start ${
 									file.path === open
 										? 'bg-primary/10 font-medium text-primary-strong'
 										: 'text-foreground'
@@ -82,9 +83,9 @@ const Folder = ({ folder, open, depth }: FolderProps) => {
 							>
 								<Icon
 									name={IconName.Document}
-									className="h-4 w-4 shrink-0 text-muted-foreground"
+									className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
 								/>
-								<span className="truncate">{fileName(file.path)}</span>
+								<span className="min-w-0 wrap-anywhere">{fileName(file.path)}</span>
 							</Link>
 						</li>
 					))}
