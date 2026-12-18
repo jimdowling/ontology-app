@@ -35,3 +35,11 @@ export type ContextReview = {
 	general: GeneralAnswer[];
 	unread: number;
 };
+
+/** A file the chat agent reads beside the graph, as `GET api/context/tree` lists it. */
+export type ContextTreeFile = { path: string; size: number };
+
+/** `generation` is that of the project copy the files are read from; null before one is built. */
+export type ContextTree = { generation: number | null; files: ContextTreeFile[] };
+
+export type ContextTreeBody = { path: string; body: string };

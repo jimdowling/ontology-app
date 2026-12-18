@@ -52,6 +52,8 @@ EXTRA: dict[str, list[str]] = {
     # The chat agent's context files: a policy takes a Data owner, in the route.
     "GET /api/context": ["catalog:read"],
     "GET /api/context/file": ["catalog:read"],
+    "GET /api/context/tree": ["catalog:read"],
+    "GET /api/context/tree/file": ["catalog:read"],
     "POST /api/context/file": ["catalog:edit"],
     "DELETE /api/context/file": ["catalog:edit"],
     "GET /api/context/review": ["catalog:edit"],

@@ -11680,6 +11680,77 @@
         ]
       }
     },
+    "/api/context/tree": {
+      "get": {
+        "description": "The files the chat agent reads beside the graph, as the newest\nproject copy holds them: ``generation``, that copy's, and ``files``, each\nwith its ``path`` under ``context/`` (the context files, a default\n``AGENTS.md`` and the business rules of the documents read as policies)\nor ``views/`` (the ontology as Markdown) and ``size`` in bytes. No\ngeneration and no files before such a copy is built.",
+        "operationId": "context_tree_api_context_tree_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Context Tree Api Context Tree Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Context Tree",
+        "tags": [
+          "context"
+        ]
+      }
+    },
+    "/api/context/tree/file": {
+      "get": {
+        "description": "The ``body`` of the file at ``path`` of :func:`context_tree`, as the\nchat agent reads it. 422 for a path outside ``context/`` and ``views/``,\n404 when the newest copy has no such file.",
+        "operationId": "context_tree_file_api_context_tree_file_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Context Tree File Api Context Tree File Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Context Tree File",
+        "tags": [
+          "context"
+        ]
+      }
+    },
     "/api/conversations": {
       "get": {
         "operationId": "list_conversations_api_conversations_get",

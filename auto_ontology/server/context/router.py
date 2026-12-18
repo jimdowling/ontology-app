@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from auto_ontology.dal import context
 from auto_ontology.server.authz import current_caller
-from auto_ontology.server.context import review
+from auto_ontology.server.context import review, tree
 from auto_ontology.server.identity import resolve_internal_user
 
 router = APIRouter()
@@ -74,6 +74,33 @@ def review_context(
     if agent is None:
         raise HTTPException(status_code=404, detail="The system has no chat agent yet")
     return {"data": review.review(agent, limit=limit)}
+
+
+@router.get("/context/tree")
+def context_tree() -> dict[str, Any]:
+    """The files the chat agent reads beside the graph, as the newest
+    project copy holds them: ``generation``, that copy's, and ``files``, each
+    with its ``path`` under ``context/`` (the context files, a default
+    ``AGENTS.md`` and the business rules of the documents read as policies)
+    or ``views/`` (the ontology as Markdown) and ``size`` in bytes. No
+    generation and no files before such a copy is built."""
+    return {"data": tree.listing()}
+
+
+@router.get("/context/tree/file")
+def context_tree_file(
+    path: str = Query(min_length=1, max_length=300),
+) -> dict[str, Any]:
+    """The ``body`` of the file at ``path`` of :func:`context_tree`, as the
+    chat agent reads it. 422 for a path outside ``context/`` and ``views/``,
+    404 when the newest copy has no such file."""
+    try:
+        body = tree.read(path)
+    except tree.Refused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if body is None:
+        raise HTTPException(status_code=404, detail=f"No file {path}")
+    return {"data": {"path": path, "body": body}}
 
 
 @router.get("/context/file")

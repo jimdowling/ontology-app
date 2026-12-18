@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { requests } from './requests';
-import type { ContextFile, ContextFileWithBody, ContextReview } from '@/types/context';
+import type {
+	ContextFile,
+	ContextFileWithBody,
+	ContextReview,
+	ContextTree,
+	ContextTreeBody,
+} from '@/types/context';
 
 export const contextApi = {
 	list: () => requests.get<{ data: ContextFile[] }>('context'),
@@ -12,6 +18,10 @@ export const contextApi = {
 		requests.post<{ data: ContextFile }>('context/file', { path, body }),
 	/** What the answers members marked wrong drew on; 404 before the system has a chat agent. */
 	review: () => requests.get<{ data: ContextReview }>('context/review'),
+	/** The files the agent reads beside the graph, from the newest project copy. */
+	tree: () => requests.get<{ data: ContextTree }>('context/tree'),
+	treeFile: (path: string) =>
+		requests.get<{ data: ContextTreeBody }>('context/tree/file', { path }),
 	remove: (path: string) =>
 		requests.delete<{ data: { path: string } }>(
 			`context/file?path=${encodeURIComponent(path)}`,

@@ -24,6 +24,8 @@
   "GET /api/context": "read",
   "GET /api/context/file": "read",
   "GET /api/context/review": "none",
+  "GET /api/context/tree": "none",
+  "GET /api/context/tree/file": "none",
   "GET /api/conversations": "none",
   "GET /api/conversations/{}": "none",
   "GET /api/custom-analyses": "read",

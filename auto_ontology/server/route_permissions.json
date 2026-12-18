@@ -74,6 +74,12 @@
   "GET /api/context/review": [
     "catalog:edit"
   ],
+  "GET /api/context/tree": [
+    "catalog:read"
+  ],
+  "GET /api/context/tree/file": [
+    "catalog:read"
+  ],
   "GET /api/conversations": [
     "conversation:read"
   ],

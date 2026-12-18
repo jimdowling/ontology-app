@@ -48,6 +48,8 @@ EXCEPTIONS: dict[str, str] = {
     "GET /api/chat/watch": "the chat runs this process holds",
     "POST /api/chat/cancel": "the chat runs this process holds",
     "GET /api/context/review": "reads the agent's feedback and traces in Hopsworks",
+    "GET /api/context/tree": "reads the files of the newest project copy",
+    "GET /api/context/tree/file": "reads the files of the newest project copy",
     "POST /api/agent/operations": (
         "resolves the names in its own write and publishes it once, as "
         "POST /api/commands/apply does"
