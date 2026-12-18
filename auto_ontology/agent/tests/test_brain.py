@@ -173,6 +173,23 @@ def test_an_answer_with_no_tool_is_general_knowledge(ask) -> None:
     assert not reply.failed
 
 
+def test_a_reply_that_the_data_holds_no_answer_carries_no_source_line(ask) -> None:
+    app = _App(
+        chat_completions=_planned(
+            response="No metric has a week grain.",
+            semantic_query={"kind": "no_dimension"},
+        )
+    )
+    said = "I can't answer that by week: average_population has no week grain."
+    model = [_calls(("ask_data", {"question": "by week"})), AIMessage(said)]
+
+    _, reply = ask(model, app)
+
+    assert reply.text == said
+    assert "source" not in reply.metadata["ontology"]
+    assert not reply.failed
+
+
 def test_a_question_about_the_data_is_planned_by_the_app_and_links_its_answer(
     ask,
 ) -> None:
@@ -635,6 +652,23 @@ def test_only_rows_of_the_semantic_layer_are_data(found: str, rows: bool) -> Non
 
     assert sources.data is rows
     assert (sources.metrics == ["order_count"]) is rows
+
+
+@pytest.mark.parametrize("kind", ["no_metric_fits", "no_dimension", "no_earlier_turn"])
+def test_a_reply_that_the_data_holds_no_answer_says_no_source(kind: str) -> None:
+    sources = Sources()
+    sources.planned({"kind": kind}, [], "No metric has a week grain.")
+
+    assert sources.label() == ""
+    assert sources.signature([]) == []
+
+
+def test_an_answer_after_the_data_held_none_names_what_else_gave_it() -> None:
+    sources = Sources()
+    sources.planned({"kind": "no_metric_fits"}, [], "No metric fits.")
+    sources.called("list_metrics", {}, "order_count")
+
+    assert sources.label() == "From the ontology."
 
 
 def test_a_search_of_the_context_files_reads_those_it_finds() -> None:

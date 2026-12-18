@@ -5,7 +5,9 @@
 
 :class:`Sources` is filled from the turn's tool calls, never from what the
 model says it used. :meth:`Sources.label` names them, and says so when the
-turn used none and the answer is the model's general knowledge.
+turn used none and the answer is the model's general knowledge; it says
+nothing when the app's chat found no answer in the data and nothing else
+gave one, since the reply then answers nothing.
 :meth:`Sources.worked_out` lists the figures of the answer that no tool gave.
 """
 
@@ -39,6 +41,8 @@ def is_general(label: str) -> bool:
 #: read rows of the data, and those that read the ontology.
 _DATA_KINDS = frozenset({"metric_query", "listing", "redraw", "about_result"})
 _ONTOLOGY_KINDS = frozenset({"graph", "information"})
+#: Those that say the semantic layer has no answer to the question.
+_UNANSWERED_KINDS = frozenset({"no_metric_fits", "no_dimension", "no_earlier_turn"})
 
 #: The semantic layer's tools that read rows of the data.
 _QUERIES = frozenset({"query_metrics", "query_saved_query", "get_dimension_values"})
@@ -157,6 +161,8 @@ class Sources:
     changed: list[tuple[str, int | None]] = field(default_factory=list)
     #: Whether the organisation's policies are in the turn's prompt.
     policies: bool = False
+    #: Whether the app's chat last said the data holds no answer.
+    unanswered: bool = False
     held: list[str] = field(default_factory=list)
     answer: dict[str, Any] = field(default_factory=dict)
 
@@ -170,6 +176,7 @@ class Sources:
         kind = answer.get("kind")
         self.data |= kind in _DATA_KINDS
         self.ontology |= kind in _ONTOLOGY_KINDS
+        self.unanswered = kind in _UNANSWERED_KINDS
         self._measure(answer.get("metrics"))
         first = len(self.citations)
         numbers = {c["number"]: first + i for i, c in enumerate(citations, start=1)}
@@ -219,6 +226,8 @@ class Sources:
         self.metrics += [m for m in _names(metrics) if m not in self.metrics]
 
     def label(self) -> str:
+        """Where the answer came from; empty for a reply that relays the app's
+        chat finding no answer, with nothing else used."""
         used = []
         if self.data:
             named = f" ({', '.join(self.metrics)})" if self.metrics else ""
@@ -231,6 +240,8 @@ class Sources:
             used.append(f"the context files {', '.join(self.files)}")
         if self.commands:
             used.append("commands the agent ran")
+        if not used and self.unanswered:
+            return ""
         if not used:
             return POLICY_OR_GENERAL if self.policies else GENERAL
         head, last = used[:-1], used[-1]
@@ -239,7 +250,9 @@ class Sources:
     def signature(self, figures: list[str]) -> list[str]:
         """What is written after an answer: where it came from, and the
         ``figures`` that :meth:`worked_out` found in it."""
-        lines = [f"*{self.label()}*", *self.changes()]
+        label = self.label()
+        lines = [f"*{label}*"] if label else []
+        lines += self.changes()
         if figures:
             lines.append(f"*{_WORKED_OUT}{', '.join(figures)}.*")
         return lines

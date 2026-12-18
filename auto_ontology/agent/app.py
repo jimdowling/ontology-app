@@ -237,13 +237,14 @@ async def think(
     # What a failed turn changed stands: the member is told so.
     closing = [failure, *sources.changes()] if failure else sources.signature(figures)
     tail = "\n\n".join([*closing, *sources.links])
-    if said:
+    if said and tail:
         tail = f"\n\n{tail}"
-    yield tail
+    if tail:
+        yield tail
     used = {
         **sources.answer,
         "conversation_id": str(conversation_of(thread)),
-        "source": None if failure else sources.label(),
+        "source": None if failure else (sources.label() or None),
         "metrics": sources.metrics or None,
         "context_files": sources.files or None,
         "changed": [done for done, _ in sources.changed] or None,
