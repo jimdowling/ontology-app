@@ -5,8 +5,9 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { contextApi } from '@/api/context';
-import { EDITOR, renderWithMe } from '@/test/renderWithMe';
-import { ContextKind, type ContextFile, type ContextReview } from '@/types/context';
+import { ADMIN, EDITOR, renderWithMe } from '@/test/renderWithMe';
+import { ContextKind } from '@/enums/context';
+import type { ContextFile, ContextReview } from '@/types/context';
 import { ContextSettingsPage, NEW_SKILL } from './ContextSettingsPage';
 
 afterEach(() => {
@@ -24,6 +25,8 @@ const file = (path: string, kind: ContextKind): ContextFile => ({
 	created_by: 'sara',
 	modified_by: 'sara',
 });
+
+const withBody = (found: ContextFile, body: string) => ({ ...found, body });
 
 /** A request the app refused, as `requests` resolves it. */
 const refused = <T,>(message: string): T => ({ error: true, status: 422, message }) as unknown as T;
@@ -112,6 +115,7 @@ describe('the Context tab', () => {
 					},
 				],
 				general: [{ question: 'What is churn?', note: 'Per contract.', at: null }],
+				unread: 1,
 			},
 		});
 		renderWithMe(<ContextSettingsPage />, EDITOR);
@@ -121,6 +125,7 @@ describe('the Context tab', () => {
 		expect(within(table).getByText('order_count')).toBeTruthy();
 		expect(within(table).getByText('How many orders?')).toBeTruthy();
 		expect(within(review).getByText(/What is churn\?/).textContent).toContain('Per contract.');
+		expect(within(review).getByText(/trace was not read/).textContent).toContain('1');
 	});
 
 	it('says so when the system has no chat agent or no wrong answer', async () => {
@@ -130,9 +135,50 @@ describe('the Context tab', () => {
 		unmount();
 
 		vi.spyOn(contextApi, 'review').mockResolvedValue({
-			data: { verdicts: 0, items: [], general: [] },
+			data: { verdicts: 0, items: [], general: [], unread: 0 },
 		});
 		renderWithMe(<ContextSettingsPage />, EDITOR);
 		expect(await screen.findByText('No answer was marked wrong.')).toBeTruthy();
+	});
+
+	it('keeps the file chosen last when an earlier read answers after it', async () => {
+		vi.spyOn(contextApi, 'list').mockResolvedValue({ data: FILES });
+		let answerFirst: (value: { data: ReturnType<typeof withBody> }) => void = () => {};
+		vi.spyOn(contextApi, 'read').mockImplementation((path: string) =>
+			path === 'guides/returns.md'
+				? new Promise((resolve) => {
+						answerFirst = resolve;
+					})
+				: Promise.resolve({ data: withBody(FILES[1], 'Refunds within 30 days.') }),
+		);
+		renderWithMe(<ContextSettingsPage />, ADMIN);
+
+		fireEvent.click(await screen.findByText('guides/returns.md'));
+		fireEvent.click(await screen.findByText('policies/refunds.md'));
+		const body = (await screen.findByRole('textbox', {
+			name: 'Markdown',
+		})) as HTMLTextAreaElement;
+		await waitFor(() => expect(body.value).toBe('Refunds within 30 days.'));
+		answerFirst({ data: withBody(FILES[0], 'How returns work.') });
+
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(body.value).toBe('Refunds within 30 days.');
+	});
+
+	it('shows a policy to a member who is not a Data owner without Save', async () => {
+		vi.spyOn(contextApi, 'list').mockResolvedValue({ data: FILES });
+		vi.spyOn(contextApi, 'read').mockResolvedValue({
+			data: withBody(FILES[1], 'Refunds within 30 days.'),
+		});
+		renderWithMe(<ContextSettingsPage />, EDITOR);
+
+		fireEvent.click(await screen.findByText('policies/refunds.md'));
+		const body = (await screen.findByRole('textbox', {
+			name: 'Markdown',
+		})) as HTMLTextAreaElement;
+
+		expect(body.readOnly).toBe(true);
+		expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+		expect(screen.getByText('Only a Data owner of the project changes a policy.')).toBeTruthy();
 	});
 });

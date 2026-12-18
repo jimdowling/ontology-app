@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable, Iterator
@@ -15,11 +16,13 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import openai
 import pytest
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 
+from auto_ontology.agent import app as app_module
 from auto_ontology.agent import brain as brains
 from auto_ontology.agent import link, tools
 from auto_ontology.agent import turn as turns
@@ -27,6 +30,7 @@ from auto_ontology.agent.app import think
 from auto_ontology.agent.brain import Brain
 from auto_ontology.agent.engine import Engine, EngineError, conversation_of
 from auto_ontology.agent.sources import (
+    CONTEXT,
     GENERAL,
     POLICY_OR_GENERAL,
     Cited,
@@ -562,3 +566,99 @@ def test_a_context_file_the_agent_writes_is_posted_to_the_app(ask) -> None:
         ][1:]
     )
     assert "Wrote the context file guides/returns.md" in reply.text
+
+
+def test_a_model_that_cannot_be_reached_leaves_the_turn_to_the_apps_chat(
+    ask, monkeypatch
+) -> None:
+    monkeypatch.setattr(brains, "MODEL_RETRIES", 0)
+    gone = openai.APIConnectionError(
+        request=httpx.Request("POST", "http://gateway/v1/chat/completions")
+    )
+    app = _App(
+        chat_completions=_planned(
+            response="There were 1,204 orders.",
+            semantic_query={"kind": "metric_query", "rows": 1},
+        )
+    )
+
+    _, reply = ask([gone], app, question="How many orders?")
+
+    assert not reply.failed, reply.text
+    assert reply.text.startswith("There were 1,204 orders.")
+    assert app.sent[0][1]["question"] == "How many orders?"
+
+
+def test_a_failed_turn_says_what_it_changed(ask, monkeypatch) -> None:
+    monkeypatch.setattr(brains, "MODEL_RETRIES", 0)
+    done = {"done": ["Added the acronym SKU"], "skipped": [], "generation": 7}
+    app = _App(agent_operations=httpx.Response(200, json={"data": done}))
+    change = {"reason": "asked", "acronyms": [{"name": "SKU", "description": "x"}]}
+
+    _, reply = ask([_calls(("change_ontology", change)), RuntimeError("down")], app)
+
+    assert reply.failed
+    assert reply.text.endswith(
+        "*Changed in the ontology (generation 7): Added the acronym SKU.*"
+    )
+    assert reply.metadata["ontology"]["changed"] == ["Added the acronym SKU"]
+
+
+def test_a_turn_past_its_time_is_stopped(ask, monkeypatch) -> None:
+    monkeypatch.setattr(app_module, "TURN_SECONDS", 0.05)
+
+    _, reply = ask([_calls(("ls", {"path": "/"}))])
+
+    assert reply.failed
+    assert "without finishing" in reply.text
+
+
+def test_changes_in_two_generations_say_each_ones() -> None:
+    sources = Sources()
+    sources.called("change_ontology", {}, json.dumps({"done": ["A"], "generation": 7}))
+    sources.called("write_context", {}, json.dumps({"done": ["B"]}))
+
+    assert sources.changes() == ["*Changed in the ontology: A (generation 7); B.*"]
+
+
+@pytest.mark.parametrize(
+    ("found", "rows"),
+    [
+        ("order_count\n1204\n", True),
+        ("metric_time__month,order_count\n2025-03,14\n", True),
+        ("The query was refused: no metric order_count. Call list_metrics.", False),
+    ],
+)
+def test_only_rows_of_the_semantic_layer_are_data(found: str, rows: bool) -> None:
+    sources = Sources()
+    sources.called("query_metrics", {"metrics": ["order_count"]}, found)
+
+    assert sources.data is rows
+    assert (sources.metrics == ["order_count"]) is rows
+
+
+def test_a_search_of_the_context_files_reads_those_it_finds() -> None:
+    sources = Sources()
+    sources.called(
+        "grep",
+        {"path": f"{CONTEXT}policies/"},
+        f"{CONTEXT}policies/returns.md:3: Goods may be returned\n"
+        f"{CONTEXT}guides/desk.md:1: The desk",
+    )
+
+    assert sources.files == ["policies/returns.md", "guides/desk.md"]
+
+
+def test_the_file_tools_follow_a_copy_that_a_newer_one_replaced(
+    tmp_path: Path,
+) -> None:
+    first = tmp_path / "checkpoint-0001-a"
+    (first / "context").mkdir(parents=True)
+    (first / "context" / "AGENTS.md").write_text("first")
+    tree = brains._tree(tmp_path, first, "context")
+    second = tmp_path / "checkpoint-0002-b"
+    (second / "context").mkdir(parents=True)
+    (second / "context" / "AGENTS.md").write_text("second")
+    shutil.rmtree(first)
+
+    assert "second" in str(tree.read("/AGENTS.md"))

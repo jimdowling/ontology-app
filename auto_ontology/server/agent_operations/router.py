@@ -24,12 +24,14 @@ from auto_ontology.server import graph_binding
 from auto_ontology.server.commands import apply as applying
 from auto_ontology.server.commands import interpret as interpreting
 from auto_ontology.server.commands.operations import (
+    MAX_OBJECTS,
     MAX_OPERATIONS,
     PROCESSES,
     TAXONOMY,
     ProcessOperation,
     TaxonomyOperation,
 )
+from auto_ontology.server.authz import current_caller, has_permission
 from auto_ontology.server.identity import resolve_internal_user
 from auto_ontology.store.graph_schema import name_key
 
@@ -119,7 +121,9 @@ def _refresh_vectors(terms: list[str], acronyms: list[str]) -> None:
     from auto_ontology.vectors import render
 
     try:
-        bound_vectors.refresh({render.TERM: terms, render.ACRONYM: acronyms})
+        bound_vectors.refresh(
+            {render.TERM: terms, render.ACRONYM: acronyms}, dependents=True
+        )
     except Exception:
         # The change stands without its vectors, as an edit on the pages does:
         # a search by meaning drops a vector older than its object.
@@ -137,11 +141,18 @@ def write_operations(request: Request, body: AgentOperations) -> dict[str, Any]:
     Names are resolved before anything is written, so a change cannot name
     what another of the same call adds. 422 with every name that matches
     nothing or several objects, for an acronym that exists, and above 200
-    objects changed; nothing is written then. ``done`` lists what was
-    written and ``skipped`` what the graph does not allow, with the reason,
-    as ``POST /api/commands/apply`` does; ``generation`` is the one that
-    holds the changes, ``null`` when none was made.
+    objects changed in all, or an acronym named twice; 403 for acronyms
+    from a member who may not create them; nothing is written then.
+    ``done`` lists what was written and ``skipped`` what the graph does not
+    allow, with the reason, as ``POST /api/commands/apply`` does;
+    ``generation`` is the one that holds the changes, ``null`` when none
+    was made.
     """
+    if body.acronyms and not has_permission(current_caller(request), "acronym:create"):
+        raise HTTPException(
+            status_code=403,
+            detail="Your role does not let you add acronyms. Nothing was changed.",
+        )
     member = resolve_internal_user(request, required=False)
     why = f"chat agent: {body.reason}"
     done: list[str] = []
@@ -161,35 +172,60 @@ def write_operations(request: Request, body: AgentOperations) -> dict[str, Any]:
         if problems:
             raise HTTPException(status_code=422, detail=" ".join(problems))
         shown = commands_dal.terms() if body.synonyms else []
-        renamed = [(_term(edit.term, shown), edit) for edit in body.synonyms]
-        taken = [a.name for a in body.acronyms if settings_dal.find_acronym(a.name)]
-        if taken:
+        # Edits of one Term apply in order to what the one before left.
+        renamed: dict[str, tuple[str, list[str]]] = {}
+        for edit in body.synonyms:
+            term = _term(edit.term, shown)
+            _, current = renamed.get(term["id"], (edit.term, term["synonyms"]))
+            renamed[term["id"]] = (edit.term, edit.applied(current))
+        names = [a.name.strip() for a in body.acronyms]
+        twice = sorted({name for name in names if names.count(name) > 1})
+        taken = [name for name in names if settings_dal.find_acronym(name)]
+        if twice or taken:
+            said = [f"Acronyms named twice: {', '.join(twice)}." if twice else ""]
+            said += [f"Acronyms exist already: {', '.join(taken)}." if taken else ""]
             raise HTTPException(
                 status_code=422,
-                detail=f"Acronyms exist already: {', '.join(taken)}. Nothing was changed.",
+                detail=f"{' '.join(filter(None, said))} Nothing was changed.",
+            )
+        total = sum(plan.count for _, plan in plans) + len(renamed) + len(names)
+        if total > MAX_OBJECTS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"That changes {total} objects, more than {MAX_OBJECTS} at a "
+                "time: ask for less. Nothing was changed.",
             )
         for tab, plan in plans:
             try:
-                outcome = applying.apply(tab, why, plan.operations, by=member)
+                outcome = applying.apply(
+                    tab,
+                    why,
+                    plan.operations,
+                    by=member,
+                    owner=current_caller(request).role == "admin",
+                )
+            except applying.NotOwner as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
             except (applying.Refused, applying.Stale) as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
             done += outcome.done
             skipped += outcome.skipped
-        for term, edit in renamed:
-            terms_dal.update_term(
-                term["id"],
-                synonyms=edit.applied(term["synonyms"]),
-                modified_by=member,
-                touch=True,
-            )
-            done.append(f"Changed the other names of {edit.term}")
+        terms = []
+        for term_id, (name, synonyms) in renamed.items():
+            summary = f"Changed the other names of {name}"
+            if terms_dal.update_term(
+                term_id, synonyms=synonyms, modified_by=member, touch=True
+            ):
+                terms.append(term_id)
+                done.append(summary)
+            else:
+                skipped.append({"summary": summary, "reason": "the Term is gone"})
         added = [
-            settings_dal.create_acronym(a.name, a.description)["id"]
-            for a in body.acronyms
+            settings_dal.create_acronym(name, a.description)["id"]
+            for name, a in zip(names, body.acronyms, strict=True)
         ]
-        done += [f"Added the acronym {a.name}" for a in body.acronyms]
-        if renamed or added:
-            terms = [term["id"] for term, _ in renamed]
+        done += [f"Added the acronym {name}" for name in names]
+        if terms or added:
             graph_binding.after_commit(lambda: _refresh_vectors(terms, added))
     generation = write.head.generation if write is not None and done else None
     return {"data": {"done": done, "skipped": skipped, "generation": generation}}

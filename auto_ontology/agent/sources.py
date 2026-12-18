@@ -40,7 +40,8 @@ def is_general(label: str) -> bool:
 _DATA_KINDS = frozenset({"metric_query", "listing", "redraw", "about_result"})
 _ONTOLOGY_KINDS = frozenset({"graph", "information"})
 
-_QUERIES = frozenset({"query_metrics", "query_saved_query"})
+#: The semantic layer's tools that read rows of the data.
+_QUERIES = frozenset({"query_metrics", "query_saved_query", "get_dimension_values"})
 _DEFINITIONS = frozenset(
     {
         "cypher",
@@ -48,7 +49,6 @@ _DEFINITIONS = frozenset(
         "list_metrics",
         "get_dimensions",
         "get_entities",
-        "get_dimension_values",
         "list_saved_queries",
         "get_metrics_compiled_sql",
     }
@@ -67,11 +67,22 @@ _SIGNATURE = re.compile(
 )
 
 _MARK = re.compile(r"\[(\d+)\]")
+_CONTEXT_FILE = re.compile(rf"{re.escape(CONTEXT)}([^\s:]+\.md)")
 _MARKS = re.compile(r" ?(?:\[\d+\])+")
 #: The end of a text that may go on as citation marks.
 _OPEN_MARKS = re.compile(r" ?(?:\[\d+\])*(?:\[\d*)?$")
 #: Counts up to here are how people write ("two reasons", "step 3").
 _SMALL = 10
+
+
+def _rows(found: str) -> bool:
+    """Whether a semantic layer tool's answer is rows, CSV under a header of
+    names, and not the sentence it answers a refusal with."""
+    header = found.strip().split("\n", 1)[0]
+    names = [name.strip() for name in header.split(",")]
+    return bool(header) and all(
+        name and not any(char.isspace() for char in name) for name in names
+    )
 
 
 def unsigned(text: str) -> str:
@@ -142,8 +153,8 @@ class Sources:
     files: list[str] = field(default_factory=list)
     citations: list[dict[str, Any]] = field(default_factory=list)
     links: list[str] = field(default_factory=list)
-    changed: list[str] = field(default_factory=list)
-    generation: int | None = None
+    #: Each change the turn made, with the generation that holds it.
+    changed: list[tuple[str, int | None]] = field(default_factory=list)
     #: Whether the organisation's policies are in the turn's prompt.
     policies: bool = False
     held: list[str] = field(default_factory=list)
@@ -175,8 +186,9 @@ class Sources:
             self.ontology = True
             self._changed(found)
         elif tool in _QUERIES:
-            self.data = True
-            self._measure(given.get("metrics"))
+            if _rows(found):
+                self.data = True
+                self._measure(given.get("metrics"))
         elif tool in _DEFINITIONS:
             self.ontology = True
         elif tool == "execute":
@@ -186,17 +198,22 @@ class Sources:
             if path.startswith(VIEWS):
                 self.ontology = True
             elif tool == "read_file" and path.startswith(CONTEXT):
-                name = path.removeprefix(CONTEXT)
-                if name not in self.files:
-                    self.files.append(name)
+                self._read(path.removeprefix(CONTEXT))
+            elif tool == "grep" and path.startswith(CONTEXT):
+                for name in _CONTEXT_FILE.findall(found):
+                    self._read(name)
+
+    def _read(self, name: str) -> None:
+        if name not in self.files:
+            self.files.append(name)
 
     def _changed(self, found: str) -> None:
         try:
             written = json.loads(found)
         except ValueError:
             return
-        self.changed += [str(summary) for summary in written.get("done") or ()]
-        self.generation = written.get("generation") or self.generation
+        generation = written.get("generation")
+        self.changed += [(str(done), generation) for done in written.get("done") or ()]
 
     def _measure(self, metrics: Any) -> None:
         self.metrics += [m for m in _names(metrics) if m not in self.metrics]
@@ -222,13 +239,28 @@ class Sources:
     def signature(self, figures: list[str]) -> list[str]:
         """What is written after an answer: where it came from, and the
         ``figures`` that :meth:`worked_out` found in it."""
-        lines = [f"*{self.label()}*"]
-        if self.changed:
-            at = f" (generation {self.generation})" if self.generation else ""
-            lines.append(f"*{_CHANGED}{at}: {'; '.join(self.changed)}.*")
+        lines = [f"*{self.label()}*", *self.changes()]
         if figures:
             lines.append(f"*{_WORKED_OUT}{', '.join(figures)}.*")
         return lines
+
+    def changes(self) -> list[str]:
+        """The line that says what the turn changed in the ontology, each change
+        with the generation that holds it; none when it changed nothing."""
+        if not self.changed:
+            return []
+        generations = {generation for _, generation in self.changed}
+        if len(generations) == 1:
+            (only,) = generations
+            at = f" (generation {only})" if only else ""
+            said = "; ".join(done for done, _ in self.changed)
+        else:
+            at = ""
+            said = "; ".join(
+                f"{done} (generation {generation})" if generation else done
+                for done, generation in self.changed
+            )
+        return [f"*{_CHANGED}{at}: {said}.*"]
 
     def worked_out(self, text: str, said: Iterable[str] = ()) -> list[str]:
         """The figures ``text`` states that neither a tool nor the

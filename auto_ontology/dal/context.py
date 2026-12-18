@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import yaml
+
 from auto_ontology.dal.types import utcnow
 from auto_ontology.store import cypher, graph_schema
 from auto_ontology.store.context import graph_transaction
@@ -39,7 +41,6 @@ _PATH = re.compile(
 )
 #: A skill's front matter, as Agent Skills have it.
 _FRONT = re.compile(r"\A---\n(?P<head>.*?)\n---\n", re.DOTALL)
-_FIELD = re.compile(r"^(?P<key>name|description):[ \t]*(?P<value>.*?)[ \t]*$", re.M)
 
 _FIELDS = (
     "c.id AS id, c.path AS path, c.kind AS kind, c.created AS created,\n"
@@ -82,11 +83,16 @@ def check(path: str, body: str) -> str:
     if path.endswith("/SKILL.md"):
         name = path.split("/")[1]
         front = _FRONT.match(body.replace("\r\n", "\n"))
-        fields = dict(
-            (m["key"], m["value"])
-            for m in _FIELD.finditer(front["head"] if front else "")
-        )
-        if fields.get("name") != name or not fields.get("description"):
+        try:
+            # As deepagents reads it: a skill it cannot parse is left out.
+            fields = yaml.safe_load(front["head"]) if front else None
+        except yaml.YAMLError:
+            fields = None
+        if (
+            not isinstance(fields, dict)
+            or str(fields.get("name") or "").strip() != name
+            or not str(fields.get("description") or "").strip()
+        ):
             raise Refused(
                 f"{path} must start with front matter between --- lines naming "
                 f"the skill (name: {name}) and saying when it is used "

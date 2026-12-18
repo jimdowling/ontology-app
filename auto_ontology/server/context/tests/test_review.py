@@ -53,6 +53,8 @@ class _Agent:
         return _Page(self.verdicts[:limit])
 
     def trace(self, trace_id: str) -> _Trace:
+        if trace_id not in self.traces:
+            raise LookupError(f"no trace {trace_id}")
         return self.traces[trace_id]
 
 
@@ -88,6 +90,22 @@ def test_the_items_wrong_answers_used_are_ranked_and_general_ones_listed() -> No
         ("What is churn?", "We define it per contract."),
         ("May I refund 700?", None),
     ]
+
+
+def test_a_trace_not_read_or_past_the_time_is_counted_unread() -> None:
+    agent = _Agent(
+        [_Verdict("gone", ["Q1"]), _Verdict("t1", ["Q2"]), _Verdict("t2", ["Q3"])],
+        {
+            "t1": _Trace([_span(metrics=["order_count"])]),
+            "t2": _Trace([_span(metrics=["revenue"])]),
+        },
+    )
+    ticks = iter([0.0, 1.0, 2.0, review.SECONDS + 1])
+
+    found = review.review(agent, clock=lambda: next(ticks))
+
+    assert found["unread"] == 2
+    assert [i["name"] for i in found["items"]] == ["order_count"]
 
 
 def test_what_a_turn_used_is_put_on_its_span(monkeypatch) -> None:

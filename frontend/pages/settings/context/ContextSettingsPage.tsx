@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { contextApi } from '@/api/context';
@@ -10,8 +10,10 @@ import { INPUT_CLASS, TEXTAREA_CLASS } from '@/common/fieldClasses';
 import { ConfirmModal } from '@/common/modal';
 import { SettingsLoading } from '@/components/settings/SettingsLoading';
 import { ButtonTheme, Size } from '@/enums/button';
+import { ContextKind } from '@/enums/context';
+import { useMe } from '@/hooks/useMe';
 import { t, type TextKey } from '@/lib/i18n';
-import { ContextKind, type ContextFile } from '@/types/context';
+import type { ContextFile } from '@/types/context';
 import { ReviewSection } from './ReviewSection';
 
 const KINDS: { kind: ContextKind; labelKey: TextKey }[] = [
@@ -30,9 +32,15 @@ description: When the agent uses this skill.
 
 type Open = { path: string; body: string; saved: string | null };
 
+/** Only a Data owner writes a policy: the app refuses anyone else's. */
+const isPolicy = (path: string) => path.trim().startsWith('policies/');
+
 /** Settings, Context: the Markdown the chat agent reads beside the ontology. */
 export const ContextSettingsPage = () => {
 	const queryClient = useQueryClient();
+	const { isAdmin } = useMe();
+	// The file asked for last: a read that answers after another was chosen is dropped.
+	const chosen = useRef<string | null>(null);
 	const { data: files, error: listError } = useQuery({
 		queryKey: ['context'],
 		queryFn: async () => {
@@ -51,7 +59,9 @@ export const ContextSettingsPage = () => {
 
 	const choose = async (file: ContextFile) => {
 		setError(null);
+		chosen.current = file.path;
 		const res = await contextApi.read(file.path);
+		if (chosen.current !== file.path) return;
 		if (res.error) {
 			setError(res.message ?? t('settings.context.loadFailed'));
 			return;
@@ -65,29 +75,38 @@ export const ContextSettingsPage = () => {
 		if (open == null || busy) return;
 		setBusy(true);
 		setError(null);
-		const res = await contextApi.write(open.path.trim(), open.body);
+		const path = open.path.trim();
+		const res = await contextApi.write(path, open.body);
 		setBusy(false);
 		if (res.error) {
 			setError(res.message ?? t('settings.context.saveFailed'));
 			return;
 		}
-		setOpen({ ...open, path: open.path.trim(), saved: open.path.trim() });
+		// What was typed while it saved stays, and so does another file opened meanwhile.
+		setOpen((current) =>
+			current != null && current.path.trim() === path
+				? { ...current, path, saved: path }
+				: current,
+		);
 		await refresh();
 	};
 
 	const remove = async () => {
 		if (open?.saved == null) return;
+		const removed = open.saved;
 		setBusy(true);
-		const res = await contextApi.remove(open.saved);
+		const res = await contextApi.remove(removed);
 		setBusy(false);
 		setDeleting(false);
 		if (res.error) {
 			setError(res.message ?? t('settings.context.deleteFailed'));
 			return;
 		}
-		setOpen(null);
+		setOpen((current) => (current?.saved === removed ? null : current));
 		await refresh();
 	};
+
+	const readOnly = open != null && !isAdmin && isPolicy(open.path);
 
 	return (
 		<div className="h-full overflow-auto p-6">
@@ -105,6 +124,7 @@ export const ContextSettingsPage = () => {
 							type="button"
 							onClick={() => {
 								setError(null);
+								chosen.current = null;
 								setOpen({
 									path: 'skills/my-skill/SKILL.md',
 									body: NEW_SKILL,
@@ -174,32 +194,39 @@ export const ContextSettingsPage = () => {
 								className={`mt-3 min-h-96 resize-y font-mono ${TEXTAREA_CLASS}`}
 								aria-label={t('settings.context.body')}
 								spellCheck={false}
+								readOnly={readOnly}
 								value={open.body}
 								onChange={(event) => setOpen({ ...open, body: event.target.value })}
 							/>
-							<div className="mt-2 flex items-center gap-2">
-								<Button
-									theme={ButtonTheme.Primary}
-									size={Size.REGULAR}
-									type="button"
-									loading={busy}
-									disabled={open.path.trim() === ''}
-									onClick={() => void save()}
-								>
-									{t('settings.context.save')}
-								</Button>
-								{open.saved != null && (
+							{readOnly ? (
+								<p className="mt-2 text-xs text-muted-foreground">
+									{t('settings.context.policyOwners')}
+								</p>
+							) : (
+								<div className="mt-2 flex items-center gap-2">
 									<Button
-										theme={ButtonTheme.Secondary}
+										theme={ButtonTheme.Primary}
 										size={Size.REGULAR}
 										type="button"
-										disabled={busy}
-										onClick={() => setDeleting(true)}
+										loading={busy}
+										disabled={open.path.trim() === ''}
+										onClick={() => void save()}
 									>
-										{t('settings.context.delete')}
+										{t('settings.context.save')}
 									</Button>
-								)}
-							</div>
+									{open.saved != null && (
+										<Button
+											theme={ButtonTheme.Secondary}
+											size={Size.REGULAR}
+											type="button"
+											disabled={busy}
+											onClick={() => setDeleting(true)}
+										>
+											{t('settings.context.delete')}
+										</Button>
+									)}
+								</div>
+							)}
 						</div>
 					)}
 				</div>

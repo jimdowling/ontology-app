@@ -21,7 +21,7 @@ from auto_ontology.server import authz, graph_binding
 from auto_ontology.server.agent_chat import service as agent_chat
 from auto_ontology.server.context import router as context_routes
 from auto_ontology.server.entities.tests.test_router import KEY, _signed
-from auto_ontology.store import history, outline, project_copy
+from auto_ontology.store import context, cypher, history, outline, project_copy
 from auto_ontology.store.allowlist import ALLOWLIST
 from auto_ontology.store.graph_schema import GRAPH_MODEL
 from auto_ontology.store.testing import AppGraph
@@ -107,6 +107,11 @@ def test_a_file_written_is_listed_read_and_deleted(client: TestClient) -> None:
         ("guides/../AGENTS.md", "x"),
         ("skills/month-end/SKILL.md", "No front matter."),
         ("skills/month-end/SKILL.md", SKILL.replace("name: month-end", "name: other")),
+        # Front matter YAML does not read, which deepagents leaves out.
+        (
+            "skills/month-end/SKILL.md",
+            SKILL.replace("Questions about", "Questions: about"),
+        ),
         ("guides/big.md", "x" * (context_dal.MAX_CHARS + 1)),
     ],
 )
@@ -114,6 +119,26 @@ def test_a_path_or_body_no_context_file_has_is_refused(
     client: TestClient, path: str, body: str
 ) -> None:
     assert _write(client, EDITOR, path, body).status_code == 422
+
+
+def test_a_file_the_agent_writes_for_a_member_says_so(
+    client: TestClient, app_graph: AppGraph
+) -> None:
+    assert _write(client, EDITOR, "guides/desk.md", "x", agent=True).is_success
+    assert _write(client, EDITOR, "guides/pick.md", "y").is_success
+
+    with context.reading(app_graph.service):
+        found = {
+            row["path"]: (row["by"], row["ref"])
+            for row in cypher.read(
+                "MATCH (c:ContextFile) RETURN c.path AS path, c.by AS by, "
+                "c.src_ref AS ref"
+            )
+        }
+    assert found == {
+        "guides/desk.md": (EDITOR, graph_binding.AGENT_REF),
+        "guides/pick.md": (EDITOR, None),
+    }
 
 
 def test_a_policy_is_a_data_owners_alone(client: TestClient) -> None:

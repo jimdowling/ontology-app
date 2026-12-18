@@ -61,6 +61,11 @@ export const ReviewSection = () => {
 					layout="auto"
 					emptyMessage={t('settings.context.reviewNoItems')}
 				/>
+				{data.unread > 0 && (
+					<p className="mt-2 text-xs text-muted-foreground">
+						{t('settings.context.reviewUnread', { count: formatNumber(data.unread) })}
+					</p>
+				)}
 				{data.general.length > 0 && (
 					<>
 						<h4 className="mt-4 mb-1 text-xs font-semibold text-foreground">

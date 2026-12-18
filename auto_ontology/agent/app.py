@@ -36,7 +36,7 @@ from typing import Any, Protocol
 from auto_ontology.agent import link
 from auto_ontology.agent import tools as own_tools
 from auto_ontology.agent import turn as turns
-from auto_ontology.agent.brain import Brain, GaveUp
+from auto_ontology.agent.brain import TURN_SECONDS, Brain, GaveUp, unreachable
 from auto_ontology.agent.engine import Engine, EngineError, conversation_of
 from auto_ontology.agent.sources import Cited, Sources, unsigned
 
@@ -196,19 +196,32 @@ async def think(
     failure = ""
     cited = Cited(sources)
     try:
-        async for text in show(watched()):
-            if speaks_again and said:
-                text = f"{cited.rest()}\n\n{text}"
-            speaks_again = False
-            if text := cited.take(text):
-                said.append(text)
-                yield text
+        async with asyncio.timeout(TURN_SECONDS):
+            async for text in show(watched()):
+                if speaks_again and said:
+                    text = f"{cited.rest()}\n\n{text}"
+                speaks_again = False
+                if text := cited.take(text):
+                    said.append(text)
+                    yield text
         if text := cited.rest():
             said.append(text)
             yield text
     except GaveUp as error:
         failure = str(error)
+    except TimeoutError:
+        failure = (
+            f"I stopped after {TURN_SECONDS // 60} minutes without finishing. Ask "
+            "for a smaller part of the question."
+        )
     except Exception as error:
+        if unreachable(error) and not said and not sources.held:
+            logger.warning("The system's model did not answer: the app's chat does")
+            async for part in run_turn(
+                chat, question, member=member, thread=thread, steps=steps
+            ):
+                yield part
+            return
         logger.exception("A turn failed")
         failure = (
             f"The system's model did not answer ({type(error).__name__}). The "
@@ -221,7 +234,8 @@ async def think(
     figures = sources.worked_out(
         answer, [question, about, *(turn["content"] for turn in earlier)]
     )
-    closing = [failure] if failure else sources.signature(figures)
+    # What a failed turn changed stands: the member is told so.
+    closing = [failure, *sources.changes()] if failure else sources.signature(figures)
     tail = "\n\n".join([*closing, *sources.links])
     if said:
         tail = f"\n\n{tail}"
@@ -232,6 +246,7 @@ async def think(
         "source": None if failure else sources.label(),
         "metrics": sources.metrics or None,
         "context_files": sources.files or None,
+        "changed": [done for done, _ in sources.changed] or None,
         "worked_out": figures or None,
         "failed": bool(failure) or None,
     }

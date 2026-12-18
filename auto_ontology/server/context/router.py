@@ -67,8 +67,9 @@ def review_context(
     files their turns used, the most used first, each with ``negative``, how
     many, and up to three of the questions; ``general`` the turns answered
     from the model's general knowledge, with the question and the member's
-    note. Read from the agent's feedback and traces in Hopsworks. 404 when
-    the system has no chat agent yet."""
+    note; ``unread`` the verdicts whose trace was not read, gone or past the
+    review's 20 s. Read from the agent's feedback and traces in Hopsworks.
+    404 when the system has no chat agent yet."""
     agent = _agent()
     if agent is None:
         raise HTTPException(status_code=404, detail="The system has no chat agent yet")

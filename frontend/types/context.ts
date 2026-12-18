@@ -1,12 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-export enum ContextKind {
-	Agents = 'agents',
-	Skill = 'skill',
-	Policy = 'policy',
-	Guide = 'guide',
-}
+import type { ContextKind } from '@/enums/context';
 
 /** A context file of the system's chat agent, as `GET api/context` lists it. */
 export type ContextFile = {
@@ -33,4 +28,10 @@ export type ReviewItem = {
 /** A wrong answer the agent gave from its model's general knowledge. */
 export type GeneralAnswer = { question: string; note: string | null; at: string | null };
 
-export type ContextReview = { verdicts: number; items: ReviewItem[]; general: GeneralAnswer[] };
+/** `unread` counts the verdicts whose trace was not read: gone, or past the review's time. */
+export type ContextReview = {
+	verdicts: number;
+	items: ReviewItem[];
+	general: GeneralAnswer[];
+	unread: number;
+};

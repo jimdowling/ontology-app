@@ -119,6 +119,7 @@ SEMANTIC_MODES = ("FOLLOW", "PINNED")
 #: how-to or handbook), both, a policy (read as a guide is, its rules binding
 #: the chat agent's answers, HWORKS-3744), or other, a document only searched.
 DOCUMENT_KINDS = ("glossary", "guide", "policy", "other")
+POLICY = "policy"
 OTHER = "other"
 AUTO = "auto"
 #: The kinds of an entry whose documents the app classifies.

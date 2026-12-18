@@ -67,8 +67,8 @@ logger = logging.getLogger(__name__)
 OPEN_PATHS = frozenset({"/health", "/api/health", "/api/health/live"})
 
 #: What the system's chat agent may ask for a member: who they are, a
-#: question, its stop, the questions the chat page starts from, and the reads
-#: of its tools.
+#: question, its stop, the questions the chat page starts from, and what its
+#: tools read and write.
 AGENT_PATHS = frozenset(
     {
         "/api/me",

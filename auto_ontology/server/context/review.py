@@ -15,7 +15,10 @@ look.
 from __future__ import annotations
 
 import json
+import logging
+import time
 from collections import defaultdict
+from collections.abc import Callable
 from typing import Any, Protocol
 
 from auto_ontology.agent.sources import is_general
@@ -24,6 +27,10 @@ from auto_ontology.agent.sources import is_general
 LIMIT = 50
 #: Questions kept per item, as examples.
 EXAMPLES = 3
+#: Seconds the traces of one review are read for: those left are not read.
+SECONDS = 20.0
+
+logger = logging.getLogger(__name__)
 
 
 class Agent(Protocol):
@@ -46,16 +53,30 @@ def _used(trace: Any) -> dict[str, Any]:
     return found
 
 
-def review(agent: Agent, *, limit: int = LIMIT) -> dict[str, Any]:
+def review(
+    agent: Agent, *, limit: int = LIMIT, clock: Callable[[], float] = time.monotonic
+) -> dict[str, Any]:
     """The items the newest ``limit`` negative verdicts' turns used, the
-    most used first, each with up to :data:`EXAMPLES` of the questions; and
-    the turns answered from general knowledge."""
+    most used first, each with up to :data:`EXAMPLES` of the questions; the
+    turns answered from general knowledge; and ``unread``, the verdicts
+    whose trace could not be read, or was not within :data:`SECONDS`."""
     verdicts = agent.feedback(limit=limit, verdict="negative").feedback
     counts: dict[tuple[str, str], int] = defaultdict(int)
     examples: dict[tuple[str, str], list[str]] = defaultdict(list)
     general: list[dict[str, Any]] = []
+    deadline = clock() + SECONDS
+    unread = 0
     for verdict in verdicts:
-        used = _used(agent.trace(verdict.trace_id))
+        if clock() > deadline:
+            unread += 1
+            continue
+        try:
+            used = _used(agent.trace(verdict.trace_id))
+        except Exception:
+            # Past the trace store's retention, or not readable now.
+            logger.warning("Trace %s of a verdict is not read", verdict.trace_id)
+            unread += 1
+            continue
         question = (verdict.questions or [""])[-1]
         if is_general(str(used.get("source") or "")):
             general.append(
@@ -75,4 +96,9 @@ def review(agent: Agent, *, limit: int = LIMIT) -> dict[str, Any]:
         }
         for (kind, name), count in sorted(counts.items(), key=lambda c: (-c[1], c[0]))
     ]
-    return {"verdicts": len(verdicts), "items": items, "general": general}
+    return {
+        "verdicts": len(verdicts),
+        "items": items,
+        "general": general,
+        "unread": unread,
+    }

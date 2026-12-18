@@ -103,6 +103,11 @@ class Refused(ValueError):
     """The operations are not ones a preview of this view makes."""
 
 
+class NotOwner(Refused):
+    """The operations change rules of a policy document, which bind the chat
+    agent's answers: a Data owner's alone, as a policy file is."""
+
+
 class Stale(Exception):
     """An object the preview read changed since."""
 
@@ -293,13 +298,48 @@ def _cap(operations: Sequence[Planned]) -> None:
         raise Refused(f"the operations change {total} objects, more than {MAX_OBJECTS}")
 
 
+def binding(operations: Sequence[Planned]) -> list[str]:
+    """The summaries of ``operations`` that add, change or decide a rule of
+    a policy document."""
+    rules = {
+        target.id
+        for operation in operations
+        for target in operation.targets
+        if target.label == dal.RULE
+    }
+    processes = {
+        operation.process
+        for operation in operations
+        if operation.op == "add_rule" and operation.process
+    }
+    found = dal.policy_rules(rules, processes)
+    return [
+        operation.summary
+        for operation in operations
+        if any(t.id in found for t in operation.targets if t.label == dal.RULE)
+        or (operation.op == "add_rule" and operation.process in found)
+    ]
+
+
 def apply(
-    tab: str, command: str, operations: Sequence[Planned], *, by: str | None
+    tab: str,
+    command: str,
+    operations: Sequence[Planned],
+    *,
+    by: str | None,
+    owner: bool = False,
 ) -> Outcome:
     """Write ``operations``, a preview of the view ``tab`` for ``command``,
-    as person ``by``. Raises :class:`Refused` and :class:`Stale` before it
-    writes anything. To be called in one write of the graph."""
+    as person ``by``, a Data owner when ``owner``. Raises :class:`Refused`,
+    :class:`NotOwner` for a rule of a policy document changed by anyone else,
+    and :class:`Stale`, before it writes anything. To be called in one write
+    of the graph."""
     check(tab, operations)
+    if not owner and (summaries := binding(operations)):
+        raise NotOwner(
+            "Only a Data owner of the project changes the rules of a policy: "
+            f"{'; '.join(summaries)}. Nothing was changed."
+        )
     _stale(operations)
     _cap(operations)
     outcome = Outcome()

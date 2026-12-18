@@ -5518,7 +5518,7 @@
         "type": "object"
       },
       "KindsBody": {
-        "description": "What a document is: a non-empty list of ``glossary`` and ``guide``,\nor ``other`` alone, or null for what its ``documents`` entry says.",
+        "description": "What a document is: a non-empty list of ``glossary``, ``guide`` and\n``policy``, or ``other`` alone, or null for what its ``documents`` entry\nsays.",
         "properties": {
           "kinds": {
             "anyOf": [
@@ -10516,7 +10516,7 @@
     },
     "/api/agent/operations": {
       "post": {
-        "description": "Make the changes the body names, as the caller, in one write of the\nontology, published once: ``terms`` (Terms and their IS_A and PART_OF)\nand ``processes`` (processes, steps, roles, systems and business rules)\nas the operations of ``POST /api/commands/interpret``, ``synonyms`` (other\nnames added to a Term or taken from it) and new ``acronyms``.\n\nNames are resolved before anything is written, so a change cannot name\nwhat another of the same call adds. 422 with every name that matches\nnothing or several objects, for an acronym that exists, and above 200\nobjects changed; nothing is written then. ``done`` lists what was\nwritten and ``skipped`` what the graph does not allow, with the reason,\nas ``POST /api/commands/apply`` does; ``generation`` is the one that\nholds the changes, ``null`` when none was made.",
+        "description": "Make the changes the body names, as the caller, in one write of the\nontology, published once: ``terms`` (Terms and their IS_A and PART_OF)\nand ``processes`` (processes, steps, roles, systems and business rules)\nas the operations of ``POST /api/commands/interpret``, ``synonyms`` (other\nnames added to a Term or taken from it) and new ``acronyms``.\n\nNames are resolved before anything is written, so a change cannot name\nwhat another of the same call adds. 422 with every name that matches\nnothing or several objects, for an acronym that exists, and above 200\nobjects changed in all, or an acronym named twice; 403 for acronyms\nfrom a member who may not create them; nothing is written then.\n``done`` lists what was written and ``skipped`` what the graph does not\nallow, with the reason, as ``POST /api/commands/apply`` does;\n``generation`` is the one that holds the changes, ``null`` when none\nwas made.",
         "operationId": "write_operations_api_agent_operations_post",
         "requestBody": {
           "content": {
@@ -11634,7 +11634,7 @@
     },
     "/api/context/review": {
       "get": {
-        "description": "What the chat agent's answers that members marked wrong drew on: the\nnewest ``limit`` negative verdicts, ``items`` the metrics and context\nfiles their turns used, the most used first, each with ``negative``, how\nmany, and up to three of the questions; ``general`` the turns answered\nfrom the model's general knowledge, with the question and the member's\nnote. Read from the agent's feedback and traces in Hopsworks. 404 when\nthe system has no chat agent yet.",
+        "description": "What the chat agent's answers that members marked wrong drew on: the\nnewest ``limit`` negative verdicts, ``items`` the metrics and context\nfiles their turns used, the most used first, each with ``negative``, how\nmany, and up to three of the questions; ``general`` the turns answered\nfrom the model's general knowledge, with the question and the member's\nnote; ``unread`` the verdicts whose trace was not read, gone or past the\nreview's 20 s. Read from the agent's feedback and traces in Hopsworks.\n404 when the system has no chat agent yet.",
         "operationId": "review_context_api_context_review_get",
         "parameters": [
           {
@@ -13365,7 +13365,7 @@
     },
     "/api/documents/{document_id}/kinds": {
       "put": {
-        "description": "Read the document, from the documents job's next run on, as\n``kinds``, which that run extracts it as again; null gives it back its\n``documents`` entry's, or, for an entry whose kinds say ``auto``, what\nthe app classified the entry as. ``other`` alone has it searched and never\nextracted. The document returned has the kinds the next run reads it\nas. 404 for an unknown document, 409 for one whose file is deleted or\nabout to be, 422 for an empty list, another kind\nthan ``glossary``, ``guide`` and ``other``, or ``other`` beside\nanother.",
+        "description": "Read the document, from the documents job's next run on, as\n``kinds``, which that run extracts it as again; null gives it back its\n``documents`` entry's, or, for an entry whose kinds say ``auto``, what\nthe app classified the entry as. ``other`` alone has it searched and never\nextracted. The document returned has the kinds the next run reads it\nas. 404 for an unknown document, 409 for one whose file is deleted or\nabout to be, 422 for an empty list, another kind than ``glossary``,\n``guide``, ``policy`` and ``other``, or ``other`` beside another; 403\nwhen a member who is not a Data owner makes a document a policy or a\npolicy something else, since a policy's rules bind the chat agent's\nanswers.",
         "operationId": "change_kinds_api_documents__document_id__kinds_put",
         "parameters": [
           {
@@ -13418,7 +13418,7 @@
     },
     "/api/documents/{document_id}/scan": {
       "post": {
-        "description": "Ask, as the caller, for a scan of the document's pages without text:\nthe documents job reads them with ``llm.vision_model`` on its next run,\nwithin its page budget, and a page it scanned is never sent again. 404\nfor an unknown document; 409 with the reason when no model that reads\nimages can be used, when the document has no page left to scan, or when\nits file is deleted or about to be.",
+        "description": "Ask, as the caller, for a scan of the document's pages without text:\nthe documents job reads them with ``llm.vision_model`` on its next run,\nwithin its page budget, and a page it scanned is never sent again. 404\nfor an unknown document; 409 with the reason when no model that reads\nimages can be used, when the document has no page left to scan, or when\nits file is deleted or about to be; 403 for a policy from a member who\nis not a Data owner, since what a scan reads can change its rules.",
         "operationId": "ask_for_a_scan_api_documents__document_id__scan_post",
         "parameters": [
           {

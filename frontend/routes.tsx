@@ -94,12 +94,13 @@ const CypherSettingsPage = lazy(() =>
 );
 
 /**
- * The settings are an admin's, and Cypher its holders'. A member with
- * neither lands on Data > Documents, which this index once opened.
+ * The settings are an admin's, Context an editor's and Cypher its holders'.
+ * A member with none lands on Data > Documents, which this index once opened.
  */
 export const SettingsIndex = () => {
 	const { isAdmin, can } = useMe();
 	if (isAdmin) return <Navigate to="sources" replace />;
+	if (can(Permission.CatalogEdit)) return <Navigate to="context" replace />;
 	if (can(Permission.CypherQuery)) return <Navigate to="cypher" replace />;
 	return <Navigate to={DOCUMENTS_VIEW} replace />;
 };

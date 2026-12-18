@@ -77,6 +77,7 @@ const landing = (path: string, me: Me = READER) => {
 			<Route path="/settings">
 				<Route index element={<SettingsIndex />} />
 				<Route path="sources" element={<Where />} />
+				<Route path="context" element={<Where />} />
 				<Route path="cypher" element={<Where />} />
 				<Route path="documents" element={<SettingsDocumentsRedirect />} />
 				<Route path="documents/:documentId" element={<SettingsDocumentsRedirect />} />
@@ -107,13 +108,15 @@ describe('Settings > Documents, moved to Data > Documents', () => {
 	it('opens Settings on what a member may see there, else on Data > Documents', () => {
 		expect(landing('/settings', ADMIN)).toBe('at /settings/sources');
 		cleanup();
+		expect(landing('/settings', EDITOR)).toBe('at /settings/context');
+		cleanup();
 		expect(
 			landing('/settings', {
-				...EDITOR,
-				permissions: [...EDITOR.permissions, Permission.CypherQuery],
+				...READER,
+				permissions: [...READER.permissions, Permission.CypherQuery],
 			}),
 		).toBe('at /settings/cypher');
 		cleanup();
-		expect(landing('/settings', EDITOR)).toBe('at /data?view=documents');
+		expect(landing('/settings', READER)).toBe('at /data?view=documents');
 	});
 });

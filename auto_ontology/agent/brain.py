@@ -39,6 +39,8 @@ GRAPH_STEPS = 10_000
 #: Times a failed call of the model is made again: the app's client makes none.
 MODEL_RETRIES = 2
 COMMAND_SECONDS = 120
+#: A turn's whole time, its tools' included.
+TURN_SECONDS = 600
 #: Characters of the policies a turn's prompt holds; beyond, it names them.
 POLICY_CHARS = 32_000
 
@@ -144,6 +146,51 @@ def policies(context: Path) -> str:
     return "\n\n".join(parts)
 
 
+def _tree(copies: Path, copy: Path, tree: str) -> Any:
+    """The tree ``tree`` of the newest project copy, ``copy`` to start with,
+    for the file tools: the copy a newer one replaces is deleted, so a turn
+    it outlives reads that newer one's."""
+    from deepagents.backends import FilesystemBackend
+
+    from auto_ontology.store import project_copy
+
+    class Newest(FilesystemBackend):
+        @property
+        def cwd(self) -> Path:
+            if not self._root.is_dir():
+                newest = project_copy.latest(copies)
+                if newest is not None:
+                    self._root = (newest / tree).resolve()
+            return self._root
+
+        @cwd.setter
+        def cwd(self, root: Path) -> None:
+            self._root = root
+
+    return Newest(root_dir=copy / tree, virtual_mode=True)
+
+
+def unreachable(error: BaseException) -> bool:
+    """Whether ``error``, or what led to it, is the model not answering: it
+    could not be reached, or it refused the caller or the model's name."""
+    import openai
+
+    refusals = (
+        openai.APIConnectionError,
+        openai.AuthenticationError,
+        openai.PermissionDeniedError,
+        openai.NotFoundError,
+        openai.RateLimitError,
+        openai.InternalServerError,
+    )
+    seen: BaseException | None = error
+    while seen is not None:
+        if isinstance(seen, refusals):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
+
+
 def workplace(thread: str) -> Path:
     """The directory of the conversation ``thread`` on the pod's own disk."""
     name = hashlib.sha256(thread.encode()).hexdigest()[:32]
@@ -236,11 +283,7 @@ class Brain:
         rules: str,
     ) -> Any:
         from deepagents import create_deep_agent
-        from deepagents.backends import (
-            CompositeBackend,
-            FilesystemBackend,
-            LocalShellBackend,
-        )
+        from deepagents.backends import CompositeBackend, LocalShellBackend
         from deepagents.middleware.filesystem import FilesystemPermission
         from langchain.agents.middleware import (
             ModelCallLimitMiddleware,
@@ -261,12 +304,10 @@ class Brain:
         context = None if copy is None else copy / outline.CONTEXT
         routes = (
             {}
-            if copy is None
+            if copy is None or self._copies is None
             else {
-                CONTEXT: FilesystemBackend(root_dir=context, virtual_mode=True),
-                VIEWS: FilesystemBackend(
-                    root_dir=copy / outline.VIEWS, virtual_mode=True
-                ),
+                CONTEXT: _tree(self._copies, copy, outline.CONTEXT),
+                VIEWS: _tree(self._copies, copy, outline.VIEWS),
             }
         )
         return create_deep_agent(
@@ -319,7 +360,12 @@ class Brain:
         from auto_ontology.store import outline
 
         copy = self._copy()
-        rules = policies(copy / outline.CONTEXT) if copy else ""
+        try:
+            rules = policies(copy / outline.CONTEXT) if copy else ""
+        except OSError:
+            # A newer copy replaced this one, and deleted it, as it was read.
+            copy = self._copy()
+            rules = policies(copy / outline.CONTEXT) if copy else ""
         sources.policies = bool(rules)
         agent = self._agent(tools, thread, about, copy, rules)
         try:
