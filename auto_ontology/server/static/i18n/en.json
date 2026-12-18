@@ -1241,6 +1241,8 @@
 	"exploration.processes.rulesOf": "Business rules of {documents}",
 	"exploration.processes.stepTitle": "{process}, step {position}",
 	"exploration.processes.stepsByRole": "Steps by role",
+	"exploration.review.legend": "Review state",
+	"exploration.review.toReview": "To review",
 	"exploration.statementCard.close": "Close {kind} details",
 	"exploration.statementCard.label": "{kind} {title}",
 	"exploration.statementCard.showing": "Showing info on this {kind}",
