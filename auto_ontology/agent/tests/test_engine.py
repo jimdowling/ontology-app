@@ -16,10 +16,17 @@ import pytest
 
 from auto_ontology.agent import link
 from auto_ontology.agent import turn as turns
-from auto_ontology.agent.app import announce, run_turn, system_directory
+from auto_ontology.agent.app import (
+    SESSION_STATE,
+    announce,
+    run_turn,
+    session_of,
+    system_directory,
+)
 from auto_ontology.agent.engine import Engine, EngineError, conversation_of
 
 MESSAGE = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+SESSION = "s3ss10n-of-the-scientists-page"
 
 
 def _sse(*events: Any) -> bytes:
@@ -52,12 +59,17 @@ class _App:
         return self.completions
 
 
-def _asked(engine: Engine, question: str = "How many?") -> list[dict[str, Any]]:
+def _asked(
+    engine: Engine, question: str = "How many?", session: str | None = SESSION
+) -> list[dict[str, Any]]:
     async def run() -> list[dict[str, Any]]:
         return [
             event
             async for event in engine.ask(
-                question, member="scientist", conversation=conversation_of("t-1")
+                question,
+                member="scientist",
+                conversation=conversation_of("t-1"),
+                session=session,
             )
         ]
 
@@ -81,6 +93,36 @@ def test_a_question_is_signed_for_its_member_and_names_the_apps_conversation(
     }
     assert request.headers["x-auto-ontology-source"] == "agent"
     assert link.verify(request.headers, link.read_key(system)) == "scientist"
+    assert request.headers[link.SESSION_HEADER] == SESSION
+
+
+def test_a_question_without_a_session_carries_none(system: Path) -> None:
+    app = _App(httpx.Response(200, content=_sse({"type": "step", "node": "plan"})))
+
+    _asked(Engine(system, transport=httpx.MockTransport(app)), session=None)
+
+    assert link.SESSION_HEADER not in app.requests[0].headers
+
+
+class _Run:
+    def __init__(self, state: Any) -> None:
+        self.state = state
+
+
+@pytest.mark.parametrize(
+    ("state", "found"),
+    [
+        ({SESSION_STATE: SESSION, "other": 1}, SESSION),
+        ({}, None),
+        (None, None),
+        ([SESSION], None),
+        ({SESSION_STATE: 7}, None),
+        ({SESSION_STATE: ""}, None),
+        ({SESSION_STATE: "two\nlines"}, None),
+    ],
+)
+def test_the_session_is_read_from_the_runs_state(state: Any, found: str | None) -> None:
+    assert session_of(_Run(state)) == found
 
 
 def test_the_agents_conversation_names_one_conversation_of_the_app() -> None:
@@ -120,7 +162,11 @@ def test_a_question_and_its_stop_wait_a_bounded_time_for_the_app(
     engine = Engine(system, transport=httpx.MockTransport(app))
 
     _asked(engine)
-    asyncio.run(engine.stop(member="scientist", conversation=conversation_of("t-1")))
+    asyncio.run(
+        engine.stop(
+            member="scientist", conversation=conversation_of("t-1"), session=SESSION
+        )
+    )
 
     asked, stopped = (request.extensions["timeout"] for request in app.requests)
     assert asked["read"] is not None
@@ -165,7 +211,12 @@ def test_a_turn_streams_the_answer_then_its_whole_reply(system: Path) -> None:
         return [
             part
             async for part in run_turn(
-                engine, "How many?", member="scientist", thread="t-1", steps=steps
+                engine,
+                "How many?",
+                member="scientist",
+                thread="t-1",
+                session=SESSION,
+                steps=steps,
             )
         ]
 
@@ -186,7 +237,12 @@ def test_a_turn_cut_short_stops_the_apps_work_on_it(system: Path) -> None:
 
     async def run() -> None:
         turn = run_turn(
-            engine, "How many?", member="scientist", thread="t-1", steps=_Steps()
+            engine,
+            "How many?",
+            member="scientist",
+            thread="t-1",
+            session=SESSION,
+            steps=_Steps(),
         )
         assert await anext(turn) == "12."
         await turn.aclose()
@@ -195,6 +251,7 @@ def test_a_turn_cut_short_stops_the_apps_work_on_it(system: Path) -> None:
 
     assert app.cancelled == [str(conversation_of("t-1"))]
     assert link.verify(app.requests[-1].headers, link.read_key(system)) == "scientist"
+    assert app.requests[-1].headers[link.SESSION_HEADER] == SESSION
 
 
 def test_a_refused_turn_replies_with_the_reason_and_stops_nothing(
@@ -207,7 +264,12 @@ def test_a_refused_turn_replies_with_the_reason_and_stops_nothing(
         return [
             part
             async for part in run_turn(
-                engine, "How many?", member="scientist", thread="t-1", steps=_Steps()
+                engine,
+                "How many?",
+                member="scientist",
+                thread="t-1",
+                session=SESSION,
+                steps=_Steps(),
             )
         ]
 

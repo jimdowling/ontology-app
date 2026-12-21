@@ -13,6 +13,7 @@ import contextvars
 import json
 import os
 import threading
+import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -29,7 +30,10 @@ from auto_ontology.dal import schema as s
 from auto_ontology.dal.tags import PII_TAG_NAME, TARGET_COLUMN, get_tag_by_name
 from auto_ontology.dal.tests.builders import Ontology
 from auto_ontology.hopsworks import identity
-from auto_ontology.hopsworks.tests.semantic_fakes import FakeSemanticProject
+from auto_ontology.hopsworks.tests.semantic_fakes import (
+    FakeSemanticLayerError,
+    FakeSemanticProject,
+)
 from auto_ontology.infra import dashboard_files
 from auto_ontology.retrieval.semantic_chat.plan import SemanticPlan
 from auto_ontology.retrieval.semantic_chat.tests.support import (
@@ -980,6 +984,65 @@ def test_a_token_the_semantic_layer_refuses_is_why_the_tile_is_not_current(
     assert _token(COLLEAGUE) not in str(refused)
 
 
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        FakeSemanticLayerError(401, "the member token is refused"),
+        FakeSemanticLayerError(403, "not a member of the semantic project"),
+    ],
+    ids=["401", "403"],
+)
+def test_a_refresh_the_gateway_refuses_the_member_deletes_their_rows(
+    client: TestClient,
+    system: FakeSemanticProject,
+    dashboard_directory: Path,
+    refusal: FakeSemanticLayerError,
+) -> None:
+    tile = _add(client, _orders_by_status(system)).json()["data"]
+    system.rows = lambda statement: APRIL
+    assert _refresh(client, tile["id"], COLLEAGUE).json()["data"]["result"]
+    system.unanswered = refusal
+
+    refused = _refresh(client, tile["id"]).json()["data"]
+
+    assert refused["result"] is None
+    assert refusal.args[0] in refused["refresh_error"]["message"]
+    [only] = _files(dashboard_directory, tile["id"])
+    assert only.endswith(".error.json")
+    [listed] = _listed(client)["tiles"]
+    assert (listed["result"], listed["refresh_error"]) == (
+        None,
+        refused["refresh_error"],
+    )
+    # Whose refresh it was loses their rows; the colleague keeps theirs.
+    [theirs] = _listed(client, COLLEAGUE)["tiles"]
+    assert theirs["result"]["rows"] == APRIL
+
+
+def test_a_refresh_trino_denies_the_member_deletes_their_rows(
+    client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
+) -> None:
+    tile = _add(client, _orders_by_status(system)).json()["data"]
+    system.failing_metrics = {
+        "sales_orders.order_count": (
+            "Query failed (#20261221_1): Access Denied: Cannot select from columns "
+            "[status] in table or view delta.wwi.sales_orders"
+        )
+    }
+
+    refused = _refresh(client, tile["id"]).json()["data"]
+
+    assert refused["result"] is None
+    assert "Access Denied" in refused["refresh_error"]["message"]
+    [only] = _files(dashboard_directory, tile["id"])
+    assert only.endswith(".error.json")
+
+    system.failing_metrics = {}
+    system.rows = lambda statement: APRIL
+    again = _refresh(client, tile["id"]).json()["data"]
+    assert (again["result"]["rows"], again["refresh_error"]) == (APRIL, None)
+
+
 # ---------------------------------------------------------------------------
 # Reading
 # ---------------------------------------------------------------------------
@@ -1051,23 +1114,9 @@ def test_a_refresh_that_waited_for_another_of_the_same_tile_runs_nothing_again(
     tile = _add(client, _orders_by_status(system)).json()["data"]
     ran = _executed(system)
     answers: list[dict[str, Any]] = []
-    lock = service._lock_of(tile["id"], SCIENTIST)
-    entered = threading.Event()
-    acquire = lock.acquire
+    key = (tile["id"], SCIENTIST)
 
-    class Watched:
-        """The tile's lock, saying when the waiting refresh reached it."""
-
-        def acquire(self, timeout: float) -> bool:
-            entered.set()
-            return acquire(timeout=timeout)
-
-        def release(self) -> None:
-            lock.release()
-
-    service._tile_locks[(tile["id"], SCIENTIST)] = Watched()  # type: ignore[assignment]
-    lock.acquire()
-    try:
+    with service._refreshing(*key):
         waiting = threading.Thread(
             target=contextvars.copy_context().run,
             args=(
@@ -1077,19 +1126,36 @@ def test_a_refresh_that_waited_for_another_of_the_same_tile_runs_nothing_again(
             ),
         )
         waiting.start()
-        assert entered.wait(timeout=10)
+        deadline = time.monotonic() + 10
+        while service._tile_locks[key].users < 2:
+            assert time.monotonic() < deadline, "the refresh never reached the lock"
+            time.sleep(0.01)
         # What the refresh that holds the lock leaves when it ends.
         dashboard_files.files().write_result(
             tile["id"], SCIENTIST, {**tile["result"], "rows": APRIL}
         )
-    finally:
-        lock.release()
     waiting.join(timeout=10)
-    service._tile_locks.pop((tile["id"], SCIENTIST), None)
 
     [answer] = answers
     assert answer["result"]["rows"] == APRIL
     assert _executed(system) == ran
+    assert key not in service._tile_locks
+
+
+def test_a_lock_is_kept_only_while_a_refresh_holds_or_waits_for_it(
+    client: TestClient, system: FakeSemanticProject
+) -> None:
+    tiles = [
+        _add(client, _orders_by_status(system)).json()["data"],
+        _add(client, _low_stock(system, SCIENTIST)).json()["data"],
+    ]
+    system.failing_metrics = {"sales_orders.order_count": "no"}
+
+    for tile in tiles:
+        for member in (SCIENTIST, COLLEAGUE):
+            assert _refresh(client, tile["id"], member).status_code == 200
+
+    assert service._tile_locks == {}
 
 
 def test_a_tile_outlives_its_conversation(

@@ -1420,3 +1420,78 @@ def test_a_confirmation_whose_token_is_refused_keeps_the_metric_and_says_why(
         "error": "the question did not run: the member token is refused"
     }
     assert {call[1] for call in fake.gateway_calls()} == {TOKEN}
+
+
+#: A token the asker's next request carries, after the first one expired.
+FRESH = "a-later-token-of-meb10000"
+
+
+def _expiring_during_the_compile(fake: FakeSemanticProject, clock: FakeClock) -> None:
+    """The compile runs past the life of :data:`TOKEN`, five minutes: the
+    gateway takes only :data:`FRESH` once it ends."""
+    fake.tokens = {TOKEN}
+
+    def past_the_tokens_life() -> None:
+        clock.time += 301
+        fake.tokens = {FRESH}
+
+    fake.before_compile = past_the_tokens_life
+
+
+def test_a_confirmation_whose_token_expires_while_it_compiles_is_checked_again(
+    offered: tuple[FakeSemanticProject, dict[str, Any]],
+) -> None:
+    fake, view = offered
+    clock = FakeClock()
+    _expiring_during_the_compile(fake, clock)
+    fake.engine = lambda statement: NO_FUNCTION
+
+    confirmed = _confirmer(fake, clock=clock).confirm(
+        view["id"], view["hash"], ASKER, TOKEN
+    )
+
+    assert confirmed.moved
+    assert confirmed.draft["state"] == s.METRIC_DRAFT_PENDING
+    message = confirmed.draft["message"]
+    assert message.startswith(
+        "build 101 holds the metric, but whether its query runs is not known: "
+    )
+    assert "the member token is refused" in message
+    assert message.endswith("; confirm again to check it")
+    assert confirmed.answer is None
+    assert fake.files[PATH] == view["definition"]
+
+    again = _confirmer(fake, clock=clock).confirm(
+        view["id"], view["hash"], ASKER, FRESH
+    )
+
+    assert again.draft["state"] == s.METRIC_DRAFT_FAILED
+    assert "serves the metric, but its query cannot run" in again.draft["message"]
+    assert f"{PATH} was deleted again" in again.draft["message"]
+    assert PATH not in fake.files
+    # Saved by the first confirmation only, which recorded it.
+    assert len([c for c in fake.calls if c[:2] == ("save_file", PATH)]) == 1
+
+
+def test_a_confirmation_checked_again_with_a_live_token_answers(
+    offered: tuple[FakeSemanticProject, dict[str, Any]],
+) -> None:
+    fake, view = offered
+    clock = FakeClock()
+    _expiring_during_the_compile(fake, clock)
+    first = _confirmer(fake, clock=clock).confirm(
+        view["id"], view["hash"], ASKER, TOKEN
+    )
+    assert first.draft["state"] == s.METRIC_DRAFT_PENDING
+
+    again = _confirmer(fake, clock=clock).confirm(
+        view["id"], view["hash"], ASKER, FRESH
+    )
+
+    assert again.draft["state"] == s.METRIC_DRAFT_COMPLETED
+    assert again.draft["message"] is None
+    assert again.answer is not None
+    assert json.loads(again.answer["sql_response_from_db"][0]) == [
+        {"stock_value": 1234.5}
+    ]
+    assert fake.files[PATH] == view["definition"]

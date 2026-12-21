@@ -68,6 +68,8 @@ _DEFINITION_ERROR = re.compile(
     r")"
 )
 _PLACED = re.compile(r"\bline \d+:\d+: ")
+#: How Trino's message for what the login may not read begins.
+_ACCESS_DENIED = "Access Denied: "
 
 #: The kinds of a catalog field a query can select, group and filter by.
 VALUE_KINDS = frozenset({"column", "calculation", "attribute", "key", "role"})
@@ -235,6 +237,19 @@ def status_of(error: BaseException) -> int | None:
         if isinstance(code, int):
             return code
     return None
+
+
+def denies_the_caller(error: BaseException | None) -> bool:
+    """Whether ``error``, or an error it was raised from, says the caller
+    may not read what was asked: the gateway's 401 or 403, or Trino's
+    access denied."""
+    while error is not None:
+        if status_of(error) in (401, 403):
+            return True
+        if _ACCESS_DENIED in (getattr(error, "usr_msg", None) or str(error)):
+            return True
+        error = error.__cause__
+    return False
 
 
 def refused_as_written(error: BaseException) -> bool:

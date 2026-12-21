@@ -24,15 +24,15 @@ class AgentChatStatus(BaseModel):
 
 
 class KeepTurn(BaseModel):
-    """The conversation the token is kept for; any of the member's when
-    absent."""
+    """The session the chat page holds, when it holds one."""
 
-    conversation_id: str | None = None
+    session: str | None = None
 
 
 class KeptTurn(BaseModel):
-    """How long the token is kept, in seconds."""
+    """The session the token is kept under, and for how long, in seconds."""
 
+    session: str
     seconds: float
 
 
@@ -52,13 +52,15 @@ def agent_chat_status() -> AgentChatStatus:
 def keep_turn(body: KeepTurn, request: Request) -> KeptTurn:
     """Keep the calling member's token for the semantic layer, which
     Hopsworks sends with this request, for the questions the system's chat
-    agent asks this app for the member: in ``conversation_id``, the app's
-    conversation, or in any of theirs when it is not given. The agent's
-    questions run as the member with it; one asked when no token is kept is
-    refused with 401. The token is kept in the app's memory for ``seconds``,
-    in place of the one kept before, and never written. The Chat page asks
-    this while it frames the agent's chat. 401 when the request carries no
-    token."""
+    agent asks this app for the member, and return the session it is kept
+    under: ``session`` when that is a live session of the caller's, else a
+    new one. The agent's chat page asks this while it is open, and sends
+    the session with each question it asks the agent; a question the agent
+    asks for the member runs with the token kept under the session it
+    carries, and is refused with 401 without a live one of that member's.
+    The token is kept in the app's memory for ``seconds``, in place of the
+    one kept under the session before, and never written. 401 when the
+    request carries no token."""
     caller = current_caller(request)
-    turns.keep(caller.username, member_token(request), body.conversation_id)
-    return KeptTurn(seconds=turns.KEEP_SECONDS)
+    session = turns.keep(caller.username, member_token(request), body.session)
+    return KeptTurn(session=session, seconds=turns.KEEP_SECONDS)

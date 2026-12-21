@@ -20,7 +20,8 @@ query is made as the member who asked, with the member token the question
 carries (:attr:`Question.member_token`); a question without one ends in an
 ``error`` event. The project's definition files and builds are read and
 written as the process's Hopsworks login, and nothing keeps a token or
-hands one member's catalog to another (:mod:`.gateway`).
+hands one member's catalog to another
+(:meth:`~auto_ontology.hopsworks.semantic_project.Project.as_member`).
 
 With the system's documents (HWORKS-3942 plan D8), retrieval also offers
 passages and statements of documents (:mod:`.documents`) to the plan, which

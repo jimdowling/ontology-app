@@ -157,15 +157,17 @@ def confirm_metric_draft(
     minute, then the question is run as the caller, with the member token
     Hopsworks sends, and the draft is ``completed``, with its ``answer``;
     the answer is also added to the conversation the question was asked
-    in. In ``PINNED`` the draft is ``pending_promotion``: a Data owner
-    promotes the build in Hopsworks. 401 when the request carries no member
-    token.
+    in. When the caller's catalog cannot be read then, as when the token
+    expired during the compile, the draft is ``pending_confirmation`` again
+    with why, and the next confirmation checks the served build anew. In
+    ``PINNED`` the draft is ``pending_promotion``: a Data owner promotes
+    the build in Hopsworks. 401 when the request carries no member token.
 
-    Only the asker confirms, naming the hash chat showed. Repeating the call,
-    as after a lost connection, answers with where the first left the draft
-    and runs nothing again. 404 for another member's or an unknown draft; 409
-    for another hash, or while another draft is being added (with
-    ``Retry-After``).
+    Only the asker confirms, naming the hash chat showed. Repeating the call
+    once the draft ended, as after a lost connection, answers with where the
+    first left the draft and runs nothing again. 404 for another member's or
+    an unknown draft; 409 for another hash, or while another draft is being
+    added (with ``Retry-After``).
     """
     user = resolve_internal_user(request, required=True)
     token = member_token(request)

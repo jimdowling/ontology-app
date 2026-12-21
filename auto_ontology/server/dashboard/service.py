@@ -28,7 +28,9 @@ as a question's query is (:meth:`SemanticChat.rerun
 model call: the chart is rebuilt from the new rows by the columns the
 answer's chart was drawn from. A refresh the semantic layer refuses or
 fails leaves the member's result as it was and records why, which marks it
-as not current until a refresh of theirs succeeds.
+as not current until a refresh of theirs succeeds; one refused because the
+member may not read what the query reads (the gateway's 401 or 403, or
+Trino's access denied) deletes the member's result and keeps only why.
 """
 
 from __future__ import annotations
@@ -44,6 +46,7 @@ from typing import Any
 
 from auto_ontology.dal import dashboard as dal
 from auto_ontology.dal.types import new_id, utcnow
+from auto_ontology.hopsworks.semantic_project import denies_the_caller
 from auto_ontology.infra import dashboard_files
 from auto_ontology.retrieval.semantic_chat import plan
 from auto_ontology.retrieval.semantic_chat.chat import (
@@ -80,8 +83,18 @@ TITLE_CHARS = 200
 
 _TILE_KINDS = (plan.METRIC_QUERY, plan.LISTING)
 
+
+class _TileLock:
+    """The lock of one member's refreshes of one tile, and how many of them
+    hold it or wait for it."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.users = 0
+
+
 _slots = threading.BoundedSemaphore(REFRESHES)
-_tile_locks: dict[tuple[str, str], threading.Lock] = {}
+_tile_locks: dict[tuple[str, str], _TileLock] = {}
 _tile_locks_guard = threading.Lock()
 _chat: SemanticChat | None = None
 
@@ -426,17 +439,37 @@ def _chart_of(message: Mapping[str, Any]) -> dict[str, Any] | None:
 # -- refreshing, renaming, removing -------------------------------------------
 
 
-def _lock_of(tile_id: str, member: str) -> threading.Lock:
+@contextmanager
+def _refreshing(tile_id: str, member: str) -> Iterator[None]:
+    """Held by one refresh of the tile by ``member`` at a time; a lock is
+    kept only while a refresh holds it or waits for it. Raises 429 when the
+    other did not end in :data:`REFRESH_WAIT_SECONDS`."""
+    key = (tile_id, member)
     with _tile_locks_guard:
-        return _tile_locks.setdefault((tile_id, member), threading.Lock())
+        held = _tile_locks.setdefault(key, _TileLock())
+        held.users += 1
+    try:
+        if not held.lock.acquire(timeout=REFRESH_WAIT_SECONDS):
+            raise _busy()
+        try:
+            yield
+        finally:
+            held.lock.release()
+    finally:
+        with _tile_locks_guard:
+            held.users -= 1
+            if held.users == 0:
+                del _tile_locks[key]
 
 
 def refresh_tile(tile_id: str, caller: str, token: str) -> dict[str, Any]:
     """Run the tile's query again as ``caller``, with their member
     ``token``, and return the tile with ``caller``'s result. That result is
     replaced when the query ran; otherwise it stays as it was and the tile's
-    ``refresh_error`` says why. A refresh that waited for another one of the
-    same tile by the same member returns what that one left.
+    ``refresh_error`` says why, except that a refresh refused because
+    ``caller`` may not read what the query reads deletes it. A refresh that
+    waited for another one of the same tile by the same member returns what
+    that one left.
 
     Raises :class:`DashboardError`: 404 for no such tile, also when it was
     removed meanwhile, and 429 when the dashboard's other queries, or
@@ -446,30 +479,31 @@ def refresh_tile(tile_id: str, caller: str, token: str) -> dict[str, Any]:
     row = _tile(tile_id)
     seen = _kept(tile_id, caller).names
     deadline = time.monotonic() + REFRESH_WAIT_SECONDS
-    lock = _lock_of(tile_id, caller)
-    if not lock.acquire(timeout=REFRESH_WAIT_SECONDS):
-        raise _busy()
-    try:
+    with _refreshing(tile_id, caller):
         row = _tile(tile_id)
         if _kept(tile_id, caller).names == seen:
             with _slot(deadline - time.monotonic()):
                 _refresh(row, caller, token)
             row = _tile(tile_id)
-    finally:
-        lock.release()
     return _view(row, _owned([row], caller), caller)
 
 
 def _refresh(row: Mapping[str, Any], member: str, token: str) -> None:
     tile_id = row["id"]
     files = dashboard_files.files()
+    # The error of a refresh refused for what the member may not read, which
+    # is all the member keeps of the tile then.
+    alone: str | None = None
     try:
         ran = chat().rerun(row["query"], row["kind"], token=token)
     except QueryRefused as refused:
         why = f"The semantic layer no longer accepts this query: {refused}"
-        files.write_error(tile_id, member, why)
+        written = files.write_error(tile_id, member, why)
+        alone = written if denies_the_caller(refused) else None
     except QueryFailed as failed:
-        files.write_error(tile_id, member, f"The query could not be run: {failed}")
+        why = f"The query could not be run: {failed}"
+        written = files.write_error(tile_id, member, why)
+        alone = written if denies_the_caller(failed) else None
     else:
         files.write_result(tile_id, member, _result(ran, row["chart"]))
     if dal.get_tile(tile_id) is None:
@@ -477,7 +511,8 @@ def _refresh(row: Mapping[str, Any], member: str, token: str) -> None:
         raise DashboardError(404, "Tile not found")
     try:
         # Not through _kept: files that cannot be read are no files to delete.
-        files.keep_only(tile_id, member, files.kept(tile_id, member).names)
+        kept = (alone,) if alone else files.kept(tile_id, member).names
+        files.keep_only(tile_id, member, kept)
     except (OSError, ValueError) as error:
         logger.warning(
             "Could not delete the earlier results of tile %s: %s",
@@ -509,7 +544,4 @@ def _remove(tile_id: str) -> bool:
     removed = dal.delete_tile(tile_id)
     # A result whose refresh saw the row just before it went.
     files.remove_tile(tile_id)
-    with _tile_locks_guard:
-        for key in [key for key in _tile_locks if key[0] == tile_id]:
-            del _tile_locks[key]
     return removed

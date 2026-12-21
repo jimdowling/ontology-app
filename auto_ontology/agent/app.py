@@ -5,8 +5,11 @@
 
 :func:`build_app` makes the ``AgentApp`` of the Hopsworks agent SDK. One
 handler serves AG-UI (``/v1/run``), ``/v1/chat`` and A2A: it asks the app's
-chat for whoever is chatting (:mod:`.engine`) and streams what comes back
-(:mod:`.turn`). The SDK keeps the conversation's memory as the deployment's
+chat for whoever is chatting (:mod:`.engine`), with the session the
+member's chat page puts in the run's state under :data:`SESSION_STATE`,
+and streams what comes back (:mod:`.turn`). The app answers a question only
+with a live session of the member it is asked for, which only that member's
+chat page holds. The SDK keeps the conversation's memory as the deployment's
 policy says, traces every turn and records the feedback given on it; each
 step of the app's chat is a span of the turn's trace, and so a tool call in
 the chat page.
@@ -23,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Protocol
@@ -41,6 +45,19 @@ _NO_MEMBER = (
     "Open the chat from the ontology app in Hopsworks."
 )
 _SPAN_KIND = "openinference.span.kind"
+#: The key of a run's ``state`` that holds the session the app keeps the
+#: member's token under (``POST /api/agent-chat/turn`` of the app). The SDK
+#: records a run's ``context`` on the turn's trace and not its ``state``, so
+#: the session travels in the state.
+SESSION_STATE = "ontology_session"
+_SESSION = re.compile(r"[A-Za-z0-9_-]{1,128}")
+
+
+def session_of(request: Any) -> str | None:
+    """The session ``request``'s state carries, or ``None``."""
+    state = getattr(request, "state", None)
+    found = state.get(SESSION_STATE) if isinstance(state, dict) else None
+    return found if isinstance(found, str) and _SESSION.fullmatch(found) else None
 
 
 def system_directory(system: str) -> Path:
@@ -77,10 +94,17 @@ class Steps(Protocol):
 
 
 async def run_turn(
-    chat: Engine, question: str, *, member: str, thread: str, steps: Steps
+    chat: Engine,
+    question: str,
+    *,
+    member: str,
+    thread: str,
+    session: str | None,
+    steps: Steps,
 ) -> AsyncIterator[str | turns.Reply]:
-    """One question of ``member`` in the agent's conversation ``thread``:
-    the reply's text as the app sends it, then the whole :class:`~.turn.Reply`.
+    """One question of ``member`` in the agent's conversation ``thread``,
+    asked with ``session``: the reply's text as the app sends it, then the
+    whole :class:`~.turn.Reply`.
 
     A turn that ends before the app is done, because the asker stopped it,
     stops the app's work on the question too, which then keeps nothing of it.
@@ -103,7 +127,7 @@ async def run_turn(
     try:
         try:
             async for event in chat.ask(
-                question, member=member, conversation=conversation
+                question, member=member, conversation=conversation, session=session
             ):
                 for text in await act(turn.take(event)):
                     yield text
@@ -124,7 +148,9 @@ async def run_turn(
     finally:
         if not done:
             # Shielded: the turn's own task is the one being cancelled.
-            await asyncio.shield(chat.stop(member=member, conversation=conversation))
+            await asyncio.shield(
+                chat.stop(member=member, conversation=conversation, session=session)
+            )
 
 
 class _Shown:
@@ -218,6 +244,7 @@ def build_app(system: str, *, engine: Engine | None = None) -> Any:
                 question,
                 member=ctx.subject,
                 thread=ctx.conversation_id,
+                session=session_of(request),
                 steps=shown,
             ):
                 if isinstance(part, turns.Reply):

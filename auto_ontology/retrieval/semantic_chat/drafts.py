@@ -23,7 +23,11 @@ more and fails with the layer's message; ``VALID`` in ``FOLLOW`` waits until
 the gateway serves a build that holds the metric and answers the question as
 the asker, with the asker's member token, and takes the file out again when
 Trino fails a query of the metric alone; in ``PINNED`` the draft waits for
-a Data owner to promote the build in Hopsworks. A confirmation can be
+a Data owner to promote the build in Hopsworks. A confirmation that cannot
+read the asker's catalog once the build is valid, such as when the token
+the asker confirmed with expired during the compile, leaves the draft
+``pending_confirmation`` with why, and the asker's next confirmation checks
+the served build again, with its own token. A confirmation can be
 repeated after a lost connection: a draft confirmed already answers as it
 ended, and one whose confirmation stopped half way resumes from the stored
 file. Only a confirmation that recorded its save deletes the file: one that
@@ -583,6 +587,17 @@ class Confirmer:
             )
         member = project.as_member(token)
         served = self._served_answer(member, build, row)
+        if served is not None and served.unread is not None:
+            return Confirmed(
+                self._end(
+                    row,
+                    s.METRIC_DRAFT_PENDING,
+                    f"build {build.id} holds the metric, but whether its query runs "
+                    f"is not known: {served.unread}; confirm again to check it",
+                    build.id,
+                ),
+                moved=True,
+            )
         if served is None:
             return Confirmed(
                 self._end(
@@ -632,8 +647,9 @@ class Confirmer:
         """The answer to the draft's question as ``member`` once the catalog
         ``member`` is given is of ``build`` and holds the metric, asked every
         :data:`POLL_SECONDS`; or why Trino fails the metric's own SQL
-        (``refused``), or the error the question ended with. ``None`` when no
-        such catalog comes in :data:`SERVING_WAIT_SECONDS`.
+        (``refused``), or the error the question ended with, or why the
+        catalog could not be read (``unread``). ``None`` when no such catalog
+        comes in :data:`SERVING_WAIT_SECONDS`.
 
         A question Trino's analysis fails, or that the catalog has no
         statement of, may fail for its filters or grouping, or may not have
@@ -655,7 +671,9 @@ class Confirmer:
             except Exception as error:
                 logger.warning("Could not read the served build", exc_info=True)
                 return _Served(
-                    build.id, {"error": f"the question did not run: {error}"}
+                    build.id,
+                    None,
+                    unread=f"the asker's catalog cannot be read ({error})",
                 )
             if _serves(catalog, build, dataset, metric):
                 try:
@@ -689,11 +707,12 @@ class Confirmer:
 @dataclass(frozen=True)
 class _Served:
     """What the draft's question got from the served ``build``: its answer,
-    or why its query cannot run."""
+    why its query cannot run, or why it was not asked."""
 
     build: int | None
     answer: dict[str, Any] | None
     refused: str | None = None
+    unread: str | None = None
 
 
 def _alone(member: Project, catalog: Catalog, dataset: str, metric: str) -> str | None:

@@ -64,11 +64,11 @@ describe('TermMetricsSection', () => {
 		expect(unlabelled.textContent).toContain('derived');
 		expect(unlabelled.textContent).toContain('drafted');
 
-		const dimensions = screen.getByRole('list', { name: 'Dimensions' });
+		const dimensions = screen.getByRole('list', { name: 'Fields' });
 		expect(dimensions.textContent).toContain('sales_orders.status');
 		expect(dimensions.textContent).toContain('column status of table sales_orders');
 		expect(screen.getByText('Metrics (2)')).toBeTruthy();
-		expect(screen.getByText('Dimensions (1)')).toBeTruthy();
+		expect(screen.getByText('Fields (1)')).toBeTruthy();
 		expect(screen.queryByRole('button')).toBeNull();
 	});
 
@@ -79,7 +79,9 @@ describe('TermMetricsSection', () => {
 		render(<TermMetricsSection termId="term-1" />);
 
 		expect(await screen.findByText("No metric reads this Term's tables.")).toBeTruthy();
-		expect(screen.getByText("No column of this Term's tables is a dimension.")).toBeTruthy();
+		expect(
+			screen.getByText("No column of this Term's tables is a field of the semantic layer."),
+		).toBeTruthy();
 
 		cleanup();
 		vi.spyOn(termsApi, 'getMetrics').mockResolvedValue({

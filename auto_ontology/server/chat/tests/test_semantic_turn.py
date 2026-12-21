@@ -275,30 +275,33 @@ def test_a_question_without_a_member_token_is_refused_before_it_is_kept(
     assert _history(conversation_id) == []
 
 
-def test_the_agents_question_runs_with_the_token_the_app_keeps_for_the_member(
+def test_the_agents_question_runs_with_the_token_kept_under_its_members_session(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(agent_chat, "_key", "agent-secret")
-    agent = link.sign(SCIENTIST, "agent-secret")
+
+    def agent(session: str | None) -> dict[str, str]:
+        signed = link.sign(SCIENTIST, "agent-secret")
+        return signed | ({link.SESSION_HEADER: session} if session else {})
+
     conversation_id, other = str(uuid.uuid4()), str(uuid.uuid4())
     turns.forget()
 
-    refused = _post(client, agent, conversation_id)
+    refused = _post(client, agent(None), conversation_id)
     assert refused.status_code == 401
     assert "keeps no member token of yours" in refused.json()["detail"]
 
     try:
-        turns.keep("someone_else", "t-other")
-        assert _post(client, agent, conversation_id).status_code == 401
-        turns.keep(SCIENTIST, "t-any")
-        turns.keep(SCIENTIST, "t-conversation", conversation_id)
-        assert _post(client, agent, conversation_id).status_code == 200
-        assert _post(client, agent, other).status_code == 200
+        theirs = turns.keep("someone_else", "t-other")
+        assert _post(client, agent(theirs), conversation_id).status_code == 401
+        mine = turns.keep(SCIENTIST, "t-scientist")
+        assert _post(client, agent(mine), conversation_id).status_code == 200
+        assert _post(client, agent(mine), other).status_code == 200
     finally:
         turns.forget()
 
     assert [asked["member_token"] for asked in Worker.submitted] == [
-        "t-conversation",
-        "t-any",
+        "t-scientist",
+        "t-scientist",
     ]
     assert {asked["user_id"] for asked in Worker.submitted} == {SCIENTIST}

@@ -649,7 +649,7 @@ async def chat_completions(
     semantic project that ``ontology.yaml`` names, run as the member who
     asks with the member token Hopsworks sends with the request
     (``X-Hopsworks-User-Token``), or for a question the system's chat agent
-    asks, the one the app keeps for the member (``POST
+    asks, the one the app keeps under the member's chat page session (``POST
     /api/agent-chat/turn``); without one the request is refused with 401. A
     query is a metric query or a listing of rows or values; a question is
     answered in words when no field or relationship answers it or it asks
@@ -730,10 +730,7 @@ async def chat_completions(
         http_request, required=request.conversation_id is not None
     )
     caller = current_caller(http_request)
-    token = member_token(
-        http_request,
-        str(request.conversation_id) if request.conversation_id is not None else None,
-    )
+    token = member_token(http_request)
     if request.conversation_id is not None and not has_permission(
         caller, "conversation:write"
     ):

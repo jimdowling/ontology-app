@@ -130,7 +130,7 @@ def members(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     """The app behind the proxy's signatures, with its route permissions."""
     monkeypatch.setenv(identity.KEY_ENV, KEY)
     monkeypatch.delenv("ONTOLOGY_DEV_USER", raising=False)
-    roles = {"ann": "editor", "olle": "reader"}
+    roles = {"ann": "editor", "bob": "editor", "olle": "reader"}
     monkeypatch.setattr(identity.member_roles, "role", roles.get)
     app = FastAPI(dependencies=[Depends(authz.authorize)])
     app.add_middleware(authz.IdentityMiddleware)
@@ -147,28 +147,43 @@ def _keep(
     return client.post("/api/agent-chat/turn", json=body or {}, headers=headers)
 
 
-def test_the_chat_page_has_the_callers_token_kept(members: TestClient) -> None:
+def test_the_chat_page_has_the_callers_token_kept_under_its_session(
+    members: TestClient,
+) -> None:
     kept = _keep(members, "ann", "t-1")
 
     assert kept.status_code == 200, kept.text
-    assert kept.json() == {"seconds": turns.KEEP_SECONDS}
-    assert turns.token("ann", "any-conversation") == "t-1"
+    session = kept.json()["session"]
+    assert kept.json() == {"session": session, "seconds": turns.KEEP_SECONDS}
+    assert turns.token("ann", session) == "t-1"
 
-    _keep(members, "ann", "t-c1", {"conversation_id": "c1"})
-    assert turns.token("ann", "c1") == "t-c1"
-    assert turns.token("ann", "c2") == "t-1"
+    again = _keep(members, "ann", "t-2", {"session": session})
+    assert again.json()["session"] == session
+    assert turns.token("ann", session) == "t-2"
+
+
+def test_a_session_of_another_member_gets_the_caller_a_new_one(
+    members: TestClient,
+) -> None:
+    anns = _keep(members, "ann", "t-ann").json()["session"]
+
+    bobs = _keep(members, "bob", "t-bob", {"session": anns}).json()["session"]
+
+    assert bobs != anns
+    assert turns.token("ann", anns) == "t-ann"
+    assert turns.token("bob", bobs) == "t-bob"
 
 
 def test_without_a_token_nothing_is_kept(members: TestClient) -> None:
     refused = _keep(members, "ann", None)
     assert refused.status_code == 401
     assert "no member token" in refused.json()["detail"]
-    assert turns.token("ann") is None
+    assert turns._kept == {}
 
 
 def test_a_member_who_may_not_chat_keeps_none(members: TestClient) -> None:
     assert _keep(members, "olle", "t-1").status_code == 403
-    assert turns.token("olle") is None
+    assert turns._kept == {}
 
 
 def test_the_route_is_in_both_route_tables() -> None:

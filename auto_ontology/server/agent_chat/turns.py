@@ -7,57 +7,74 @@ The agent asks this app a question for a member with its own signature,
 which names the member and carries no credential
 (:mod:`auto_ontology.agent.link`). A member's token for the semantic layer
 (``X-Hopsworks-User-Token``) reaches the app only on that member's own
-requests through the Hopsworks app proxy. So while the Chat page frames the
-agent's chat it has the app keep that token (``POST /api/agent-chat/turn``),
-and a question the agent asks for the member runs with it; one for a member
-the app keeps no token of is refused.
+requests through the Hopsworks app proxy. So while the agent's chat page is
+open it has the app keep that token (``POST /api/agent-chat/turn``) under a
+session: a random secret the app makes for that page and returns to it
+alone. The page sends the session with each question it asks the agent, the
+agent sends it on with its question to the app, and the question runs with
+the token kept under it, for the member the session was made for only
+(:mod:`auto_ontology.server.authz`).
 
-A token is kept by member and conversation, the app's conversation or any
-of the member's when none is named, in this process's memory only, for
-:data:`KEEP_SECONDS` at most, which leaves a token minted for five minutes
-time to answer a question. It is never written, logged or handed to
-another member.
+A session lives in this process's memory only, for :data:`KEEP_SECONDS`
+after its page last had the token kept, which leaves a token minted for five
+minutes time to answer a question. Neither a session nor a token is
+written, logged or handed to another member.
 """
 
 from __future__ import annotations
 
+import secrets
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 
 #: How long a kept token is used after it arrived.
 KEEP_SECONDS = 240.0
+#: Random bytes of a session.
+_SESSION_BYTES = 32
+
+
+@dataclass(frozen=True)
+class _Kept:
+    member: str
+    token: str
+    until: float
+
 
 _lock = threading.Lock()
-_kept: dict[tuple[str, str | None], tuple[str, float]] = {}
+_kept: dict[str, _Kept] = {}
 _now: Callable[[], float] = time.monotonic
 
 
-def keep(member: str, token: str, conversation_id: str | None = None) -> None:
-    """Keep ``token``, ``member``'s, for the agent's questions in
-    ``conversation_id``, or in any of the member's conversations, in place
-    of the one kept before."""
+def keep(member: str, token: str, session: str | None = None) -> str:
+    """Keep ``token``, ``member``'s, under ``session`` in place of the one
+    kept before, or under a new session when ``session`` is not a live one
+    of ``member``'s; the session it is kept under."""
     with _lock:
         now = _now()
-        for key in [key for key, (_, until) in _kept.items() if until <= now]:
+        for key in [key for key, kept in _kept.items() if kept.until <= now]:
             del _kept[key]
-        _kept[(member, conversation_id)] = (token, now + KEEP_SECONDS)
+        found = _kept.get(session) if session else None
+        if session is None or found is None or found.member != member:
+            session = secrets.token_urlsafe(_SESSION_BYTES)
+        _kept[session] = _Kept(member, token, now + KEEP_SECONDS)
+        return session
 
 
-def token(member: str, conversation_id: str | None = None) -> str | None:
-    """The token kept for ``member``'s question in ``conversation_id``: the
-    one kept for that conversation, else the one for any; ``None`` when
-    neither is kept or both have expired."""
+def token(member: str, session: str | None) -> str | None:
+    """The token kept under ``session`` when that session was made for
+    ``member`` and has not expired; ``None`` otherwise."""
+    if not session:
+        return None
     with _lock:
-        now = _now()
-        for key in ((member, conversation_id), (member, None)):
-            found = _kept.get(key)
-            if found is not None and found[1] > now:
-                return found[0]
-    return None
+        found = _kept.get(session)
+        if found is None or found.member != member or found.until <= _now():
+            return None
+        return found.token
 
 
 def forget() -> None:
-    """Drop every kept token, as the app does when it stops."""
+    """Drop every session, as the app does when it stops."""
     with _lock:
         _kept.clear()

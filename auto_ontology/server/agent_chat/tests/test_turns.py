@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 # SPDX-License-Identifier: Apache-2.0
 
-"""The member tokens the app keeps for the chat agent's questions: whose,
-for which conversation, and for how long."""
+"""The member tokens the app keeps for the chat agent's questions: under
+whose session, and for how long."""
 
 from __future__ import annotations
 
@@ -30,41 +30,57 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[Clock]:
     turns.forget()
 
 
-def test_a_token_is_one_members_and_the_last_kept_is_used(clock: Clock) -> None:
-    assert turns.token("ann") is None
-    turns.keep("ann", "t-1")
-    turns.keep("ann", "t-2")
-    turns.keep("bob", "t-bob")
-    assert (turns.token("ann"), turns.token("ann", "c1")) == ("t-2", "t-2")
-    assert turns.token("bob") == "t-bob"
-    assert turns.token("cat") is None
+def test_a_session_is_one_members_and_its_last_kept_token_is_used(
+    clock: Clock,
+) -> None:
+    ann = turns.keep("ann", "t-1")
+    assert turns.keep("ann", "t-2", ann) == ann
+    bob = turns.keep("bob", "t-bob")
+
+    assert ann != bob
+    assert (turns.token("ann", ann), turns.token("bob", bob)) == ("t-2", "t-bob")
+    assert turns.token("bob", ann) is None and turns.token("ann", bob) is None
+    assert turns.token("ann", None) is None
+    assert turns.token("ann", "no-such-session") is None
 
 
-def test_a_conversations_own_token_comes_first(clock: Clock) -> None:
-    turns.keep("ann", "t-c1", "c1")
-    assert turns.token("ann", "c1") == "t-c1"
-    assert turns.token("ann", "c2") is None and turns.token("ann") is None
-    turns.keep("ann", "t-any")
-    assert turns.token("ann", "c1") == "t-c1"
-    assert turns.token("ann", "c2") == "t-any"
+def test_each_page_of_a_member_has_a_session_of_its_own(clock: Clock) -> None:
+    first = turns.keep("ann", "t-1")
+    second = turns.keep("ann", "t-2")
+
+    assert first != second
+    assert (turns.token("ann", first), turns.token("ann", second)) == ("t-1", "t-2")
+
+
+def test_a_session_given_by_another_member_is_not_theirs_to_keep_under(
+    clock: Clock,
+) -> None:
+    ann = turns.keep("ann", "t-ann")
+
+    bobs = turns.keep("bob", "t-bob", ann)
+
+    assert bobs != ann
+    assert turns.token("ann", ann) == "t-ann"
+    assert turns.token("bob", bobs) == "t-bob"
 
 
 def test_a_token_is_kept_for_less_than_it_lives(clock: Clock) -> None:
     # The proxy mints one for five minutes.
     assert turns.KEEP_SECONDS < 300
-    turns.keep("ann", "t-1")
+    ann = turns.keep("ann", "t-1")
     clock.now += turns.KEEP_SECONDS - 1
-    assert turns.token("ann") == "t-1"
+    assert turns.token("ann", ann) == "t-1"
     clock.now += 1
-    assert turns.token("ann") is None
-    # What has expired is not held on to.
-    turns.keep("bob", "t-bob")
-    assert list(turns._kept) == [("bob", None)]
+    assert turns.token("ann", ann) is None
+    # What has expired is not held on to, and is never kept under again.
+    renewed = turns.keep("ann", "t-2", ann)
+    assert renewed != ann
+    assert list(turns._kept) == [renewed]
 
 
 def test_nothing_is_kept_once_the_app_stops(clock: Clock) -> None:
     from auto_ontology.server.agent_chat import service
 
-    turns.keep("ann", "t-1")
+    ann = turns.keep("ann", "t-1")
     service.stop()
-    assert turns.token("ann") is None
+    assert turns.token("ann", ann) is None
