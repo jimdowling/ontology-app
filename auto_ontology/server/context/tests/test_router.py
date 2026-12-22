@@ -158,6 +158,86 @@ def test_a_reader_writes_nothing(client: TestClient) -> None:
     assert _write(client, READER, "guides/returns.md", "x").status_code == 403
 
 
+def _posted(client: TestClient, **body: Any) -> Any:
+    return client.post(
+        "/api/context/file",
+        json={"path": "guides/returns.md", **body},
+        headers=_signed(EDITOR),
+    )
+
+
+def test_a_file_changed_since_it_was_read_is_not_replaced(client: TestClient) -> None:
+    made = _posted(client, body="One.", create=True)
+    assert made.status_code == 200, made.text
+    assert _posted(client, body="Other.", create=True).status_code == 409
+
+    first = made.json()["data"]["created"]
+    changed = _posted(client, body="Two.", base=first)
+    assert changed.status_code == 200, changed.text
+    assert _posted(client, body="Lost.", base=first).status_code == 409
+    read = client.get(
+        "/api/context/file",
+        params={"path": "guides/returns.md"},
+        headers=_signed(EDITOR),
+    ).json()["data"]
+    assert read["body"] == "Two."
+    assert _posted(client, body="Three.", base=read["modified"]).status_code == 200
+
+
+def test_feedback_hopsworks_does_not_give_is_said(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def down() -> None:
+        raise ConnectionError("secret-host")
+
+    monkeypatch.setattr(context_routes, "_agent", down)
+
+    found = client.get("/api/context/review", headers=_signed(EDITOR))
+
+    assert found.status_code == 502
+    assert "secret-host" not in found.text
+
+
+def test_a_copy_without_its_context_files_is_not_built(
+    client: TestClient,
+    app_graph: AppGraph,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def build() -> Path | None:
+        head = history.head(app_graph.lineage.store)
+        return project_copy.publish(
+            app_graph.lineage.files.root / f"checkpoint-{head.id}",
+            head,
+            tmp_path / "copies",
+            ALLOWLIST,
+            system=app_graph.lineage.system,
+            model=GRAPH_MODEL,
+            accepted=project_copy.accepted_in(app_graph.lineage.store),
+            scratch=tmp_path / "scratch",
+        )
+
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("cannot be rendered")
+
+    assert _write(client, OWNER, "policies/refunds.md", "Receipts.").is_success
+    before = build()
+    assert before is not None
+    assert _write(client, EDITOR, "guides/desk.md", "x").is_success
+    with monkeypatch.context() as patched:
+        patched.setattr(outline, "write_context", broken)
+        with pytest.raises(RuntimeError):
+            build()
+    assert (before / outline.CONTEXT / "policies" / "refunds.md").is_file()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(outline, "write_views", broken)
+        after = build()
+    assert after is not None
+    assert (after / outline.CONTEXT / "policies" / "refunds.md").is_file()
+    assert not (after / outline.VIEWS).exists()
+
+
 def test_the_project_copy_holds_the_files_and_the_views(
     client: TestClient, app_graph: AppGraph, tmp_path: Path
 ) -> None:

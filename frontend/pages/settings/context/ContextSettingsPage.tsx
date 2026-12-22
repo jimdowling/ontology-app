@@ -30,7 +30,17 @@ description: When the agent uses this skill.
 ---
 `;
 
-type Open = { path: string; body: string; saved: string | null };
+type Open = {
+	path: string;
+	body: string;
+	saved: string | null;
+	/** The body as it was read or last saved. */
+	was: string;
+	/** When the file was last written; null for one not saved yet. */
+	base: string | null;
+};
+
+const writtenAt = (file: ContextFile) => file.modified ?? file.created;
 
 /** Only a Data owner writes a policy: the app refuses anyone else's. */
 const isPolicy = (path: string) => path.trim().startsWith('policies/');
@@ -54,6 +64,8 @@ export const ContextSettingsPage = () => {
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState(false);
+	// What to open once the member gives up the edits that are not saved.
+	const [leaving, setLeaving] = useState<(() => void) | null>(null);
 
 	if (files == null) return <SettingsLoading error={listError} />;
 
@@ -66,7 +78,25 @@ export const ContextSettingsPage = () => {
 			setError(res.message ?? t('settings.context.loadFailed'));
 			return;
 		}
-		setOpen({ path: file.path, body: res.data.body, saved: file.path });
+		const { body } = res.data;
+		setOpen({ path: file.path, body, saved: file.path, was: body, base: writtenAt(res.data) });
+	};
+
+	const startNew = () => {
+		setError(null);
+		chosen.current = null;
+		setOpen({
+			path: 'skills/my-skill/SKILL.md',
+			body: NEW_SKILL,
+			saved: null,
+			was: NEW_SKILL,
+			base: null,
+		});
+	};
+
+	const leave = (then: () => void) => {
+		if (open != null && open.body !== open.was) setLeaving(() => then);
+		else then();
 	};
 
 	const refresh = () => queryClient.invalidateQueries({ queryKey: ['context'] });
@@ -76,7 +106,8 @@ export const ContextSettingsPage = () => {
 		setBusy(true);
 		setError(null);
 		const path = open.path.trim();
-		const res = await contextApi.write(path, open.body);
+		const { body } = open;
+		const res = await contextApi.write(path, open.body, open.base);
 		setBusy(false);
 		if (res.error) {
 			setError(res.message ?? t('settings.context.saveFailed'));
@@ -85,7 +116,7 @@ export const ContextSettingsPage = () => {
 		// What was typed while it saved stays, and so does another file opened meanwhile.
 		setOpen((current) =>
 			current != null && current.path.trim() === path
-				? { ...current, path, saved: path }
+				? { ...current, path, saved: path, was: body, base: writtenAt(res.data) }
 				: current,
 		);
 		await refresh();
@@ -122,15 +153,7 @@ export const ContextSettingsPage = () => {
 							theme={ButtonTheme.Secondary}
 							size={Size.SMALL}
 							type="button"
-							onClick={() => {
-								setError(null);
-								chosen.current = null;
-								setOpen({
-									path: 'skills/my-skill/SKILL.md',
-									body: NEW_SKILL,
-									saved: null,
-								});
-							}}
+							onClick={() => leave(startNew)}
 						>
 							{t('settings.context.new')}
 						</Button>
@@ -161,7 +184,9 @@ export const ContextSettingsPage = () => {
 																? 'true'
 																: undefined
 														}
-														onClick={() => void choose(file)}
+														onClick={() =>
+															leave(() => void choose(file))
+														}
 													>
 														{file.path}
 													</button>
@@ -248,6 +273,17 @@ export const ContextSettingsPage = () => {
 				confirming={busy}
 				onConfirm={() => void remove()}
 				onCancel={() => setDeleting(false)}
+			/>
+			<ConfirmModal
+				open={leaving != null}
+				title={t('settings.context.discard')}
+				message={t('settings.context.discardConfirm', { name: open?.path ?? '' })}
+				confirmLabel={t('settings.context.discard')}
+				onConfirm={() => {
+					leaving?.();
+					setLeaving(null);
+				}}
+				onCancel={() => setLeaving(null)}
 			/>
 		</div>
 	);

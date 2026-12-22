@@ -1,1 +1,0 @@
-import{a as e}from"./i18n-Dn-AeNYX.js";var t={list:()=>e.get(`context`),read:t=>e.get(`context/file`,{path:t}),write:(t,n)=>e.post(`context/file`,{path:t,body:n}),review:()=>e.get(`context/review`),tree:()=>e.get(`context/tree`),treeFile:t=>e.get(`context/tree/file`,{path:t}),remove:t=>e.delete(`context/file?path=${encodeURIComponent(t)}`)};export{t};

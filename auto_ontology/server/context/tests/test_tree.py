@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 # SPDX-License-Identifier: Apache-2.0
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -63,3 +64,24 @@ def test_a_path_outside_the_two_trees_is_refused(tmp_path: Path, path: str) -> N
 
     with pytest.raises(tree.Refused):
         tree.read(path, tmp_path)
+
+
+def test_a_copy_replaced_as_it_is_read_is_read_from_the_newer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {"views/index.md": "# Index"}
+    old = _copy(tmp_path, "000000000006-v3-a", files)
+    newest = tree._newest
+
+    def replaced_after(root: Path | None) -> Path | None:
+        found = newest(root)
+        if old.exists():
+            _copy(tmp_path, "000000000007-v3-b", files)
+            shutil.rmtree(old)
+        return found
+
+    monkeypatch.setattr(tree, "_newest", replaced_after)
+
+    assert tree.read("views/index.md", tmp_path) == "# Index"
+    _copy(tmp_path, "000000000006-v3-a", files)
+    assert tree.listing(tmp_path)["generation"] == 7

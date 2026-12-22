@@ -78,11 +78,12 @@ _ASKS_BACK_CHARS = 200
 _WORKED_OUT = "Worked out by the model, not read from a source: "
 _CHANGED = "Changed in the ontology"
 #: What :func:`~auto_ontology.agent.app.think` writes after an answer: the
-#: lines of :meth:`Sources.signature`, then links to kept answers.
+#: lines of :meth:`Sources.signature`, any of which may be missing, then links
+#: to kept answers.
 _SIGNATURE = re.compile(
-    rf"(?:\n\n|^)\*From [^\n]*\.\*(?:\n\n\*{re.escape(_CHANGED)}[^\n]*\*)?"
-    rf"(?:\n\n\*{re.escape(_WORKED_OUT)}[^\n]*\*)?"
-    r"(?:\n\n\[[^\]\n]*\]\([^()\s]*#/chat\?focus=[^()\s]*\))*\s*$"
+    rf"(?:(?:\n\n|^)\*From [^\n]*\.\*)?(?:(?:\n\n|^)\*{re.escape(_CHANGED)}[^\n]*\*)?"
+    rf"(?:(?:\n\n|^)\*{re.escape(_WORKED_OUT)}[^\n]*\*)?"
+    r"(?:(?:\n\n|^)\[[^\]\n]*\]\([^()\s]*#/chat\?focus=[^()\s]*\))*\s*$"
 )
 
 _MARK = re.compile(r"\[(\d+)\]")

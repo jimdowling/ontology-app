@@ -1302,6 +1302,8 @@
 	"settings.context.body": "Markdown",
 	"settings.context.delete": "Delete file",
 	"settings.context.deleteFailed": "The file could not be deleted.",
+	"settings.context.discard": "Discard edits",
+	"settings.context.discardConfirm": "The edits to {name} are not saved.",
 	"settings.context.files": "Context files",
 	"settings.context.intro": "Markdown the chat agent reads beside the ontology: AGENTS.md on every turn, the policies in every answer they apply to, a skill when a question needs it, the guides when it looks. Each change is a new generation of the ontology, which the agent reads about a minute later. Only a Data owner writes a policy.",
 	"settings.context.kindAgents": "Read on every turn",

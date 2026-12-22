@@ -3,9 +3,9 @@
 
 """The Markdown a project copy holds beside its store (HWORKS-3744).
 
-:func:`write` reads a copy's own store, which holds only what the allowlist
-lets a reader see, and writes two trees into the copy's directory before its
-manifest lists the files:
+Read from a copy's own store, which holds only what the allowlist lets a
+reader see, and written into the copy's directory before its manifest lists
+the files, by :func:`write_views` and :func:`write_context`:
 
 ``views/``    the ontology as Markdown, for an agent to read a little at a
               time: ``index.md``, then ``terms.md``, ``metrics.md``,
@@ -261,13 +261,15 @@ def _document_policies(db: relate.Connection) -> str:
         return ""
     parts = ["# The rules of the policy documents\n"]
     for document, texts in rules.items():
-        parts += [f"## {document}\n", *(f"- {text}" for text in texts), ""]
+        parts += [f"## {_line(document)}\n", *(f"- {text}" for text in texts), ""]
     return "\n".join(parts)
 
 
-def write(db: relate.Connection, target: Path, *, system: str, generation: int) -> None:
-    """Write ``views/`` and ``context/`` of the copy whose store ``db`` reads
-    into its directory ``target``."""
+def write_views(
+    db: relate.Connection, target: Path, *, system: str, generation: int
+) -> None:
+    """Write ``views/`` of the copy whose store ``db`` reads into its
+    directory ``target``."""
     views = target / VIEWS
     views.mkdir(parents=True, exist_ok=True)
     for name, text in (
@@ -278,16 +280,21 @@ def write(db: relate.Connection, target: Path, *, system: str, generation: int) 
         ("rules.md", _rules(db)),
         ("acronyms.md", _acronyms(db)),
     ):
-        (views / name).write_text(text)
+        (views / name).write_text(text, encoding="utf-8")
+
+
+def write_context(db: relate.Connection, target: Path) -> None:
+    """Write ``context/`` of the copy whose store ``db`` reads into its
+    directory ``target``."""
     context = target / CONTEXT
     context.mkdir(parents=True, exist_ok=True)
     files = _rows(db, "MATCH (c:ContextFile) RETURN c.path AS path, c.body AS body")
     for row in files:
         path = context / row["path"]
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(row["body"] or "")
+        path.write_text(row["body"] or "", encoding="utf-8")
     if not (context / "AGENTS.md").exists():
-        (context / "AGENTS.md").write_text(agents_file())
+        (context / "AGENTS.md").write_text(agents_file(), encoding="utf-8")
     if found := _document_policies(db):
         (context / DOCUMENT_POLICIES).parent.mkdir(parents=True, exist_ok=True)
-        (context / DOCUMENT_POLICIES).write_text(found)
+        (context / DOCUMENT_POLICIES).write_text(found, encoding="utf-8")

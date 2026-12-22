@@ -63,13 +63,14 @@
     "terms": "() -> 'list[dict[str, Any]]'"
   },
   "context": {
+    "Changed": "class(Exception)",
     "Refused": "class(ValueError)",
     "check": "(path: 'str', body: 'str') -> 'str'",
     "delete": "(path: 'str') -> 'bool'",
     "files": "() -> 'list[dict[str, Any]]'",
     "kind_of": "(path: 'str') -> 'str'",
     "read": "(path: 'str') -> 'dict[str, Any] | None'",
-    "write": "(path: 'str', body: 'str', *, by: 'str | None') -> 'dict[str, Any]'"
+    "write": "(path: 'str', body: 'str', *, by: 'str | None', create: 'bool' = False, base: 'datetime | None' = None) -> 'dict[str, Any]'"
   },
   "custom_analyses": {
     "CustomAnalysisNameConflict": "class(Exception)",

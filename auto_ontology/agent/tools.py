@@ -40,11 +40,20 @@ def build(chat: Engine, member: str, sources: Sources, *, plan: Plan) -> list[Ba
     asking = asyncio.Lock()
 
     async def call(
-        method: str, path: str, body: Any = None, params: dict[str, str] | None = None
+        method: str,
+        path: str,
+        body: Any = None,
+        params: dict[str, str] | None = None,
+        changes: bool = False,
     ) -> Any:
         try:
             return await chat.call(
-                method, path, member=member, body=body, params=params
+                method,
+                path,
+                member=member,
+                body=body,
+                params=params,
+                changes=changes,
             )
         except EngineError as error:
             raise ToolException(str(error)) from error
@@ -93,15 +102,18 @@ def build(chat: Engine, member: str, sources: Sources, *, plan: Plan) -> list[Ba
             "POST",
             "/api/agent/operations",
             Change.model_validate(change).model_dump(mode="json", exclude_none=True),
+            changes=True,
         )
         return _json(found["data"])
 
     async def write_context(path: str, body: str) -> str:
-        await call("POST", "/api/context/file", {"path": path, "body": body})
+        await call(
+            "POST", "/api/context/file", {"path": path, "body": body}, changes=True
+        )
         return _json({"done": [f"Wrote the context file {path}"]})
 
     async def delete_context(path: str) -> str:
-        await call("DELETE", "/api/context/file", params={"path": path})
+        await call("DELETE", "/api/context/file", params={"path": path}, changes=True)
         return _json({"done": [f"Deleted the context file {path}"]})
 
     async def search_ontology(words: str) -> str:

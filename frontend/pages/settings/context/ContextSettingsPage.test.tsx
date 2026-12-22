@@ -20,7 +20,7 @@ const file = (path: string, kind: ContextKind): ContextFile => ({
 	path,
 	kind,
 	size: 10,
-	created: null,
+	created: '2026-12-22T08:00:00Z',
 	modified: null,
 	created_by: 'sara',
 	modified_by: 'sara',
@@ -67,15 +67,71 @@ describe('the Context tab', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
 		await waitFor(() =>
-			expect(write).toHaveBeenCalledWith('guides/returns.md', 'How returns work now.'),
+			expect(write).toHaveBeenCalledWith(
+				'guides/returns.md',
+				'How returns work now.',
+				'2026-12-22T08:00:00Z',
+			),
 		);
+	});
+
+	it('saves again on what the last save wrote', async () => {
+		vi.spyOn(contextApi, 'list').mockResolvedValue({ data: FILES });
+		vi.spyOn(contextApi, 'read').mockResolvedValue({ data: withBody(FILES[0], 'One.') });
+		const write = vi.spyOn(contextApi, 'write').mockResolvedValue({
+			data: { ...FILES[0], modified: '2026-12-22T09:00:00Z' },
+		});
+		renderWithMe(<ContextSettingsPage />, EDITOR);
+
+		fireEvent.click(await screen.findByText('guides/returns.md'));
+		const body = await screen.findByRole('textbox', { name: 'Markdown' });
+		fireEvent.change(body, { target: { value: 'Two.' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+		await waitFor(() =>
+			expect(
+				(screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled,
+			).toBe(false),
+		);
+		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() =>
+			expect(write).toHaveBeenLastCalledWith(
+				'guides/returns.md',
+				'Two.',
+				'2026-12-22T09:00:00Z',
+			),
+		);
+	});
+
+	it('asks before it opens another file over edits that are not saved', async () => {
+		vi.spyOn(contextApi, 'list').mockResolvedValue({ data: FILES });
+		vi.spyOn(contextApi, 'read').mockImplementation((path: string) =>
+			Promise.resolve({
+				data: withBody(FILES.find((found) => found.path === path) ?? FILES[0], path),
+			}),
+		);
+		renderWithMe(<ContextSettingsPage />, ADMIN);
+
+		fireEvent.click(await screen.findByText('guides/returns.md'));
+		const body = (await screen.findByRole('textbox', {
+			name: 'Markdown',
+		})) as HTMLTextAreaElement;
+		fireEvent.change(body, { target: { value: 'Mine.' } });
+		fireEvent.click(screen.getByText('policies/refunds.md'));
+		fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+		expect(body.value).toBe('Mine.');
+
+		fireEvent.click(screen.getByText('policies/refunds.md'));
+		fireEvent.click(await screen.findByRole('button', { name: 'Discard edits' }));
+		await waitFor(() => expect(body.value).toBe('policies/refunds.md'));
 	});
 
 	it('starts a new file as a skill and shows why the app refused it', async () => {
 		vi.spyOn(contextApi, 'list').mockResolvedValue({ data: [] });
-		vi.spyOn(contextApi, 'write').mockResolvedValue(
-			refused('skills/my-skill/SKILL.md must start with front matter'),
-		);
+		const write = vi
+			.spyOn(contextApi, 'write')
+			.mockResolvedValue(refused('skills/my-skill/SKILL.md must start with front matter'));
 		renderWithMe(<ContextSettingsPage />, EDITOR);
 
 		fireEvent.click(await screen.findByRole('button', { name: 'New file' }));
@@ -84,6 +140,7 @@ describe('the Context tab', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
 		expect((await screen.findByRole('alert')).textContent).toContain('front matter');
+		expect(write).toHaveBeenCalledWith('skills/my-skill/SKILL.md', NEW_SKILL, null);
 	});
 
 	it('deletes a file once confirmed', async () => {

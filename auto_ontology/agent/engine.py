@@ -33,6 +33,9 @@ _DONE = "[DONE]"
 CHAT = "chat:use"
 #: Seconds a JSON route has to answer: the Cypher route stops a statement at 10.
 _CALL_SECONDS = 30.0
+#: Seconds a route that changes the ontology has: it waits for the writes
+#: before it, then publishes a generation.
+WRITE_SECONDS = 120.0
 #: Seconds without a byte from the app before a question is given up. The
 #: app's stream sends a ping every 0.25 s; the margin is for what comes
 #: before the stream, where the app may start a chat worker.
@@ -42,6 +45,11 @@ _IDLE_SECONDS = 60.0
 _STOP_SECONDS = 10.0
 _NOT_RUNNING = (
     "The ontology app is not answering. Start it in Hopsworks (Apps), then ask again."
+)
+_NO_REPLY = "The ontology app did not answer in time. Ask again."
+_MAY_BE_DONE = (
+    "The ontology app did not say whether it made the change, which may be in the "
+    "ontology already. Look it up before you try again."
 )
 _NO_LINK = (
     "The ontology app has not started since this agent was deployed, so the "
@@ -69,6 +77,15 @@ def _detail(body: bytes, status: int) -> str:
         detail = None
     if isinstance(detail, str) and detail.strip():
         return detail
+    if isinstance(detail, list):
+        # FastAPI's, of a body its model refused.
+        said = [
+            f"{'.'.join(str(part) for part in found.get('loc') or ())}: {found['msg']}"
+            for found in detail
+            if isinstance(found, dict) and found.get("msg")
+        ]
+        if said:
+            return "; ".join(said)
     return f"The ontology app refused the question (HTTP {status})."
 
 
@@ -108,21 +125,30 @@ class Engine:
         member: str,
         body: Any = None,
         params: dict[str, str] | None = None,
+        changes: bool = False,
     ) -> Any:
         """The JSON ``path`` answers ``member``. Raises :class:`EngineError`,
-        with the app's reason, when it is not reached or refuses."""
+        with the app's reason, when it is not reached or refuses. ``changes``
+        is for a route that writes: one the app was sent and did not answer
+        may have been carried out, which the error then says."""
+        seconds = WRITE_SECONDS if changes else _CALL_SECONDS
         async with self._client(member) as client:
             try:
                 response = await client.request(
-                    method, path, json=body, params=params, timeout=_CALL_SECONDS
+                    method, path, json=body, params=params, timeout=seconds
                 )
-            except httpx.HTTPError as error:
+            except (httpx.ConnectError, httpx.ConnectTimeout) as error:
                 raise EngineError(_NOT_RUNNING) from error
+            except httpx.HTTPError as error:
+                raise EngineError(_MAY_BE_DONE if changes else _NO_REPLY) from error
         if response.status_code >= 400:
             raise EngineError(
                 _detail(response.content, response.status_code), response.status_code
             )
-        return response.json()
+        try:
+            return response.json()
+        except ValueError as error:
+            raise EngineError(_MAY_BE_DONE if changes else _NO_REPLY) from error
 
     async def may_chat(self, member: str) -> bool:
         """Whether the app lets ``member`` chat. Raises :class:`EngineError`

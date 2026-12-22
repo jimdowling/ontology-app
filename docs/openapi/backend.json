@@ -1434,10 +1434,27 @@
       },
       "ContextWrite": {
         "properties": {
+          "base": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base"
+          },
           "body": {
             "maxLength": 100000,
             "title": "Body",
             "type": "string"
+          },
+          "create": {
+            "default": false,
+            "title": "Create",
+            "type": "boolean"
           },
           "path": {
             "maxLength": 200,
@@ -11590,7 +11607,7 @@
         ]
       },
       "post": {
-        "description": "Make ``body`` the context file at ``path``, created when there is\nnone, in a new generation of the ontology; every project copy built from\nit holds the file. ``path`` is ``AGENTS.md``, ``skills/<name>/SKILL.md``,\n``skills/<name>/references/<file>.md``, ``policies/<file>.md`` or\n``guides/<file>.md``, in lower case. A ``SKILL.md`` starts with front\nmatter naming the skill and saying when it is used. 422 for another path\nor such a ``SKILL.md`` without it; 403 for a policy from a member who is\nnot a Data owner.",
+        "description": "Make ``body`` the context file at ``path``, created when there is\nnone, in a new generation of the ontology; every project copy built from\nit holds the file. ``path`` is ``AGENTS.md``, ``skills/<name>/SKILL.md``,\n``skills/<name>/references/<file>.md``, ``policies/<file>.md`` or\n``guides/<file>.md``, in lower case. A ``SKILL.md`` starts with front\nmatter naming the skill and saying when it is used. 422 for another path\nor such a ``SKILL.md`` without it; 403 for a policy from a member who is\nnot a Data owner; 409, with nothing written, when ``create`` is set and\nthere is such a file, or when the file was written after ``base``.",
         "operationId": "write_context_api_context_file_post",
         "requestBody": {
           "content": {
@@ -11634,7 +11651,7 @@
     },
     "/api/context/review": {
       "get": {
-        "description": "What the chat agent's answers that members marked wrong drew on: the\nnewest ``limit`` negative verdicts, ``items`` the metrics and context\nfiles their turns used, the most used first, each with ``negative``, how\nmany, and up to three of the questions; ``general`` the turns answered\nfrom the model's general knowledge, with the question and the member's\nnote; ``unread`` the verdicts whose trace was not read, gone or past the\nreview's 20 s. Read from the agent's feedback and traces in Hopsworks.\n404 when the system has no chat agent yet.",
+        "description": "What the chat agent's answers that members marked wrong drew on: the\nnewest ``limit`` negative verdicts, ``items`` the metrics and context\nfiles their turns used, the most used first, each with ``negative``, how\nmany, and up to three of the questions; ``general`` the turns answered\nfrom the model's general knowledge, with the question and the member's\nnote; ``unread`` the verdicts whose trace was not read, gone or past the\nreview's 20 s. Read from the agent's feedback and traces in Hopsworks.\n404 when the system has no chat agent yet, 502 when Hopsworks does not\nanswer for its feedback.",
         "operationId": "review_context_api_context_review_get",
         "parameters": [
           {

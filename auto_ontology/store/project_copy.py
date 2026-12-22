@@ -366,18 +366,20 @@ def reconcile(root: Path, accepted: Accepted, version: int) -> Path | None:
 
 def _outline(stage: Path, *, system: str, generation: int) -> None:
     """Write the copy's Markdown (:mod:`.outline`) into ``stage``, its closed
-    store. One that fails is logged and left out: the store is the copy, and
-    its readers go on without the files."""
+    store. Views that fail are logged and left out: the graph holds what they
+    say. Context files that fail raise, so that no copy is built: the chat
+    agent would answer from it without the organisation's policies, where the
+    copy before it still has them."""
+    db = relate.connect(str(stage), read_only=True)
     try:
-        db = relate.connect(str(stage), read_only=True)
+        outline.write_context(db, stage)
         try:
-            outline.write(db, stage, system=system, generation=generation)
-        finally:
-            db.close()
-    except Exception:
-        logger.exception("The copy of generation %s holds no Markdown", generation)
-        for name in (outline.VIEWS, outline.CONTEXT):
-            shutil.rmtree(stage / name, ignore_errors=True)
+            outline.write_views(db, stage, system=system, generation=generation)
+        except Exception:
+            logger.exception("The copy of generation %s holds no views", generation)
+            shutil.rmtree(stage / outline.VIEWS, ignore_errors=True)
+    finally:
+        db.close()
 
 
 def _place(incoming: Path, target: Path) -> bool:

@@ -7,6 +7,8 @@ owner alone (:mod:`auto_ontology.dal.context`)."""
 
 from __future__ import annotations
 
+import logging
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -17,12 +19,19 @@ from auto_ontology.server.authz import current_caller
 from auto_ontology.server.context import review, tree
 from auto_ontology.server.identity import resolve_internal_user
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
 
 
 class ContextWrite(BaseModel):
     path: str = Field(min_length=1, max_length=200)
     body: str = Field(max_length=context.MAX_CHARS)
+    #: Refuse to replace a file.
+    create: bool = False
+    #: When the file the body was made from was last written: its ``modified``,
+    #: or ``created`` when nobody changed it.
+    base: datetime | None = None
 
 
 def _may_write(request: Request, path: str) -> str:
@@ -69,11 +78,20 @@ def review_context(
     from the model's general knowledge, with the question and the member's
     note; ``unread`` the verdicts whose trace was not read, gone or past the
     review's 20 s. Read from the agent's feedback and traces in Hopsworks.
-    404 when the system has no chat agent yet."""
-    agent = _agent()
-    if agent is None:
+    404 when the system has no chat agent yet, 502 when Hopsworks does not
+    answer for its feedback."""
+    try:
+        agent = _agent()
+        found = None if agent is None else review.review(agent, limit=limit)
+    except Exception as exc:
+        logger.exception("The chat agent's feedback could not be read")
+        raise HTTPException(
+            status_code=502,
+            detail="Hopsworks did not answer for the chat agent's feedback",
+        ) from exc
+    if found is None:
         raise HTTPException(status_code=404, detail="The system has no chat agent yet")
-    return {"data": review.review(agent, limit=limit)}
+    return {"data": found}
 
 
 @router.get("/context/tree")
@@ -121,12 +139,19 @@ def write_context(request: Request, body: ContextWrite) -> dict[str, Any]:
     ``guides/<file>.md``, in lower case. A ``SKILL.md`` starts with front
     matter naming the skill and saying when it is used. 422 for another path
     or such a ``SKILL.md`` without it; 403 for a policy from a member who is
-    not a Data owner."""
+    not a Data owner; 409, with nothing written, when ``create`` is set and
+    there is such a file, or when the file was written after ``base``."""
     _may_write(request, body.path)
     try:
         written = context.write(
-            body.path, body.body, by=resolve_internal_user(request, required=False)
+            body.path,
+            body.body,
+            by=resolve_internal_user(request, required=False),
+            create=body.create,
+            base=body.base,
         )
+    except context.Changed as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except context.Refused as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"data": written}

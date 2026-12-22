@@ -29,14 +29,22 @@ import asyncio
 import json
 import logging
 import os
+import time
 from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import aclosing
 from pathlib import Path
 from typing import Any, Protocol
 
 from auto_ontology.agent import link
 from auto_ontology.agent import tools as own_tools
 from auto_ontology.agent import turn as turns
-from auto_ontology.agent.brain import TURN_SECONDS, Brain, GaveUp, unreachable
+from auto_ontology.agent.brain import (
+    TURN_SECONDS,
+    Brain,
+    GaveUp,
+    NoInstructions,
+    unreachable,
+)
 from auto_ontology.agent.engine import Engine, EngineError, conversation_of
 from auto_ontology.agent.sources import Cited, Sources, asks_back, unsigned
 
@@ -54,6 +62,13 @@ _MAY_NOT_CHAT = (
     "Data owner of the project for the Data scientist role."
 )
 _NO_ANSWER = "The model gave no answer. Ask the question again."
+_NO_INSTRUCTIONS = (
+    "The organisation's instructions and policies could not be read, so I did not "
+    "answer without them. Ask again in a minute."
+)
+#: Seconds after the system's model could not be loaded that the next turn
+#: tries again; the turns between are the app's chat alone at once.
+RELOAD_SECONDS = 30.0
 _SPAN_KIND = "openinference.span.kind"
 
 #: Shows the events of a turn's tool calls and yields the text of its model,
@@ -187,6 +202,7 @@ async def think(
             tools=own_tools.build(chat, member, sources, plan=plan),
             sources=sources,
             thread=thread,
+            member=member,
             about=about,
         ):
             if event.get("event") == "on_chat_model_start":
@@ -195,9 +211,17 @@ async def think(
 
     failure = ""
     cited = Cited(sources)
+    ends = asyncio.get_running_loop().time() + TURN_SECONDS
     try:
-        async with asyncio.timeout(TURN_SECONDS):
-            async for text in show(watched()):
+        async with aclosing(show(watched())) as shown:
+            while True:
+                # Around the turn's own work only: a timeout that spans a yield
+                # cancels whoever is sending the text to a slow reader.
+                try:
+                    async with asyncio.timeout_at(ends):
+                        text = await anext(shown)
+                except StopAsyncIteration:
+                    break
                 if speaks_again and said:
                     text = f"{cited.rest()}\n\n{text}"
                 speaks_again = False
@@ -209,6 +233,9 @@ async def think(
             yield text
     except GaveUp as error:
         failure = str(error)
+    except NoInstructions:
+        logger.exception("A turn was not answered without its policies")
+        failure = _NO_INSTRUCTIONS
     except TimeoutError:
         failure = (
             f"I stopped after {TURN_SECONDS // 60} minutes without finishing. Ask "
@@ -278,19 +305,22 @@ def record_used(reply: turns.Reply) -> None:
 
 class _Minds:
     """The system's :class:`~.brain.Brain`, loaded by the first turn that
-    can, and none while its model cannot be reached."""
+    can, and none while its model cannot be reached, which is tried again
+    :data:`RELOAD_SECONDS` after it failed: turns wait for a load in line."""
 
     def __init__(self, directory: Path, brain: Brain | None) -> None:
         self._directory = directory
         self._brain = brain
         self._loading = asyncio.Lock()
+        self._retry_at = 0.0
 
     async def get(self) -> Brain | None:
         async with self._loading:
-            if self._brain is None:
+            if self._brain is None and time.monotonic() >= self._retry_at:
                 try:
                     self._brain = await asyncio.to_thread(Brain.load, self._directory)
                 except Exception:
+                    self._retry_at = time.monotonic() + RELOAD_SECONDS
                     logger.warning(
                         "The system's model is not available: the app's chat "
                         "answers this turn alone",

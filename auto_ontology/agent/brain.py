@@ -17,10 +17,13 @@ on every turn, the skills listed for it, the policies in its prompt.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
+import shutil
 import tempfile
+import time
 from collections.abc import AsyncIterator, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,6 +46,11 @@ COMMAND_SECONDS = 120
 TURN_SECONDS = 600
 #: Characters of the policies a turn's prompt holds; beyond, it names them.
 POLICY_CHARS = 32_000
+#: Times a turn reads the newest copy's instructions, each time a newer copy
+#: replaced it meanwhile.
+COPY_READS = 5
+#: Seconds after its last turn that a conversation's directory is deleted.
+WORKPLACE_SECONDS = 24 * 3600.0
 
 GAVE_UP = (
     f"I stopped after {MODEL_CALLS} steps without finishing. Ask for a smaller "
@@ -148,7 +156,7 @@ def agents(context: Path) -> str:
     path = context / "AGENTS.md"
     if not path.is_file():
         return ""
-    text = path.read_text(errors="replace").strip()
+    text = path.read_text(encoding="utf-8", errors="replace").strip()
     return f"The organisation's instructions, {CONTEXT}AGENTS.md:\n{text}"
 
 
@@ -166,7 +174,7 @@ def policies(context: Path) -> str:
     ]
     used = 0
     for path in found:
-        text = path.read_text(errors="replace").strip()
+        text = path.read_text(encoding="utf-8", errors="replace").strip()
         if used + len(text) > POLICY_CHARS:
             parts.append(f"- {CONTEXT}policies/{path.name}: read it before answering.")
             continue
@@ -220,12 +228,35 @@ def unreachable(error: BaseException) -> bool:
     return False
 
 
-def workplace(thread: str) -> Path:
-    """The directory of the conversation ``thread`` on the pod's own disk."""
-    name = hashlib.sha256(thread.encode()).hexdigest()[:32]
-    directory = Path(tempfile.gettempdir()) / "ontology-agent" / name
-    directory.mkdir(parents=True, exist_ok=True)
+def _workplaces() -> Path:
+    return Path(tempfile.gettempdir()) / "ontology-agent"
+
+
+def workplace(member: str, thread: str) -> Path:
+    """The directory of ``member``'s conversation ``thread`` on the pod's own
+    disk, marked as used now. The member is part of its name: a caller may
+    choose the id of a conversation, another member's too."""
+    name = hashlib.sha256(f"{member}\n{thread}".encode()).hexdigest()[:32]
+    directory = _workplaces() / name
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.utime(directory)
     return directory
+
+
+def clear_workplaces(now: float | None = None) -> None:
+    """Delete the directories of the conversations that had no turn for
+    :data:`WORKPLACE_SECONDS`: the pod's disk is not theirs to fill."""
+    root = _workplaces()
+    if not root.is_dir():
+        return
+    before = (time.time() if now is None else now) - WORKPLACE_SECONDS
+    for directory in root.iterdir():
+        try:
+            unused = directory.stat().st_mtime < before
+        except OSError:
+            continue
+        if unused:
+            shutil.rmtree(directory, ignore_errors=True)
 
 
 def _text(content: Any) -> str:
@@ -253,6 +284,11 @@ def _says(event: dict[str, Any]) -> bool:
 
 class GaveUp(Exception):
     """The turn used all its calls of the model."""
+
+
+class NoInstructions(Exception):
+    """The organisation's instructions and policies could not be read, so no
+    answer can follow them."""
 
 
 class Brain:
@@ -291,46 +327,58 @@ class Brain:
             copies=ontology_store.project_copy_root(system),
         )
 
-    def _copy(self) -> Path | None:
-        """The newest project copy, which holds the Markdown; ``None`` when
-        there is none, or one built before it held any."""
+    def _instructions(self) -> tuple[Path | None, str, str]:
+        """The newest project copy, with its ``AGENTS.md`` and its policies
+        for a turn's prompt; no copy when there is none, or one built before
+        it held any Markdown.
+
+        A copy is deleted once a newer one is in place, and a file or a
+        directory already gone reads as one that never was. So what was read
+        counts only when the copy is still the newest one afterwards. Raises
+        :class:`NoInstructions` rather than answer without the policies."""
         if self._copies is None:
-            return None
+            return None, "", ""
         from auto_ontology.store import outline, project_copy
 
-        found = project_copy.latest(self._copies)
-        if found is None or not (found / outline.CONTEXT).is_dir():
-            return None
-        return found
+        failed: OSError | None = None
+        for _ in range(COPY_READS):
+            try:
+                copy = project_copy.latest(self._copies)
+                context = None if copy is None else copy / outline.CONTEXT
+                if context is None or not context.is_dir():
+                    found = (None, "", "")
+                else:
+                    found = (copy, agents(context), policies(context))
+                if project_copy.latest(self._copies) == copy:
+                    return found
+            except OSError as error:
+                failed = error
+        raise NoInstructions("The newest project copy could not be read") from failed
 
     def _agent(
         self,
         tools: Sequence[Any],
-        thread: str,
+        directory: Path,
         about: str,
         copy: Path | None,
+        instructions: str,
         rules: str,
     ) -> Any:
         from deepagents import create_deep_agent
-        from deepagents.backends import CompositeBackend, LocalShellBackend
+        from deepagents.backends import CompositeBackend
         from deepagents.middleware.filesystem import FilesystemPermission
         from langchain.agents.middleware import (
             ModelCallLimitMiddleware,
             ModelRetryMiddleware,
         )
 
+        from auto_ontology.agent.shell import Shell
         from auto_ontology.store import outline
 
         prompt = _PROMPT.format(
             today=datetime.now(timezone.utc).date().isoformat(), graph=graph_outline()
         )
-        shell = LocalShellBackend(
-            root_dir=workplace(thread),
-            virtual_mode=True,
-            inherit_env=True,
-            timeout=COMMAND_SECONDS,
-        )
-        context = None if copy is None else copy / outline.CONTEXT
+        shell = Shell(directory, seconds=COMMAND_SECONDS, most_seconds=TURN_SECONDS)
         routes = (
             {}
             if copy is None or self._copies is None
@@ -339,7 +387,7 @@ class Brain:
                 VIEWS: _tree(self._copies, copy, outline.VIEWS),
             }
         )
-        skills = [f"{CONTEXT}skills/"] if context else []
+        skills = [f"{CONTEXT}skills/"] if copy else []
         if (packaged := hops_skills()) is not None:
             from deepagents.backends import FilesystemBackend
 
@@ -351,7 +399,7 @@ class Brain:
             self._model,
             [*tools, *self._tools],
             system_prompt="\n\n".join(
-                filter(None, [prompt, context and agents(context), rules, about])
+                filter(None, [prompt, instructions, rules, about])
             ),
             middleware=[
                 ModelCallLimitMiddleware(run_limit=MODEL_CALLS, exit_behavior="error"),
@@ -380,6 +428,7 @@ class Brain:
         tools: Sequence[Any],
         sources: Sources,
         thread: str,
+        member: str = "",
         about: str = "",
     ) -> AsyncIterator[dict[str, Any]]:
         """The LangGraph events of one turn that the member sees: what the
@@ -387,25 +436,25 @@ class Brain:
         ``messages`` is the conversation, the question last, and ``about``
         what is known of the member and of earlier turns.
 
-        Raises :class:`GaveUp` after :data:`MODEL_CALLS`, and what the model
-        raised once its retries are used.
+        Raises :class:`GaveUp` after :data:`MODEL_CALLS`,
+        :class:`NoInstructions`, and what the model raised once its retries
+        are used.
         """
         from langchain.agents.middleware.model_call_limit import (
             ModelCallLimitExceededError,
         )
         from langgraph.errors import GraphRecursionError
 
-        from auto_ontology.store import outline
+        def prepared() -> tuple[Any, bool]:
+            clear_workplaces()
+            directory = workplace(member, thread)
+            copy, instructions, rules = self._instructions()
+            agent = self._agent(tools, directory, about, copy, instructions, rules)
+            return agent, bool(rules)
 
-        copy = self._copy()
-        try:
-            rules = policies(copy / outline.CONTEXT) if copy else ""
-        except OSError:
-            # A newer copy replaced this one, and deleted it, as it was read.
-            copy = self._copy()
-            rules = policies(copy / outline.CONTEXT) if copy else ""
-        sources.policies = bool(rules)
-        agent = self._agent(tools, thread, about, copy, rules)
+        # On a thread: it reads HopsFS, and every other conversation's turn is
+        # on this event loop.
+        agent, sources.policies = await asyncio.to_thread(prepared)
         try:
             async for event in agent.astream_events(
                 {"messages": messages},

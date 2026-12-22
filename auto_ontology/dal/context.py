@@ -14,6 +14,7 @@ restore and provenance; every project copy holds them as files
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
 
 import yaml
@@ -51,6 +52,10 @@ _FIELDS = (
 
 class Refused(ValueError):
     """A path no context file can have, or a body its kind does not take."""
+
+
+class Changed(Exception):
+    """The file is not the one the writer read."""
 
 
 def kind_of(path: str) -> str:
@@ -116,12 +121,32 @@ def read(path: str) -> dict[str, Any] | None:
     return rows[0] if rows else None
 
 
-def write(path: str, body: str, *, by: str | None) -> dict[str, Any]:
+def write(
+    path: str,
+    body: str,
+    *,
+    by: str | None,
+    create: bool = False,
+    base: datetime | None = None,
+) -> dict[str, Any]:
     """Make ``body`` the file at ``path``, created when there is none.
     Returns the file without its body. Raises :class:`Refused` as
-    :func:`check` does."""
+    :func:`check` does, and :class:`Changed` when a file is at ``path`` and
+    ``create`` says there is none, or when it is gone or was written after
+    ``base``, the time the file the writer read was last written."""
     kind = check(path, body)
     with graph_transaction():
+        if create or base is not None:
+            found = read(path)
+            if create and found is not None:
+                raise Changed(f"There is a file {path} already: open it to change it")
+            if base is not None and (
+                found is None or (found["modified"] or found["created"]) != base
+            ):
+                raise Changed(
+                    f"{path} was changed or deleted since you opened it: copy your "
+                    "text, open the file again and make your change there"
+                )
         rows = cypher.write(
             "MATCH (c:ContextFile {path: $path})\n"
             + cypher.changing("c", "SET c += $values")

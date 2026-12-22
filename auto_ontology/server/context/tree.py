@@ -9,8 +9,9 @@ written again."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, TypeVar
 
 from auto_ontology.store import outline, project_copy
 from auto_ontology.store.files import CHECKPOINT_PREFIX
@@ -18,6 +19,10 @@ from auto_ontology.store.files import CHECKPOINT_PREFIX
 TREES = (outline.CONTEXT, outline.VIEWS)
 #: Bytes of a file shown; the views of a large ontology stay well under it.
 MAX_BYTES = 2_000_000
+#: Times the newest copy is read, each time a newer one replaced it meanwhile.
+READS = 5
+
+T = TypeVar("T")
 
 
 class Refused(ValueError):
@@ -37,6 +42,23 @@ def _newest(root: Path | None) -> Path | None:
     return found
 
 
+def _of_newest(root: Path | None, take: Callable[[Path | None], T]) -> T:
+    """What ``take`` reads of the newest copy, read again when a newer copy
+    replaced it meanwhile: the older one is deleted then, and a file already
+    gone reads as one that never was."""
+    for attempt in range(1, READS + 1):
+        copy = _newest(root)
+        try:
+            found = take(copy)
+        except OSError:
+            if attempt == READS:
+                raise
+            continue
+        if attempt == READS or _newest(root) == copy:
+            return found
+    raise AssertionError("unreachable")
+
+
 def _generation(copy: Path) -> int | None:
     head = copy.name.removeprefix(CHECKPOINT_PREFIX).split("-", 1)[0]
     return int(head) if head.isdigit() else None
@@ -47,7 +69,10 @@ def listing(root: Path | None = None) -> dict[str, Any]:
     ``files``, each with its ``path`` (``context/...`` or ``views/...``) and
     ``size`` in bytes, sorted by path. No generation and no files before such
     a copy is built."""
-    copy = _newest(root)
+    return _of_newest(root, _listed)
+
+
+def _listed(copy: Path | None) -> dict[str, Any]:
     if copy is None:
         return {"generation": None, "files": []}
     files = [
@@ -70,11 +95,11 @@ def read(path: str, root: Path | None = None) -> str | None:
     parts = PurePosixPath(path).parts
     if len(parts) < 2 or parts[0] not in TREES or ".." in parts:
         raise Refused(f"{path} is not a file under context/ or views/")
-    copy = _newest(root)
-    if copy is None:
-        return None
-    found = copy.joinpath(*parts)
-    if not found.is_file():
-        return None
-    with found.open("rb") as file:
-        return file.read(MAX_BYTES).decode("utf-8", errors="replace")
+
+    def body(copy: Path | None) -> str | None:
+        if copy is None or not (found := copy.joinpath(*parts)).is_file():
+            return None
+        with found.open("rb") as file:
+            return file.read(MAX_BYTES).decode("utf-8", errors="replace")
+
+    return _of_newest(root, body)

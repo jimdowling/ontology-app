@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -352,8 +354,22 @@ def test_the_shell_runs_in_the_conversations_directory(ask, tmp_path: Path) -> N
     _, reply = ask(model)
 
     assert "*From commands the agent ran.*" in reply.text
-    assert (brains.workplace("t-1") / "n.txt").read_text() == "forty-two"
-    assert brains.workplace("t-1") != brains.workplace("t-2")
+    assert (brains.workplace("sara", "t-1") / "n.txt").read_text() == "forty-two"
+    own = brains.workplace("sara", "t-1")
+    assert own != brains.workplace("sara", "t-2")
+    assert own != brains.workplace("olle", "t-1")
+    assert own.stat().st_mode & 0o077 == 0
+
+
+def test_the_directory_of_a_conversation_nobody_goes_on_with_is_deleted() -> None:
+    old, new = brains.workplace("sara", "old"), brains.workplace("sara", "new")
+    (old / "big.csv").write_text("x")
+    long_ago = time.time() - brains.WORKPLACE_SECONDS - 60
+    os.utime(old, (long_ago, long_ago))
+
+    brains.clear_workplaces()
+
+    assert not old.exists() and new.is_dir()
 
 
 def test_a_subagents_words_are_not_the_reply(ask) -> None:
@@ -786,3 +802,141 @@ def test_the_file_tools_follow_a_copy_that_a_newer_one_replaced(
     shutil.rmtree(first)
 
     assert "second" in str(tree.read("/AGENTS.md"))
+
+
+def _replace_copy(root: Path, old: Path) -> None:
+    """What a builder does: the newer copy in place, then the older deleted."""
+    new = root / "checkpoint-000000000004-v7-def"
+    shutil.copytree(old, new)
+    shutil.rmtree(old)
+
+
+@pytest.mark.parametrize("step", ["agents", "policies"])
+def test_a_copy_replaced_as_a_turn_reads_it_loses_no_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    old = _copy(tmp_path)
+    read = getattr(brains, step)
+
+    def replaced_first(context: Path) -> str:
+        if old.exists():
+            _replace_copy(tmp_path, old)
+        return read(context)
+
+    monkeypatch.setattr(brains, step, replaced_first)
+
+    copy, instructions, rules = Brain(None, copies=tmp_path)._instructions()
+
+    assert copy is not None and copy.name.startswith("checkpoint-000000000004")
+    assert "Answer in Swedish." in instructions
+    assert "Refunds need a receipt." in rules
+
+
+def test_a_turn_whose_policies_cannot_be_read_is_not_answered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "copies"
+    _copy(root)
+
+    def broken(context: Path) -> str:
+        raise OSError("mount gone")
+
+    monkeypatch.setattr(brains, "policies", broken)
+    model = _Model(script=[AIMessage("Yes, refund it.")])
+
+    async def run() -> turns.Reply:
+        parts = [
+            part
+            async for part in think(
+                Brain(model, copies=root),
+                Engine(tmp_path, transport=httpx.MockTransport(_App())),
+                "May I refund 700?",
+                member="sara",
+                thread="t-1",
+                steps=_Steps(),
+                show=_show,
+            )
+        ]
+        return parts[-1]
+
+    reply = asyncio.run(run())
+
+    assert reply.failed
+    assert "policies could not be read" in reply.text
+    assert "refund it" not in reply.text
+
+
+def test_a_slow_reader_past_the_turns_time_is_not_cancelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time is the turn's own: the reader's wait between two texts, which
+    a timeout around the whole turn would cancel, is only counted."""
+    monkeypatch.setattr(app_module, "TURN_SECONDS", 0.5)
+    model = _Model(
+        script=[
+            _calls(("ls", {"path": "/"}), says="Looking."),
+            _calls(("ls", {"path": "/"})),
+        ]
+    )
+
+    async def run() -> list[Any]:
+        parts = []
+        async for part in think(
+            Brain(model),
+            Engine(tmp_path, transport=httpx.MockTransport(_App())),
+            "Q?",
+            member="sara",
+            thread="t-1",
+            steps=_Steps(),
+            show=_show,
+        ):
+            parts.append(part)
+            if part == "Looking.":
+                await asyncio.sleep(1)
+        return parts
+
+    parts = asyncio.run(run())
+
+    assert parts[0] == "Looking."
+    assert parts[-1].failed and "without finishing" in parts[-1].text
+
+
+def test_a_model_that_did_not_load_is_not_tried_by_every_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tried: list[Path] = []
+
+    def load(directory: Path) -> Brain:
+        tried.append(directory)
+        if len(tried) == 1:
+            raise RuntimeError("gateway down")
+        return Brain(None)
+
+    monkeypatch.setattr(Brain, "load", load)
+    minds = app_module._Minds(tmp_path, None)
+
+    async def run() -> list[Brain | None]:
+        found = [await minds.get(), await minds.get()]
+        minds._retry_at = 0.0
+        return [*found, await minds.get()]
+
+    first, second, third = asyncio.run(run())
+
+    assert first is None and second is None and third is not None
+    assert len(tried) == 2
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "\n\n" + turns.reference("https://host/app/", conversation_of("t"), MESSAGE),
+        "\n\n*Changed in the ontology (generation 7): Added the acronym SKU.*",
+        f"\n\n*{GENERAL}*",
+    ],
+)
+def test_what_is_written_after_an_answer_is_taken_off_without_a_source_line(
+    written: str,
+) -> None:
+    assert unsigned(f"No metric has a week grain.{written}") == (
+        "No metric has a week grain."
+    )

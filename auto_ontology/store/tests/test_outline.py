@@ -47,7 +47,8 @@ def _written(tmp_path: Path, graph: str = _GRAPH) -> Path:
     db.close()
     reader = relate.connect(str(store), read_only=True)
     try:
-        outline.write(reader, store, system="shop", generation=7)
+        outline.write_context(reader, store)
+        outline.write_views(reader, store, system="shop", generation=7)
     finally:
         reader.close()
     return store
