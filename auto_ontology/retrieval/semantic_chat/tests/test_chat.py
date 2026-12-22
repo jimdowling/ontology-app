@@ -694,6 +694,57 @@ def test_a_query_the_gateway_fails_ends_with_an_error_after_its_plan() -> None:
     assert "could not run the query" in found[-1]["message"]
 
 
+ANALYSIS = "Query failed (#7): line 1:52: Cannot apply operator: date = varchar(4)"
+
+
+def test_a_query_trinos_analysis_refuses_is_repaired_with_its_message() -> None:
+    fake, _ = wwi_system()
+    fake.engine = lambda statement: ANALYSIS if "'2024'" in statement else None
+    ask = FakeAsk(
+        [
+            reply(metrics=[ORDERS], where=["CAST(order_date AS VARCHAR) = '2024'"]),
+            reply(metrics=[ORDERS], where=["YEAR(order_date) = 2024"]),
+        ]
+    )
+
+    found = events(chat(fake, ask), "Orders in 2024?")
+
+    assert f"Trino refused the query: {ANALYSIS}" in ask.prompt(1)
+    assert len(executed(fake)) == 2
+    assert result(found)["semantic_query"]["kind"] == "metric_query"
+    steps = [(e["node"], e["phase"]) for e in found if e["type"] == "step"]
+    assert steps[2:] == [
+        ("semantic_plan", "start"),
+        ("semantic_plan", "end"),
+        ("semantic_query", "start"),
+        ("semantic_query", "end"),
+        ("semantic_plan", "start"),
+        ("semantic_plan", "end"),
+        ("semantic_query", "start"),
+        ("semantic_query", "end"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "line 1:15: Failed analyzing stored view 'hive.wwi.v': line 3:8: x",
+        "line 1:15: Table 'hive.wwi.gone' does not exist",
+        "Access Denied: Cannot select from columns [x]",
+        "Query exceeded the maximum time limit",
+    ],
+)
+def test_a_query_that_fails_otherwise_ends_the_question(message: str) -> None:
+    fake, _ = wwi_system()
+    fake.engine = lambda statement: message
+    ask = FakeAsk([reply(metrics=[ORDERS]) for _ in range(REPAIRS + 1)])
+
+    found = events(chat(fake, ask), "Orders?")
+
+    assert found[-1]["type"] == "error"
+    assert len(ask.asked) == 1
+
+
 # -- as the member who asked ----------------------------------------------------
 
 

@@ -32,8 +32,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
@@ -52,8 +52,13 @@ from auto_ontology.hopsworks.semantic_project import (
 from auto_ontology.hopsworks.semantic_sql import Unrendered, statement
 from auto_ontology.retrieval.semantic_chat import graph_queries
 from auto_ontology.retrieval.semantic_chat.citations import CitedStatement
-from auto_ontology.retrieval.semantic_chat.documents import Offered, prompt_part
+from auto_ontology.retrieval.semantic_chat.documents import (
+    Offered,
+    fitted_to,
+    prompt_part,
+)
 from auto_ontology.utils.llm_invoke import StrictLLMOutputModel
+from auto_ontology.utils.plural import plural
 
 METRIC_QUERY = "metric_query"
 LISTING = "listing"
@@ -87,6 +92,27 @@ DOCUMENT = "document"
 DOCUMENT_KINDS = (*KINDS, DOCUMENT)
 #: Characters of the user message, at most.
 PROMPT_LIMIT = 40_000
+#: Characters of the organization's instructions and glossary shown, at most.
+INSTRUCTIONS_CHARS = 4_000
+#: The parts of the user message after the question, in order, each with the
+#: share of what the question, the conversation and the instructions leave
+#: of :data:`PROMPT_LIMIT` it is given at least when the parts do not all
+#: fit. A part that needs less leaves the rest to the parts that need more,
+#: the first first; a part cut to fit says what it left out. Each table of
+#: the listing is given an equal share of the listing's, and what a table
+#: needs less is left to the tables after it.
+SHARES = {
+    "metrics": 0.15,
+    "tables": 0.30,
+    "documents": 0.28,
+    "saved": 0.07,
+    "datasets": 0.12,
+    "terms": 0.08,
+}
+#: Characters of the full group-by sets a ``no_dimension`` reply is shown.
+SETS_CHARS = 20_000
+#: Room kept for the line that says what a cut part left out.
+_LEFT_OUT_CHARS = 60
 #: The conversation as the plan is shown it: the turns the conversation's
 #: history keeps (its last five), each question clipped to
 #: :data:`CONTEXT_QUESTION_CHARS` characters, each answer to
@@ -102,7 +128,6 @@ CONTEXT_VALUE_CHARS = 60
 REDRAW_TYPES = ("bar", "hbar", "line", "area", "grouped-bar", "delta", "kpi", "table")
 _DESCRIPTION_CHARS = 160
 _COLUMN_CHARS = 80
-_LISTING_LIMIT = 80
 
 _SYSTEM = """\
 You answer a question about data with one query of one table of a semantic \
@@ -516,6 +541,9 @@ class Offer:
     #: The earlier turns of the conversation, oldest first; ``None`` for a
     #: question asked outside one.
     conversation: Sequence[Earlier] | None = None
+    #: The fields the question reaches, each ``<dataset>.<column>``: a table
+    #: listed in part lists their group-bys first.
+    dimensions: Sequence[str] = ()
 
 
 def instructions(
@@ -551,12 +579,35 @@ def _group_by_text(group_by: GroupBy) -> str:
     return group_by.name
 
 
-def table_line(table: str, group_bys: Sequence[GroupBy], date: str | None) -> str:
+def table_line(
+    table: str,
+    group_bys: Sequence[GroupBy],
+    date: str | None,
+    budget: int | None = None,
+    wanted: Collection[str] = (),
+) -> str:
     """``table`` as a prompt lists it: the ``date`` its metrics are reported
-    by, and its group-by set."""
+    by, and its group-by set. With ``budget``, the line is cut to so many
+    characters, keeping the group-bys over ``wanted`` fields
+    (``<table>.<field>``) first, then those the fewest relationships away,
+    and says how many it left out."""
     reported = f" (reported by: {date})" if date else ""
-    listed = ", ".join(_group_by_text(g) for g in group_bys)
-    return f"- {table}{reported}: {listed or '(none)'}"
+    head = f"- {table}{reported}: "
+    names = [_group_by_text(g) for g in group_bys]
+    listed = ", ".join(names)
+    if budget is None or len(head) + len(listed) <= budget:
+        return head + (listed or "(none)")
+    ordered = sorted(group_bys, key=lambda g: (g.field not in wanted, len(g.path)))
+    kept: list[str] = []
+    used = len(head)
+    for group_by in ordered:
+        text = _group_by_text(group_by)
+        if used + len(text) + 2 > budget - _LEFT_OUT_CHARS:
+            break
+        kept.append(text)
+        used += len(text) + 2
+    left = len(names) - len(kept)
+    return f"{head}{', '.join(kept)} (and {plural(left, 'group-by')} more, left out for length)"
 
 
 def _table_text(table: Mapping[str, Any]) -> str | None:
@@ -677,11 +728,9 @@ def conversation_part(turns: Sequence[Earlier]) -> str:
     return f"{head}:\n" + "\n\n".join(reversed(kept))
 
 
-def messages(offer: Offer) -> list[BaseMessage]:
-    """The messages that ask the strong model for a :class:`SemanticPlan`.
-    Parts at the end are dropped until the user message fits
-    :data:`PROMPT_LIMIT`; the conversation is bounded by itself
-    (:func:`conversation_part`)."""
+def _head(offer: Offer) -> str:
+    """The question, with its conversation, evidence, the organization's
+    instructions and the values it names."""
     lines = [f"Today: {offer.today}" if offer.today else ""]
     if offer.conversation is None:
         lines.append(f"Question: {offer.question}")
@@ -694,71 +743,207 @@ def messages(offer: Offer) -> list[BaseMessage]:
     if offer.evidence:
         lines.append(f"Evidence: {offer.evidence}")
     if offer.instructions:
-        lines += ["", offer.instructions]
+        shown = offer.instructions[:INSTRUCTIONS_CHARS]
+        if len(shown) < len(offer.instructions):
+            shown += (
+                "\n(the rest of the organization's instructions left out for length)"
+            )
+        lines += ["", shown]
     if offer.anchors:
         lines += ["", "Values named in the question:"]
         lines += [_anchor_text(a, offer.group_bys) for a in offer.anchors]
-    lines += ["", "Metrics, each <table>.<metric>:"]
-    for metric in offer.metrics:
-        line = f"- {metric.name}"
-        if metric.label and metric.label != metric.field:
-            line += f": {metric.label}."
-        if metric.description:
-            line += f" {_clip(metric.description)}"
-        if metric.group_by:
-            line += f" A query of it must group by {', '.join(metric.group_by)}."
-        lines.append(line)
-    if not offer.metrics:
-        lines.append("(none)")
-    lines += [
-        "",
-        "Tables, each with its group-by set: what a query of it can group and "
-        "filter by, and what a listing of it can list:",
+    return "\n".join(lines).strip()
+
+
+def _listed(title: str, items: Sequence[str], noun: str) -> Callable[[int], str]:
+    """A part of ``title`` and ``items``, as long as a budget lets it be:
+    the items that fit, in order, then how many were left out."""
+
+    def within(budget: int) -> str:
+        whole = "\n".join([title, *items])
+        if len(whole) <= budget:
+            return whole
+        kept = [title]
+        used = len(title)
+        for item in items:
+            if used + 1 + len(item) > budget - _LEFT_OUT_CHARS:
+                break
+            kept.append(item)
+            used += 1 + len(item)
+        left = len(items) - (len(kept) - 1)
+        kept.append(f"({plural(left, noun)} more left out for length)")
+        return "\n".join(kept)
+
+    return within
+
+
+_TABLES = (
+    "Tables, each with its group-by set: what a query of it can group and "
+    "filter by, and what a listing of it can list:"
+)
+
+
+#: A budget no part reaches, for a part's whole length.
+_WHOLE = 10**9
+#: A part of the user message: ``budget -> text``, at most that long.
+Part = Callable[[int], str]
+
+
+def _shared(needs: Sequence[int], room: int) -> list[int]:
+    """Equal shares of ``room``, a need below its share given in full and
+    the rest shared by the others."""
+    given = list(needs)
+    left = list(range(len(needs)))
+    while left:
+        share = room // len(left)
+        small = [index for index in left if needs[index] <= share]
+        if not small:
+            for index in left:
+                given[index] = share
+            break
+        room -= sum(needs[index] for index in small)
+        left = [index for index in left if index not in small]
+    return given
+
+
+def _tables(offer: Offer) -> Part:
+    """The tables' part, each table's line given an equal share of the
+    part's budget, and what the lines that need less leave
+    (:func:`table_line`)."""
+    tables = [
+        (table, group_bys, offer.reported_by.get(table))
+        for table, group_bys in offer.group_bys.items()
     ]
-    for table, group_bys in list(offer.group_bys.items())[:_LISTING_LIMIT]:
-        lines.append(table_line(table, group_bys, offer.reported_by.get(table)))
-    if not offer.group_bys:
-        lines.append("(none)")
-    head = "\n".join(lines).strip()
-    if offer.documents:
-        # Before the parts dropped first: the answer cites these by number.
-        head += "\n\n" + prompt_part(offer.documents)
-    tail_parts: list[str] = []
-    if offer.saved:
-        tail_parts.append(
-            "Saved questions:\n"
-            + "\n".join(
-                f'- "{_clip(s["question"], 200)}": {json.dumps(s["query"], sort_keys=True)}'
-                for s in offer.saved
-            )
+    wanted = {*offer.dimensions, *(anchor.field for anchor in offer.anchors)}
+    whole = [table_line(*table) for table in tables]
+
+    def within(budget: int) -> str:
+        if not tables:
+            return f"{_TABLES}\n(none)"
+        if len(_TABLES) + sum(len(line) + 1 for line in whole) <= budget:
+            return "\n".join([_TABLES, *whole])
+        shares = _shared([len(line) + 1 for line in whole], budget - len(_TABLES))
+        return "\n".join(
+            [
+                _TABLES,
+                *(
+                    table_line(*table, share - 1, wanted)
+                    for table, share in zip(tables, shares, strict=True)
+                ),
+            ]
         )
+
+    return within
+
+
+def _metric_line(metric: GatewayMetric) -> str:
+    line = f"- {metric.name}"
+    if metric.label and metric.label != metric.field:
+        line += f": {metric.label}."
+    if metric.description:
+        line += f" {_clip(metric.description)}"
+    if metric.group_by:
+        line += f" A query of it must group by {', '.join(metric.group_by)}."
+    return line
+
+
+def _term_line(term: Mapping[str, Any]) -> str:
+    line = f"TERM {term['name']}"
+    if term.get("description"):
+        line += f": {_clip(term['description'], 300)}"
+    if term.get("synonyms"):
+        line += f" Synonyms: {', '.join(term['synonyms'])}."
+    return line
+
+
+def _parts(offer: Offer) -> list[tuple[str, Part]]:
+    """The parts after the question that ``offer`` has, in order, by their
+    :data:`SHARES` name."""
+    metrics = [_metric_line(metric) for metric in offer.metrics] or ["(none)"]
+    found = [
+        ("metrics", _listed("Metrics, each <table>.<metric>:", metrics, "metric")),
+        ("tables", _tables(offer)),
+    ]
+    documents = offer.documents
+    if documents:
+        # Cut to its budget by fitted(), whose passages an answer cites.
+        found.append(("documents", lambda _: prompt_part(documents)))
+    if offer.saved:
+        saved = [
+            f'- "{_clip(s["question"], 200)}": {json.dumps(s["query"], sort_keys=True)}'
+            for s in offer.saved
+        ]
+        found.append(("saved", _listed("Saved questions:", saved, "saved question")))
     tables = [text for text in map(_table_text, offer.tables) if text]
     if tables:
-        tail_parts.append("Datasets and their columns:\n" + "\n".join(tables))
-    if offer.terms:
-        tail_parts.append(
-            "Ontology:\n"
-            + "\n".join(
-                f"TERM {t['name']}"
-                + (f": {_clip(t['description'], 300)}" if t.get("description") else "")
-                + (
-                    f" Synonyms: {', '.join(t['synonyms'])}."
-                    if t.get("synonyms")
-                    else ""
-                )
-                for t in offer.terms
-            )
+        found.append(
+            ("datasets", _listed("Datasets and their columns:", tables, "dataset"))
         )
-    budget = PROMPT_LIMIT - len(head)
-    kept = []
-    for part in tail_parts:
-        if len(part) + 2 > budget:
-            break
-        kept.append(part)
-        budget -= len(part) + 2
-    text = "\n\n".join([head, *kept])[:PROMPT_LIMIT]
+    if offer.terms:
+        terms = [_term_line(term) for term in offer.terms]
+        found.append(("terms", _listed("Ontology:", terms, "Term")))
+    return found
+
+
+def _budgets(names: Sequence[str], needs: Sequence[int], room: int) -> list[int]:
+    """What each part is given of ``room`` characters: what it needs when
+    all fit; else its :data:`SHARES` share of ``room``, or what it needs
+    when that is less, and what the parts that need less leave, to the
+    parts in order."""
+    if sum(needs) <= room:
+        return list(needs)
+    given = [
+        min(need, int(room * SHARES[name]))
+        for name, need in zip(names, needs, strict=True)
+    ]
+    spare = room - sum(given)
+    for index, need in enumerate(needs):
+        more = min(need - given[index], spare)
+        given[index] += more
+        spare -= more
+    return given
+
+
+def _laid_out(offer: Offer) -> tuple[str, list[tuple[str, int, Part]]]:
+    """The question's part, and each later part with its budget."""
+    head = _head(offer)
+    parts = _parts(offer)
+    needs = [len(part(_WHOLE)) for _, part in parts]
+    room = max(0, PROMPT_LIMIT - len(head) - 2 * len(parts))
+    budgets = _budgets([name for name, _ in parts], needs, room)
+    return head, [
+        (name, budget, part)
+        for (name, part), budget in zip(parts, budgets, strict=True)
+    ]
+
+
+def fitted(offer: Offer) -> Offer:
+    """``offer`` with only the documents' passages the user message has
+    room for (:data:`SHARES`), and the statements they state
+    (:func:`~auto_ontology.retrieval.semantic_chat.documents.fitted_to`);
+    ``offer`` itself when they all fit. An answer cites only these."""
+    if not offer.documents:
+        return offer
+    _, parts = _laid_out(offer)
+    budget = next(budget for name, budget, _ in parts if name == "documents")
+    if len(prompt_part(offer.documents)) <= budget:
+        return offer
+    return replace(offer, documents=fitted_to(offer.documents, budget))
+
+
+def messages(offer: Offer) -> list[BaseMessage]:
+    """The messages that ask the strong model for a :class:`SemanticPlan`.
+    When the parts after the question do not all fit :data:`PROMPT_LIMIT`,
+    each is given its share (:data:`SHARES`) and says what it left out; the
+    documents keep the passages :func:`fitted` keeps, which is the offer an
+    answer's citations are checked against. The conversation is bounded by
+    itself (:func:`conversation_part`), the instructions by
+    :data:`INSTRUCTIONS_CHARS`."""
+    offer = fitted(offer)
+    head, parts = _laid_out(offer)
+    text = "\n\n".join([head, *(part(budget) for _, budget, part in parts)])
     system = _SYSTEM + _DOCUMENTS if offer.documents else _SYSTEM
-    return [SystemMessage(content=system), HumanMessage(content=text)]
+    return [SystemMessage(content=system), HumanMessage(content=text[:PROMPT_LIMIT])]
 
 
 def repair(

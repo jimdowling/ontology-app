@@ -23,6 +23,13 @@ written as the process's Hopsworks login, and nothing keeps a token or
 hands one member's catalog to another
 (:meth:`~auto_ontology.hopsworks.semantic_project.Project.as_member`).
 
+A plan whose query cannot be written for the served build, such as one that
+compares a number with a value that is none, or whose query Trino's analysis
+refuses as it is written when it runs
+(:func:`~auto_ontology.hopsworks.semantic_project.fails_analysis`), is
+repaired: the model is told why and plans again, at most :data:`REPAIRS`
+times.
+
 With the system's documents (HWORKS-3942 plan D8), retrieval also offers
 passages and statements of documents (:mod:`.documents`) to the plan, which
 may answer from them alone (``document``) or ask for them beside a query's
@@ -96,6 +103,7 @@ from auto_ontology.hopsworks.semantic_project import (
     Project,
     QueryRequest,
     base_type,
+    fails_analysis,
     status_of,
 )
 from auto_ontology.hopsworks.semantic_sql import Unrendered, statement
@@ -300,6 +308,11 @@ class _Stop(Exception):
     """Ends a question with an error event."""
 
 
+class _Unanalyzed(Exception):
+    """Trino's analysis refused the query as it is written, which a repair
+    of the plan may change; its text is Trino's message."""
+
+
 class QueryRefused(Exception):
     """The build the semantic project serves does not accept a stored
     request: its text says why, worded to end a sentence."""
@@ -391,8 +404,14 @@ class SemanticChat:
                     f"; {plural(len(turn.offered.passages), 'passage')} and "
                     f"{plural(len(turn.offered.items), 'statement')} of documents"
                 )
-                if turn.offered.skipped:
-                    found += f" ({'; '.join(turn.offered.skipped)})"
+                skipped = list(turn.offered.skipped)
+                if turn.offered.left_out:
+                    skipped.append(
+                        f"{plural(turn.offered.left_out, 'more passage')} left out "
+                        "for length"
+                    )
+                if skipped:
+                    found += f" ({'; '.join(skipped)})"
             yield _step(RETRIEVE, "end", found)
             yield _step(PLAN, "start")
             yield from self._answer(question, turn)
@@ -516,7 +535,13 @@ class SemanticChat:
             documents=offered or None,
             asked=question.question.strip(),
             conversation=conversation,
+            dimensions=retrieved.dimensions,
         )
+        # The passages the plan's prompt has room for, which alone an answer
+        # may cite.
+        offer = plan.fitted(offer)
+        if offered:
+            offered = offer.documents
         return _Turn(member, catalog, offer, retrieved, offered, conversation)
 
     def _anchors(self, anchors: Sequence[Mapping[str, Any]]) -> list[plan.Anchor]:
@@ -777,10 +802,14 @@ class SemanticChat:
                         reason = str(error) or type(error).__name__
                     else:
                         yield _step(PLAN, "end", reply.explanation or None)
-                        yield from self._run(
-                            question, turn, reply, request, sent, planned
-                        )
-                        return
+                        try:
+                            yield from self._run(
+                                question, turn, reply, request, sent, planned
+                            )
+                        except _Unanalyzed as refused:
+                            reason = str(refused)
+                        else:
+                            return
             if attempt < REPAIRS:
                 logger.info("Semantic chat repair %d: %s", attempt + 1, reason)
                 asked = plan.repair(
@@ -1160,6 +1189,7 @@ class SemanticChat:
         if not tables:
             return None
         whose = f"the table of each metric {'you named' if named else 'shown'}"
+        wanted = {*turn.offer.dimensions, *(a.field for a in turn.offer.anchors)}
         return (
             "Before answering no_dimension, read the full group-by set the "
             f"semantic layer serves for {whose}:\n"
@@ -1168,6 +1198,8 @@ class SemanticChat:
                     table,
                     turn.catalog.group_bys(table),
                     turn.offer.reported_by.get(table),
+                    plan.SETS_CHARS // len(tables),
+                    wanted,
                 )
                 for table in tables
             )
@@ -1288,6 +1320,11 @@ class SemanticChat:
         try:
             execution = turn.project.execute(sent, request.columns())
         except Exception as error:
+            if fails_analysis(error):
+                why = getattr(error, "usr_msg", None) or str(error)
+                yield _step(QUERY, "end", f"Trino refused the query: {why}")
+                yield _step(PLAN, "start")
+                raise _Unanalyzed(f"Trino refused the query: {why}") from error
             raise _Stop(
                 f"The semantic layer could not run the query: {error}"
             ) from error
