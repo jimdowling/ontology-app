@@ -13,8 +13,10 @@ Each column has a plain name
 (:func:`~auto_ontology.hopsworks.semantic_project.column_names`), which the
 rows come back keyed by. A group-by is the path the request names it with
 (``customer.city.name``); one with a grain (``order_date:month``) is
-``DATE_TRUNC('month', order_date)``; a value compared with a field is
-written as a literal of the field's type. A name is quoted only when it does
+``DATE_TRUNC('month', order_date)``; a value compared with a field, in a
+filter or as text in a condition, is written as a literal of the field's
+type, and one that is none is refused before Trino would. A name is quoted
+only when it does
 not read as an identifier, such as a field named ``value`` or ``date``.
 
 :func:`request_of` reads such a statement back as the metrics and group-bys
@@ -36,6 +38,7 @@ import sqlglot.expressions as exp
 from auto_ontology.hopsworks.semantic_project import (
     PATH,
     Catalog,
+    Field,
     GroupBy,
     QueryRequest,
     Table,
@@ -67,7 +70,9 @@ OPERATORS = frozenset(
 _NUMERIC = frozenset(
     "tinyint smallint int integer bigint real double float decimal numeric".split()
 )
-_NUMBER = re.compile(r"-?\d+(\.\d+)?\Z")
+_TEXT = frozenset({"varchar", "char", "string"})
+#: A number as Trino reads one: ``12``, ``-0.5``, ``1e3``.
+_NUMBER = re.compile(r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\Z")
 _IDENTIFIER = re.compile(r"[a-z][a-z0-9_]*\Z")
 #: Parsed nodes a ``where`` condition may have, and a whole statement: far
 #: below the 10,000 the compiler refuses a statement past
@@ -156,17 +161,25 @@ def _date(value: Any) -> str:
 def literal(value: Any, data_type: str | None = None) -> str:
     """``value`` as an SQL literal of ``data_type``, a Trino type; of its own
     Python type when the field's is unknown. Raises :class:`Unrendered` for
-    a number that is not finite, and for a text that is no date or time of a
-    date or timestamp field."""
+    a number that is not finite, and for a value that is no number of a
+    numeric field, no ``true`` or ``false`` of a boolean one, or no date or
+    time of a date or timestamp field: Trino refuses to compare those."""
     if value is None:
         return "NULL"
-    if isinstance(value, bool):
-        return "TRUE" if value else "FALSE"
     base = base_type(data_type)
+    if isinstance(value, bool):
+        if base in _TEXT:
+            return _string(str(value).lower())
+        if base in ("", "boolean"):
+            return "TRUE" if value else "FALSE"
+        raise Unrendered(f"{value} is no value of a field of type {data_type}")
     if isinstance(value, (int, float)):
         if not math.isfinite(value):
             raise Unrendered(f"{value} is not a number to compare with")
-        return _string(value) if base in ("varchar", "char", "string") else repr(value)
+        if base in _TEXT:
+            return _string(value)
+        if base not in ("date", "timestamp", "boolean"):
+            return repr(value)
     text = str(value)
     if base == "date":
         return f"DATE '{_date(text)}'"
@@ -179,10 +192,19 @@ def literal(value: Any, data_type: str | None = None) -> str:
         if ":" not in stamp:
             return f"DATE '{found.date().isoformat()}'"
         return f"TIMESTAMP '{found.isoformat(sep=' ')}'"
-    if base in _NUMERIC and _NUMBER.match(text.strip()):
-        return text.strip()
-    if base == "boolean" and text.strip().lower() in ("true", "false"):
-        return text.strip().upper()
+    if base in _NUMERIC:
+        if _NUMBER.match(text.strip()):
+            return text.strip()
+        raise Unrendered(
+            f"{text!r} is not a number, which a field of type {data_type} is "
+            "compared with"
+        )
+    if base == "boolean":
+        if text.strip().lower() in ("true", "false"):
+            return text.strip().upper()
+        raise Unrendered(
+            f"{text!r} is not true or false, which a boolean field is compared with"
+        )
     return _string(text)
 
 
@@ -236,6 +258,16 @@ def _compared(
     return f"{left} {operator} {literal(value, data_type)}"
 
 
+def _metric_type(declared: Field | None, value: Any) -> str | None:
+    """The type a ``having`` value of a metric is written as: the metric's,
+    else a number's for a text that reads as one, as most metrics are."""
+    if declared is not None and declared.datatype:
+        return declared.datatype
+    if isinstance(value, str) and _NUMBER.match(value.strip()):
+        return "double"
+    return None
+
+
 def _condition(names: _Names, name: str, op: str, value: Any) -> str:
     found, _ = names.find(name)
     return _compared(name, names.sql(name), op, value, found.datatype)
@@ -253,9 +285,45 @@ def _path(node: exp.Expression) -> str | None:
     return None
 
 
+def _field_of(names: _Names, node: exp.Expression) -> GroupBy | None:
+    """The group-by ``node`` reads by its path, alone or at a grain."""
+    if isinstance(node, (exp.DateTrunc, exp.TimestampTrunc)):
+        node = node.this
+    path = _path(node)
+    if path is None:
+        return None
+    try:
+        return names.find(path)[0]
+    except Unrendered:
+        return None
+
+
+def _typed(names: _Names, tree: exp.Expression) -> None:
+    """Write each text ``tree`` compares a field of a date, time, number or
+    boolean type with as a literal of that type (:func:`literal`), which
+    Trino compares; it refuses to compare such a field with text."""
+    pairs: list[tuple[exp.Expression, Any]] = []
+    for node in tree.find_all(exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE):
+        pairs += [(node.left, node.right), (node.right, node.left)]
+    for node in tree.find_all(exp.In):
+        pairs += [(node.this, value) for value in node.expressions]
+    for node in tree.find_all(exp.Between):
+        pairs += [(node.this, node.args.get("low")), (node.this, node.args.get("high"))]
+    for side, value in pairs:
+        if not (isinstance(value, exp.Literal) and value.is_string):
+            continue
+        found = _field_of(names, side)
+        if found is None or base_type(found.datatype) in ("", *_TEXT):
+            continue
+        value.replace(
+            sqlglot.parse_one(literal(value.this, found.datatype), read=DIALECT)
+        )
+
+
 def _where(names: _Names, text: str) -> str:
     """The condition ``text``, SQL over the table's fields by their paths,
-    each path written as the statement reads it."""
+    each path written as the statement reads it, and each text it compares
+    a typed field with as a literal of the field's type."""
     try:
         tree = sqlglot.parse_one(text, read=DIALECT)
     except (sqlglot.errors.SqlglotError, ValueError):
@@ -274,6 +342,7 @@ def _where(names: _Names, text: str) -> str:
         raise Unrendered(
             f"the condition {text!r} reads more than group-bys of {names.table.name}"
         )
+    _typed(names, tree)
     read = [
         node
         for node in tree.find_all(exp.Column, exp.Dot)
@@ -341,9 +410,10 @@ def statement(
 
     Raises :class:`Unrendered` for a request that names no table, a table,
     metric or group-by the catalog lacks, a metric over a window it does not
-    group by what the window orders by, an operator that is none, an order
-    by something it does not select, a time range of something that is no
-    date or that names no date, or a condition or statement past
+    group by what the window orders by, an operator that is none, a value
+    that is no value of the field it is compared with (:func:`literal`), an
+    order by something it does not select, a time range of something that is
+    no date or that names no date, or a condition or statement past
     :data:`MAX_CONDITION_NODES` or :data:`MAX_STATEMENT_NODES` parsed nodes.
     """
     table = catalog.table(request.table)
@@ -384,7 +454,10 @@ def statement(
     for metric, op, value in request.having:
         if metric not in request.metrics:
             raise Unrendered(f"having names {metric}, which it does not select")
-        having.append(_compared(metric, read[metric], op, value))
+        declared = table.field(metric)
+        having.append(
+            _compared(metric, read[metric], op, value, _metric_type(declared, value))
+        )
     if having:
         parts.append("HAVING " + " AND ".join(having))
     ordered = []
@@ -408,9 +481,10 @@ def statement(
 
 
 def probe(table: str, metric: str) -> str:
-    """The statement that asks one row of ``metric`` of ``table``, which
-    tells whether the served build answers the metric at all."""
-    return f"SELECT AGG({identifier(metric)}) AS {identifier(metric)} FROM {identifier(table)} LIMIT 1"
+    """The statement that asks no row of ``metric`` of ``table``, which
+    tells whether the served build answers the metric at all: Trino analyzes
+    it as any query of the metric, and with ``LIMIT 0`` reads no data."""
+    return f"SELECT AGG({identifier(metric)}) AS {identifier(metric)} FROM {identifier(table)} LIMIT 0"
 
 
 def request_of(text: str, catalog: Catalog) -> QueryRequest | None:

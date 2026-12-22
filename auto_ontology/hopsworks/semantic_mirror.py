@@ -50,7 +50,12 @@ from auto_ontology.hopsworks.semantic_bridge import (
     aggregated,
     canonical,
 )
-from auto_ontology.hopsworks.semantic_generate import GENERATED, NOTES, REPORTED_BY
+from auto_ontology.hopsworks.semantic_generate import (
+    DRAFTED,
+    GENERATED,
+    NOTES,
+    REPORTED_BY,
+)
 from auto_ontology.hopsworks.semantic_project import (
     METRIC,
     Catalog,
@@ -65,8 +70,6 @@ from auto_ontology.store.provenance import Source
 
 logger = logging.getLogger(__name__)
 
-#: Where the app keeps the definitions drafted in chat (plan D43).
-DRAFTED = "models/drafted/"
 #: Seconds between two of the app's looks at the served build.
 WATCH_SECONDS = 60.0
 #: A metric's type: one whose expression reads other metrics with ``AGG``,

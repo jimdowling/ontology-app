@@ -943,10 +943,12 @@ def test_a_confirmed_draft_is_saved_compiled_served_and_answers(
     assert answer["sql_code"] == f"/* compiled */ {sent}"
     # The definition is written as the app; the mirror reads as the app; the
     # question runs as its asker.
-    assert [call[:2] for call in fake.gateway_calls()] == [
+    # The draft's dataset is read alone until it holds the metric.
+    assert [call[:3] for call in fake.gateway_calls()] == [
+        ("catalog", TOKEN, "sales_products"),
         ("catalog", TOKEN),
-        ("sql", TOKEN),
-        ("execute", TOKEN),
+        ("sql", TOKEN, sent),
+        ("execute", TOKEN, sent),
         ("catalog", None),
     ]
     drafted = {m["name"]: m for m in dal_metrics.fetch_metrics()}[NAME]
@@ -1036,13 +1038,15 @@ def test_a_compile_that_reuses_an_earlier_build_waits_for_that_build(
     offered: tuple[FakeSemanticProject, dict[str, Any]],
 ) -> None:
     """A compile of the files an earlier build compiled reuses it under its
-    old id: the asker's catalog of a build with a higher id is of an older
-    one, which is never taken for it."""
+    old id: the asker's catalog of a build with a higher id that lacks the
+    metric is never taken for it."""
     fake, view = offered
     fake.reuses = True
     earlier = fake.serve({PATH: view["definition"]})
+    del fake.files[PATH]
     later = fake.serve({"models/other.yml": "knowledge: {}\n"})
     del fake.files["models/other.yml"]
+    fake.files[PATH] = view["definition"]
     fake.sessions = {TOKEN: later}
     clock = FakeClock()
     sleep = clock._sleep
@@ -1138,17 +1142,24 @@ def test_a_statement_refused_as_written_is_asked_again_and_takes_nothing_out(
     assert not [c for c in fake.calls if c[0] == "delete_file"]
 
 
-def test_a_statement_refused_as_written_until_the_wait_ends_keeps_the_metric(
+def test_a_statement_refused_as_written_until_the_wait_ends_leaves_it_pending(
     offered: tuple[FakeSemanticProject, dict[str, Any]],
 ) -> None:
+    """No build that served the asker ran the metric's query: whether it
+    runs is not known, and the next confirmation checks it again."""
     fake, view = offered
     fake.sql_refusals = [UNKNOWN_METRIC] * 100
 
     confirmed = _confirmer(fake).confirm(view["id"], view["hash"], ASKER, TOKEN)
 
-    assert confirmed.draft["state"] == s.METRIC_DRAFT_COMPLETED
+    assert confirmed.draft["state"] == s.METRIC_DRAFT_PENDING
     assert confirmed.draft["build_id"] == 101
-    assert confirmed.answer == {"error": f"the question did not run: {UNKNOWN_METRIC}"}
+    assert confirmed.draft["message"] == (
+        "build 101 holds the metric, but whether its query runs is not known: the "
+        f"gateway refused its query as written for 90 s: {UNKNOWN_METRIC}; confirm "
+        "again to check it"
+    )
+    assert confirmed.answer is None
     assert PATH in fake.files
     assert not [c for c in fake.calls if c[0] == "delete_file"]
 
@@ -1214,7 +1225,7 @@ def test_a_question_that_fails_where_the_metric_alone_answers_keeps_it(
     assert confirmed.draft["state"] == s.METRIC_DRAFT_COMPLETED
     assert confirmed.answer == {"error": f"the question did not run: {OPERATOR}"}
     assert PATH in fake.files
-    alone = "SELECT AGG(stock_value) AS stock_value FROM sales_products LIMIT 1"
+    alone = "SELECT AGG(stock_value) AS stock_value FROM sales_products LIMIT 0"
     assert ("query", TOKEN, alone) in fake.gateway_calls()
 
 
@@ -1333,7 +1344,8 @@ def test_follow_waits_until_the_gateway_serves_the_build_with_the_metric(
 ) -> None:
     fake, view = offered
     clock = FakeClock()
-    fake.served_after = 3
+    # The look at the gateway's session time, then three of the asker's.
+    fake.served_after = 4
 
     confirmed = _confirmer(fake, clock=clock).confirm(
         view["id"], view["hash"], ASKER, TOKEN
@@ -1370,7 +1382,7 @@ def test_a_confirmed_draft_waits_for_its_askers_build_not_the_apps(
     assert confirmed.answer["semantic_query"]["build"] == fake.current_build_id
 
 
-def test_a_build_not_served_in_time_completes_without_an_answer(
+def test_a_build_not_served_in_time_leaves_the_draft_pending(
     offered: tuple[FakeSemanticProject, dict[str, Any]],
 ) -> None:
     fake, view = offered
@@ -1378,9 +1390,63 @@ def test_a_build_not_served_in_time_completes_without_an_answer(
 
     confirmed = _confirmer(fake).confirm(view["id"], view["hash"], ASKER, TOKEN)
 
-    assert confirmed.draft["state"] == s.METRIC_DRAFT_COMPLETED
-    assert "was not served after 90 s" in confirmed.draft["message"]
+    assert confirmed.draft["state"] == s.METRIC_DRAFT_PENDING
+    assert confirmed.draft["message"] == (
+        "build 101 holds the metric, but whether its query runs is not known: no "
+        "build the gateway served held it within 90 s; confirm again to check it"
+    )
     assert confirmed.answer is None
+    assert PATH in fake.files
+
+    # The next confirmation, once the build is served, checks it.
+    fake.served_after = 0
+    again = _confirmer(fake).confirm(view["id"], view["hash"], ASKER, TOKEN)
+    assert again.draft["state"] == s.METRIC_DRAFT_COMPLETED
+    assert again.answer is not None and "error" not in again.answer
+
+
+def test_the_wait_for_the_served_build_is_the_gateways_session_and_a_margin(
+    offered: tuple[FakeSemanticProject, dict[str, Any]],
+) -> None:
+    fake, view = offered
+    fake.served_after = 10_000
+    fake.session_seconds = 200
+    clock = FakeClock()
+
+    confirmed = _confirmer(fake, clock=clock).confirm(
+        view["id"], view["hash"], ASKER, TOKEN
+    )
+
+    assert sum(clock.slept) == 230
+    assert "held it within 230 s" in confirmed.draft["message"]
+
+
+def test_a_build_compiled_after_the_drafts_that_holds_the_metric_answers(
+    offered: tuple[FakeSemanticProject, dict[str, Any]],
+) -> None:
+    """A job publishes while the draft is confirmed: its build holds the
+    drafted file too, and is the one served."""
+    fake, view = offered
+    compile_ = fake.compile
+
+    def and_a_publication(wait: bool = True) -> Any:
+        built = compile_(wait)
+        fake.compile = compile_  # type: ignore[method-assign]
+        fake.serve({"models/other.yml": "knowledge: {}\n"})
+        return built
+
+    fake.compile = and_a_publication  # type: ignore[method-assign]
+    clock = FakeClock()
+
+    confirmed = _confirmer(fake, clock=clock).confirm(
+        view["id"], view["hash"], ASKER, TOKEN
+    )
+
+    assert confirmed.draft["state"] == s.METRIC_DRAFT_COMPLETED
+    assert confirmed.draft["build_id"] == fake.current_build_id == 102
+    assert clock.slept == []
+    assert confirmed.answer is not None
+    assert confirmed.answer["semantic_query"]["build"] == 102
 
 
 def test_one_confirmation_at_a_time(

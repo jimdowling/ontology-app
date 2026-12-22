@@ -19,13 +19,16 @@ The accepted draft is stored in RonDB for its asker, named
 Its confirmation (:meth:`Confirmer.confirm`) saves the file with
 ``If-None-Match: *`` and compiles, as the app's Hopsworks login. ``INVALID``
 deletes the file again when its ETag is still the one saved, compiles once
-more and fails with the layer's message; ``VALID`` in ``FOLLOW`` waits until
-the gateway serves a build that holds the metric and answers the question as
-the asker, with the asker's member token, and takes the file out again when
-Trino fails a query of the metric alone; in ``PINNED`` the draft waits for
-a Data owner to promote the build in Hopsworks. A confirmation that cannot
-read the asker's catalog once the build is valid, such as when the token
-the asker confirmed with expired during the compile, leaves the draft
+more and fails with the layer's message; ``VALID`` in ``FOLLOW`` waits, for
+the gateway's session time and a margin, until the gateway serves the asker
+a build that holds the metric, this one or a later one, and answers the
+question as the asker, with the asker's member token, and takes the file out
+again when Trino fails a query of the metric alone; in ``PINNED`` the draft
+waits for a Data owner to promote the build in Hopsworks. A confirmation
+that cannot tell whether the metric's query runs once the build is valid
+(the asker's catalog cannot be read, such as when the token the asker
+confirmed with expired during the compile, or no served build held the
+metric and answered within the wait) leaves the draft
 ``pending_confirmation`` with why, and the asker's next confirmation checks
 the served build again, with its own token. A confirmation can be
 repeated after a lost connection: a draft confirmed already answers as it
@@ -58,7 +61,8 @@ from auto_ontology.hopsworks.semantic_bridge import (
     valid_name,
     without_filter,
 )
-from auto_ontology.hopsworks.semantic_mirror import DRAFTED, computation
+from auto_ontology.hopsworks.semantic_generate import DRAFTED
+from auto_ontology.hopsworks.semantic_mirror import computation
 from auto_ontology.hopsworks.semantic_project import (
     METRIC,
     Build,
@@ -73,9 +77,11 @@ from auto_ontology.hopsworks.semantic_project import (
 )
 from auto_ontology.hopsworks.semantic_publish import (
     OUTCOME_WAIT_SECONDS,
+    POLL_SECONDS,
     Clock,
     compiled,
     newest,
+    serving_wait,
 )
 from auto_ontology.hopsworks.semantic_sql import DIALECT, Unrendered, statement
 from auto_ontology.retrieval.semantic_chat.plan import DraftMetric
@@ -91,10 +97,7 @@ CONFIRM_WAIT_SECONDS = 20.0
 #: Validations turned away as busy before the draft is given up.
 BUSY_ATTEMPTS = 4
 _BUSY = 429
-#: How long a valid build may take to be served: the gateway keeps a
-#: caller's view of a project for a session, 60 s by default (plan fact 4).
-SERVING_WAIT_SECONDS = 90.0
-POLL_SECONDS = 5.0
+_NOT_FOUND = 404
 #: A column a draft compares with a value is checked against its values only
 #: when it has at most this many.
 KNOWN_VALUES = 100
@@ -588,26 +591,14 @@ class Confirmer:
                 ),
                 moved=True,
             )
-        member = project.as_member(token)
-        served = self._served_answer(member, build, row)
-        if served is not None and served.unread is not None:
+        served = self._served_answer(project, project.as_member(token), build, row)
+        if served.unread is not None:
             return Confirmed(
                 self._end(
                     row,
                     s.METRIC_DRAFT_PENDING,
                     f"build {build.id} holds the metric, but whether its query runs "
                     f"is not known: {served.unread}; confirm again to check it",
-                    build.id,
-                ),
-                moved=True,
-            )
-        if served is None:
-            return Confirmed(
-                self._end(
-                    row,
-                    s.METRIC_DRAFT_COMPLETED,
-                    f"build {build.id} holds the metric but was not served after "
-                    f"{SERVING_WAIT_SECONDS:.0f} s; ask the question again shortly",
                     build.id,
                 ),
                 moved=True,
@@ -645,14 +636,17 @@ class Confirmer:
         return _withdraw(project, path, row["definition_hash"], self.clock)
 
     def _served_answer(
-        self, member: Project, build: Build, row: Mapping[str, Any]
-    ) -> _Served | None:
-        """The answer to the draft's question as ``member`` once the catalog
-        ``member`` is given is of ``build`` and holds the metric, asked every
-        :data:`POLL_SECONDS`; or why Trino fails the metric's own SQL
-        (``refused``), or the error the question ended with, or why the
-        catalog could not be read (``unread``). ``None`` when no such catalog
-        comes in :data:`SERVING_WAIT_SECONDS`.
+        self, project: Project, member: Project, build: Build, row: Mapping[str, Any]
+    ) -> _Served:
+        """The answer to the draft's question as ``member`` once a build the
+        gateway serves ``member`` holds the metric, ``build`` or another
+        one, asked every :data:`POLL_SECONDS`; or why Trino fails
+        the metric's own SQL (``refused``), or the error the question ended
+        with, or why whether it runs is not known (``unread``): the catalog
+        could not be read, or no served build held the metric and answered
+        its question within the wait. The wait is the gateway's session
+        time, as ``project``, the app's login, is told it, and
+        :data:`~auto_ontology.hopsworks.semantic_publish.SERVING_MARGIN_SECONDS`.
 
         A question Trino's analysis fails, or that the catalog has no
         statement of, may fail for its filters or grouping, or may not have
@@ -660,17 +654,19 @@ class Confirmer:
         (:func:`_alone`), and only that query's failure is the metric's.
 
         The gateway keeps each caller's view of a project, and with it the
-        build it answers from, for a session, a minute by default, and its
-        replicas each keep their own, so the query may reach a build before
-        the catalog's. That build refuses the statement as written, as a
-        build that cannot run the question would: such a refusal is asked
-        again, and is the question's error only once the wait is over."""
+        build it answers from, for a session, and its replicas each keep
+        their own, so the query may reach a build before the catalog's. That
+        build refuses the statement as written, as a build that cannot run
+        the question would: such a refusal is asked again until the wait is
+        over. Each look reads the draft's dataset alone, and the whole
+        catalog once that holds the metric."""
         dataset, _, metric = str(row["name"]).partition(".")
         started = self.clock.now()
+        wait = _serving_wait(project)
         refused: str | None = None
         while True:
             try:
-                catalog = member.catalog()
+                catalog = _holding(member, dataset, metric)
             except Exception as error:
                 logger.warning("Could not read the served build", exc_info=True)
                 return _Served(
@@ -678,7 +674,7 @@ class Confirmer:
                     None,
                     unread=f"the asker's catalog cannot be read ({error})",
                 )
-            if _serves(catalog, build, dataset, metric):
+            if catalog is not None:
                 try:
                     answer = self.answer(member, catalog, row["query"])
                 except self.refusal as error:
@@ -692,19 +688,24 @@ class Confirmer:
                         return _question_failed(member, catalog, dataset, metric, error)
                     if not refused_as_written(error):
                         return _Served(
-                            build.id, {"error": f"the question did not run: {error}"}
+                            catalog.build_id,
+                            {"error": f"the question did not run: {error}"},
                         )
                     refused = str(error)
                 else:
+                    # The question reads the metric, so the build that ran it
+                    # holds it.
                     served = answer["semantic_query"]["build"]
-                    if served is not None and served == build.id:
+                    if served is not None:
                         return _Served(served, answer)
-            if self.clock.now() - started >= SERVING_WAIT_SECONDS:
-                if refused is None:
-                    return None
-                return _Served(
-                    build.id, {"error": f"the question did not run: {refused}"}
+            if self.clock.now() - started >= wait:
+                why = (
+                    f"the gateway refused its query as written for {wait:.0f} s: "
+                    f"{refused}"
+                    if refused is not None
+                    else f"no build the gateway served held it within {wait:.0f} s"
                 )
+                return _Served(build.id, None, unread=why)
             self.clock.sleep(POLL_SECONDS)
 
 
@@ -726,11 +727,12 @@ def _alone(member: Project, catalog: Catalog, dataset: str, metric: str) -> str 
     or when the query says nothing of the metric."""
     table = catalog.table(dataset)
     declared = table.field(metric) if table is not None else None
+    # No row: Trino's analysis is what is asked, and it reads no data then.
     request = QueryRequest(
         table=dataset,
         metrics=(metric,),
         group_by=declared.group_by if declared is not None else (),
-        limit=1,
+        limit=0,
     )
     try:
         refusal = member.refuses(statement(request, catalog))
@@ -748,14 +750,40 @@ def _question_failed(
     return _Served(catalog.build_id, {"error": f"the question did not run: {error}"})
 
 
-def _serves(catalog: Catalog, build: Build, dataset: str, metric: str) -> bool:
-    """Whether ``catalog`` is of ``build`` and holds the metric ``metric`` of
-    ``dataset``."""
-    if catalog.build_id is None or catalog.build_id != build.id:
-        return False
+def _serves(catalog: Catalog, dataset: str, metric: str) -> bool:
+    """Whether ``catalog`` holds the metric ``metric`` of ``dataset``."""
     table = catalog.table(dataset)
     found = table.field(metric) if table is not None else None
     return found is not None and found.kind == METRIC
+
+
+def _holding(member: Project, dataset: str, metric: str) -> Catalog | None:
+    """The catalog the gateway gives ``member`` when it holds the metric
+    ``metric`` of ``dataset``, else ``None``; read whole only once
+    ``dataset`` alone holds it. Raises what the client raises, but for a
+    build without ``dataset`` (404)."""
+    try:
+        alone = member.catalog(table=dataset)
+    except Exception as error:
+        if status_of(error) == _NOT_FOUND:
+            return None
+        raise
+    if not _serves(alone, dataset, metric):
+        return None
+    catalog = member.catalog()
+    return catalog if _serves(catalog, dataset, metric) else None
+
+
+def _serving_wait(project: Project) -> float:
+    """:func:`~auto_ontology.hopsworks.semantic_publish.serving_wait` of the
+    session time the gateway tells ``project``; of its default when it
+    cannot be asked."""
+    try:
+        seconds = project.serving().session_seconds
+    except Exception:
+        logger.warning("Could not ask the gateway its session time", exc_info=True)
+        seconds = None
+    return serving_wait(seconds)
 
 
 def _failure(build: Build | None) -> str:

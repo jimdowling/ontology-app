@@ -331,6 +331,7 @@ class FakeFile:
 class FakeServing:
     build_id: int | None
     stale: bool = False
+    session_seconds: int | None = None
 
 
 @dataclass
@@ -432,6 +433,8 @@ class FakeSemanticProject:
         self.unanswered: Exception | None = None
         #: Looks at the served build that still see the one before it.
         self.served_after: int = 0
+        #: How long the gateway says it keeps a caller's view of the project.
+        self.session_seconds: int | None = None
         #: The build the gateway serves the caller of a token, ``None`` the
         #: process's login, when not the current one: it keeps each caller's
         #: view of the project for up to a minute.
@@ -592,7 +595,7 @@ class FakeSemanticProject:
 
     def serving(self) -> FakeServing:
         self.calls.append(("serving",))
-        return FakeServing(self._looked_at(None))
+        return FakeServing(self._looked_at(None), session_seconds=self.session_seconds)
 
     def _session(self, as_member: str | None) -> int | None:
         return self.sessions.get(as_member, self.current_build_id)
@@ -623,12 +626,16 @@ class FakeSemanticProject:
     def catalog(
         self, table: str | None = None, as_member: str | None = None
     ) -> dict[str, Any]:
-        self._gateway("catalog", as_member)
+        self._gateway("catalog", as_member, *([table] if table else []))
         build = self._looked_at(as_member)
         answer = self.fake_catalog(build).answer()
         answer.update(buildId=build, stale=False)
         if table is not None:
             answer["tables"] = [t for t in answer["tables"] if t["name"] == table]
+            if not answer["tables"]:
+                raise FakeSemanticLayerError(
+                    404, f"no table '{table}'", "SEMANTIC_LAYER_NOT_FOUND"
+                )
         return answer
 
     def sql(

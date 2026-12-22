@@ -557,6 +557,97 @@ def test_a_stored_metric_of_a_feature_that_is_gone_is_left_out() -> None:
     )
 
 
+def _versions(*versions: int) -> g.Schema:
+    """``sales_orders`` in ``versions``, the last with a ``channel``, each
+    joined to the customers of its own version's rows."""
+    orders = _table("sales_orders")
+    channel = C("channel", "string", "Channel")
+    tables = [
+        replace(orders, version=v, columns=(*orders.columns, channel))
+        if v == versions[-1]
+        else replace(orders, version=v)
+        for v in versions
+    ]
+    joins = [j for j in wwi_schema().joins if j.table != "sales_orders"]
+    joins += [
+        g.Join("sales_orders", "customer_id", "sales_customers", "customer_id", v, 1)
+        for v in versions
+    ]
+    others = [t for t in wwi_schema().tables if t.name != "sales_orders"]
+    return g.Schema((*others, *tables), tuple(joins))
+
+
+def _versions_of(generated: g.Generated) -> dict[str, int]:
+    """The version of ``sales_orders`` each dataset over it reads, by name."""
+    return {
+        name: dataset["meta"]["hopsworks"]["version"]
+        for name, dataset in _datasets(generated).items()
+        if dataset["meta"]["hopsworks"]["feature_group"] == "sales_orders"
+    }
+
+
+def test_the_newest_version_takes_the_plain_name_and_each_its_own_joins() -> None:
+    generated = g.generate(_versions(1, 2), ask=wwi_model())
+
+    assert _versions_of(generated) == {"sales_orders": 2, "sales_orders_v1": 1}
+    found = _datasets(generated)
+    for name in ("sales_orders", "sales_orders_v1"):
+        assert [r["target"] for r in found[name]["relationships"]] == [
+            "sales_customers"
+        ]
+    # The order lines' join names no version: it reads the newest.
+    assert found[LINES]["relationships"][0]["target"] == "sales_orders"
+
+
+def test_a_dataset_keeps_its_name_when_another_version_comes_or_goes() -> None:
+    first = g.generate(_versions(1), ask=wwi_model())
+    assert _versions_of(first) == {"sales_orders": 1}
+
+    added = g.generate(
+        _versions(1, 2), ask=wwi_model(), previous=g.Previous.parse(first.render())
+    )
+    assert _versions_of(added) == {"sales_orders": 1, "sales_orders_v2": 2}
+    assert _exprs(_datasets(added)["sales_orders"]) == _exprs(
+        _datasets(first)["sales_orders"]
+    )
+
+    without_first = g.generate(
+        _versions(2), ask=FakeModel(), previous=g.Previous.parse(added.render())
+    )
+    assert _versions_of(without_first) == {"sales_orders_v2": 2}
+    assert _exprs(_datasets(without_first)["sales_orders_v2"]) == _exprs(
+        _datasets(added)["sales_orders_v2"]
+    )
+
+
+def test_a_version_that_replaces_the_one_the_file_read_keeps_its_dataset() -> None:
+    first = g.generate(_versions(1), ask=wwi_model())
+    again = FakeModel()
+
+    second = g.generate(
+        _versions(3), ask=again, previous=g.Previous.parse(first.render())
+    )
+
+    assert _versions_of(second) == {"sales_orders": 3}
+    assert _exprs(_datasets(second)["sales_orders"]) == _exprs(
+        _datasets(first)["sales_orders"]
+    )
+    assert again.asked == []
+
+
+def test_each_version_finds_its_own_previous_dataset() -> None:
+    previous = g.Previous.parse(g.generate(_versions(1, 2), ask=wwi_model()).render())
+
+    assert {
+        key: dataset["name"]
+        for key, dataset in previous.datasets.items()
+        if key[1] == "sales_orders"
+    } == {
+        (None, "sales_orders", 1): "sales_orders_v1",
+        (None, "sales_orders", 2): "sales_orders",
+    }
+
+
 @pytest.mark.parametrize("text", [None, "", "knowledge: [", "a: 1", "knowledge: 3"])
 def test_a_file_that_is_no_generated_one_defined_nothing(text: str | None) -> None:
     assert g.Previous.parse(text).datasets == {}
@@ -697,7 +788,10 @@ def test_the_schema_is_read_from_the_graph() -> None:
 
     read = g.read_schema(STORE, {"sales_orders": "order_date"})
 
-    assert set(read.joins) == set(schema.joins)
+    assert {(j.table_version, j.target_version) for j in read.joins} == {(1, 1)}
+    assert {
+        replace(j, table_version=None, target_version=None) for j in read.joins
+    } == set(schema.joins)
     found = {t.name: t for t in read.tables}
     assert found["sales_orders"].event_time == "order_date"
     assert found["sales_orders"].primary_key == ("order_id",)

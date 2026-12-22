@@ -68,6 +68,10 @@ _DEFINITION_ERROR = re.compile(
     r")"
 )
 _PLACED = re.compile(r"\bline \d+:\d+: ")
+#: Trino's message for a statement its analysis refuses, placed in the
+#: statement itself; a view's own error comes wrapped, after the place of
+#: the view.
+_ANALYSIS = re.compile(r"(?:Query failed \(#[^)]*\): )?line \d+:\d+: ")
 #: How Trino's message for what the login may not read begins.
 _ACCESS_DENIED = "Access Denied: "
 
@@ -229,6 +233,16 @@ class StoredFile:
     content: str | None = None
 
 
+@dataclass(frozen=True)
+class Serving:
+    """The build the gateway answers the caller from, and how long, in
+    seconds, it keeps a caller's view of the project, which a newly served
+    build can take to show; ``None`` when the gateway does not say."""
+
+    build_id: int | None
+    session_seconds: int | None = None
+
+
 def status_of(error: BaseException) -> int | None:
     """The HTTP status of an error of the client: its own, or its
     response's."""
@@ -274,6 +288,26 @@ def fails_the_definition(error: BaseException) -> bool:
     return (
         _DEFINITION_ERROR.match(engine) is not None
         and len(_PLACED.findall(engine)) == 1
+    )
+
+
+def fails_analysis(error: BaseException) -> bool:
+    """Whether ``error``, of a statement the gateway compiled, is Trino's
+    analysis refusing it as it is written (``line 1:8: ...``), such as a
+    filter that compares a date with text: another statement of the same
+    question may run. A view Trino cannot analyze, what the caller may not
+    read, and any other failure are not."""
+    if (
+        status_of(error) != _ENGINE_FAILED
+        or getattr(error, "error_code", None) != _EXECUTION_FAILED
+    ):
+        return False
+    engine = getattr(error, "usr_msg", None) or ""
+    return (
+        _ANALYSIS.match(engine) is not None
+        and "Failed analyzing stored view" not in engine
+        and " does not exist" not in engine
+        and _ACCESS_DENIED not in engine
     )
 
 
@@ -843,16 +877,37 @@ class Project:
 
     # -- the gateway --------------------------------------------------------
 
-    def serving_build(self) -> int | None:
-        """The build the gateway answers this process's login from."""
-        found = self.sdk.serving().build_id
-        return int(found) if found is not None else None
+    def serving(self) -> Serving:
+        """The build the gateway answers this process's login from, and how
+        long it keeps the login's view of the project. Reads the whole
+        catalog."""
+        found = self.sdk.serving()
+        return Serving(
+            _int(getattr(found, "build_id", None)),
+            _int(getattr(found, "session_seconds", None)),
+        )
 
-    def catalog(self) -> Catalog:
-        """The tables of the build the gateway serves the caller. Raises
-        what the client raises, such as for a project that serves no build
-        or a member's token the gateway refuses."""
-        return Catalog.read(self.sdk.catalog(as_member=self._member))
+    def serving_build(self, table: str | None = None) -> int | None:
+        """The build the gateway answers this process's login from. With
+        ``table``, a table the build is expected to have, only that table of
+        the catalog is read; the whole catalog without one, or when the
+        build has no such table."""
+        if table is not None:
+            try:
+                return _int(self.sdk.catalog(table=table).get("buildId"))
+            except Exception as error:
+                if status_of(error) != _NOT_FOUND:
+                    raise
+        return self.serving().build_id
+
+    def catalog(self, table: str | None = None) -> Catalog:
+        """The tables of the build the gateway serves the caller, or only
+        ``table``. Raises what the client raises, such as for a project that
+        serves no build, a table it does not have (404) or a member's token
+        the gateway refuses."""
+        if table is None:
+            return Catalog.read(self.sdk.catalog(as_member=self._member))
+        return Catalog.read(self.sdk.catalog(table=table, as_member=self._member))
 
     def refuses(self, statement: str) -> Refusal | None:
         """Why the served build cannot answer ``statement``, a query of one

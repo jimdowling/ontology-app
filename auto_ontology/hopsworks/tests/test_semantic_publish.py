@@ -44,7 +44,6 @@ from auto_ontology.hopsworks.tests.semantic_fakes import (
     FakeIssue,
     FakeSemanticLayerError,
     FakeSemanticProject,
-    FakeServing,
     build_graph,
     engine_failure,
     etag_of,
@@ -612,6 +611,117 @@ def test_a_run_that_gives_up_restores_what_it_wrote() -> None:
     )
 
 
+DRAFTED_GONE = "models/drafted/sales_returns.refund_total.yml"
+DRAFTED_KEPT = f"models/drafted/{LINES}.line_total.yml"
+
+
+def _drafted(dataset: str, metric: str, expr: str) -> str:
+    """A confirmed draft's file, as the app writes it."""
+    calculation = {"name": metric, "expr": expr}
+    document = {
+        "knowledge": {"datasets": [{"name": dataset, "calculations": [calculation]}]}
+    }
+    return yaml.safe_dump(document, sort_keys=False)
+
+
+def _undeclared(files: Mapping[str, str]) -> list[FakeIssue]:
+    """The layer's error for each file that adds to a dataset no file
+    declares, and for a file that does not parse."""
+    declared: set[str] = set()
+    added: list[tuple[str, str]] = []
+    for path, text in files.items():
+        try:
+            knowledge = (yaml.safe_load(text) or {}).get("knowledge") or {}
+        except yaml.YAMLError:
+            return [FakeIssue("ERROR", "YAML_SYNTAX", "bad", path)]
+        for dataset in knowledge.get("datasets") or []:
+            if dataset.get("source"):
+                declared.add(dataset["name"])
+            else:
+                added.append((path, dataset["name"]))
+    return [
+        FakeIssue("ERROR", "UNKNOWN_DATASET", f"no dataset {name}", path)
+        for path, name in added
+        if name not in declared
+    ]
+
+
+def test_a_drafted_metric_whose_dataset_is_gone_is_deleted_and_said() -> None:
+    gone = _drafted("sales_returns", "refund_total", "SUM(amount)")
+    kept = _drafted(LINES, "line_total", "SUM(quantity)")
+    fake = FakeSemanticProject(
+        check=_undeclared, files={DRAFTED_GONE: gone, DRAFTED_KEPT: kept}
+    )
+
+    published = _publish(fake)
+
+    assert published.valid
+    assert DRAFTED_GONE not in fake.files and fake.files[DRAFTED_KEPT] == kept
+    # With the ETag read, and before the generated file is saved.
+    assert ("delete_file", DRAFTED_GONE, etag_of(gone)) in fake.calls
+    assert _writes(fake) == [("delete_file", DRAFTED_GONE), ("save_file", GENERATED)]
+    assert (
+        f"drafted metric {DRAFTED_GONE} deleted: no file declares its dataset "
+        "sales_returns any more"
+    ) in published.report
+    # Its metric name stays taken while its file is there.
+    assert f"{LINES}.line_total" not in _metrics(fake.files[GENERATED])
+
+
+def test_a_drafted_metric_over_a_dataset_a_person_declares_stays() -> None:
+    theirs = (
+        "knowledge:\n  datasets:\n    - name: sales_returns\n"
+        "      source: ref('returns')\n"
+    )
+    drafted = _drafted("sales_returns", "refund_total", "SUM(amount)")
+    fake = FakeSemanticProject(
+        check=_undeclared,
+        files={"models/returns.yml": theirs, DRAFTED_GONE: drafted},
+    )
+
+    assert _publish(fake).valid
+    assert fake.files[DRAFTED_GONE] == drafted
+
+
+def test_a_drafted_metric_the_layer_refuses_is_deleted_with_why() -> None:
+    broken = _drafted(LINES, "line_total", "SUM(gone_column)")
+
+    def refuses(files: Mapping[str, str]) -> list[FakeIssue]:
+        if DRAFTED_KEPT not in files:
+            return []
+        return [
+            FakeIssue(
+                "ERROR",
+                "EXPR",
+                "gone_column cannot be resolved",
+                None,
+                f"calculation:{LINES}.line_total",
+            )
+        ]
+
+    fake = FakeSemanticProject(check=refuses, files={DRAFTED_KEPT: broken})
+
+    published = _publish(fake)
+
+    assert published.valid and DRAFTED_KEPT not in fake.files
+    assert (
+        f"drafted metric {DRAFTED_KEPT} deleted: EXPR: gone_column cannot be resolved"
+    ) in published.report
+
+
+def test_an_invalid_build_puts_back_the_drafted_file_it_deleted() -> None:
+    gone = _drafted("sales_returns", "refund_total", "SUM(amount)")
+    fake = FakeSemanticProject(check=_undeclared, files={DRAFTED_GONE: gone})
+    # A member saves a broken file between the validation and the compile.
+    fake.before_compile = lambda: fake.files.update({"models/mine.yml": "knowledge: ["})
+
+    published = _publish(fake)
+
+    assert published.build is not None and published.build.status == "INVALID"
+    assert fake.files[DRAFTED_GONE] == gone
+    assert GENERATED not in fake.files
+
+
 # ---------------------------------------------------------------------------
 # The system's semantic project
 # ---------------------------------------------------------------------------
@@ -730,7 +840,8 @@ def test_a_metric_that_does_not_answer_once_served_leaves_the_project(
     assert project is not None
     # One row of each metric, as the job's login.
     probes = [call for call in fake.calls if call[0] == "query"]
-    assert ("query", None, f"SELECT AGG(units) AS units FROM {LINES} LIMIT 1") in probes
+    # No row: Trino's analysis, which reads no data.
+    assert ("query", None, f"SELECT AGG(units) AS units FROM {LINES} LIMIT 0") in probes
     assert len(probes) == len(_metrics(make(Reserved(), Previous()).render()))
     assert {call[1] for call in probes} == {None}
     # What reads it goes with it.
@@ -977,10 +1088,9 @@ class _StuckGateway(FakeSemanticProject):
         super().__init__("wwi_ontology")
         self.serves = serves
 
-    def serving(self) -> FakeServing:
-        self.calls.append(("serving",))
+    def _looked_at(self, as_member: str | None) -> int | None:
         valid = [b.id for b in self.builds if b.status == "VALID"][: self.serves]
-        return FakeServing(valid[-1] if valid else None)
+        return valid[-1] if valid else None
 
 
 @pytest.mark.parametrize(
@@ -1016,6 +1126,62 @@ def test_a_current_build_the_gateway_never_serves_fails_the_publication(
     assert publication.report[-1] == (
         f"build {valid[-1]} was not answering after 90 s; its metrics were not checked"
     )
+
+
+def test_the_wait_for_a_served_build_is_the_gateways_session_and_a_margin(
+    target: Target,
+) -> None:
+    fake = _StuckGateway(0)
+    fake.session_seconds = 200
+    target.semantic_layer.next = fake
+    clock = FakeClock()
+
+    publication = publish_system(
+        target,
+        STORE,
+        ask=wwi_model(),
+        suggester=None,
+        clock=Clock(clock.sleep, clock.now),
+    )
+
+    assert publication.state == PUBLICATION_FAILED
+    assert publication.report[-1].endswith(
+        "was not answering after 230 s; its metrics were not checked"
+    )
+    assert sum(clock.slept) == 230
+    # The first look reads the whole catalog, the others one dataset of it.
+    assert [call[0] for call in fake.calls].count("serving") == 1
+    tables = {call[2] for call in fake.calls if call[0] == "catalog"}
+    assert len(tables) == 1 and tables < {d.name for d in wwi_schema().tables}
+
+
+def test_a_build_compiled_after_the_publications_is_served_in_its_place(
+    target: Target,
+) -> None:
+    """A draft confirmed while the job publishes compiles the files the
+    publication saved: the build it makes is served, and is checked."""
+    fake = FakeSemanticProject("wwi_ontology")
+    compile_ = fake.compile
+
+    def and_a_draft(wait: bool = True) -> Any:
+        built = compile_(wait)
+        fake.compile = compile_  # type: ignore[method-assign]
+        fake.serve({"models/mine.yml": "knowledge: {}\n"})
+        return built
+
+    fake.compile = and_a_draft  # type: ignore[method-assign]
+    fake.failing_metrics = {
+        UNITS: "line 1:8: Unexpected parameters (boolean) for function sum"
+    }
+    target.semantic_layer.next = fake
+
+    publication = publish_system(
+        target, STORE, ask=wwi_model(), suggester=None, clock=_clock()
+    )
+
+    assert publication.state == PUBLISHED
+    assert UNITS not in _metrics(fake.files[GENERATED])
+    assert [b.id for b in fake.builds if b.status == "VALID"] == [100, 101, 102]
 
 
 def test_a_pinned_build_awaiting_promotion_is_published(target: Target) -> None:

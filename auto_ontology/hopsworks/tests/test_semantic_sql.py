@@ -196,7 +196,8 @@ def test_a_time_range_bounds_the_date_it_names_inclusively() -> None:
         (("customer.country", "in", ["SE", "NO"]), "customer.country IN ('SE', 'NO')"),
         (("order_id", "NOT IN", "7"), "order_id NOT IN (7)"),
         (("amount", ">", "2.50"), "amount > 2.50"),
-        (("amount", ">", "lots"), "amount > 'lots'"),
+        (("amount", ">", "1e3"), "amount > 1e3"),
+        (("value", "<", 1e30), '"value" < 1e+30'),
         (("paid", "=", "true"), "paid = TRUE"),
         (("paid", "!=", False), "paid != FALSE"),
         (("status", "IS NULL", None), "status IS NULL"),
@@ -237,6 +238,46 @@ def test_a_where_is_sql_over_the_paths_of_fields() -> None:
     assert _where(where=("orders.status = 'done'",)) == "(status = 'done')"
 
 
+@pytest.mark.parametrize(
+    ("filter_", "why"),
+    [
+        (
+            ("amount", ">", "12abc"),
+            "'12abc' is not a number, which a field of type DECIMAL(10, 2) is "
+            "compared with",
+        ),
+        (("order_id", "IN", ["7", "seven"]), "'seven' is not a number"),
+        (("paid", "=", "yes"), "'yes' is not true or false"),
+        (("paid", "=", 1), "'1' is not true or false"),
+        (("ordered_on", "=", 2024), "'2024' is not an ISO date"),
+        (("amount", "=", True), "True is no value of a field of type DECIMAL"),
+    ],
+)
+def test_a_value_that_is_no_value_of_its_field_is_refused_before_trino(
+    filter_: tuple[str, str, Any], why: str
+) -> None:
+    assert why in _refused(metrics=("revenue",), filters=(filter_,))
+
+
+def test_a_texts_a_condition_compares_a_typed_field_with_is_of_its_type() -> None:
+    assert _where(
+        where=(
+            "ordered_on >= '2024-01-01' AND customer.since BETWEEN '2020-01-01' AND "
+            "'2020-12-31' AND amount > '5' AND paid = 'true' AND "
+            "DATE_TRUNC('month', ordered_at) = '2024-02-01T00:00' AND "
+            "order_id IN ('1', '2') AND status = '5'",
+        )
+    ) == (
+        "(ordered_on >= CAST('2024-01-01' AS DATE) AND customer.since BETWEEN "
+        "CAST('2020-01-01' AS DATE) AND CAST('2020-12-31' AS DATE) AND amount > 5 "
+        "AND paid = TRUE AND DATE_TRUNC('MONTH', ordered_at) = "
+        "CAST('2024-02-01 00:00:00' AS TIMESTAMP(0)) AND order_id IN (1, 2) AND "
+        "status = '5')"
+    )
+    told = _refused(metrics=("revenue",), where=("ordered_on = 'soon'",))
+    assert told == "'soon' is not an ISO date"
+
+
 def test_a_grain_is_written_as_sql_in_a_condition() -> None:
     told = _refused(metrics=("revenue",), where=("ordered_on:year > 2023",))
     assert "a grain is DATE_TRUNC('month', order_date)" in told
@@ -251,6 +292,10 @@ def test_a_metrics_value_is_compared_after_it_is_aggregated() -> None:
     assert text.endswith(
         "GROUP BY 1 HAVING AGG(revenue) > 100 AND AGG(revenue) IS NOT NULL"
     )
+    # A number the model wrote as text is a number: a metric is one.
+    assert _sql(
+        metrics=("revenue",), group_by=("status",), having=(("revenue", ">=", "2.5"),)
+    ).endswith("HAVING AGG(revenue) >= 2.5")
 
 
 # -- what is refused -----------------------------------------------------------------

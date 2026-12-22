@@ -35,10 +35,13 @@ join paths.
                    of MetricFlow SQL under ``models/saved/``
 
 What a stored ``generated.yml`` defined is kept when it still holds
-(:class:`Previous`), so that a metric keeps its name and definition from one
-publication to the next and the model is asked only about tables it has not
-seen. The names the other files of the project use are never taken
-(:class:`Reserved`).
+(:class:`Previous`), each dataset by the feature group and version it
+reads, so that a dataset and its metrics keep their names and definitions
+from one publication to the next and the model is asked only about tables it
+has not seen. A dataset new to the file is named after its feature group;
+of several versions of one, the newest takes the plain name and the others
+are suffixed ``_v<version>``. The names the other files of the project use
+are never taken (:class:`Reserved`).
 
 What the layer refuses at validation is dropped by its element
 (:meth:`Generated.drop`), with what depends on it.
@@ -84,6 +87,8 @@ logger = logging.getLogger(__name__)
 
 #: The file compile owns, relative to the semantic project's root.
 GENERATED = "models/generated.yml"
+#: Where the app saves a confirmed draft's file, ``<dataset>.<metric>.yml``.
+DRAFTED = "models/drafted/"
 #: The most a definition file may hold (``SemanticSources.java``).
 MAX_FILE_BYTES = 1_048_576
 
@@ -190,16 +195,29 @@ class SourceTable:
         lowered = name.lower()
         return next((c for c in self.columns if c.name.lower() == lowered), None)
 
+    @property
+    def key(self) -> Key:
+        """The feature group it is, as a dataset records it: ``(feature
+        store, name, version)``, the store ``None`` for the project's."""
+        return (self.feature_store, self.name, self.version)
+
+
+#: A feature group as :attr:`SourceTable.key` names it.
+Key = tuple[str | None, str, int | None]
+
 
 @dataclass(frozen=True)
 class Join:
     """A semantic foreign key used in join paths: ``table.column`` points at
-    ``target.target_column``, tables by feature group name."""
+    ``target.target_column``, tables by feature group name and, when given,
+    version; without one, the newest version of the name."""
 
     table: str
     column: str
     target: str
     target_column: str
+    table_version: int | None = None
+    target_version: int | None = None
 
 
 @dataclass(frozen=True)
@@ -267,23 +285,57 @@ def reserved(files: Mapping[str, str]) -> Reserved:
     return names
 
 
+def _version(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 @dataclass(frozen=True)
 class Previous:
     """What a stored ``generated.yml`` defined: each dataset by the feature
-    group it reads."""
+    group and version it reads (:attr:`SourceTable.key`)."""
 
-    datasets: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    datasets: Mapping[Key, Mapping[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def parse(cls, text: str | None) -> Previous:
         """``text`` as :meth:`Generated.render` wrote it; nothing for a file
         that is absent or does not parse."""
-        datasets = {}
+        datasets: dict[Key, Mapping[str, Any]] = {}
         for dataset in _items(_knowledge(text), "datasets"):
-            group = _hopsworks(dataset).get("feature_group")
+            pinned = _hopsworks(dataset)
+            group = pinned.get("feature_group")
             if group:
-                datasets[str(group)] = dataset
+                store = pinned.get("feature_store")
+                key = (
+                    str(store) if store else None,
+                    str(group),
+                    _version(pinned.get("version")),
+                )
+                datasets[key] = dataset
         return cls(datasets)
+
+    def matched(self, tables: Sequence[SourceTable]) -> dict[Key, Mapping[str, Any]]:
+        """The previous dataset of each of ``tables``, by its key: the one of
+        its feature group and version; else, as when a new version replaced
+        the one the file read, one of a version of its feature group that no
+        table has any more, the newest of them to the newest table."""
+        found = {t.key: self.datasets[t.key] for t in tables if t.key in self.datasets}
+        current = {t.key for t in tables}
+        gone = sorted(
+            (key for key in self.datasets if key not in current),
+            key=lambda key: -(key[2] or 0),
+        )
+        for table in sorted(tables, key=lambda t: -t.version):
+            if table.key in found:
+                continue
+            replaced = next((key for key in gone if key[:2] == table.key[:2]), None)
+            if replaced is not None:
+                found[table.key] = self.datasets[replaced]
+                gone.remove(replaced)
+        return found
 
 
 # ---------------------------------------------------------------------------
@@ -871,7 +923,10 @@ class _Names:
         self.tables: set[str] = set()
         self.fields: dict[str, set[str]] = {}
 
-    def dataset(self, table: SourceTable) -> str:
+    def dataset(self, table: SourceTable, kept: str | None = None) -> str:
+        """The dataset name of ``table``: ``kept``, the name the previous
+        file gave it, while no other file takes it; else the feature group's
+        name, suffixed with its version when that is taken."""
         name = element_name(table.name)
 
         def free(candidate: str) -> bool:
@@ -879,7 +934,12 @@ class _Names:
                 candidate not in self.tables and candidate not in self.reserved.tables
             )
 
-        made = name if free(name) else claim(f"{name}_v{table.version}", name, free)
+        if kept and kept == element_name(kept) and free(kept):
+            made = kept
+        elif free(name):
+            made = name
+        else:
+            made = claim(f"{name}_v{table.version}", name, free)
         self.tables.add(made)
         self.fields[made] = {column.name.lower() for column in table.columns}
         self.fields[made] |= self.reserved.fields.get(made, set())
@@ -955,17 +1015,43 @@ def generate(
     return out
 
 
+def _order(table: SourceTable) -> tuple[str, str, int]:
+    return (table.feature_store or "", table.name, table.version)
+
+
 def _datasets(schema: Schema, names: _Names, previous: Previous) -> list[_Table]:
-    made: list[_Table] = []
-    for table in sorted(schema.tables, key=lambda t: (t.name, t.version)):
-        made.append(
-            _Table(
+    """A dataset per feature group, in the order of the file. The names the
+    previous file gave are claimed first, so that no other table takes one;
+    then each new table's, the newest version of a feature group first."""
+    matched = previous.matched(schema.tables)
+    claiming = sorted(
+        schema.tables,
+        key=lambda t: (t.key not in matched, t.feature_store or "", t.name, -t.version),
+    )
+    made: dict[Key, _Table] = {}
+    for table in claiming:
+        earlier = matched.get(table.key) or {}
+        kept = earlier.get("name")
+        made[table.key] = _Table(
+            table,
+            Dataset(
+                names.dataset(table, str(kept) if kept else None),
                 table,
-                Dataset(names.dataset(table), table, table.term, table.description),
-                previous=previous.datasets.get(table.name) or {},
-            )
+                table.term,
+                table.description,
+            ),
+            previous=earlier,
         )
-    return made
+    return [made[table.key] for table in sorted(schema.tables, key=_order)]
+
+
+def _joined(tables: Sequence[_Table], name: str, version: int | None) -> _Table | None:
+    """The table of the feature group ``name`` a join names: of ``version``,
+    else the newest one."""
+    found = [item for item in tables if item.table.name == name]
+    if version is not None:
+        return next((item for item in found if item.table.version == version), None)
+    return max(found, key=lambda item: item.table.version, default=None)
 
 
 def _relationships(
@@ -973,9 +1059,12 @@ def _relationships(
 ) -> None:
     """A relationship per join, from the dataset that holds the foreign key
     to the one whose key it is."""
-    by_name = {item.table.name: item for item in tables}
-    for join in sorted(schema.joins, key=lambda j: (j.table, j.column, j.target)):
-        source, target = by_name.get(join.table), by_name.get(join.target)
+    for join in sorted(
+        schema.joins,
+        key=lambda j: (j.table, j.table_version or 0, j.column, j.target),
+    ):
+        source = _joined(tables, join.table, join.table_version)
+        target = _joined(tables, join.target, join.target_version)
         if source is None or target is None:
             continue
         why = _join_refused(join, source, target)
@@ -1377,6 +1466,7 @@ def read_schema(
     event_times = event_times or {}
     rows = fetch_semantic_tables(database_name)
     groups = {row["id"]: str(row["feature_group"]) for row in rows}
+    versions = {row["id"]: int(row["feature_group_version"] or 1) for row in rows}
     personal = pii_tagged_column_ids(
         [column["id"] for row in rows for column in row["columns"]]
     )
@@ -1387,7 +1477,7 @@ def read_schema(
         tables.append(
             SourceTable(
                 name=group,
-                version=int(row["feature_group_version"] or 1),
+                version=versions[row["id"]],
                 columns=tuple(
                     SourceColumn(
                         name=str(column["name"]),
@@ -1428,6 +1518,8 @@ def read_schema(
             str(link["source_column_name"]),
             groups[link["target_table_id"]],
             str(link["target_column_name"]),
+            versions[link["source_table_id"]],
+            versions[link["target_table_id"]],
         )
         for link in fetch_semantic_fk_join_groups(database_name)
         if link["use_in_join_paths"]

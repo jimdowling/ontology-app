@@ -25,17 +25,20 @@ Its files, and who writes them:
   models/saved/<name>.sql                 this module: the certified
                                           questions, each marked with the
                                           system that wrote it
-  models/drafted/<dataset>.<metric>.yml   the app, on a confirmed draft
+  models/drafted/<dataset>.<metric>.yml   the app, on a confirmed draft; a
+                                          publication deletes one whose
+                                          dataset no file declares any
+                                          more, or that the layer refuses
   anything else                           people, in Hopsworks; never touched
 
 A publication (:func:`publish`) validates every file it writes as unsaved
 buffers over the stored files, leaves out what the layer refuses and says
 so, saves each changed file with the ETag read (``If-None-Match: *`` for a
 new one) and compiles the project. A saved query this system wrote that the
-publication no longer carries is deleted first, then the generated file is
-saved, then the saved queries, so that a compile in between reads no saved
-query of a dataset or a metric that is gone. Its three ways of failing are
-handled apart:
+publication no longer carries, and a drafted file it leaves out, is deleted
+first, then the generated file is saved, then the saved queries, so that a
+compile in between reads no saved query or drafted metric of a dataset or a
+metric that is gone. Its three ways of failing are handled apart:
 
   412 on a save       someone else wrote the file: read the files again and
                       start over, and after :data:`SAVE_ATTEMPTS` restore
@@ -47,14 +50,16 @@ handled apart:
 
 In ``PINNED`` nothing is served until a build is promoted, so the first valid
 build is promoted once; after that only people promote. A build the project
-makes current, which the gateway does not answer from within
-:data:`SERVING_WAIT_SECONDS`, fails the publication. Once the build is
-served, each generated metric must answer one query of one row, and the
-ones Trino's analysis refuses are left out by a second publication; one the
-gateway refuses as written is asked again for a while, since a replica may
-still answer from the build before, and stays unchecked if it is still
-refused (:func:`refused_metrics`); a probe that times out, is refused access
-or meets a failing service checks nothing, and the metrics stay. Then the
+makes current, which the gateway does not answer from, or from a build
+compiled after it, within the gateway's session time and
+:data:`SERVING_MARGIN_SECONDS` (:func:`serving_wait`), fails the
+publication. Once the build is served, each generated metric must pass
+Trino's analysis in a query of no row, and the ones it refuses are left out
+by a second publication; one the gateway refuses as written is asked again
+for as long, since a replica may still answer from the build before, and
+stays unchecked if it is still refused (:func:`refused_metrics`); a probe
+that times out, is refused access or meets a failing service checks
+nothing, and the metrics stay. Then the
 stored questions are checked against it
 (:class:`~auto_ontology.hopsworks.semantic_suggest.Suggester`), the certified
 ones that answer, and those a failure left unchecked, are carried as saved
@@ -78,10 +83,12 @@ from typing import Any
 
 from auto_ontology.hopsworks.semantic_bridge import SAVED, Suggestion, written_by
 from auto_ontology.hopsworks.semantic_generate import (
+    DRAFTED,
     GENERATED,
     MAX_FILE_BYTES,
     Ask,
     Generated,
+    Key,
     Previous,
     Reserved,
     Schema,
@@ -92,6 +99,7 @@ from auto_ontology.hopsworks.semantic_project import (
     FINAL,
     Build,
     FileChanged,
+    Issue,
     ProbeFailed,
     Project,
     StoredFile,
@@ -119,10 +127,18 @@ _BUSY = 429
 #: How long a compile whose outcome is unknown is waited for, read from the
 #: project's builds.
 OUTCOME_WAIT_SECONDS = 180.0
-#: How long a new build may take to reach this process: the gateway keeps
-#: each caller's view of a project for a session, 60 s by default.
-SERVING_WAIT_SECONDS = 90.0
+#: The gateway's session time when it does not say (``sessionCacheSeconds``
+#: of the chart), and what a wait for a newly served build adds to it.
+SESSION_SECONDS = 60
+SERVING_MARGIN_SECONDS = 30.0
 POLL_SECONDS = 5.0
+
+
+def serving_wait(session_seconds: int | None) -> float:
+    """How long a newly served build may take to reach a caller: the
+    gateway keeps each caller's view of a project, and with it the build it
+    answers from, for ``session_seconds``, as the gateway advertises it."""
+    return float(session_seconds or SESSION_SECONDS) + SERVING_MARGIN_SECONDS
 
 
 class TooLarge(Exception):
@@ -172,8 +188,8 @@ class Publication:
     system's feature store was not compiled; ``failed`` otherwise: an error,
     nothing published, an ``INVALID`` or ``FAILED`` build, one whose outcome
     stayed unknown, or a build the project made current that the gateway did
-    not answer from within :data:`SERVING_WAIT_SECONDS`. ``project`` is the
-    system's semantic project once it was found or created.
+    not answer from within :func:`serving_wait`. ``project`` is the system's
+    semantic project once it was found or created.
     """
 
     state: str
@@ -203,20 +219,85 @@ def _validate(project: Project, files: Mapping[str, str | None], clock: Clock) -
     raise AssertionError("unreachable")
 
 
+@dataclass
+class _Stored:
+    """The project's files as one attempt read them: the text of every
+    definition file the generator must not take a name of, and the version
+    of each file the publication writes or may delete."""
+
+    others: dict[str, str] = field(default_factory=dict)
+    #: The generated file and this system's saved queries, by path.
+    own: dict[str, StoredFile] = field(default_factory=dict)
+    #: The files of confirmed drafts, by path, which are among ``others``.
+    drafted: dict[str, StoredFile] = field(default_factory=dict)
+
+    def declared(self) -> set[str]:
+        """The tables the files people wrote declare."""
+        return reserved(
+            {
+                path: text
+                for path, text in self.others.items()
+                if path not in self.drafted
+            }
+        ).tables
+
+
+@dataclass(frozen=True)
+class _Valid:
+    """The files a publication saves, and the drafted files it deletes, with
+    why."""
+
+    files: dict[str, str]
+    left: dict[str, str]
+
+
+def _orphaned(
+    stored: _Stored, generated: Generated, declared: set[str]
+) -> dict[str, str]:
+    """The drafted files that add to a dataset neither ``generated`` nor a
+    file people wrote declares, with why."""
+    found = {}
+    datasets = {dataset.name for dataset in generated.datasets} | declared
+    for path, read in stored.drafted.items():
+        gone = sorted(set(reserved({path: read.content or ""}).fields) - datasets)
+        if gone:
+            found[path] = f"no file declares its dataset {', '.join(gone)} any more"
+    return found
+
+
+def _drafted_path(issue: Issue, drafted: Mapping[str, StoredFile]) -> str | None:
+    """The drafted file ``issue`` is about: by its file, or by the
+    calculation it names, as ``<dataset>.<metric>`` names a drafted file."""
+    if issue.file in drafted:
+        return issue.file
+    element = issue.element or ""
+    if issue.file is None and element.startswith("calculation:"):
+        path = f"{DRAFTED}{element.removeprefix('calculation:')}.yml"
+        return path if path in drafted else None
+    return None
+
+
 def _validated(
     project: Project,
     generated: Generated,
-    stale: Sequence[str],
+    stored: _Stored,
     report: list[str],
     clock: Clock,
-) -> dict[str, str] | None:
+) -> _Valid | None:
     """The files of ``generated`` once the layer accepts them as unsaved
-    buffers over the stored files, ``stale`` left out and its refused
-    elements dropped; ``None`` when the layer refuses something outside
-    them, which this cannot fix."""
+    buffers over the stored files, the saved queries this system wrote left
+    out unless ``generated`` carries them again, its refused elements
+    dropped, and the drafted files left out that add to a dataset no file
+    declares any more or that the layer refuses; ``None`` when the layer
+    refuses something else, which this cannot fix."""
+    stale = [path for path in stored.own if path != GENERATED]
+    declared = stored.declared()
+    left: dict[str, str] = {}
     for _ in range(VALIDATE_ROUNDS):
         files = generated.files()
-        checked = _validate(project, {**dict.fromkeys(stale), **files}, clock)
+        for path, why in _orphaned(stored, generated, declared).items():
+            left.setdefault(path, why)
+        checked = _validate(project, {**dict.fromkeys([*stale, *left]), **files}, clock)
         problems = [
             issue
             for issue in checked.issues
@@ -224,16 +305,20 @@ def _validated(
             or (issue.rule == "UNSUPPORTED" and issue.file in files)
         ]
         if not problems:
-            return files
+            return _Valid(files, left)
         dropped = False
         foreign = []
         for issue in problems:
+            why = f"{issue.rule}: {issue.message}"
             ours = issue.file in files or (issue.file is None and issue.element)
-            if ours and issue.element:
-                dropped |= generated.drop(
-                    issue.element, f"{issue.rule}: {issue.message}"
-                )
-            elif issue.level == "ERROR":
+            if ours and issue.element and generated.drop(issue.element, why):
+                dropped = True
+                continue
+            drafted = _drafted_path(issue, stored.drafted)
+            if drafted is not None and issue.level == "ERROR":
+                dropped |= drafted not in left
+                left.setdefault(drafted, why)
+            elif not (ours and issue.element) and issue.level == "ERROR":
                 foreign.append(issue)
         if foreign or not dropped:
             report.append(
@@ -244,17 +329,6 @@ def _validated(
             return None
     report.append(f"nothing published: still refused after {VALIDATE_ROUNDS} rounds")
     return None
-
-
-@dataclass
-class _Stored:
-    """The project's files as one attempt read them: the text of every
-    definition file the generator must not take a name of, and the version
-    of each file the publication writes or may delete."""
-
-    others: dict[str, str] = field(default_factory=dict)
-    #: The generated file and this system's saved queries, by path.
-    own: dict[str, StoredFile] = field(default_factory=dict)
 
 
 def _stored(project: Project, system: str) -> _Stored:
@@ -276,6 +350,8 @@ def _stored(project: Project, system: str) -> _Stored:
             read = project.read_file(path)
             if read is not None and read.content is not None:
                 found.others[path] = read.content
+                if path.startswith(DRAFTED):
+                    found.drafted[path] = read
     return found
 
 
@@ -331,15 +407,19 @@ class _Written:
 
 def _save(
     project: Project,
-    files: Mapping[str, str],
+    valid: _Valid,
     stored: _Stored,
     written: list[_Written],
 ) -> None:
-    """Delete the stale saved queries, then save the generated file, then
-    the saved queries that changed, adding each to ``written``. Raises
-    :class:`FileChanged` when someone else wrote one of them."""
-    for path in sorted(path for path in stored.own if path not in files):
-        found = stored.own[path]
+    """Delete the stale saved queries and the drafted files left out, then
+    save the generated file, then the saved queries that changed, adding
+    each to ``written``. Raises :class:`FileChanged` when someone else wrote
+    one of them."""
+    files = valid.files
+    gone = {path: stored.own[path] for path in stored.own if path not in files}
+    gone |= {path: stored.drafted[path] for path in valid.left}
+    for path in sorted(gone):
+        found = gone[path]
         project.delete_file(path, found.etag or "")
         written.append(_Written(path, found, None))
     for path in sorted(files, key=lambda path: (path != GENERATED, path)):
@@ -389,10 +469,10 @@ def publish(
                 generated_file.content if generated_file is not None else None
             ),
         )
-        stale = [path for path in stored.own if path != GENERATED]
-        files = _validated(project, generated, stale, report, clock)
-        if files is None:
+        valid = _validated(project, generated, stored, report, clock)
+        if valid is None:
             return Published(None, generated, [*generated.report, *report])
+        files = valid.files
         size = len(files[GENERATED].encode("utf-8"))
         if size > MAX_FILE_BYTES:
             raise TooLarge(
@@ -402,10 +482,14 @@ def publish(
             )
         before = newest(project)
         try:
-            _save(project, files, stored, written)
+            _save(project, valid, stored, written)
         except FileChanged as changed:
             report.append(f"{changed}; reading the semantic project again")
             continue
+        report += [
+            f"drafted metric {path} deleted: {why}"
+            for path, why in sorted(valid.left.items())
+        ]
         build = compiled(project, before, clock, report)
         report = [*generated.report, *report]
         if build is None:
@@ -488,38 +572,83 @@ def _restore(
     )
 
 
-def await_serving(project: Project, build: Build, clock: Clock) -> str | None:
-    """Wait until ``project`` answers from ``build``, at most
-    :data:`SERVING_WAIT_SECONDS`; a report line when it did not."""
+@dataclass(frozen=True)
+class Awaited:
+    """How a wait for a build to be served ended: ``failed``, a report line
+    when it was not served; ``seconds``, how long a newly served build may
+    take to reach a caller (:func:`serving_wait`)."""
+
+    seconds: float
+    failed: str | None = None
+
+
+def _compiled_after(project: Project, served: int, build: Build) -> bool:
+    """Whether the build ``served`` was compiled after ``build``: listed
+    before it among the project's builds, newest first. Such a build
+    compiled the files ``build`` did, unless someone changed them since."""
+    order = [found.id for found in project.builds()]
+    return (
+        served in order
+        and build.id in order
+        and order.index(served) < order.index(build.id)
+    )
+
+
+def await_serving(
+    project: Project, build: Build, clock: Clock, table: str | None = None
+) -> Awaited:
+    """Wait until ``project`` answers from ``build``, or from a build
+    compiled after it, at most :func:`serving_wait` of the session time the
+    gateway advertises. ``table``, a table ``build`` has, is the one table
+    of the catalog each look after the first reads."""
     started = clock.now()
+    try:
+        first = project.serving()
+    except Exception as error:
+        return Awaited(serving_wait(None), f"cannot tell which build answers: {error}")
+    wait = serving_wait(first.session_seconds)
+    served = first.build_id
+    # The builds seen served that were not compiled after ``build``: one
+    # listed later as the newest again compiled the files it did before.
+    before: set[int] = set()
     while True:
         try:
-            if project.serving_build() == build.id:
-                return None
+            if served is not None and served not in before:
+                if served == build.id or _compiled_after(project, served, build):
+                    return Awaited(wait)
+                before.add(served)
         except Exception as error:
-            return f"cannot tell which build answers: {error}"
-        if clock.now() - started >= SERVING_WAIT_SECONDS:
-            return (
-                f"build {build.id} was not answering after "
-                f"{SERVING_WAIT_SECONDS:.0f} s; its metrics were not checked"
+            return Awaited(wait, f"cannot tell which build answers: {error}")
+        if clock.now() - started >= wait:
+            return Awaited(
+                wait,
+                f"build {build.id} was not answering after {wait:.0f} s; its "
+                "metrics were not checked",
             )
         clock.sleep(POLL_SECONDS)
+        try:
+            served = project.serving_build(table)
+        except Exception as error:
+            return Awaited(wait, f"cannot tell which build answers: {error}")
 
 
 def refused_metrics(
-    project: Project, generated: Generated, clock: Clock
+    project: Project,
+    generated: Generated,
+    clock: Clock,
+    wait: float = serving_wait(None),
 ) -> tuple[dict[str, str], str | None]:
-    """The generated metrics, as ``<dataset>.<metric>``, whose query of one
-    row Trino's analysis fails on the served build, with why
+    """The generated metrics, as ``<dataset>.<metric>``, that Trino's
+    analysis fails on the served build in a query of no row, with why
     (:meth:`~auto_ontology.hopsworks.semantic_project.Project.refuses`), and
     a report line for the metrics left unchecked.
 
     A probe the gateway refuses as written is asked again every
     :data:`POLL_SECONDS`: the refusal names no build, and a replica still
     answering from the build before refuses a metric this build adds so. A
-    metric still refused so after :data:`SERVING_WAIT_SECONDS` stays
-    unchecked. The checks stop at a probe that failed, since the next one
-    would wait as long, and leave the metrics not yet refused as they are."""
+    metric still refused so after ``wait`` seconds stays unchecked. The
+    checks stop at a probe that failed, since the next one would wait as
+    long, and leave the metrics not yet refused as they are."""
     found: dict[str, str] = {}
     names = generated.metric_names()
     asked = list(names)
@@ -547,11 +676,11 @@ def refused_metrics(
                 found[name] = refusal.why
         if not as_written:
             return found, None
-        if clock.now() - started >= SERVING_WAIT_SECONDS:
+        if clock.now() - started >= wait:
             one = len(as_written) == 1
             return found, (
                 f"the gateway refused {', '.join(as_written)} as written for "
-                f"{SERVING_WAIT_SECONDS:.0f} s, as a replica still on the build "
+                f"{wait:.0f} s, as a replica still on the build "
                 f"before would, so {'it stays' if one else 'they stay'} "
                 f"unchecked: {next(iter(as_written.values()))}"
             )
@@ -727,16 +856,24 @@ def _refuse_foreign(project: Project, stored: Any, system: str) -> None:
         )
 
 
-def _event_times(target: Target, schema: Schema) -> dict[str, str | None]:
-    times: dict[str, str | None] = {}
+def _event_times(target: Target, schema: Schema) -> dict[Key, str | None]:
+    times: dict[Key, str | None] = {}
     for table in schema.tables:
         try:
             info = target.feature_store.feature_group(table.name, table.version)
         except Exception:
-            logger.exception("Cannot read feature group %s", table.name)
+            logger.exception(
+                "Cannot read feature group %s version %s", table.name, table.version
+            )
             info = None
-        times[table.name] = info.event_time if info is not None else None
+        times[table.key] = info.event_time if info is not None else None
     return times
+
+
+def _table_of(generated: Generated | None) -> str | None:
+    """A dataset of ``generated``, which a look at the served build reads
+    alone."""
+    return generated.datasets[0].name if generated and generated.datasets else None
 
 
 def publish_system(
@@ -768,7 +905,7 @@ def publish_system(
     schema = read_schema(database_name)
     times = _event_times(target, schema)
     schema = Schema(
-        tuple(replace(t, event_time=times.get(t.name)) for t in schema.tables),
+        tuple(replace(t, event_time=times.get(t.key)) for t in schema.tables),
         schema.joins,
     )
     header = HEADER.format(system=target.system)
@@ -800,17 +937,27 @@ def publish_system(
     report += published.report
     if not published.valid or published.build is None:
         return ended(PUBLICATION_FAILED)
-    if project.current_build_id != published.build.id:
+    if (
+        project.deployment_mode == "PINNED"
+        and project.current_build_id != published.build.id
+    ):
         return ended(
             PUBLISHED,
             f"build {published.build.id} is not served until a person promotes it; "
             "its metrics are checked once it is",
         )
-    waited = await_serving(project, published.build, clock)
-    if waited is not None:
-        return ended(PUBLICATION_FAILED, waited)
+
+    def served(made: Published) -> Awaited:
+        assert made.build is not None
+        return await_serving(project, made.build, clock, _table_of(made.generated))
+
+    waited = served(published)
+    if waited.failed is not None:
+        return ended(PUBLICATION_FAILED, waited.failed)
     assert published.generated is not None
-    refused, unchecked = refused_metrics(project, published.generated, clock)
+    refused, unchecked = refused_metrics(
+        project, published.generated, clock, waited.seconds
+    )
     if unchecked is not None:
         report.append(unchecked)
     if refused:
@@ -823,9 +970,9 @@ def publish_system(
         if not again.valid or again.build is None:
             return ended(PUBLICATION_FAILED)
         published = again
-        waited = await_serving(project, again.build, clock)
-        if waited is not None:
-            return ended(PUBLICATION_FAILED, waited)
+        waited = served(again)
+        if waited.failed is not None:
+            return ended(PUBLICATION_FAILED, waited.failed)
     if suggester is None:
         return ended(PUBLISHED)
     outcome = suggester.run(project, database_name, published.generated.reported_by())
@@ -840,9 +987,9 @@ def publish_system(
     report.append(
         f"published again with {plural(len(carried), 'saved query', 'saved queries')}"
     )
-    waited = await_serving(project, last.build, clock)
-    if waited is not None:
-        return ended(PUBLICATION_FAILED, waited)
+    waited = served(last)
+    if waited.failed is not None:
+        return ended(PUBLICATION_FAILED, waited.failed)
     return ended(PUBLISHED)
 
 
