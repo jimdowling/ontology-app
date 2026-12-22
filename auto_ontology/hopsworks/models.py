@@ -171,6 +171,22 @@ def _set(
     os.environ[f"{role}_HEADERS"] = json.dumps(headers)
 
 
+def _set_thinking(role: str, mode: str, model: str, *, wanted: bool) -> None:
+    """Say how ``role``'s model is told to think or not to. A provider's API
+    refuses a field it does not know, so only the two known to take one are
+    told: vLLM, by its chat template, and DeepSeek, whose models think unless
+    told not to and count it in the answer's length."""
+    value = None
+    if mode == "local":
+        value = None if wanted else "false"
+    elif "deepseek" in (model or "").lower():
+        value = "enabled" if wanted else "disabled"
+    if value is None:
+        os.environ.pop(f"{role}_THINKING", None)
+    else:
+        os.environ[f"{role}_THINKING"] = value
+
+
 def _local(config: ModelConfig, name: str) -> Resolved:
     if not config.deployment:
         raise ModelConfigError(f"{name} mode is local but no deployment is named")
@@ -248,6 +264,8 @@ def configure_vision(config: OntologyConfig) -> str:
     """
     endpoint, api_key, model, headers = _vision(config)
     _set("VISION", endpoint=endpoint, api_key=api_key, model=model, headers=headers)
+    if config.llm.mode != "local":
+        _set_thinking("VISION", config.llm.mode, model, wanted=False)
     return model
 
 
@@ -289,12 +307,8 @@ def configure(config: OntologyConfig) -> dict[str, Any]:
     ):
         _set(role, endpoint=endpoint, api_key=api_key, model=model, headers=headers)
         chosen[name] = {"mode": mode, "endpoint": endpoint, "model": model}
-    # Thinking is switched off through vLLM's chat template; an external API
-    # such as OpenAI's refuses the field with a 400 on every call.
-    if fast.mode == "local":
-        os.environ["NON_REASONING_THINKING"] = "false"
-    else:
-        os.environ.pop("NON_REASONING_THINKING", None)
+    _set_thinking("REASONING", config.llm.mode, config.llm.model, wanted=True)
+    _set_thinking("NON_REASONING", fast.mode, fast.model, wanted=False)
     on_deployment = config.embedding.mode == "deployment"
     if on_deployment:
         os.environ["EMBED_DEPLOYMENT"] = config.embedding.deployment

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -145,6 +146,19 @@ def test_thinking_is_switched_off_only_for_the_local_deployment() -> None:
     assert models.os.environ["NON_REASONING_THINKING"] == "false"
 
     models.configure(_config("gateway", 1024))
+    assert "NON_REASONING_THINKING" not in models.os.environ
+
+
+def test_deepseek_thinks_in_the_strong_role_alone() -> None:
+    deepseek = ModelConfig(mode="gateway", model="deepseek/deepseek-flash")
+    config = _config("gateway", 1024, llm_fast=deepseek)
+    models._set_thinking("REASONING", "gateway", deepseek.model, wanted=True)
+    assert models.os.environ["REASONING_THINKING"] == "enabled"
+    models._set_thinking("NON_REASONING", "gateway", deepseek.model, wanted=False)
+    assert models.os.environ["NON_REASONING_THINKING"] == "disabled"
+
+    models.configure(replace(config, llm_fast=None))
+    assert "REASONING_THINKING" not in models.os.environ
     assert "NON_REASONING_THINKING" not in models.os.environ
 
 
