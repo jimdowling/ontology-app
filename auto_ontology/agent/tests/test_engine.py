@@ -19,6 +19,7 @@ from auto_ontology.agent import turn as turns
 from auto_ontology.agent.app import (
     SESSION_STATE,
     announce,
+    only_on_the_chat_page,
     run_turn,
     session_of,
     system_directory,
@@ -277,6 +278,37 @@ def test_a_refused_turn_replies_with_the_reason_and_stops_nothing(
 
     assert reply.failed and reply.text == "The semantic layer is not built"
     assert app.cancelled == []
+
+
+def test_a_question_without_a_session_is_refused_with_where_to_ask_it(
+    system: Path,
+) -> None:
+    """The Hopsworks agent panel, another agent and an evaluation reach the
+    agent without a chat page's session: the app is not asked."""
+    app = _App(httpx.Response(200, content=_events()))
+    engine = Engine(system, transport=httpx.MockTransport(app))
+
+    async def run() -> list[Any]:
+        return [
+            part
+            async for part in run_turn(
+                engine,
+                "How many?",
+                member="scientist",
+                thread="t-1",
+                session=None,
+                steps=_Steps(),
+            )
+        ]
+
+    (reply,) = asyncio.run(run())
+
+    assert reply.failed and app.requests == []
+    assert reply.text == only_on_the_chat_page("https://host/app/")
+    assert "Chat page (https://host/app/#/chat)" in reply.text
+    # The agent's chat page renews its session on the app's own refusal.
+    assert reply.text.startswith("The ontology app keeps no member token of yours")
+    assert "Chat page, which" in only_on_the_chat_page(None)
 
 
 def test_a_system_is_found_in_its_owners_home(

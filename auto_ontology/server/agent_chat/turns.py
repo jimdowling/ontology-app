@@ -17,7 +17,9 @@ the token kept under it, for the member the session was made for only
 
 A session lives in this process's memory only, for :data:`KEEP_SECONDS`
 after its page last had the token kept, which leaves a token minted for five
-minutes time to answer a question. A member holds at most
+minutes time to answer a question. Hopsworks runs a Python app as one
+replica, which this relies on: a restarted app knows no session until each
+open page renews its own. A member holds at most
 :data:`MEMBER_SESSIONS` sessions, one per open chat page: a new one ends
 the member's session kept least recently. Neither a session nor a token is
 written, logged or handed to another member.
