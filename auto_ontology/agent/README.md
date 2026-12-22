@@ -9,7 +9,7 @@ The rules are in the root `CLAUDE.md` ("The chat agent"). This file is how the a
 
 ## The agent
 
-An agent deployment built on the Hopsworks agent SDK (`app.py`, an `AgentApp`). It holds each member's conversations in the SDK's memory, traces every turn and records the feedback given on a reply. For each question it asks this app's chat (`POST /api/chat/completions`, `engine.py`) for the member who is chatting, in the app's conversation named by a UUID made from the agent's, and turns the app's events into the turn (`turn.py`): each step a span of the trace, the answer's text, and a closing link to the kept answer.
+An agent deployment built on the Hopsworks agent SDK (`app.py`, an `AgentApp`). It holds each member's conversations in the SDK's memory, traces every turn and records the feedback given on a reply. For each question it asks this app's chat (`POST /api/chat/completions`, `engine.py`) for the member who is chatting, in the app's conversation named by a UUID made from the agent's, and turns the app's events into the turn (`turn.py`): each step a span of the trace, the answer's text, and a closing link to the kept answer, `<app>#/chat?focus=<conversation>&message=<message>`. The agent's chat page reads that link and shows the answer through the app's answer route, `#/answer/<conversation>/<message>` (below).
 
 ## The link
 
@@ -23,7 +23,7 @@ A member's token for the semantic layer (`X-Hopsworks-User-Token`) reaches the a
 2. The page posts again with `{"session": ...}` well within those 240 s, and when it is shown again. The app keeps the new token under the same session while that session is live and the member's, and under a new one otherwise, which it returns.
 3. A member holds at most 8 sessions, one per open chat page: a new one ends the one renewed least recently. Sessions live in the app process's memory only, which relies on Hopsworks running a Python app as one replica; a restarted app does not know them until each page renews.
 4. The page puts the session in each run's `state` under `ontology_session` (`app.py` `SESSION_STATE`), which the SDK does not record on the trace. The agent sends it on in `x-ontology-agent-session`.
-5. `server/authz.py` takes the agent's signature on `AGENT_PATHS` only, and only with a live session of the member it names; the route's queries then run with the token kept under it (`authz.member_token`). Without one the question is refused with 401 and `authz.NO_AGENT_TOKEN`, which the agent's reply shows.
+5. `server/authz.py` takes the agent's signature on `AGENT_PATHS` only, and only with a live session of the member it names; the route's queries then run with the token kept under it (`authz.member_token`). Without one the question is refused with 401 and `authz.NO_AGENT_TOKEN`, which the agent's reply shows; the page asks for a session again at once when a reply opens with its first words, so they change together with the page.
 
 ## Who can ask
 
