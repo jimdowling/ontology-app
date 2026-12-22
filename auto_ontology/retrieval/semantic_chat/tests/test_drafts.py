@@ -11,6 +11,7 @@ promotion in ``PINNED``, withdrawn when ``INVALID``, one at a time."""
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Iterator
 from typing import Any
@@ -633,6 +634,21 @@ def test_a_value_no_row_has_is_asked_again_with_the_values_there_are() -> None:
     ) in ask.prompt(1)
     assert "'Cancelled'" in _expr_of(answer)
     assert "No row of" not in answer["draft"]["words"]
+
+
+def test_the_values_a_repair_is_told_are_not_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    fake, _ = wwi_system()
+    fake.rows = _with_statuses
+    ask = FakeAsk([_share("called off"), _share("Cancelled")])
+
+    with caplog.at_level(logging.DEBUG):
+        events(chat(fake, ask, draft_turn=_no_wait), SHARE, asker=ASKER)
+
+    assert "it has 'Delivered', 'Cancelled'" in ask.prompt(1)
+    assert "no row of sales_orders has status 'called off'" in caplog.text
+    assert "Delivered" not in caplog.text
 
 
 def test_a_value_no_row_has_is_said_in_the_draft_that_keeps_it() -> None:

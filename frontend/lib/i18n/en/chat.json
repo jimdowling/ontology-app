@@ -106,7 +106,7 @@
 	"chat.query.order": "Order",
 	"chat.query.plannedWith": "Planned with",
 	"chat.query.rows": "Rows",
-	"chat.query.rowsCut": "{rows}, the first 1000 kept",
+	"chat.query.rowsCut": "more than 1000, the first 1000 kept",
 	"chat.query.rowsPart": "{rows}, the query has more",
 	"chat.query.run": "Run",
 	"chat.query.semanticProject": "Semantic project",

@@ -17,7 +17,9 @@ the token kept under it, for the member the session was made for only
 
 A session lives in this process's memory only, for :data:`KEEP_SECONDS`
 after its page last had the token kept, which leaves a token minted for five
-minutes time to answer a question. Neither a session nor a token is
+minutes time to answer a question. A member holds at most
+:data:`MEMBER_SESSIONS` sessions, one per open chat page: a new one ends
+the member's session kept least recently. Neither a session nor a token is
 written, logged or handed to another member.
 """
 
@@ -26,11 +28,14 @@ from __future__ import annotations
 import secrets
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 
 #: How long a kept token is used after it arrived.
 KEEP_SECONDS = 240.0
+#: The most live sessions of one member.
+MEMBER_SESSIONS = 8
 #: Random bytes of a session.
 _SESSION_BYTES = 32
 
@@ -43,23 +48,48 @@ class _Kept:
 
 
 _lock = threading.Lock()
-_kept: dict[str, _Kept] = {}
+#: Every live session, kept least recently first. Each keep gives a session
+#: the same :data:`KEEP_SECONDS` on a monotonic clock, so this is also the
+#: order they expire in.
+_kept: OrderedDict[str, _Kept] = OrderedDict()
+#: Each member's live sessions, kept least recently first.
+_members: dict[str, OrderedDict[str, None]] = {}
 _now: Callable[[], float] = time.monotonic
 
 
 def keep(member: str, token: str, session: str | None = None) -> str:
     """Keep ``token``, ``member``'s, under ``session`` in place of the one
     kept before, or under a new session when ``session`` is not a live one
-    of ``member``'s; the session it is kept under."""
+    of ``member``'s; the session it is kept under. A new session past
+    :data:`MEMBER_SESSIONS` ends ``member``'s session kept least
+    recently."""
     with _lock:
         now = _now()
-        for key in [key for key, kept in _kept.items() if kept.until <= now]:
-            del _kept[key]
+        _expire(now)
         found = _kept.get(session) if session else None
         if session is None or found is None or found.member != member:
             session = secrets.token_urlsafe(_SESSION_BYTES)
+        held = _members.setdefault(member, OrderedDict())
+        held[session] = None
+        held.move_to_end(session)
+        while len(held) > MEMBER_SESSIONS:
+            oldest, _ = held.popitem(last=False)
+            del _kept[oldest]
         _kept[session] = _Kept(member, token, now + KEEP_SECONDS)
+        _kept.move_to_end(session)
         return session
+
+
+def _expire(now: float) -> None:
+    while _kept:
+        session, kept = next(iter(_kept.items()))
+        if kept.until > now:
+            return
+        del _kept[session]
+        held = _members[kept.member]
+        del held[session]
+        if not held:
+            del _members[kept.member]
 
 
 def token(member: str, session: str | None) -> str | None:
@@ -78,3 +108,4 @@ def forget() -> None:
     """Drop every session, as the app does when it stops."""
     with _lock:
         _kept.clear()
+        _members.clear()

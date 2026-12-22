@@ -207,7 +207,7 @@
 	"chat.query.order": "Order",
 	"chat.query.plannedWith": "Planned with",
 	"chat.query.rows": "Rows",
-	"chat.query.rowsCut": "{rows}, the first 1000 kept",
+	"chat.query.rowsCut": "more than 1000, the first 1000 kept",
 	"chat.query.rowsPart": "{rows}, the query has more",
 	"chat.query.run": "Run",
 	"chat.query.semanticProject": "Semantic project",
@@ -548,7 +548,6 @@
 		"one": "{count} row",
 		"other": "{count} rows"
 	},
-	"dashboard.tile.rowsCut": "first {shown} of {total} rows",
 	"dashboard.tile.rowsPart": {
 		"one": "first {count} row, the query has more",
 		"other": "first {count} rows, the query has more"

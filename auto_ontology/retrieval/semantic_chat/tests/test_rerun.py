@@ -79,7 +79,7 @@ def test_a_stored_query_is_run_again_without_a_model() -> None:
     sent = (
         "SELECT status AS status, AGG(order_count) AS order_count FROM sales_orders "
         "WHERE order_date >= DATE '2025-03-01' AND "
-        "order_date <= DATE '2025-03-31' GROUP BY 1 ORDER BY 2 DESC"
+        "order_date <= DATE '2025-03-31' GROUP BY 1 ORDER BY 2 DESC LIMIT 1001"
     )
     assert fake.gateway_calls() == [
         ("catalog", TOKEN),
@@ -165,7 +165,7 @@ def test_a_query_over_a_key_tagged_pii_runs_like_any_other() -> None:
 
     assert _executed(fake) == [
         "SELECT customer_id AS customer_id, AGG(order_count) AS order_count "
-        "FROM sales_orders GROUP BY 1"
+        "FROM sales_orders GROUP BY 1 LIMIT 1001"
     ]
     assert answer["semantic_query"]["request"] == stored
 

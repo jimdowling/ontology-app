@@ -15,7 +15,7 @@ import { DynamicTable } from '@/components/chatPage/DynamicTable';
 import { ChartBlock, parseChartSpec, parseKpiSpec } from '@/components/ResultChart';
 import { ButtonTheme, Size } from '@/enums/button';
 import { TabsVariant } from '@/enums/tabs';
-import { ColumnLabels, useColumnLabels } from '@/lib/columnLabels';
+import { ColumnLabels, labelOf, useColumnLabels } from '@/lib/columnLabels';
 import { t, tx } from '@/lib/i18n';
 import type { ParsedTable } from '@/lib/parseSqlResponse';
 import type { DashboardTile, DashboardTileResult } from '@/types/dashboard';
@@ -44,12 +44,11 @@ const toTable = ({ columns, rows }: DashboardTileResult): ParsedTable => ({
 });
 
 const rowsText = (result: DashboardTileResult): string => {
-	const { cut, truncated, rows } = result.semantic_query;
-	const total = rows ?? result.rows.length;
-	// The gateway's row cap leaves the query's total unknown.
-	if (cut && truncated) return t('dashboard.tile.rowsPart', { count: result.rows.length });
-	if (cut) return t('dashboard.tile.rowsCut', { shown: result.rows.length, total });
-	return t('dashboard.tile.rows', { count: total });
+	const { cut, rows } = result.semantic_query;
+	// A cut result's total is unknown: the query reads one row more than an
+	// answer keeps, or the gateway's row cap stopped it.
+	if (cut) return t('dashboard.tile.rowsPart', { count: result.rows.length });
+	return t('dashboard.tile.rows', { count: rows ?? result.rows.length });
 };
 
 const ResultTable = ({ result }: { result: DashboardTileResult }) => {
@@ -62,7 +61,7 @@ const ResultTable = ({ result }: { result: DashboardTileResult }) => {
 		const [column] = table.columns;
 		return (
 			<p className="flex flex-wrap items-baseline gap-x-2 text-sm">
-				<span className="text-muted-foreground">{labels[column] ?? column}</span>
+				<span className="text-muted-foreground">{labelOf(labels, column)}</span>
 				<span className="text-2xl font-semibold text-foreground tabular-nums">
 					{table.rows[0][column]}
 				</span>

@@ -144,7 +144,7 @@ def test_its_saved_query_answers_it_with_no_plan() -> None:
     # it was stored with.
     assert record["statement"] == (
         "SELECT status AS status, AGG(order_count) AS order_count FROM sales_orders "
-        "GROUP BY 1 ORDER BY 2 DESC"
+        "GROUP BY 1 ORDER BY 2 DESC LIMIT 1001"
     )
     assert {call[1] for call in fake.gateway_calls()} == {TOKEN}
     assert events[1]["semantic_query"] == record

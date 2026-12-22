@@ -9,7 +9,7 @@ import { formatDate } from '@/common/date';
 import { GRAPH_LINK_COLUMNS, graphItemHref } from '@/lib/graphItems';
 import { parseSqlResponse, type ParsedTable } from '@/lib/parseSqlResponse';
 import { IconName } from '@/common/icons';
-import { ColumnLabels, useColumnLabels } from '@/lib/columnLabels';
+import { ColumnLabels, labelOf, useColumnLabels } from '@/lib/columnLabels';
 import { t } from '@/lib/i18n';
 import { SqlBlock } from '@/common/SqlBlock';
 import { AnswerCard } from './AnswerCard';
@@ -58,7 +58,7 @@ const QueryResultsSection = ({
 			{sqlResponse && singleCell && (
 				<p className="flex flex-wrap items-baseline gap-x-2">
 					<span className="text-muted-foreground">
-						{labels[singleCell.column] ?? singleCell.column}
+						{labelOf(labels, singleCell.column)}
 					</span>
 					<span className="text-base font-semibold text-foreground tabular-nums">
 						{singleCell.value}

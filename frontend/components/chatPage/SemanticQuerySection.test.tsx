@@ -122,7 +122,7 @@ describe('SemanticQuerySection', () => {
 		expect(row(section, 'Table')).toBe('sales_products');
 		expect(row(section, 'Listing')).toBe('name (every row)');
 		expect(within(section).queryByText('Metrics')).toBeNull();
-		expect(row(section, 'Rows')).toBe('1500, the first 1000 kept');
+		expect(row(section, 'Rows')).toBe('more than 1000, the first 1000 kept');
 		expect(row(section, 'Run')).toBe('cut at the gateway’s row cap');
 	});
 

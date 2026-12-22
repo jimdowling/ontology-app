@@ -97,7 +97,8 @@ FIVE: dict[str, tuple[dict[str, Any], QueryRequest, str, list[str]]] = {
             group_by=("name",),
             filters=(("stock_on_hand", "<", 20),),
         ),
-        "SELECT name AS name FROM sales_products WHERE stock_on_hand < 20 GROUP BY 1",
+        "SELECT name AS name FROM sales_products WHERE stock_on_hand < 20 GROUP BY 1 "
+        "LIMIT 1001",
         ["- sales_products: product_id, name, category, unit_price, stock_on_hand"],
     ),
     "Who is the top salesperson by revenue of delivered orders?": (
@@ -229,7 +230,7 @@ def test_an_answer_keeps_at_most_a_thousand_rows_and_says_it_was_cut() -> None:
         1500,
         True,
     )
-    assert "the first 1000 of 1500 rows" in answer["response"]
+    assert "the first 1000 of more than 1000 rows" in answer["response"]
 
 
 def test_a_listing_of_every_row_asks_for_one_more_row_than_it_keeps() -> None:
@@ -255,6 +256,20 @@ def test_a_listing_of_every_row_asks_for_one_more_row_than_it_keeps() -> None:
     assert answer["semantic_query"]["request"]["apply_group_by"] is False
 
 
+def test_a_query_reads_at_most_one_row_more_than_an_answer_keeps() -> None:
+    fake, _ = wwi_system()
+    ask = FakeAsk([reply(metrics=[ORDERS], group_by=["status"], limit=5000)])
+
+    answer = result(events(chat(fake, ask), "The first 5000 order counts by status"))
+
+    assert executed(fake) == [
+        "SELECT status AS status, AGG(order_count) AS order_count FROM sales_orders "
+        f"GROUP BY 1 LIMIT {MAX_ROWS + 1}"
+    ]
+    # The request keeps the limit it was asked with.
+    assert answer["semantic_query"]["request"]["limit"] == 5000
+
+
 def test_a_distinct_listing_groups_by_what_it_lists() -> None:
     fake, _ = wwi_system()
     ask = FakeAsk([reply("listing", table="sales_products", group_by=["category"])])
@@ -262,7 +277,7 @@ def test_a_distinct_listing_groups_by_what_it_lists() -> None:
     events(chat(fake, ask), "Which product categories are there?")
 
     assert executed(fake) == [
-        "SELECT category AS category FROM sales_products GROUP BY 1"
+        "SELECT category AS category FROM sales_products GROUP BY 1 LIMIT 1001"
     ]
 
 
@@ -600,7 +615,7 @@ def test_a_refusal_of_the_compile_is_given_back_and_the_repair_runs() -> None:
     assert "order_date cannot be truncated to the hour" in ask.prompt(1)
     assert executed(fake) == [
         "SELECT DATE_TRUNC('month', order_date) AS order_date_month, "
-        "AGG(order_count) AS order_count FROM sales_orders GROUP BY 1"
+        "AGG(order_count) AS order_count FROM sales_orders GROUP BY 1 LIMIT 1001"
     ]
     assert result(found)["semantic_query"]["kind"] == "metric_query"
 

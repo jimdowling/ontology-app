@@ -283,7 +283,10 @@ def run_suggestion(analysis_id: str, request: Request) -> dict:
             token=token,
         )
     except (QueryRefused, QueryFailed) as error:
-        logger.warning("Suggestion %s did not run: %s", query["name"], error)
+        # The type alone: Trino's text may quote a value of the rows.
+        logger.warning(
+            "Suggestion %s did not run: %s", query["name"], type(error).__name__
+        )
         raise HTTPException(
             status_code=502, detail=f"The semantic layer did not answer: {error}"
         ) from error

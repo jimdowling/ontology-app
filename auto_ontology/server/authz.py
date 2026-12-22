@@ -253,8 +253,9 @@ NO_MEMBER_TOKEN = (
 #: The same for a question of the chat agent, which shows it to the member.
 NO_AGENT_TOKEN = (
     "The ontology app keeps no member token of yours, so this question cannot "
-    "run as you: chat with the agent on the ontology app's Chat page, which has "
-    "the app keep one while it is open"
+    "run as you: ask it again on the ontology app's Chat page, which has the "
+    "app keep one while it is open, and ask a Data owner to give the app "
+    "semantic access if it has none"
 )
 
 

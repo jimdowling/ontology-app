@@ -163,9 +163,9 @@ const runRows = (query: SemanticQuery): [string, string][] => {
 			t('chat.query.rows'),
 			!query.cut
 				? count
-				: t(query.rows > KEPT_ROWS ? 'chat.query.rowsCut' : 'chat.query.rowsPart', {
-						rows: count,
-					}),
+				: query.rows > KEPT_ROWS
+					? t('chat.query.rowsCut')
+					: t('chat.query.rowsPart', { rows: count }),
 		]);
 	}
 	const notes = [

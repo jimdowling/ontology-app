@@ -9,6 +9,7 @@ them with every figure checked, or told that there is nothing earlier."""
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -248,7 +249,7 @@ def test_a_new_question_does_not_keep_an_earlier_turns_time_range() -> None:
     [ran] = [call[2] for call in _executed(fake) if call[0] == "execute"]
     assert ran == (
         "SELECT salesperson AS salesperson, AGG(order_count) AS order_count "
-        "FROM sales_orders GROUP BY 1"
+        "FROM sales_orders GROUP BY 1 LIMIT 1001"
     )
 
 
@@ -577,17 +578,23 @@ def test_a_question_about_the_result_is_answered_from_its_rows_and_definitions()
     assert [e["node"] for e in found if e["type"] == "step"][-2:] == [EXPLAIN, EXPLAIN]
 
 
-def test_a_figure_the_rows_do_not_hold_is_repaired() -> None:
+def test_a_figure_the_rows_do_not_hold_is_repaired(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     write = FakeWrite(
         "From the result shown, Delivered is 69% of all orders.",
         "From the result shown, Delivered is the largest, with 930 orders.",
     )
 
-    answer, _ = _about(write)
+    with caplog.at_level(logging.DEBUG):
+        answer, _ = _about(write)
 
     assert answer["semantic_query"]["kind"] == "about_result"
     assert "neither the rows nor the definitions hold: 69%" in write.asked[1]
     assert "930" in answer["response"]
+    # The log says how many figures, never which.
+    assert "it states 1 figure" in caplog.text
+    assert "69" not in caplog.text
 
 
 def test_an_answer_that_keeps_stating_what_the_rows_do_not_hold_is_refused() -> None:

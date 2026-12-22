@@ -67,8 +67,10 @@ describe('DashboardView', () => {
 				semantic_query: { ...ORDERS_BY_STATUS.result!.semantic_query, cut: true, ...more },
 			},
 		});
-		const { unmount } = show({ ...DASHBOARD, tiles: [part({ rows: 1500, truncated: false })] });
-		expect((await tile(ORDERS_BY_STATUS)).textContent).toContain('first 3 of 1,500 rows');
+		const { unmount } = show({ ...DASHBOARD, tiles: [part({ rows: 1001, truncated: false })] });
+		expect((await tile(ORDERS_BY_STATUS)).textContent).toContain(
+			'first 3 rows, the query has more',
+		);
 		unmount();
 
 		show({ ...DASHBOARD, tiles: [part({ truncated: true })] });

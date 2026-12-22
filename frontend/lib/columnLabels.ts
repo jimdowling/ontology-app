@@ -14,12 +14,16 @@ export const ColumnLabels = createContext<Readonly<Record<string, string>>>({});
 
 export const useColumnLabels = (): Readonly<Record<string, string>> => useContext(ColumnLabels);
 
+/** What `labels` call the column `name`; `name` when they do not label it. */
+export const labelOf = (labels: Readonly<Record<string, string>>, name: string): string =>
+	Object.hasOwn(labels, name) ? labels[name] : name;
+
 const labelled = (labels: Readonly<Record<string, string>>, name?: string) =>
-	name != null ? (labels[name] ?? name) : name;
+	name != null ? labelOf(labels, name) : name;
 
 /** `kpis` with each figure named after a column called as `labels` call it. */
 export const labelKpis = (kpis: ChartKpi[], labels: Readonly<Record<string, string>>) =>
-	kpis.map((kpi) => ({ ...kpi, label: labels[kpi.label] ?? kpi.label }));
+	kpis.map((kpi) => ({ ...kpi, label: labelOf(labels, kpi.label) }));
 
 /** `spec` with its axes, series and figures named as `labels` call their columns. */
 export const labelChart = <T extends ChartSpec>(

@@ -272,9 +272,10 @@ def test_running_one_runs_its_query_as_the_caller_and_returns_its_rows(
     response = _run(client, row["id"])
 
     assert response.status_code == 200, response.text
+    # One row more than MAX_ROWS, which tells the answer it is cut.
     sent = (
         "SELECT sales_orders.customer.category AS category, "
-        "AGG(revenue) AS revenue FROM sales_order_lines GROUP BY 1"
+        "AGG(revenue) AS revenue FROM sales_order_lines GROUP BY 1 LIMIT 3"
     )
     assert project.gateway_calls() == [
         ("catalog", TOKEN),

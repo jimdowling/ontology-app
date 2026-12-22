@@ -9,7 +9,7 @@ import { EmptyState } from '@/common/EmptyState';
 import { Table, TABLE_THEAD_CLASSNAME } from '@/common/Table';
 import { EmptyStateVariant } from '@/enums/emptyState';
 import { usePagination } from '@/hooks/usePagination';
-import { useColumnLabels } from '@/lib/columnLabels';
+import { labelOf, useColumnLabels } from '@/lib/columnLabels';
 import { t } from '@/lib/i18n';
 import type { TableColumn } from '@/types/table';
 
@@ -41,7 +41,7 @@ export const DynamicTable = ({ table, hidden, linkOf }: DynamicTableProps) => {
 		() =>
 			columns.map((col) => ({
 				key: col,
-				header: labels[col] ?? col,
+				header: labelOf(labels, col),
 				truncate: true,
 				maxWidthClass: 'max-w-[240px]',
 				className: 'text-foreground',

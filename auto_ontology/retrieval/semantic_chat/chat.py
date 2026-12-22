@@ -586,6 +586,9 @@ class SemanticChat:
             counting |= bool((reply.counts or "").strip())
             citing = False
             told: str | None = None
+            # The reason the model's repair is told in place of ``reason``,
+            # which is logged.
+            repaired: str | None = None
             miscounted = None
             if reply.kind not in kinds:
                 reason = f"{reply.kind!r} is not one of {', '.join(kinds)}"
@@ -756,20 +759,18 @@ class SemanticChat:
                     else str(outcome)
                 )
                 reason = draft_reason = _draft_refused(str(outcome))
+                if isinstance(outcome, _Unheld):
+                    repaired = _draft_refused(outcome.repair)
                 if isinstance(outcome, _Spent):
                     break
             else:
                 request = plan.request_of(reply, turn.offer.reported_by)
-                if request.apply_group_by is False and request.limit is None:
-                    # Every row of a table: the answer keeps MAX_ROWS, and
-                    # one more tells it that it was cut.
-                    request = replace(request, limit=MAX_ROWS + 1)
                 refusal = self._refused(turn, request, (reply.counts or "").strip())
                 if isinstance(refusal, _Miscount):
                     miscounted = refusal.found
                 reason = None if refusal is None else str(refusal)
                 if reason is None:
-                    sent = statement(request, turn.catalog)
+                    sent = statement(_capped(request), turn.catalog)
                     try:
                         planned = turn.project.plan(sent)
                     except Exception as error:
@@ -783,7 +784,7 @@ class SemanticChat:
             if attempt < REPAIRS:
                 logger.info("Semantic chat repair %d: %s", attempt + 1, reason)
                 asked = plan.repair(
-                    asked, reply, reason or "", citations=citing, told=told
+                    asked, reply, repaired or reason or "", citations=citing, told=told
                 )
         found = (reply.explanation or "").strip() if reply is not None else ""
         if counting and found and refused_draft is not None and _gives_up(reply):
@@ -1105,7 +1106,10 @@ class SemanticChat:
             )
             if attempt < REPAIRS:
                 logger.info(
-                    "Answer from the result shown, repair %d: %s", attempt + 1, reason
+                    "Answer from the result shown, repair %d: it states %s that "
+                    "neither the rows nor the definitions hold",
+                    attempt + 1,
+                    plural(len(missing), "figure"),
                 )
                 asked = (
                     f"{prompt}\n\nYour answer was:\n{text}\n\nIt states figures that "
@@ -1748,7 +1752,7 @@ class SemanticChat:
         raises."""
         request = QueryRequest.from_record(request_record)
         try:
-            sent = statement(request, catalog)
+            sent = statement(_capped(request), catalog)
         except Unrendered as refused:
             raise QueryRefused(str(refused)) from refused
         planned = project.plan(sent)
@@ -1786,7 +1790,7 @@ class SemanticChat:
         refused = plan.refused_names(request, catalog)
         if refused is not None:
             raise QueryRefused(refused)
-        sent = statement(request, catalog)
+        sent = statement(_capped(request), catalog)
         try:
             planned = project.plan(sent)
         except Exception as error:
@@ -1912,7 +1916,7 @@ class _Unheld:
     repair: str
 
     def __str__(self) -> str:
-        return self.repair
+        return self.found
 
 
 class _Spent(str):
@@ -1959,6 +1963,16 @@ def _label(definition: str) -> str | None:
     return first.get("label") if isinstance(first, dict) else None
 
 
+def _capped(request: QueryRequest) -> QueryRequest:
+    """``request`` with a limit of at most one row more than an answer
+    keeps, which is how an answer knows it was cut. A request without
+    group-bys has one row and is left as it is."""
+    if not request.group_by:
+        return request
+    cap = MAX_ROWS + 1
+    return replace(request, limit=min(request.limit or cap, cap))
+
+
 def _run_of(execution: Execution) -> dict[str, Any]:
     """What an answer's record says of the rows ``execution`` returned:
     how many, whether the gateway's row cap cut them (``truncated``), and
@@ -1972,7 +1986,10 @@ def _run_of(execution: Execution) -> dict[str, Any]:
 
 
 def _part(kept: int, record: Mapping[str, Any]) -> str:
-    """Which rows of a ``cut`` result an answer keeps ``kept`` of."""
+    """Which rows of a ``cut`` result an answer keeps ``kept`` of. Past
+    :data:`MAX_ROWS` the count is the query's limit (:func:`_capped`)."""
+    if record["rows"] > MAX_ROWS:
+        return f"the first {kept} of more than {MAX_ROWS} rows"
     more = "more than " if record.get("truncated") else ""
     return f"the first {kept} of {more}{record['rows']} rows"
 

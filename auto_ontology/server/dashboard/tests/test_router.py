@@ -16,6 +16,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -310,7 +311,7 @@ def test_an_answer_with_a_chart_becomes_a_tile_with_a_result_of_its_own(
     assert found["semantic_query"]["statement"] == (
         "SELECT status AS status, AGG(order_count) AS order_count FROM sales_orders "
         "WHERE order_date >= DATE '2025-03-01' AND "
-        "order_date <= DATE '2025-03-31' GROUP BY 1"
+        "order_date <= DATE '2025-03-31' GROUP BY 1 LIMIT 1001"
     )
     assert found["semantic_query"]["sql"] == (
         f"/* compiled */ {found['semantic_query']['statement']}"
@@ -780,6 +781,24 @@ def test_a_refresh_runs_the_query_again_and_replaces_the_result(
     assert kept != first, "a new file, the earlier one deleted"
     [listed] = _listed(client)["tiles"]
     assert listed["result"]["rows"] == APRIL
+
+
+def test_a_refresh_after_the_clock_was_set_back_keeps_the_result_it_wrote(
+    client: TestClient, system: FakeSemanticProject, dashboard_directory: Path
+) -> None:
+    tile = _add(client, _orders_by_status(system)).json()["data"]
+    [first] = _files(dashboard_directory, tile["id"])
+    set_back = datetime(2001, 1, 1, tzinfo=UTC)
+    dashboard_files.install(
+        dashboard_files.DashboardFiles(dashboard_directory, lambda: set_back)
+    )
+    system.rows = lambda statement: APRIL
+
+    refreshed = _refresh(client, tile["id"]).json()["data"]
+
+    assert refreshed["result"]["rows"] == APRIL
+    [kept] = _files(dashboard_directory, tile["id"])
+    assert kept != first
 
 
 def test_a_tile_whose_rows_the_row_cap_cut_says_so(

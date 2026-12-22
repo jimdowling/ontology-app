@@ -501,7 +501,10 @@ class Confirmer:
         try:
             return self.answer(project, project.catalog(), row["query"])
         except Exception as error:
-            logger.warning("The drafted metric's question failed", exc_info=True)
+            # The type alone: Trino's text may quote a value of the rows.
+            logger.warning(
+                "The drafted metric's question failed: %s", type(error).__name__
+            )
             return {"error": f"the question did not run: {error}"}
 
     def _end(
@@ -682,7 +685,8 @@ class Confirmer:
                     return _question_failed(member, catalog, dataset, metric, error)
                 except Exception as error:
                     logger.warning(
-                        "The drafted metric's question failed", exc_info=True
+                        "The drafted metric's question failed: %s",
+                        type(error).__name__,
                     )
                     if fails_the_definition(error):
                         return _question_failed(member, catalog, dataset, metric, error)

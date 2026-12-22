@@ -491,27 +491,29 @@ def refresh_tile(tile_id: str, caller: str, token: str) -> dict[str, Any]:
 def _refresh(row: Mapping[str, Any], member: str, token: str) -> None:
     tile_id = row["id"]
     files = dashboard_files.files()
-    # The error of a refresh refused for what the member may not read, which
-    # is all the member keeps of the tile then.
-    alone: str | None = None
+    # Whether the file this refresh writes is all the member keeps of the
+    # tile: a result, or the error of a refresh refused for what the member
+    # may not read. Kept by its name, not as the newest: a clock set back
+    # names a new file before an older one.
+    alone = True
     try:
         ran = chat().rerun(row["query"], row["kind"], token=token)
     except QueryRefused as refused:
         why = f"The semantic layer no longer accepts this query: {refused}"
         written = files.write_error(tile_id, member, why)
-        alone = written if denies_the_caller(refused) else None
+        alone = denies_the_caller(refused)
     except QueryFailed as failed:
         why = f"The query could not be run: {failed}"
         written = files.write_error(tile_id, member, why)
-        alone = written if denies_the_caller(failed) else None
+        alone = denies_the_caller(failed)
     else:
-        files.write_result(tile_id, member, _result(ran, row["chart"]))
+        written = files.write_result(tile_id, member, _result(ran, row["chart"]))
     if dal.get_tile(tile_id) is None:
         files.remove_tile(tile_id)
         raise DashboardError(404, "Tile not found")
     try:
         # Not through _kept: files that cannot be read are no files to delete.
-        kept = (alone,) if alone else files.kept(tile_id, member).names
+        kept = (written,) if alone else (*files.kept(tile_id, member).names, written)
         files.keep_only(tile_id, member, kept)
     except (OSError, ValueError) as error:
         logger.warning(

@@ -78,6 +78,36 @@ def test_a_token_is_kept_for_less_than_it_lives(clock: Clock) -> None:
     assert list(turns._kept) == [renewed]
 
 
+def test_a_new_session_past_a_members_limit_ends_the_one_kept_least_recently(
+    clock: Clock,
+) -> None:
+    sessions = [turns.keep("ann", f"t-{n}") for n in range(turns.MEMBER_SESSIONS)]
+    bob = turns.keep("bob", "t-bob")
+    # Renewed, the first is now the one kept most recently.
+    assert turns.keep("ann", "t-0", sessions[0]) == sessions[0]
+
+    newest = turns.keep("ann", "t-new")
+
+    assert turns.token("ann", sessions[1]) is None
+    assert turns.token("ann", sessions[0]) == "t-0"
+    assert turns.token("ann", newest) == "t-new"
+    assert turns.token("bob", bob) == "t-bob"
+    assert len([s for s in turns._kept.values() if s.member == "ann"]) == (
+        turns.MEMBER_SESSIONS
+    )
+
+
+def test_what_has_expired_goes_at_the_next_keep_of_any_member(clock: Clock) -> None:
+    turns.keep("ann", "t-ann")
+    turns.keep("bob", "t-bob")
+    clock.now += turns.KEEP_SECONDS
+
+    carl = turns.keep("carl", "t-carl")
+
+    assert list(turns._kept) == [carl]
+    assert list(turns._members) == ["carl"]
+
+
 def test_nothing_is_kept_once_the_app_stops(clock: Clock) -> None:
     from auto_ontology.server.agent_chat import service
 

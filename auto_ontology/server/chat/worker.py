@@ -308,7 +308,11 @@ def _serve(
                         out_q.put((_TAG_EVENT, event))
                     continue
                 except (QueryRefused, QueryFailed) as error:
-                    logger.info("A starting question's saved query: %s", error)
+                    # The type alone: Trino's text may quote a value of the rows.
+                    logger.info(
+                        "A starting question's saved query did not run: %s",
+                        type(error).__name__,
+                    )
             is_follow_up, processing_question = resolve_follow_up(
                 question=question,
                 history=conversation_history,
