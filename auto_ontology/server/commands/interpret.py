@@ -1213,8 +1213,9 @@ relation, narrower, broader).
 - certify_all, reject_all: every statement shown that nobody decided.
 - add_term: name, and text, its definition, when the command gives one. \
 rename_term: name, text (its new name). define_term: name, text (its \
-definition, word for word). remove_term: name. A Term not among those shown \
-is named the same way.""",
+definition, word for word). remove_term: name.
+The lines below show only the Terms that have an edge; the others can be named \
+in every operation too.""",
     PROCESSES: """\
 You turn a member's command about business processes into operations. A \
 process has numbered steps, a role performs a step, and business rules belong \
@@ -1307,7 +1308,9 @@ _TAKES = {
 _COPY = """
 Copy names, numbers and texts from the command as the member wrote them; \
 never invent a name, and leave a field null when the command does not give it. \
-One operation per change: "certify Backorder and Order line" is two.
+One operation per change: "certify Backorder and Order line" is two. The app \
+looks every name up in the whole ontology and says so when it holds none: \
+plan the change of a name that the lines below do not show, never refuse it.
 """
 
 _ASKS = """

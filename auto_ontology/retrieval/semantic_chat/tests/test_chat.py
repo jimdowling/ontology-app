@@ -16,7 +16,12 @@ from typing import Any
 import pytest
 
 from auto_ontology.hopsworks.semantic_project import Project, QueryRequest
-from auto_ontology.retrieval.semantic_chat.chat import MAX_ROWS, REPAIRS
+from auto_ontology.retrieval.semantic_chat.chat import (
+    MAX_ROWS,
+    REPAIRS,
+    _default_selects,
+)
+from auto_ontology.retrieval.semantic_chat.plan import SemanticPlan
 from auto_ontology.retrieval.semantic_chat.tests.support import (
     FakeAsk,
     chat,
@@ -602,6 +607,63 @@ def test_a_period_is_a_whole_word_of_the_question() -> None:
     events(chat(fake, ask), "How many orders are there per yearly contract?")
 
     assert _executed(fake) == [{"metrics": ["order_count"]}]
+
+
+def _backordered() -> SemanticPlan:
+    return reply(
+        metrics=["order_count"],
+        filters=[("order__status", "=", '"Backordered"')],
+        counts="Order",
+    )
+
+
+def test_a_filter_on_a_value_no_row_has_is_repaired_and_never_answers_0() -> None:
+    fake, _ = wwi_system()
+    looked_up: list[tuple[str, str, Any]] = []
+
+    def selects(project: Any, condition: tuple[str, str, Any]) -> bool:
+        looked_up.append(condition)
+        return False
+
+    ask = FakeAsk([_backordered(), reply("no_metric_fits", draft=None)])
+    answer = result(
+        events(chat(fake, ask, selects=selects), "How many orders are backordered?")
+    )
+
+    assert looked_up == [("order__status", "=", "Backordered")]
+    assert "no row has 'Backordered' as its order__status" in ask.prompt(1)
+    assert answer["semantic_query"]["kind"] == "no_metric_fits"
+    assert _executed(fake) == []
+
+    ask = FakeAsk([_backordered() for _ in range(REPAIRS + 1)])
+    answer = result(
+        events(chat(fake, ask, selects=selects), "How many orders are backordered?")
+    )
+    assert answer["semantic_query"]["kind"] == "refused"
+    assert "no row has 'Backordered' as its order__status." in answer["response"]
+    assert "never filter" not in answer["response"]
+
+
+def test_a_value_that_cannot_be_looked_up_is_queried() -> None:
+    def selects(project: Any, condition: tuple[str, str, Any]) -> bool:
+        raise RuntimeError("Trino is away")
+
+    fake, _ = wwi_system()
+    events(chat(fake, FakeAsk([_backordered()]), selects=selects), "Backordered?")
+
+    assert len(_executed(fake)) == 1
+
+
+def test_a_value_is_looked_up_as_one_row_of_its_group_by_under_the_filter() -> None:
+    fake, _ = wwi_system()
+
+    _default_selects(Project(fake), ("order__status", "IN", ["Lost", "Late"]))
+
+    (asked,) = _executed(fake)
+    assert asked["group_by"] == ["order__status"] and asked["limit"] == 1
+    assert asked["filters"] == [
+        {"group_by": "order__status", "op": "IN", "value": ["Lost", "Late"]}
+    ]
 
 
 def test_a_refusal_of_the_plan_is_given_back_and_the_repair_runs() -> None:

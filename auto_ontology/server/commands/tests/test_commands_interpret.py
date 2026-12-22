@@ -125,6 +125,16 @@ def test_an_edge_to_add_is_two_terms_found_by_name_or_synonym(
     assert human.content.endswith("The command: restorder is part of pick waves")
 
 
+@pytest.mark.parametrize("tab", list(interpret._INSTRUCTIONS))
+def test_the_model_is_told_to_plan_a_name_the_view_does_not_show(tab: str) -> None:
+    """A view shows some of the names, and the app looks up the others."""
+    (system, _) = interpret._messages(tab, [], "certify Dry goods")
+
+    assert "a name that the lines below do not show, never refuse it" in " ".join(
+        str(system.content).split()
+    )
+
+
 def test_an_edge_to_remove_certify_or_reject_is_the_stated_one(
     ids: dict[str, Any],
 ) -> None:

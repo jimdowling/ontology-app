@@ -165,6 +165,7 @@ def chat(
 ) -> SemanticChat:
     options.setdefault("cite", None)
     options.setdefault("write", None)
+    options.setdefault("selects", lambda project, condition: True)
     return SemanticChat(
         open_project=lambda: Project(fake),
         ask=ask,

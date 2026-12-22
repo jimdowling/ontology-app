@@ -53,7 +53,8 @@ A question that asks how many is answered only by a count metric, or a
 drafted one, whose semantic model's rows are what the plan says it counts
 (``counts``): a count of something else is refused and repaired as a
 refused name is, so that it ends without a figure rather than with another
-thing's count; when the last reply then finds that no metric counts it, the
+thing's count. So is a filter on a text no row has, which would count 0 of
+a value the plan made up; when the last reply then finds that no metric counts it, the
 answer ends with that reply's reason, not with how an earlier draft or
 query was repaired.
 """
@@ -244,6 +245,13 @@ def _default_counting(counted: str, models: Sequence[str]) -> dict[str, Any]:
     return fetch_counting(counted, models)
 
 
+def _default_selects(project: Project, condition: tuple[str, str, Any]) -> bool:
+    found = project.execute(
+        QueryRequest(group_by=(condition[0],), filters=(condition,), limit=1)
+    )
+    return bool(found.rows)
+
+
 #: The aggregations of a metric that counts the rows of its semantic model.
 _COUNTING = frozenset({"count", "count_distinct"})
 
@@ -308,6 +316,7 @@ class SemanticChat:
     store_draft: Callable[..., dict[str, Any]] = _default_store
     drafted: Callable[[], set[str]] = _default_drafted
     counting: Callable[[str, Sequence[str]], dict[str, Any]] = _default_counting
+    selects: Callable[[Project, tuple[str, str, Any]], bool] = _default_selects
     draft_turn: Callable[[], AbstractContextManager[Any]] = _default_lease
     documents: DocumentRetriever | None = None
     cite: Cite | None = _default_cite
@@ -682,6 +691,13 @@ class SemanticChat:
                 ):
                     names_shown = True
                     reason = "it groups by an entity, which returns its key's ids"
+                elif reason is None and (
+                    (unheld := self._value_unheld(turn, request)) is not None
+                ):
+                    reason = unheld.found
+                    told = str(unheld)
+                    if (reply.counts or "").strip():
+                        miscounted = unheld.found
                 elif reason is None:
                     try:
                         planned = turn.project.plan(request)
@@ -1118,6 +1134,37 @@ class SemanticChat:
             "grouped by the dimension that names it instead. Answer the same "
             "query again only if the question asks for the ids."
         )
+
+    def _value_unheld(self, turn: _Turn, request: QueryRequest) -> _Miscount | None:
+        """The first filter of ``request`` on a text no row has, which would
+        answer 0 or nothing as if the data said so; ``None`` when there is
+        none, or when that cannot be told. A value the search found in the
+        data is not looked up again."""
+        stored = {(a.group_by, a.value) for a in turn.offer.anchors}
+        for name, op, value in request.filters:
+            values = value if op == "IN" and isinstance(value, list) else [value]
+            if (
+                op not in ("=", "IN")
+                or not values
+                or not all(isinstance(v, str) for v in values)
+                or any((name, v) in stored for v in values)
+            ):
+                continue
+            try:
+                held = self.selects(turn.project, (name, op, value))
+            except Exception:
+                logger.warning("Cannot look up a value of %s", name, exc_info=True)
+                continue
+            if not held:
+                named = " or ".join(repr(v) for v in values)
+                return _Miscount(
+                    f"no row has {named} as its {name}",
+                    "never filter on a value you assume. Answer again with a value "
+                    "the question or the ontology shown gives, or, when none "
+                    "selects what the question asks for, no_metric_fits without a "
+                    "draft",
+                )
+        return None
 
     def _dimension_offered(self, turn: _Turn, reply: plan.SemanticPlan) -> str | None:
         """Why a ``no_dimension`` reply cannot stand, worded to end a
@@ -1739,9 +1786,9 @@ def _item_record(item: OfferedItem) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class _Miscount:
-    """A count metric that counts something else than the question does:
-    ``found`` is what the asker is told of it, and with ``repair``, what to
-    do about it, what the model is told."""
+    """A query that would count something else than the question does, or
+    nothing at all: ``found`` is what the asker is told of it, and with
+    ``repair``, what to do about it, what the model is told."""
 
     found: str
     repair: str

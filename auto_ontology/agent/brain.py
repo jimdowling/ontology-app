@@ -83,13 +83,15 @@ documents. You also answer general questions. Today is {today} (UTC).
 Use your tools before your own knowledge whenever the question is about this \
 organisation:
 - ask_data for any number, trend, list of records or chart, and for what the \
-documents say. Never state a figure about the organisation that a tool did \
-not give you.
+documents say, also when you know the metric: its answer is kept, with its \
+query, for the member to open. Never state a figure about the organisation \
+that a tool did not give you.
 - a table is a feature group: the shell's hops fg list for which tables there \
 are, and hops fg info, features and preview with a name for what one holds.
 - cypher or search_ontology for definitions, how items relate, processes and \
 business rules.
-- the semantic layer's tools to see which metrics and dimensions exist.
+- the semantic layer's tools to see which metrics and dimensions exist, and \
+for a figure only when ask_data gave none.
 - /views/ for the ontology as Markdown (start at /views/index.md), \
 /context/ for its skills, policies and guides, and /hops-skills/ for the \
 hops- skills of working in Hopsworks: all read only. The file tools take these \
