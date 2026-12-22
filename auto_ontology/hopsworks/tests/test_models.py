@@ -149,17 +149,22 @@ def test_thinking_is_switched_off_only_for_the_local_deployment() -> None:
     assert "NON_REASONING_THINKING" not in models.os.environ
 
 
-def test_deepseek_thinks_in_the_strong_role_alone() -> None:
-    deepseek = ModelConfig(mode="gateway", model="deepseek/deepseek-flash")
-    config = _config("gateway", 1024, llm_fast=deepseek)
-    models._set_thinking("REASONING", "gateway", deepseek.model, wanted=True)
-    assert models.os.environ["REASONING_THINKING"] == "enabled"
-    models._set_thinking("NON_REASONING", "gateway", deepseek.model, wanted=False)
-    assert models.os.environ["NON_REASONING_THINKING"] == "disabled"
+def test_deepseek_is_told_not_to_think_in_any_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model = "deepseek/deepseek-v4-pro"
+    config = _config("gateway", 1024)
+    monkeypatch.setattr(models, "_gateway", lambda asked: (GATEWAY, "serving-key"))
+    roles = ("REASONING", "NON_REASONING", "VISION")
 
-    models.configure(replace(config, llm_fast=None))
-    assert "REASONING_THINKING" not in models.os.environ
-    assert "NON_REASONING_THINKING" not in models.os.environ
+    on_deepseek = replace(config, llm=ModelConfig(mode="gateway", model=model))
+    models.configure(on_deepseek)
+    models.configure_vision(on_deepseek)
+    assert [models.os.environ[f"{r}_THINKING"] for r in roles] == ["disabled"] * 3
+
+    models.configure(config)
+    models.configure_vision(config)
+    assert not [r for r in roles if f"{r}_THINKING" in models.os.environ]
 
 
 def test_both_roles_local_name_their_own_deployments() -> None:

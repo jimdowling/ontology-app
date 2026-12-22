@@ -171,20 +171,19 @@ def _set(
     os.environ[f"{role}_HEADERS"] = json.dumps(headers)
 
 
-def _set_thinking(role: str, mode: str, model: str, *, wanted: bool) -> None:
-    """Say how ``role``'s model is told to think or not to. A provider's API
-    refuses a field it does not know, so only the two known to take one are
-    told: vLLM, by its chat template, and DeepSeek, whose models think unless
-    told not to and count it in the answer's length."""
-    value = None
-    if mode == "local":
-        value = None if wanted else "false"
-    elif "deepseek" in (model or "").lower():
-        value = "enabled" if wanted else "disabled"
-    if value is None:
-        os.environ.pop(f"{role}_THINKING", None)
+def _set_thinking(role: str, mode: str, model: str | None) -> None:
+    """Turn ``role``'s thinking off where the model's API takes a field for it;
+    any other refuses the field with a 400 on every call. DeepSeek's thinks in
+    every role unless told not to, for minutes on a page of a document, and
+    counts it in the answer's length."""
+    if mode == "local" and role == "NON_REASONING":
+        value = "false"
+    elif mode == "gateway" and "deepseek" in (model or "").lower():
+        value = "disabled"
     else:
-        os.environ[f"{role}_THINKING"] = value
+        os.environ.pop(f"{role}_THINKING", None)
+        return
+    os.environ[f"{role}_THINKING"] = value
 
 
 def _local(config: ModelConfig, name: str) -> Resolved:
@@ -264,8 +263,7 @@ def configure_vision(config: OntologyConfig) -> str:
     """
     endpoint, api_key, model, headers = _vision(config)
     _set("VISION", endpoint=endpoint, api_key=api_key, model=model, headers=headers)
-    if config.llm.mode != "local":
-        _set_thinking("VISION", config.llm.mode, model, wanted=False)
+    _set_thinking("VISION", config.llm.mode, model)
     return model
 
 
@@ -307,8 +305,8 @@ def configure(config: OntologyConfig) -> dict[str, Any]:
     ):
         _set(role, endpoint=endpoint, api_key=api_key, model=model, headers=headers)
         chosen[name] = {"mode": mode, "endpoint": endpoint, "model": model}
-    _set_thinking("REASONING", config.llm.mode, config.llm.model, wanted=True)
-    _set_thinking("NON_REASONING", fast.mode, fast.model, wanted=False)
+    _set_thinking("REASONING", config.llm.mode, config.llm.model)
+    _set_thinking("NON_REASONING", fast.mode, fast.model)
     on_deployment = config.embedding.mode == "deployment"
     if on_deployment:
         os.environ["EMBED_DEPLOYMENT"] = config.embedding.deployment

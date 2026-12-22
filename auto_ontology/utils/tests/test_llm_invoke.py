@@ -518,25 +518,10 @@ def test_every_role_gets_an_openai_client(monkeypatch: pytest.MonkeyPatch) -> No
     assert client.extra_body == {"chat_template_kwargs": {"enable_thinking": False}}
 
 
-@pytest.mark.parametrize(
-    ("thinking", "body", "tokens", "seconds"),
-    [
-        ("disabled", {"thinking": {"type": "disabled"}}, 64, 120),
-        ("enabled", None, 32_768, 300),
-        (None, None, 64, 120),
-    ],
-)
-def test_a_role_that_thinks_in_its_answer_has_room_for_it(
+def test_thinking_is_disabled_as_deepseek_takes_it(
     monkeypatch: pytest.MonkeyPatch,
-    thinking: str | None,
-    body: dict[str, Any] | None,
-    tokens: int,
-    seconds: int,
 ) -> None:
-    monkeypatch.delenv("REASONING_THINKING", raising=False)
-    monkeypatch.setattr(llm_invoke, "LLM_INVOKE_TIMEOUT_S", 120)
-    if thinking:
-        monkeypatch.setenv("REASONING_THINKING", thinking)
+    monkeypatch.setenv("REASONING_THINKING", "disabled")
 
     client = llm_invoke._build_client(
         model="deepseek/deepseek-v4-pro",
@@ -545,8 +530,7 @@ def test_a_role_that_thinks_in_its_answer_has_room_for_it(
         max_tokens=64,
     )
 
-    assert client.extra_body == body
-    assert (client.max_tokens, client.request_timeout) == (tokens, seconds)
+    assert client.extra_body == {"thinking": {"type": "disabled"}}
 
 
 def test_a_model_is_asked_for_an_encoding_the_gateway_reads() -> None:

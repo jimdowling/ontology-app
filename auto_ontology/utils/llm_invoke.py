@@ -46,10 +46,6 @@ class StrictLLMOutputModel(BaseModel):
 
 RETRY_MAX_ATTEMPTS = 3
 LLM_INVOKE_TIMEOUT_S = int(os.environ.get("LLM_INVOKE_TIMEOUT_S", "120"))
-#: The least a role gets whose provider counts the model's thinking as part of
-#: its answer (``<ROLE>_THINKING=enabled``): tokens, and seconds.
-THINKING_MAX_TOKENS = 32_768
-THINKING_TIMEOUT_S = 300
 #: What the model clients ask an endpoint to compress its answers with. The
 #: LLM gateway answers 500 to a provider's zstd (envoy ai-gateway 1.2.0), which
 #: httpx asks for where the ``zstandard`` package is installed.
@@ -223,24 +219,19 @@ def _build_client(
     """Build a ``ChatOpenAI`` client for the model at an OpenAI-compatible endpoint.
 
     ``<ROLE>_HEADERS`` (a JSON object) adds request headers, and
-    ``<ROLE>_THINKING`` is about a reasoning model's thinking in that role:
-    ``false`` turns it off as vLLM's chat template takes it, ``disabled`` as
-    DeepSeek's API does, and ``enabled`` leaves it on with room for it
-    (:data:`THINKING_MAX_TOKENS`, :data:`THINKING_TIMEOUT_S`). ``repeatable`` sends :data:`REPEATABLE` with every call.
+    ``<ROLE>_THINKING`` turns a reasoning model's thinking off for that role:
+    ``false`` as vLLM's chat template takes it, ``disabled`` as DeepSeek's API
+    does. ``repeatable`` sends :data:`REPEATABLE` with every call.
     """
     from langchain_openai import ChatOpenAI
 
     headers = json.loads(resolve(role, "HEADERS") or "{}")
     extra_body: dict[str, Any] = {}
-    timeout = LLM_INVOKE_TIMEOUT_S
     thinking = resolve(role, "THINKING")
     if thinking == "false":
         extra_body["chat_template_kwargs"] = {"enable_thinking": False}
     elif thinking == "disabled":
         extra_body["thinking"] = {"type": "disabled"}
-    elif thinking == "enabled":
-        max_tokens = max(max_tokens, THINKING_MAX_TOKENS)
-        timeout = max(timeout, THINKING_TIMEOUT_S)
     if repeatable:
         # In the body, not as ChatOpenAI's own fields: langchain drops a
         # temperature for any model named gpt-5 unless it is given a
@@ -254,7 +245,7 @@ def _build_client(
         # effort reject any explicit value, so the provider's default
         # applies unless the client is repeatable.
         max_tokens=max_tokens,
-        timeout=timeout,
+        timeout=LLM_INVOKE_TIMEOUT_S,
         max_retries=0,
         default_headers=ACCEPT_ENCODING | headers,
         extra_body=extra_body or None,
