@@ -250,6 +250,10 @@ def test_a_where_is_sql_over_the_paths_of_fields() -> None:
         (("paid", "=", "yes"), "'yes' is not true or false"),
         (("paid", "=", 1), "'1' is not true or false"),
         (("ordered_on", "=", 2024), "'2024' is not an ISO date"),
+        (
+            ("ordered_at", ">=", "2026-01-31T10"),
+            "'2026-01-31T10' is a time without its minutes",
+        ),
         (("amount", "=", True), "True is no value of a field of type DECIMAL"),
     ],
 )

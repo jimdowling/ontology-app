@@ -150,6 +150,14 @@ def _string(value: Any) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def _is_date(text: str) -> bool:
+    try:
+        datetime.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
 def _date(value: Any) -> str:
     text = str(value).strip()
     try:
@@ -189,8 +197,13 @@ def literal(value: Any, data_type: str | None = None) -> str:
             found = datetime.datetime.fromisoformat(stamp)
         except ValueError:
             raise Unrendered(f"{text!r} is not an ISO date or time") from None
-        if ":" not in stamp:
+        if _is_date(stamp):
             return f"DATE '{found.date().isoformat()}'"
+        if ":" not in stamp:
+            raise Unrendered(
+                f"{text!r} is a time without its minutes: write it as "
+                "YYYY-MM-DD HH:MM, or as a date alone"
+            )
         return f"TIMESTAMP '{found.isoformat(sep=' ')}'"
     if base in _NUMERIC:
         if _NUMBER.match(text.strip()):

@@ -40,9 +40,12 @@ first, then the generated file is saved, then the saved queries, so that a
 compile in between reads no saved query or drafted metric of a dataset or a
 metric that is gone. Its three ways of failing are handled apart:
 
-  412 on a save       someone else wrote the file: read the files again and
-                      start over, and after :data:`SAVE_ATTEMPTS` restore
-                      what this run wrote
+  412 on a save       someone else wrote the file: put back the files this
+                      attempt deleted, read the files again and start over,
+                      and after :data:`SAVE_ATTEMPTS` restore what this run
+                      wrote
+  refused or raised   a later attempt the layer refuses, or a read, save or
+                      validation that raises, restores what this run wrote
   INVALID build       restore what each file held, only when its ETag is
                       still the one this run saved, and compile again
   unknown outcome     a compile that timed out or failed in flight: the
@@ -252,16 +255,26 @@ class _Valid:
 
 
 def _orphaned(
-    stored: _Stored, generated: Generated, declared: set[str]
+    stored: _Stored,
+    generated: Generated,
+    declared: set[str],
+    refused: Mapping[str, str],
 ) -> dict[str, str]:
     """The drafted files that add to a dataset neither ``generated`` nor a
-    file people wrote declares, with why."""
+    file people wrote declares, with why: the layer's reason for a dataset it
+    refused (``refused``, by name), which ``generated`` then left out."""
     found = {}
     datasets = {dataset.name for dataset in generated.datasets} | declared
     for path, read in stored.drafted.items():
         gone = sorted(set(reserved({path: read.content or ""}).fields) - datasets)
-        if gone:
-            found[path] = f"no file declares its dataset {', '.join(gone)} any more"
+        if not gone:
+            continue
+        found[path] = "; ".join(
+            f"the semantic layer refuses its dataset {name}: {refused[name]}"
+            if name in refused
+            else f"no file declares its dataset {name} any more"
+            for name in gone
+        )
     return found
 
 
@@ -293,9 +306,10 @@ def _validated(
     stale = [path for path in stored.own if path != GENERATED]
     declared = stored.declared()
     left: dict[str, str] = {}
+    refused: dict[str, str] = {}
     for _ in range(VALIDATE_ROUNDS):
         files = generated.files()
-        for path, why in _orphaned(stored, generated, declared).items():
+        for path, why in _orphaned(stored, generated, declared, refused).items():
             left.setdefault(path, why)
         checked = _validate(project, {**dict.fromkeys([*stale, *left]), **files}, clock)
         problems = [
@@ -312,6 +326,8 @@ def _validated(
             why = f"{issue.rule}: {issue.message}"
             ours = issue.file in files or (issue.file is None and issue.element)
             if ours and issue.element and generated.drop(issue.element, why):
+                if issue.element.startswith("dataset:"):
+                    refused[issue.element.removeprefix("dataset:")] = why
                 dropped = True
                 continue
             drafted = _drafted_path(issue, stored.drafted)
@@ -459,33 +475,45 @@ def publish(
     written: list[_Written] = []
     before: int | None = None
     for _ in range(SAVE_ATTEMPTS):
-        stored = _stored(project, system)
-        generated_file = stored.own.get(GENERATED)
-        if owner is not None:
-            _refuse_foreign(project, generated_file, owner)
-        generated = make(
-            reserved(stored.others),
-            Previous.parse(
-                generated_file.content if generated_file is not None else None
-            ),
-        )
-        valid = _validated(project, generated, stored, report, clock)
-        if valid is None:
-            return Published(None, generated, [*generated.report, *report])
-        files = valid.files
-        size = len(files[GENERATED].encode("utf-8"))
-        if size > MAX_FILE_BYTES:
-            raise TooLarge(
-                f"the generated semantic project is {size} bytes, past the "
-                f"{MAX_FILE_BYTES} bytes one definition file may hold; this version "
-                "stops here (about 155 tables of 25 columns, or 480 narrow ones, fit)"
-            )
-        before = newest(project)
+        attempt = len(written)
         try:
+            stored = _stored(project, system)
+            generated_file = stored.own.get(GENERATED)
+            if owner is not None:
+                _refuse_foreign(project, generated_file, owner)
+            generated = make(
+                reserved(stored.others),
+                Previous.parse(
+                    generated_file.content if generated_file is not None else None
+                ),
+            )
+            valid = _validated(project, generated, stored, report, clock)
+            if valid is None:
+                if written:
+                    _restore(project, written, report, clock)
+                return Published(None, generated, [*generated.report, *report])
+            files = valid.files
+            size = len(files[GENERATED].encode("utf-8"))
+            if size > MAX_FILE_BYTES:
+                raise TooLarge(
+                    f"the generated semantic project is {size} bytes, past the "
+                    f"{MAX_FILE_BYTES} bytes one definition file may hold; this "
+                    "version stops here (about 155 tables of 25 columns, or 480 "
+                    "narrow ones, fit)"
+                )
+            before = newest(project)
             _save(project, valid, stored, written)
         except FileChanged as changed:
             report.append(f"{changed}; reading the semantic project again")
+            _put_back(project, written, attempt, report)
             continue
+        except Exception:
+            if written:
+                try:
+                    _restore(project, written, report, clock)
+                except Exception:
+                    logger.exception("Could not restore the files this run wrote")
+            raise
         report += [
             f"drafted metric {path} deleted: {why}"
             for path, why in sorted(valid.left.items())
@@ -529,6 +557,20 @@ def publish(
     if written:
         _restore(project, written, report, clock)
     return Published(None, None, report)
+
+
+def _put_back(
+    project: Project, written: list[_Written], attempt: int, report: list[str]
+) -> None:
+    """Create again each file deleted since ``written[attempt]``, before the
+    next attempt reads the files and decides afresh, and take it out of
+    ``written``. One created again meanwhile is left as it is."""
+    for change in [c for c in written[attempt:] if c.etag is None and c.before]:
+        try:
+            project.save_file(change.path, change.before.content or "", None)
+        except FileChanged:
+            report.append(f"{change.path} was created again meanwhile: left as it is")
+        written.remove(change)
 
 
 def _restore(

@@ -722,6 +722,109 @@ def test_an_invalid_build_puts_back_the_drafted_file_it_deleted() -> None:
     assert GENERATED not in fake.files
 
 
+THEIRS_RETURNS = (
+    "knowledge:\n  datasets:\n    - name: sales_returns\n      source: ref('returns')\n"
+)
+
+
+def test_a_retry_after_a_412_sees_the_drafted_file_the_attempt_deleted() -> None:
+    gone = _drafted("sales_returns", "refund_total", "SUM(amount)")
+    fake = FakeSemanticProject(check=_undeclared, files={DRAFTED_GONE: gone})
+    # Someone saves the generated file between the read and the save.
+    fake.before_save = lambda _: fake.files.update({GENERATED: "# theirs\n"})
+
+    published = _publish(fake)
+
+    assert published.valid and DRAFTED_GONE not in fake.files
+    assert _writes(fake) == [
+        ("delete_file", DRAFTED_GONE),
+        ("save_file", GENERATED),
+        ("save_file", DRAFTED_GONE),
+        ("delete_file", DRAFTED_GONE),
+        ("save_file", GENERATED),
+    ]
+    assert (
+        f"drafted metric {DRAFTED_GONE} deleted: no file declares its dataset "
+        "sales_returns any more"
+    ) in published.report
+
+
+def test_a_drafted_file_whose_dataset_a_concurrent_change_declares_stays() -> None:
+    gone = _drafted("sales_returns", "refund_total", "SUM(amount)")
+    fake = FakeSemanticProject(check=_undeclared, files={DRAFTED_GONE: gone})
+    fake.before_save = lambda _: fake.files.update(
+        {GENERATED: "# theirs\n", "models/returns.yml": THEIRS_RETURNS}
+    )
+
+    published = _publish(fake)
+
+    assert published.valid and fake.files[DRAFTED_GONE] == gone
+    assert not any(line.startswith("drafted metric") for line in published.report)
+
+
+def test_a_retry_the_layer_refuses_leaves_the_drafted_file_where_it_was() -> None:
+    gone = _drafted("sales_returns", "refund_total", "SUM(amount)")
+    fake = FakeSemanticProject(check=_undeclared, files={DRAFTED_GONE: gone})
+    fake.before_save = lambda _: fake.files.update(
+        {GENERATED: "# theirs\n", "models/mine.yml": "knowledge: ["}
+    )
+
+    published = _publish(fake)
+
+    assert published.build is None
+    assert fake.files[DRAFTED_GONE] == gone
+    assert any("nothing published" in line for line in published.report)
+
+
+def test_a_save_that_fails_puts_back_the_drafted_file_and_raises() -> None:
+    gone = _drafted("sales_returns", "refund_total", "SUM(amount)")
+    fake = FakeSemanticProject(check=_undeclared, files={DRAFTED_GONE: gone})
+
+    def unavailable(_: str) -> None:
+        raise FakeSemanticLayerError(500, "the control plane is unavailable")
+
+    fake.before_save = unavailable
+
+    with pytest.raises(FakeSemanticLayerError):
+        _publish(fake)
+
+    assert fake.files[DRAFTED_GONE] == gone
+    assert GENERATED not in fake.files
+
+
+def _refusing(dataset: str):
+    """The layer of :func:`_undeclared`, which also refuses ``dataset``'s
+    feature group while the generated file declares it."""
+
+    def check(files: Mapping[str, str]) -> list[FakeIssue]:
+        issues = _undeclared(files)
+        knowledge = (yaml.safe_load(files.get(GENERATED) or "") or {}).get("knowledge")
+        names = {d.get("name") for d in (knowledge or {}).get("datasets") or []}
+        if dataset in names:
+            message = f"no feature group in wwi matches {dataset}"
+            issues.append(
+                FakeIssue("ERROR", "RELATION", message, GENERATED, f"dataset:{dataset}")
+            )
+        return issues
+
+    return check
+
+
+def test_a_drafted_metric_of_a_refused_dataset_is_deleted_with_the_layers_reason() -> (
+    None
+):
+    kept = _drafted(LINES, "line_total", "SUM(quantity)")
+    fake = FakeSemanticProject(check=_refusing(LINES), files={DRAFTED_KEPT: kept})
+
+    published = _publish(fake)
+
+    assert published.valid and DRAFTED_KEPT not in fake.files
+    assert (
+        f"drafted metric {DRAFTED_KEPT} deleted: the semantic layer refuses its "
+        f"dataset {LINES}: RELATION: no feature group in wwi matches {LINES}"
+    ) in published.report
+
+
 # ---------------------------------------------------------------------------
 # The system's semantic project
 # ---------------------------------------------------------------------------

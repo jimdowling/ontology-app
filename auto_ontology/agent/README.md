@@ -23,7 +23,7 @@ A member's token for the semantic layer (`X-Hopsworks-User-Token`) reaches the a
 2. The page posts again with `{"session": ...}` well within those 240 s, and when it is shown again. The app keeps the new token under the same session while that session is live and the member's, and under a new one otherwise, which it returns.
 3. A member holds at most 8 sessions, one per open chat page: a new one ends the one renewed least recently. Sessions live in the app process's memory only, which relies on Hopsworks running a Python app as one replica; a restarted app does not know them until each page renews.
 4. The page puts the session in each run's `state` under `ontology_session` (`app.py` `SESSION_STATE`), which the SDK does not record on the trace. The agent sends it on in `x-ontology-agent-session`.
-5. `server/authz.py` takes the agent's signature on `AGENT_PATHS` only, and only with a live session of the member it names; the route's queries then run with the token kept under it (`authz.member_token`). Without one the question is refused with 401 and `authz.NO_AGENT_TOKEN`, which the agent's reply shows; the page asks for a session again at once when a reply opens with its first words, so they change together with the page.
+5. `server/authz.py` takes the agent's signature on `AGENT_PATHS` only, and only with a live session of the member it names; the route's queries then run with the token kept under it (`authz.member_token`). When the session it carries is not live, expired or unknown to a restarted app, the question is refused with 401 and `authz.NO_AGENT_TOKEN`, which the agent's reply shows; a question with no session never reaches the app (see "Who can ask"). The page asks for a session again at once when a reply opens with the first words of `NO_AGENT_TOKEN`, which `only_on_the_chat_page` begins with too, so they change together with the page.
 
 ## Who can ask
 
@@ -33,7 +33,7 @@ Only the chat app's page has a session: it is the one client that reaches the ap
 |---|---|---|
 | The chat app's page (AG-UI `/v1/run`) | the member, and the session in the run's `state` | yes |
 | The Hopsworks agent panel (AG-UI through the deployment's proxy) | the member, and an empty `state` | no: ask on the Chat page |
-| `/v1/chat`, A2A | a member, and no session; A2A has no `state` | no: ask on the Chat page |
+| `/v1/chat`, A2A | a member or none (the SDK's subject is optional), and no session; A2A has no `state` | no: ask on the Chat page |
 | Evaluations (`/v1/chat` from the evaluation job) | a member, and no `state` | no: ask on the Chat page |
 
 A session for any of them needs a member's semantic-layer token on its way to the agent, which Hopsworks gives only to an app created with `semantic_access`, on that member's own requests.

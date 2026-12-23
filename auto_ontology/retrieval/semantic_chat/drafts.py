@@ -58,6 +58,7 @@ from auto_ontology.dal import schema as s
 from auto_ontology.hopsworks.semantic_bridge import (
     aggregate_of,
     aggregated,
+    canonical,
     valid_name,
     without_filter,
 )
@@ -661,12 +662,13 @@ class Confirmer:
         over. Each look reads the draft's dataset alone, and the whole
         catalog once that holds the metric."""
         dataset, _, metric = str(row["name"]).partition(".")
+        expr = _expr_of(row["definition"])
         started = self.clock.now()
         wait = _serving_wait(project)
         refused: str | None = None
         while True:
             try:
-                catalog = _holding(member, dataset, metric)
+                catalog = _holding(member, dataset, metric, expr)
             except Exception as error:
                 logger.warning("Could not read the served build", exc_info=True)
                 return _Served(
@@ -750,28 +752,47 @@ def _question_failed(
     return _Served(catalog.build_id, {"error": f"the question did not run: {error}"})
 
 
-def _serves(catalog: Catalog, dataset: str, metric: str) -> bool:
-    """Whether ``catalog`` holds the metric ``metric`` of ``dataset``."""
+def _expr_of(definition: str) -> str | None:
+    """The expression of the calculation a draft's definition file adds;
+    ``None`` when it holds none."""
+    try:
+        knowledge = (yaml.safe_load(definition) or {}).get("knowledge") or {}
+        return str(knowledge["datasets"][0]["calculations"][0]["expr"])
+    except (yaml.YAMLError, AttributeError, KeyError, IndexError, TypeError):
+        return None
+
+
+def _serves(catalog: Catalog, dataset: str, metric: str, expr: str | None) -> bool:
+    """Whether ``catalog`` holds the metric ``metric`` of ``dataset`` with
+    the expression ``expr``, when the catalog and ``expr`` both give one: a
+    build compiled before the draft may hold another metric of the name,
+    one removed and then drafted again."""
     table = catalog.table(dataset)
     found = table.field(metric) if table is not None else None
-    return found is not None and found.kind == METRIC
+    if found is None or found.kind != METRIC:
+        return False
+    return (
+        expr is None or found.expr is None or canonical(found.expr) == canonical(expr)
+    )
 
 
-def _holding(member: Project, dataset: str, metric: str) -> Catalog | None:
+def _holding(
+    member: Project, dataset: str, metric: str, expr: str | None
+) -> Catalog | None:
     """The catalog the gateway gives ``member`` when it holds the metric
-    ``metric`` of ``dataset``, else ``None``; read whole only once
-    ``dataset`` alone holds it. Raises what the client raises, but for a
-    build without ``dataset`` (404)."""
+    ``metric`` of ``dataset`` with the expression ``expr`` (:func:`_serves`),
+    else ``None``; read whole only once ``dataset`` alone holds it. Raises
+    what the client raises, but for a build without ``dataset`` (404)."""
     try:
         alone = member.catalog(table=dataset)
     except Exception as error:
         if status_of(error) == _NOT_FOUND:
             return None
         raise
-    if not _serves(alone, dataset, metric):
+    if not _serves(alone, dataset, metric, expr):
         return None
     catalog = member.catalog()
-    return catalog if _serves(catalog, dataset, metric) else None
+    return catalog if _serves(catalog, dataset, metric, expr) else None
 
 
 def _serving_wait(project: Project) -> float:

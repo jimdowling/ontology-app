@@ -1382,6 +1382,35 @@ def test_a_confirmed_draft_waits_for_its_askers_build_not_the_apps(
     assert confirmed.answer["semantic_query"]["build"] == fake.current_build_id
 
 
+def test_a_served_build_with_another_metric_of_the_name_is_waited_out(
+    offered: tuple[FakeSemanticProject, dict[str, Any]],
+) -> None:
+    """The metric was removed and drafted again: the build the asker is still
+    served holds the old definition, which does not complete the draft."""
+    fake, view = offered
+    fake.files[PATH] = drafts.render(draft(expr="SUM(stock_on_hand)"))
+    older = fake.compile().id
+    del fake.files[PATH]
+    fake.sessions = {TOKEN: older}
+    clock = FakeClock()
+    sleep = clock._sleep
+
+    def moved_on(seconds: float) -> None:
+        sleep(seconds)
+        fake.sessions.clear()
+
+    clock.sleep = moved_on
+
+    confirmed = _confirmer(fake, clock=clock).confirm(
+        view["id"], view["hash"], ASKER, TOKEN
+    )
+
+    assert clock.slept == [drafts.POLL_SECONDS]
+    assert confirmed.answer is not None
+    assert confirmed.answer["semantic_query"]["build"] == fake.current_build_id
+    assert fake.current_build_id != older
+
+
 def test_a_build_not_served_in_time_leaves_the_draft_pending(
     offered: tuple[FakeSemanticProject, dict[str, Any]],
 ) -> None:

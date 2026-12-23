@@ -755,26 +755,58 @@ def _head(offer: Offer) -> str:
     return "\n".join(lines).strip()
 
 
-def _listed(title: str, items: Sequence[str], noun: str) -> Callable[[int], str]:
-    """A part of ``title`` and ``items``, as long as a budget lets it be:
-    the items that fit, in order, then how many were left out."""
+def _listed(
+    title: str,
+    items: Sequence[str],
+    noun: str,
+    cut: Callable[[str, int], str | None] | None = None,
+) -> Callable[[int], str]:
+    """A part of ``title`` and ``items``, as long as a budget lets it be.
+    With ``cut``, which shortens an item to at most a length or gives
+    ``None``, each item is given an equal share of the budget and what the
+    items that need less leave (:func:`_shared`), and cut to it; without, the
+    items that fit, in order. Then how many were left out."""
 
     def within(budget: int) -> str:
         whole = "\n".join([title, *items])
         if len(whole) <= budget:
             return whole
+        room = budget - len(title) - _LEFT_OUT_CHARS
         kept = [title]
-        used = len(title)
-        for item in items:
-            if used + 1 + len(item) > budget - _LEFT_OUT_CHARS:
-                break
-            kept.append(item)
-            used += 1 + len(item)
+        if cut is not None:
+            shares = _shared([len(item) + 1 for item in items], max(room, 0))
+            for item, share in zip(items, shares, strict=True):
+                fitted = item if len(item) < share else cut(item, share - 1)
+                if fitted is not None:
+                    kept.append(fitted)
+        else:
+            used = 0
+            for item in items:
+                if used + 1 + len(item) <= room:
+                    kept.append(item)
+                    used += 1 + len(item)
         left = len(items) - (len(kept) - 1)
-        kept.append(f"({plural(left, noun)} more left out for length)")
+        if left:
+            kept.append(f"({plural(left, noun)} more left out for length)")
         return "\n".join(kept)
 
     return within
+
+
+def _cut_columns(text: str, limit: int) -> str | None:
+    """A dataset's line (:func:`_table_text`) with the first columns that fit
+    in ``limit`` characters and how many were left out; ``None`` when not
+    even its name does."""
+    head, _, rest = text.partition(": ")
+    columns = rest.split("; ") if rest else []
+    fitted = None
+    for count in range(len(columns)):
+        left = f"({len(columns) - count} more columns left out for length)"
+        line = f"{head}: {'; '.join([*columns[:count], left])}"
+        if len(line) > limit:
+            break
+        fitted = line
+    return fitted
 
 
 _TABLES = (
@@ -877,7 +909,10 @@ def _parts(offer: Offer) -> list[tuple[str, Part]]:
     tables = [text for text in map(_table_text, offer.tables) if text]
     if tables:
         found.append(
-            ("datasets", _listed("Datasets and their columns:", tables, "dataset"))
+            (
+                "datasets",
+                _listed("Datasets and their columns:", tables, "dataset", _cut_columns),
+            )
         )
     if offer.terms:
         terms = [_term_line(term) for term in offer.terms]

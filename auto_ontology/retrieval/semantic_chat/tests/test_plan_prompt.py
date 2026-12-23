@@ -149,6 +149,27 @@ def test_a_table_cut_to_its_share_lists_the_fields_the_question_reaches_first() 
     assert listed[1] == "fact0_col_0"
 
 
+def test_wide_described_datasets_are_each_listed_with_the_columns_that_fit() -> None:
+    catalog = _star(facts=1, dims=1, columns=3, subdims=1)
+    described = {"data_type": "varchar", "description": "What it holds, in words. " * 4}
+    tables = [
+        {
+            "semantic_model": f"fact{n}",
+            "columns": [{"name": f"c{i}", **described} for i in range(60)],
+        }
+        for n in range(8)
+    ]
+
+    text = _text(_offer(catalog, tables=tables))
+
+    assert len(text) <= plan.PROMPT_LIMIT
+    listed = text.partition("Datasets and their columns:")[2].splitlines()
+    for n in range(8):
+        line = next(line for line in listed if line.startswith(f"- fact{n}: "))
+        assert line.startswith(f"- fact{n}: c0 (varchar): What it holds")
+        assert line.endswith("more columns left out for length)")
+
+
 def test_a_message_that_fits_leaves_nothing_out() -> None:
     catalog = _star(facts=1, dims=1, columns=3, subdims=1)
     text = _text(_offer(catalog, documents=_documents(2)))
