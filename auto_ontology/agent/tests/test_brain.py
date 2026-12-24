@@ -41,6 +41,7 @@ from auto_ontology.agent.sources import (
 )
 
 MESSAGE = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+SESSION = "s3ss10n-of-the-scientists-page"
 
 
 class _Model(BaseChatModel):
@@ -106,11 +107,13 @@ class _App:
     def __init__(self, **routes: Any) -> None:
         self.routes = routes
         self.sent: list[tuple[str, Any]] = []
+        self.sessions: list[str | None] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         name = request.url.path.removeprefix("/api/").replace("/", "_")
         body = json.loads(request.content) if request.content else None
         self.sent.append((name.replace("-", "_"), body))
+        self.sessions.append(request.headers.get(link.SESSION_HEADER))
         found = self.routes[name.replace("-", "_")]
         return found.pop(0) if isinstance(found, list) else found
 
@@ -154,6 +157,7 @@ def ask(tmp_path: Path) -> Callable[..., tuple[list[str], turns.Reply]]:
                     question,
                     member="sara",
                     thread="t-1",
+                    session=SESSION,
                     steps=_Steps(),
                     show=_show,
                     **more,
@@ -246,6 +250,36 @@ def test_a_question_about_the_data_is_planned_by_the_app_and_links_its_answer(
     )
 
 
+def test_every_tool_asks_the_app_with_the_session_of_the_question(ask) -> None:
+    app = _App(
+        agent_semantic=[
+            httpx.Response(200, json={"metrics": [{"name": "orders.order_count"}]}),
+            httpx.Response(
+                200, json={"metrics": ["orders.order_count"], "rows": [{"n": 12}]}
+            ),
+        ],
+        chat_completions=_planned(response="12 orders."),
+    )
+    sql = "SELECT AGG(order_count) AS n FROM orders"
+    script = [
+        _calls(("list_metrics", {})),
+        _calls(("query_semantic_layer", {"sql": sql})),
+        _calls(("ask_data", {"question": "How many orders?"})),
+        AIMessage("12 orders."),
+    ]
+
+    _, reply = ask(script, app, "How many orders?")
+
+    assert [name for name, _ in app.sent] == [
+        "agent_semantic",
+        "agent_semantic",
+        "chat_completions",
+    ]
+    assert app.sent[1][1] == {"read": "rows", "sql": sql, "limit": 200}
+    assert app.sessions == [SESSION] * 3
+    assert "From your data (orders.order_count) and the ontology." in reply.text
+
+
 def test_a_figure_no_tool_gave_is_named(ask) -> None:
     app = _App(
         graph_query=httpx.Response(
@@ -312,7 +346,7 @@ def test_a_change_the_agent_makes_is_listed_after_the_answer(ask) -> None:
 def test_the_change_tool_tells_the_fields_of_each_operation(tmp_path: Path) -> None:
     (change,) = [
         tool
-        for tool in tools.build(Engine(tmp_path), "sara", Sources(), plan=None)
+        for tool in tools.build(Engine(tmp_path), "sara", SESSION, Sources(), plan=None)
         if tool.name == "change_ontology"
     ]
 
@@ -448,7 +482,7 @@ def test_who_may_chat_is_asked_of_the_app(tmp_path: Path) -> None:
 
     def may(answer: httpx.Response) -> bool:
         engine = Engine(tmp_path, transport=httpx.MockTransport(_App(me=answer)))
-        return asyncio.run(engine.may_chat("olle"))
+        return asyncio.run(engine.may_chat("olle", SESSION))
 
     assert may(httpx.Response(200, json={"permissions": ["chat:use"]}))
     assert not may(httpx.Response(200, json={"permissions": ["catalog:read"]}))
@@ -538,6 +572,7 @@ def test_a_turn_reads_the_newest_copys_context_and_views(tmp_path: Path, ask) ->
                 "What is a backorder?",
                 member="sara",
                 thread="t-1",
+                session=SESSION,
                 steps=_Steps(),
                 show=_show,
             )
@@ -611,6 +646,7 @@ def test_a_turn_reads_a_hops_skill_and_writes_none(
                 "Which tables are there?",
                 member="sara",
                 thread="t-1",
+                session=SESSION,
                 steps=_Steps(),
                 show=_show,
             )
@@ -646,6 +682,7 @@ def test_an_answer_with_policies_in_the_prompt_and_no_tool_says_so(
                 "May I refund 700?",
                 member="sara",
                 thread="t-1",
+                session=SESSION,
                 steps=_Steps(),
                 show=_show,
             )
@@ -744,20 +781,20 @@ def test_changes_in_two_generations_say_each_ones() -> None:
     assert sources.changes() == ["*Changed in the ontology: A (generation 7); B.*"]
 
 
-@pytest.mark.parametrize(
-    ("found", "rows"),
-    [
-        ("order_count\n1204\n", True),
-        ("metric_time__month,order_count\n2025-03,14\n", True),
-        ("The query was refused: no metric order_count. Call list_metrics.", False),
-    ],
-)
-def test_only_rows_of_the_semantic_layer_are_data(found: str, rows: bool) -> None:
+def test_a_query_of_the_semantic_layer_is_data_with_the_metrics_it_read() -> None:
     sources = Sources()
-    sources.called("query_metrics", {"metrics": ["order_count"]}, found)
+    found = {"metrics": ["sales_orders.order_count"], "columns": [], "rows": []}
+    sources.called("query_semantic_layer", {"sql": "SELECT 1"}, json.dumps(found))
 
-    assert sources.data is rows
-    assert (sources.metrics == ["order_count"]) is rows
+    assert sources.label() == "From your data (sales_orders.order_count)."
+
+
+def test_a_planned_answers_metrics_are_named_with_their_table() -> None:
+    sources = Sources()
+    kept = {"kind": "metric_query", "table": "orders", "metrics": ["order_count"]}
+    sources.planned(kept, [], "14 orders.")
+
+    assert sources.metrics == ["orders.order_count"]
 
 
 @pytest.mark.parametrize("kind", ["no_metric_fits", "no_dimension", "no_earlier_turn"])
@@ -853,6 +890,7 @@ def test_a_turn_whose_policies_cannot_be_read_is_not_answered(
                 "May I refund 700?",
                 member="sara",
                 thread="t-1",
+                session=SESSION,
                 steps=_Steps(),
                 show=_show,
             )
@@ -887,6 +925,7 @@ def test_a_slow_reader_past_the_turns_time_is_not_cancelled(
             "Q?",
             member="sara",
             thread="t-1",
+            session=SESSION,
             steps=_Steps(),
             show=_show,
         ):

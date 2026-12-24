@@ -59,6 +59,8 @@ EXTRA: dict[str, list[str]] = {
     "GET /api/context/review": ["catalog:edit"],
     # What a command's Apply writes, which the chat agent writes for a member.
     "POST /api/agent/operations": ["catalog:edit"],
+    # What the chat agent reads of the semantic layer, with the member's token.
+    "POST /api/agent/semantic": ["chat:use"],
     "POST /api/commands/cancel": ["catalog:edit"],
     "POST /api/commands/stop": ["catalog:edit"],
     # A member's own commands only: the routes read and clear the caller's.
@@ -67,6 +69,8 @@ EXTRA: dict[str, list[str]] = {
     "GET /api/custom-analyses/suggestions": ["chat:use"],
     # Whether the app serves the chat of the system's agent deployment.
     "GET /api/agent-chat": ["chat:use"],
+    # Keeps the caller's member token for the questions the agent asks.
+    "POST /api/agent-chat/turn": ["chat:use"],
     "POST /api/custom-analyses/{}/run": ["chat:use"],
     "POST /api/custom-analyses/{}/certify": ["analysis:manage"],
     "POST /api/custom-analyses/{}/reject": ["analysis:manage"],

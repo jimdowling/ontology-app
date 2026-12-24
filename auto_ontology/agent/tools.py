@@ -33,9 +33,14 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
 
-def build(chat: Engine, member: str, sources: Sources, *, plan: Plan) -> list[BaseTool]:
-    """The tools of a turn of ``member``, recording in ``sources`` what the
-    planner's answers drew on."""
+def build(
+    chat: Engine, member: str, session: str, sources: Sources, *, plan: Plan
+) -> list[BaseTool]:
+    """The tools of a turn ``member`` asked with ``session``, recording in
+    ``sources`` what the planner's answers drew on.
+
+    The semantic layer's are the app's and not the agent SDK's, which read as
+    the user the deployment runs as: the app asks with the member's token."""
     # The app takes one question of a conversation at a time.
     asking = asyncio.Lock()
 
@@ -51,6 +56,7 @@ def build(chat: Engine, member: str, sources: Sources, *, plan: Plan) -> list[Ba
                 method,
                 path,
                 member=member,
+                session=session,
                 body=body,
                 params=params,
                 changes=changes,
@@ -73,7 +79,16 @@ def build(chat: Engine, member: str, sources: Sources, *, plan: Plan) -> list[Ba
             "answer": text,
             **{
                 key: kept[key]
-                for key in ("kind", "metrics", "group_by", "sql", "draft", "state")
+                for key in (
+                    "kind",
+                    "table",
+                    "metrics",
+                    "group_by",
+                    "statement",
+                    "sql",
+                    "draft",
+                    "state",
+                )
                 if key in kept
             },
         }
@@ -124,6 +139,18 @@ def build(chat: Engine, member: str, sources: Sources, *, plan: Plan) -> list[Ba
         )
         return _json(found)
 
+    async def semantic(**asked: Any) -> str:
+        return _json(await call("POST", "/api/agent/semantic", asked))
+
+    async def list_metrics() -> str:
+        return await semantic(read="metrics")
+
+    async def get_semantic_catalog(table: str) -> str:
+        return await semantic(read="table", table=table)
+
+    async def query_semantic_layer(sql: str, limit: int = _LIMIT) -> str:
+        return await semantic(read="rows", sql=sql, limit=limit)
+
     # Imported here: the operations' models load the model settings, which
     # Brain.load sets before the first turn.
     from auto_ontology.server.agent_operations.router import AgentOperations as Change
@@ -153,6 +180,29 @@ def build(chat: Engine, member: str, sources: Sources, *, plan: Plan) -> list[Ba
             "otherwise ask one complete question, naming the period and "
             "filters. Copy a citation mark such as [1] from its answer with "
             "what it cites, and never write one that its answer does not have.",
+        ),
+        tool(
+            list_metrics,
+            "List the metrics of the semantic layer: each one's name, "
+            "<table>.<metric>, its label and description, and what a query "
+            "of it must group by.",
+        ),
+        tool(
+            get_semantic_catalog,
+            "List what a query of one table of the semantic layer can read: "
+            "its metrics, and the fields it can select, group and filter by, "
+            "a related table's by its path, as customer.country.",
+        ),
+        tool(
+            query_semantic_layer,
+            "Run one MetricFlow SQL statement and return its rows, those the "
+            "member may read. It is SQL over one table of "
+            "get_semantic_catalog: read a metric with AGG(<metric>) and a "
+            "related table's field by its path, with no JOIN, as SELECT "
+            "customer.country, DATE_TRUNC('month', ordered_at) AS month, "
+            "AGG(revenue) AS revenue FROM orders GROUP BY 1, 2 ORDER BY 3 "
+            "DESC LIMIT 20. ask_data comes first: its answer is kept for the "
+            "member to open.",
         ),
         tool(
             cypher,

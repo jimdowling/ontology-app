@@ -19,6 +19,7 @@ from auto_ontology.dal import context as context_dal
 from auto_ontology.hopsworks import identity
 from auto_ontology.server import authz, graph_binding
 from auto_ontology.server.agent_chat import service as agent_chat
+from auto_ontology.server.agent_chat import turns
 from auto_ontology.server.context import router as context_routes
 from auto_ontology.server.entities.tests.test_router import KEY, _signed
 from auto_ontology.store import context, cypher, history, outline, project_copy
@@ -32,6 +33,12 @@ SKILL = (
     "---\nname: month-end\ndescription: Questions about the month-end close.\n"
     "---\nUse the fiscal calendar.\n"
 )
+
+
+def _by_agent(who: str) -> dict[str, str]:
+    """The headers of the agent's request for ``who``, whose page is live."""
+    session = turns.keep(who, f"token-of-{who}")
+    return {**link.sign(who, AGENT_KEY), link.SESSION_HEADER: session}
 
 
 @pytest.fixture
@@ -59,7 +66,7 @@ def client(app_graph: AppGraph, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 def _write(
     client: TestClient, who: str, path: str, body: str, agent: bool = False
 ) -> Any:
-    headers = link.sign(who, AGENT_KEY) if agent else _signed(who)
+    headers = _by_agent(who) if agent else _signed(who)
     return client.post(
         "/api/context/file", json={"path": path, "body": body}, headers=headers
     )
@@ -80,7 +87,7 @@ def test_a_file_written_is_listed_read_and_deleted(client: TestClient) -> None:
     read = client.get(
         "/api/context/file",
         params={"path": "guides/returns.md"},
-        headers=link.sign(READER, AGENT_KEY),
+        headers=_by_agent(READER),
     )
     assert read.json()["data"]["body"] == "Returns, again."
     assert read.json()["data"]["modified_by"] == EDITOR
@@ -88,7 +95,7 @@ def test_a_file_written_is_listed_read_and_deleted(client: TestClient) -> None:
     deleted = client.delete(
         "/api/context/file",
         params={"path": "guides/returns.md"},
-        headers=link.sign(EDITOR, AGENT_KEY),
+        headers=_by_agent(EDITOR),
     )
     assert deleted.status_code == 200, deleted.text
     gone = client.get(

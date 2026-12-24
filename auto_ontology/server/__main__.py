@@ -64,6 +64,9 @@ from auto_ontology.server.terms.router import router as terms_router  # noqa: E4
 from auto_ontology.server.agent_operations.router import (  # noqa: E402
     router as agent_operations_router,
 )
+from auto_ontology.server.agent_semantic.router import (  # noqa: E402
+    router as agent_semantic_router,
+)
 from auto_ontology.server.commands.router import router as commands_router  # noqa: E402
 from auto_ontology.server.context.router import router as context_router  # noqa: E402
 from auto_ontology.server.documents.router import router as documents_router  # noqa: E402
@@ -183,6 +186,7 @@ def create_app() -> FastAPI:
     app.include_router(graph_router, prefix="/api", tags=["graph"])
     app.include_router(commands_router, prefix="/api", tags=["commands"])
     app.include_router(agent_operations_router, prefix="/api", tags=["chat"])
+    app.include_router(agent_semantic_router, prefix="/api", tags=["chat"])
     app.include_router(context_router, prefix="/api", tags=["context"])
     app.include_router(ui.router, prefix="/api", tags=["ui"])
 

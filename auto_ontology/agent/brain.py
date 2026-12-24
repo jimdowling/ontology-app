@@ -6,8 +6,7 @@
 :class:`Brain` runs a turn as a deepagents agent on the system's strong
 model, ``llm`` in ``ontology.yaml``: the project's default model on the LLM
 gateway unless the factory picked another. It has the tools of
-:mod:`.tools`, the semantic layer's, and a shell and files in a directory of
-the conversation's own. The shell runs in the agent's pod as the app's
+:mod:`.tools`, and a shell and files in a directory of the conversation's own. The shell runs in the agent's pod as the app's
 identity, with no sandbox.
 
 The newest project copy's Markdown (:mod:`auto_ontology.store.outline`) is
@@ -90,8 +89,8 @@ that a tool did not give you.
 are, and hops fg info, features and preview with a name for what one holds.
 - cypher or search_ontology for definitions, how items relate, processes and \
 business rules.
-- the semantic layer's tools to see which metrics and dimensions exist, and \
-for a figure only when ask_data gave none.
+- list_metrics and get_semantic_catalog to see which metrics and fields \
+exist, and query_semantic_layer for a figure only when ask_data gave none.
 - /views/ for the ontology as Markdown (start at /views/index.md), \
 /context/ for its skills, policies and guides, and /hops-skills/ for the \
 hops- skills of working in Hopsworks: all read only. The file tools take these \
@@ -294,14 +293,10 @@ class NoInstructions(Exception):
 
 
 class Brain:
-    """The harness on ``model``. ``tools`` are those every turn has, beside
-    the turn's own."""
+    """The harness on ``model``."""
 
-    def __init__(
-        self, model: Any, *, tools: Sequence[Any] = (), copies: Path | None = None
-    ) -> None:
+    def __init__(self, model: Any, *, copies: Path | None = None) -> None:
         self._model = model
-        self._tools = list(tools)
         self._copies = copies
 
     @classmethod
@@ -317,17 +312,8 @@ class Brain:
         # After configure: the module reads the model's settings as it loads.
         from auto_ontology.utils.llm_invoke import get_llm_client
 
-        tools: list[Any] = []
-        if system.semantic_project is not None:
-            from hopsworks_agents.protocol import semantic_tools
-
-            tools = semantic_tools("langgraph", system.semantic_project.name)
         logger.info("The agent answers with %s", chosen["llm"]["model"])
-        return cls(
-            get_llm_client(),
-            tools=tools,
-            copies=ontology_store.project_copy_root(system),
-        )
+        return cls(get_llm_client(), copies=ontology_store.project_copy_root(system))
 
     def _instructions(self) -> tuple[Path | None, str, str]:
         """The newest project copy, with its ``AGENTS.md`` and its policies
@@ -399,7 +385,7 @@ class Brain:
             skills += hops_skill_sources(packaged)
         return create_deep_agent(
             self._model,
-            [*tools, *self._tools],
+            list(tools),
             system_prompt="\n\n".join(
                 filter(None, [prompt, instructions, rules, about])
             ),

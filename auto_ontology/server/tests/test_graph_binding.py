@@ -43,6 +43,8 @@ _ALIAS_DECISION = (
 )
 EXCEPTIONS: dict[str, str] = {
     "GET /api/agent-chat": "whether this process runs the agent's chat server",
+    "POST /api/agent-chat/turn": "the member tokens this process keeps in memory",
+    "POST /api/agent/semantic": "reads the semantic layer only",
     "GET /api/analytics": "reads the chat files only",
     "GET /api/ui/messages": "the UI's catalog, read as the app started",
     "GET /api/chat/watch": "the chat runs this process holds",

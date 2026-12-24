@@ -56,18 +56,10 @@ _ONTOLOGY_KINDS = frozenset({"graph", "information"})
 #: Those that say the semantic layer has no answer to the question.
 _UNANSWERED_KINDS = frozenset({"no_metric_fits", "no_dimension", "no_earlier_turn"})
 
-#: The semantic layer's tools that read rows of the data.
-_QUERIES = frozenset({"query_metrics", "query_saved_query", "get_dimension_values"})
+#: The semantic layer's tool that reads rows of the data.
+_QUERY = "query_semantic_layer"
 _DEFINITIONS = frozenset(
-    {
-        "cypher",
-        "search_ontology",
-        "list_metrics",
-        "get_dimensions",
-        "get_entities",
-        "list_saved_queries",
-        "get_metrics_compiled_sql",
-    }
+    {"cypher", "search_ontology", "list_metrics", "get_semantic_catalog"}
 )
 _FILES = frozenset({"read_file", "grep", "glob", "ls"})
 _CHANGES = frozenset({"change_ontology", "write_context", "delete_context"})
@@ -95,20 +87,18 @@ _OPEN_MARKS = re.compile(r" ?(?:\[\d+\])*(?:\[\d*)?$")
 _SMALL = 10
 
 
-def _rows(found: str) -> bool:
-    """Whether a semantic layer tool's answer is rows, CSV under a header of
-    names, and not the sentence it answers a refusal with."""
-    header = found.strip().split("\n", 1)[0]
-    names = [name.strip() for name in header.split(",")]
-    return bool(header) and all(
-        name and not any(char.isspace() for char in name) for name in names
-    )
-
-
 def unsigned(text: str) -> str:
     """An earlier answer of the agent without what was written after it, which
     the model would otherwise write too."""
     return _SIGNATURE.sub("", text)
+
+
+def _queried(found: str) -> Any:
+    """The metrics the app says the statement of a query's answer reads."""
+    try:
+        return json.loads(found).get("metrics")
+    except (ValueError, AttributeError):
+        return None
 
 
 def _names(value: Any) -> list[str]:
@@ -195,7 +185,11 @@ class Sources:
         self.data |= kind in _DATA_KINDS
         self.ontology |= kind in _ONTOLOGY_KINDS
         self.unanswered = kind in _UNANSWERED_KINDS
-        self._measure(answer.get("metrics"))
+        table = answer.get("table")
+        self._measure(
+            f"{table}.{metric}" if table and "." not in metric else metric
+            for metric in _names(answer.get("metrics"))
+        )
         first = len(self.citations)
         numbers = {c["number"]: first + i for i, c in enumerate(citations, start=1)}
         self.citations += [{**c, "number": numbers[c["number"]]} for c in citations]
@@ -210,10 +204,9 @@ class Sources:
         if tool in _CHANGES:
             self.ontology = True
             self._changed(found)
-        elif tool in _QUERIES:
-            if _rows(found):
-                self.data = True
-                self._measure(given.get("metrics"))
+        elif tool == _QUERY:
+            self.data = True
+            self._measure(_queried(found))
         elif tool in _DEFINITIONS:
             self.ontology = True
         elif tool == "execute":

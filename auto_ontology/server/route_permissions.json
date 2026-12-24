@@ -253,8 +253,14 @@
   "POST /api/acronyms": [
     "acronym:create"
   ],
+  "POST /api/agent-chat/turn": [
+    "chat:use"
+  ],
   "POST /api/agent/operations": [
     "catalog:edit"
+  ],
+  "POST /api/agent/semantic": [
+    "chat:use"
   ],
   "POST /api/chat/cancel": [
     "conversation:write"

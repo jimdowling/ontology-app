@@ -25,6 +25,7 @@ from auto_ontology.graph import reader
 from auto_ontology.hopsworks import identity
 from auto_ontology.server import authz, graph_binding
 from auto_ontology.server.agent_chat import service as agent_chat
+from auto_ontology.server.agent_chat import turns
 from auto_ontology.server.entities.tests.test_router import KEY, _signed
 from auto_ontology.server.graph import query
 from auto_ontology.server.graph import router as graph
@@ -1075,6 +1076,12 @@ def test_the_app_owner_is_the_member_whose_home_the_app_names(
     assert identity.app_owner() is None
 
 
+def _by_agent(who: str, key: str) -> dict[str, str]:
+    """The headers of the agent's request for ``who``, whose page is live."""
+    session = turns.keep(who, f"token-of-{who}")
+    return {**link.sign(who, key), link.SESSION_HEADER: session}
+
+
 def test_the_chat_agent_reads_the_served_graph_for_whoever_may_chat(
     app: FastAPI, copied: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1088,7 +1095,7 @@ def test_the_chat_agent_reads_the_served_graph_for_whoever_may_chat(
         return client.post(
             "/api/graph/query",
             json={"query": COUNT_RULES, **body},
-            headers=link.sign(who, key),
+            headers=_by_agent(who, key),
         )
 
     read = asked(SARA)
@@ -1101,10 +1108,17 @@ def test_the_chat_agent_reads_the_served_graph_for_whoever_may_chat(
     assert "cypher:query" in refused.json()["detail"]
     assert asked("stranger").status_code == 403
 
+    no_session = client.post(
+        "/api/graph/query",
+        json={"query": COUNT_RULES},
+        headers=link.sign(SARA, key),
+    )
+    assert no_session.status_code == 401
+
     forged = client.post(
         "/api/graph/query",
         json={"query": COUNT_RULES},
-        headers=link.sign(SARA, "cd" * 32),
+        headers=_by_agent(SARA, "cd" * 32),
     )
     assert forged.status_code == 401
 
@@ -1117,5 +1131,5 @@ def test_the_chat_agents_signature_opens_no_other_graph_route(
     client = TestClient(app)
 
     for method, path in (("GET", "/api/graph/stores"), ("POST", "/api/graph/restore")):
-        refused = client.request(method, path, headers=link.sign(ANNA, key))
+        refused = client.request(method, path, headers=_by_agent(ANNA, key))
         assert refused.status_code == 401, (path, refused.text)

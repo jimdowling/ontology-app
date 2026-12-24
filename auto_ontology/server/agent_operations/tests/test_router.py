@@ -20,6 +20,7 @@ from auto_ontology.dal import settings as settings_dal
 from auto_ontology.hopsworks import identity
 from auto_ontology.server import authz, graph_binding
 from auto_ontology.server.agent_chat import service as agent_chat
+from auto_ontology.server.agent_chat import turns
 from auto_ontology.server.agent_operations import router as operations
 from auto_ontology.documents.model import document_id
 from auto_ontology.server.commands.tests import desk
@@ -31,6 +32,12 @@ from auto_ontology.vectors import render
 
 AGENT_KEY = "ab" * 32
 OWNER, EDITOR, READER = "ann", "sara", "olle"
+
+
+def _by_agent(who: str) -> dict[str, str]:
+    """The headers of the agent's request for ``who``, whose page is live."""
+    session = turns.keep(who, f"token-of-{who}")
+    return {**link.sign(who, AGENT_KEY), link.SESSION_HEADER: session}
 
 
 @pytest.fixture
@@ -64,7 +71,7 @@ def _changed(client: TestClient, who: str = EDITOR, **body: Any) -> Any:
     return client.post(
         "/api/agent/operations",
         json={"reason": "the member asked", **body},
-        headers=link.sign(who, AGENT_KEY),
+        headers=_by_agent(who),
     )
 
 

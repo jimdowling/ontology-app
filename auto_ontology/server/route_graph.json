@@ -87,6 +87,8 @@
   "PATCH /api/terms/{}/column-attributes/{}": "write",
   "POST /api/acronyms": "write",
   "POST /api/agent/operations": "manual",
+  "POST /api/agent/semantic": "none",
+  "POST /api/agent-chat/turn": "none",
   "POST /api/chat/cancel": "none",
   "POST /api/chat/completions": "read",
   "POST /api/commands/apply": "manual",

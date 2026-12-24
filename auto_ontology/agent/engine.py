@@ -3,7 +3,8 @@
 
 """The app, asked by the agent for a member.
 
-Every request is signed for the member (:mod:`.link`). :meth:`Engine.call`
+Every request is signed for the member (:mod:`.link`) and carries the session
+the member's chat page sent with the question. :meth:`Engine.call`
 is one of the app's JSON routes. One question to the app's chat is one
 ``POST /api/chat/completions``; the reply is the app's server-sent events,
 read here into the dicts the app's own page reads. The conversation is the app's:
@@ -103,15 +104,18 @@ class Engine:
         address = link.read_address(self._system)
         return address.public if address else None
 
-    def _client(self, member: str) -> httpx.AsyncClient:
+    def _client(self, member: str, session: str | None) -> httpx.AsyncClient:
         # Read at every question: the app writes both when it starts.
         key = link.read_key(self._system)
         address = link.read_address(self._system)
         if key is None or address is None:
             raise EngineError(_NO_LINK)
+        headers = link.sign(member, key)
+        if session:
+            headers[link.SESSION_HEADER] = session
         return httpx.AsyncClient(
             base_url=address.internal,
-            headers=link.sign(member, key),
+            headers=headers,
             timeout=httpx.Timeout(10.0, read=_IDLE_SECONDS),
             transport=self._transport,
             trust_env=False,
@@ -123,6 +127,7 @@ class Engine:
         path: str,
         *,
         member: str,
+        session: str,
         body: Any = None,
         params: dict[str, str] | None = None,
         changes: bool = False,
@@ -132,7 +137,7 @@ class Engine:
         is for a route that writes: one the app was sent and did not answer
         may have been carried out, which the error then says."""
         seconds = WRITE_SECONDS if changes else _CALL_SECONDS
-        async with self._client(member) as client:
+        async with self._client(member, session) as client:
             try:
                 response = await client.request(
                     method, path, json=body, params=params, timeout=seconds
@@ -150,23 +155,31 @@ class Engine:
         except ValueError as error:
             raise EngineError(_MAY_BE_DONE if changes else _NO_REPLY) from error
 
-    async def may_chat(self, member: str) -> bool:
+    async def may_chat(self, member: str, session: str) -> bool:
         """Whether the app lets ``member`` chat. Raises :class:`EngineError`
-        when it cannot be asked or does not know the member."""
-        found = await self.call("GET", "/api/me", member=member)
+        when it cannot be asked, does not know the member, or keeps no live
+        ``session`` of theirs."""
+        found = await self.call("GET", "/api/me", member=member, session=session)
         return CHAT in (found.get("permissions") or ())
 
     async def ask(
-        self, question: str, *, member: str, conversation: uuid.UUID
+        self,
+        question: str,
+        *,
+        member: str,
+        conversation: uuid.UUID,
+        session: str | None,
     ) -> AsyncIterator[dict[str, Any]]:
         """The app's events for ``question`` in ``conversation``, as it sends
-        them, until it says it is done.
+        them, until it says it is done. ``session`` is the one the member's
+        chat page sent with the question; the app refuses a question without
+        a live one of the member's.
 
         Raises :class:`EngineError` when the app is not reached, refuses the
         question before it streams, or sends nothing for
         :data:`_IDLE_SECONDS`.
         """
-        async with self._client(member) as client:
+        async with self._client(member, session) as client:
             try:
                 async with client.stream(
                     "POST",
@@ -194,11 +207,13 @@ class Engine:
             except httpx.HTTPError as error:
                 raise EngineError(_NOT_RUNNING) from error
 
-    async def stop(self, *, member: str, conversation: uuid.UUID) -> bool:
-        """Stop ``member``'s question in flight in ``conversation``; whether
-        the app stopped one."""
+    async def stop(
+        self, *, member: str, conversation: uuid.UUID, session: str | None
+    ) -> bool:
+        """Stop ``member``'s question in flight in ``conversation``, asked
+        with ``session``; whether the app stopped one."""
         try:
-            async with self._client(member) as client:
+            async with self._client(member, session) as client:
                 response = await client.post(
                     "/api/chat/cancel",
                     params={"conversation_id": str(conversation)},
