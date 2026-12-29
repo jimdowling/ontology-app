@@ -631,8 +631,18 @@ def safe_invoke_with_structured_output(
                     current_messages = _ensure_non_system_message(messages.copy())
                 continue
             else:
+                # The fields and rules alone: the values are the answer's.
+                broken = e.errors(
+                    include_url=False, include_context=False, include_input=False
+                )
                 logger.error(
-                    f"Validation failed after {RETRY_MAX_ATTEMPTS} attempts for {schema_name}"
+                    "Validation failed after %d attempts for %s: %s",
+                    RETRY_MAX_ATTEMPTS,
+                    schema_name,
+                    [
+                        (".".join(map(str, each["loc"])), each["type"])
+                        for each in broken[:10]
+                    ],
                 )
                 raise
         except Exception as e:

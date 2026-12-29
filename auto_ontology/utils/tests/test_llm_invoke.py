@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from auto_ontology.utils import llm_invoke
 from auto_ontology.utils.llm_invoke import (
@@ -606,6 +606,28 @@ def test_a_timed_out_structured_call_is_retried(
 
     assert result == _Answer(text="ok")
     assert llm.calls == 2
+
+
+def test_an_answer_that_never_validates_logs_the_fields_and_not_their_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    said: list[str] = []
+    monkeypatch.setattr(
+        llm_invoke.logger, "error", lambda message, *args: said.append(message % args)
+    )
+
+    class Invalid(_TimesOutOnce):
+        def invoke(self, _messages: Any) -> Any:
+            return _Answer.model_validate({"text": ["a member's words"]})
+
+    with pytest.raises(ValidationError):
+        llm_invoke.safe_invoke_with_structured_output(
+            Invalid(_Answer(text="ok")), [HumanMessage(content="question")], _Answer
+        )
+
+    (line,) = said
+    assert "('text', 'string_type')" in line
+    assert "a member's words" not in line
 
 
 def test_a_repeatable_client_sends_temperature_and_seed_in_the_body(

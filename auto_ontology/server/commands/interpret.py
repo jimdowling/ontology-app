@@ -1357,8 +1357,10 @@ earlier commands in this view, oldest first, each with the answer it got, \
 the changes its preview showed and what became of them. Use them only to \
 read what the new command refers to, such as "it", "that step", "the first \
 one", "the same for step 2" or "yes, do it", and write the names, numbers \
-and texts they stand for out in the fields. Never repeat a change of an \
-earlier command unless the new command asks for it."""
+and texts they stand for out in the fields. Never add a change of an \
+earlier command that the new command does not ask for. A command that asks \
+for the same change again, in the same words too, is done like any other: a \
+change that was shown and not applied, cancelled or refused was not made."""
 
 #: What the model is told for each view: its operations, then what a
 #: question, an explanation and anything else get.
