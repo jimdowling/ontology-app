@@ -210,8 +210,10 @@ def build(
             "customer.country, DATE_TRUNC('month', ordered_at) AS month, "
             "AGG(revenue) AS revenue FROM orders GROUP BY 1, 2 ORDER BY 3 "
             "DESC LIMIT 20. To look at a table's rows, name its fields: SELECT "
-            "order_id, status FROM orders LIMIT 10. ask_data comes first: its "
-            "answer is kept for the member to open.",
+            "order_id, status FROM orders LIMIT 10. A count, a total or an "
+            "average is a metric, read with AGG: never count or add up listed "
+            "rows, which stop at the limit. ask_data comes first: its answer "
+            "is kept for the member to open.",
         ),
         tool(
             cypher,
