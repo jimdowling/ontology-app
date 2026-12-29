@@ -331,9 +331,10 @@ sentences the numbers of the sentences of those passages it rests on, as \
 answer quotes them from the passage. Say only what the passages state. stated is true for a statement the passages state; a statement that \
 says the documents do not state something has stated false and cites no \
 passage or statement. When the passages do not state what is asked, the \
-answer is that one statement, with nothing on what else they state. A \
-question about what a term means is a document question when a \
-passage states it. A question that also asks for a number, a total or rows \
+answer is that one statement, with nothing on what else they state. When \
+a passage states what a term means, a question of its meaning is document, \
+not information, though the ontology shown defines the term too: the \
+answer then cites where it is stated. A question that also asks for a number, a total or rows \
 of the data is never a document question: it is a metric_query or a \
 listing with with_documents true. Nor is a question for the values a \
 group-by of a table holds (which statuses the orders have, which \
