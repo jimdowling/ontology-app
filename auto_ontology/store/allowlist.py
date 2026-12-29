@@ -41,7 +41,7 @@ from auto_ontology.store.project_copy import Allowlist, Condition
 #: manifest: bump it with every change below, or to :data:`_ROWS`'
 #: conditions, so that the copies built before are replaced. Copies named
 #: without one were built under 1.
-POLICY_VERSION = 7
+POLICY_VERSION = 8
 
 _AUDIT = ("created", "modified", "created_by", "modified_by")
 #: What a reader sees of a statement's review (HWORKS-3942 plan D6).

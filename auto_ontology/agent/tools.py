@@ -142,6 +142,9 @@ def build(
     async def semantic(**asked: Any) -> str:
         return _json(await call("POST", "/api/agent/semantic", asked))
 
+    async def list_tables() -> str:
+        return await semantic(read="tables")
+
     async def list_metrics() -> str:
         return await semantic(read="metrics")
 
@@ -182,6 +185,11 @@ def build(
             "what it cites, and never write one that its answer does not have.",
         ),
         tool(
+            list_tables,
+            "List the ontology's tables that the member may read: each one's "
+            "name and description.",
+        ),
+        tool(
             list_metrics,
             "List the metrics of the semantic layer: each one's name, "
             "<table>.<metric>, its label and description, and what a query "
@@ -201,8 +209,9 @@ def build(
             "related table's field by its path, with no JOIN, as SELECT "
             "customer.country, DATE_TRUNC('month', ordered_at) AS month, "
             "AGG(revenue) AS revenue FROM orders GROUP BY 1, 2 ORDER BY 3 "
-            "DESC LIMIT 20. ask_data comes first: its answer is kept for the "
-            "member to open.",
+            "DESC LIMIT 20. To look at a table's rows, name its fields: SELECT "
+            "order_id, status FROM orders LIMIT 10. ask_data comes first: its "
+            "answer is kept for the member to open.",
         ),
         tool(
             cypher,

@@ -7412,7 +7412,7 @@
         "type": "object"
       },
       "SemanticRead": {
-        "description": "``metrics`` lists every metric, ``table`` what a query of ``table``\ncan read, and ``rows`` runs ``sql``, one MetricFlow SQL statement.",
+        "description": "``tables`` lists every table, ``metrics`` every metric, ``table`` what a\nquery of ``table`` can read, and ``rows`` runs ``sql``, one MetricFlow SQL\nstatement.",
         "properties": {
           "limit": {
             "default": 200,
@@ -7423,6 +7423,7 @@
           },
           "read": {
             "enum": [
+              "tables",
               "metrics",
               "table",
               "rows"
@@ -10720,7 +10721,7 @@
     },
     "/api/agent/semantic": {
       "post": {
-        "description": "The metrics, a table's fields or the rows of a statement, as the\ncaller may read them. ``truncated`` says that the statement has more rows\nthan the answer.\n\n401 without a member token, 404 for a table the build has not, 502 when\nthe system serves no semantic project or the semantic layer refuses or\nfails the statement, with its reason.",
+        "description": "The tables, the metrics, a table's fields or the rows of a statement, as\nthe caller may read them. ``truncated`` says that the statement has more rows\nthan the answer.\n\n401 without a member token, 404 for a table the build has not, 502 when\nthe system serves no semantic project or the semantic layer refuses or\nfails the statement, with its reason.",
         "operationId": "read_semantic_layer_api_agent_semantic_post",
         "requestBody": {
           "content": {

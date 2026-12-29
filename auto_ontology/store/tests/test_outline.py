@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 import relate
 
 from auto_ontology.store import outline
@@ -76,54 +75,20 @@ def test_tables_are_read_as_feature_groups_not_from_the_views(tmp_path: Path) ->
 
     assert not (views / "tables.md").exists()
     assert not (views / "tables").exists()
-    assert "`hops fg list`" in (views / "index.md").read_text()
+    assert "list_tables" in (views / "index.md").read_text()
 
 
 def test_the_context_files_are_at_their_paths_with_a_default_agents_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setenv("HOPSWORKS_PROJECT_NAME", "shop")
-    monkeypatch.setenv("HADOOP_USER_NAME", "shop__meb10000")
     context = _written(tmp_path) / outline.CONTEXT
 
     assert (context / "policies" / "refunds.md").read_text() == (
         "Refunds need a receipt."
     )
     agents = (context / "AGENTS.md").read_text()
-    assert agents == outline.agents_file()
-    assert "You are in the Hopsworks project shop." in agents
-
-
-def test_the_default_agents_file_names_the_project_and_its_user() -> None:
-    found = outline.agents_file(
-        {"HOPSWORKS_PROJECT_NAME": "ontov2", "HADOOP_USER_NAME": "ontov2__meb10000"}
-    )
-
-    assert "# Working in Hopsworks" in found
-    assert "You are in the Hopsworks project ontov2." in found
-    assert "HDFS username) is ontov2__meb10000 and" in found
-    assert "FUSE dir: /hopsfs/Users/meb10000\n" in found
-    assert "`hops fg list`" in found
-    assert "leave out the feature groups Hopsworks makes\nfor itself: `otel_*`" in found
-    assert "{" not in found
-
-
-@pytest.mark.parametrize(
-    "environ",
-    [
-        {},
-        {"HOPSWORKS_PROJECT_NAME": "ontov2"},
-        {"HOPSWORKS_PROJECT_NAME": "ontov2", "HADOOP_USER_NAME": "other__meb10000"},
-    ],
-)
-def test_without_the_projects_user_the_default_agents_file_names_none(
-    environ: dict[str, str],
-) -> None:
-    found = outline.agents_file(environ)
-
-    assert "You are in the Hopsworks project" not in found
-    assert "# Working in Hopsworks\n\nUse the hops cli" in found
-    assert "hopsworks-api source" not in found
+    assert agents == outline.DEFAULT_AGENTS
+    assert "list_tables" in agents and "hops " not in agents
 
 
 def test_an_agents_file_written_is_the_one_the_copy_holds(tmp_path: Path) -> None:

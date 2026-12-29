@@ -30,10 +30,11 @@ MAX_SQL_CHARS = 20_000
 
 
 class SemanticRead(BaseModel):
-    """``metrics`` lists every metric, ``table`` what a query of ``table``
-    can read, and ``rows`` runs ``sql``, one MetricFlow SQL statement."""
+    """``tables`` lists every table, ``metrics`` every metric, ``table`` what a
+    query of ``table`` can read, and ``rows`` runs ``sql``, one MetricFlow SQL
+    statement."""
 
-    read: Literal["metrics", "table", "rows"]
+    read: Literal["tables", "metrics", "table", "rows"]
     table: str | None = Field(default=None, max_length=512)
     sql: str | None = Field(default=None, max_length=MAX_SQL_CHARS)
     limit: int = Field(default=200, ge=1, le=MAX_ROWS)
@@ -53,8 +54,8 @@ def _told(**values: Any) -> dict[str, Any]:
 
 @router.post("/agent/semantic")
 def read_semantic_layer(body: SemanticRead, request: Request) -> dict[str, Any]:
-    """The metrics, a table's fields or the rows of a statement, as the
-    caller may read them. ``truncated`` says that the statement has more rows
+    """The tables, the metrics, a table's fields or the rows of a statement, as
+    the caller may read them. ``truncated`` says that the statement has more rows
     than the answer.
 
     401 without a member token, 404 for a table the build has not, 502 when
@@ -70,6 +71,18 @@ def read_semantic_layer(body: SemanticRead, request: Request) -> dict[str, Any]:
         project, catalog = chat().served(token)
     except QueryFailed as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
+    if body.read == "tables":
+        return {
+            "tables": [
+                _told(
+                    name=table.name,
+                    type=table.type,
+                    label=table.label,
+                    description=table.description,
+                )
+                for table in catalog.tables
+            ]
+        }
     if body.read == "metrics":
         return {
             "metrics": [
@@ -86,7 +99,7 @@ def read_semantic_layer(body: SemanticRead, request: Request) -> dict[str, Any]:
         name = str(body.table).strip()
         table = catalog.table(name)
         if table is None:
-            known = ", ".join(t.name for t in catalog.tables if t.metrics())
+            known = ", ".join(t.name for t in catalog.tables)
             raise HTTPException(
                 status_code=404,
                 detail=f"The semantic layer has no table {name}. Its tables: {known}",

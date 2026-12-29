@@ -59,7 +59,13 @@ _UNANSWERED_KINDS = frozenset({"no_metric_fits", "no_dimension", "no_earlier_tur
 #: The semantic layer's tool that reads rows of the data.
 _QUERY = "query_semantic_layer"
 _DEFINITIONS = frozenset(
-    {"cypher", "search_ontology", "list_metrics", "get_semantic_catalog"}
+    {
+        "cypher",
+        "search_ontology",
+        "list_tables",
+        "list_metrics",
+        "get_semantic_catalog",
+    }
 )
 _FILES = frozenset({"read_file", "grep", "glob", "ls"})
 _CHANGES = frozenset({"change_ontology", "write_context", "delete_context"})
@@ -158,7 +164,6 @@ class Sources:
 
     data: bool = False
     ontology: bool = False
-    commands: bool = False
     metrics: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
     citations: list[dict[str, Any]] = field(default_factory=list)
@@ -209,8 +214,6 @@ class Sources:
             self._measure(_queried(found))
         elif tool in _DEFINITIONS:
             self.ontology = True
-        elif tool == "execute":
-            self.commands = True
         elif tool in _FILES:
             path = str(given.get("file_path") or given.get("path") or "")
             if path.startswith(VIEWS):
@@ -249,8 +252,6 @@ class Sources:
             used.append("your documents")
         if self.files:
             used.append(f"the context files {', '.join(self.files)}")
-        if self.commands:
-            used.append("commands the agent ran")
         if not used and (self.unanswered or self.asked_back):
             return ""
         if not used:

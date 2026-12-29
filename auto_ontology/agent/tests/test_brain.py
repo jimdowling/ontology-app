@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -49,12 +50,20 @@ class _Model(BaseChatModel):
 
     script: list[Any]
     asked: list[list[BaseMessage]] = []
+    #: The names of the tools given with each call.
+    bound: list[set[str]] = []
 
     @property
     def _llm_type(self) -> str:
         return "scripted"
 
     def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        self.bound.append(
+            {
+                tool["function"]["name"] if isinstance(tool, dict) else tool.name
+                for tool in tools
+            }
+        )
         return self
 
     def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
@@ -146,13 +155,18 @@ def ask(tmp_path: Path) -> Callable[..., tuple[list[str], turns.Reply]]:
     )
 
     def asking(
-        script: list[Any], app: _App | None = None, question: str = "Q?", **more: Any
+        script: list[Any] | _Model,
+        app: _App | None = None,
+        question: str = "Q?",
+        **more: Any,
     ) -> tuple[list[str], turns.Reply]:
+        model = script if isinstance(script, _Model) else _Model(script=script)
+
         async def run() -> list[Any]:
             return [
                 part
                 async for part in think(
-                    Brain(_Model(script=script)),
+                    Brain(model),
                     Engine(tmp_path, transport=httpx.MockTransport(app or _App())),
                     question,
                     member="sara",
@@ -253,6 +267,7 @@ def test_a_question_about_the_data_is_planned_by_the_app_and_links_its_answer(
 def test_every_tool_asks_the_app_with_the_session_of_the_question(ask) -> None:
     app = _App(
         agent_semantic=[
+            httpx.Response(200, json={"tables": [{"name": "orders"}]}),
             httpx.Response(200, json={"metrics": [{"name": "orders.order_count"}]}),
             httpx.Response(
                 200, json={"metrics": ["orders.order_count"], "rows": [{"n": 12}]}
@@ -262,6 +277,7 @@ def test_every_tool_asks_the_app_with_the_session_of_the_question(ask) -> None:
     )
     sql = "SELECT AGG(order_count) AS n FROM orders"
     script = [
+        _calls(("list_tables", {})),
         _calls(("list_metrics", {})),
         _calls(("query_semantic_layer", {"sql": sql})),
         _calls(("ask_data", {"question": "How many orders?"})),
@@ -273,10 +289,12 @@ def test_every_tool_asks_the_app_with_the_session_of_the_question(ask) -> None:
     assert [name for name, _ in app.sent] == [
         "agent_semantic",
         "agent_semantic",
+        "agent_semantic",
         "chat_completions",
     ]
-    assert app.sent[1][1] == {"read": "rows", "sql": sql, "limit": 200}
-    assert app.sessions == [SESSION] * 3
+    assert app.sent[0][1] == {"read": "tables"}
+    assert app.sent[2][1] == {"read": "rows", "sql": sql, "limit": 200}
+    assert app.sessions == [SESSION] * 4
     assert "From your data (orders.order_count) and the ontology." in reply.text
 
 
@@ -378,17 +396,25 @@ def test_citations_of_several_answers_are_numbered_on(ask) -> None:
     assert "*From your documents.*" in reply.text
 
 
-def test_the_shell_runs_in_the_conversations_directory(ask, tmp_path: Path) -> None:
-    model = [
-        _calls(("write_file", {"file_path": "/n.txt", "content": "forty-two"})),
-        _calls(("execute", {"command": "cat n.txt && pwd"})),
-        AIMessage("Done."),
-    ]
+def test_the_files_the_agent_writes_stay_in_the_conversations_directory(
+    ask, tmp_path: Path
+) -> None:
+    outside = tmp_path / "owners.txt"
+    outside.write_text("the owner's")
+    model = _Model(
+        script=[
+            _calls(("write_file", {"file_path": "/n.txt", "content": "forty-two"})),
+            _calls(("read_file", {"file_path": str(outside)})),
+            _calls(("read_file", {"file_path": f"/../../..{outside}"})),
+            AIMessage("Done."),
+        ]
+    )
 
-    _, reply = ask(model)
+    ask(model)
 
-    assert "*From commands the agent ran.*" in reply.text
     assert (brains.workplace("sara", "t-1") / "n.txt").read_text() == "forty-two"
+    read = [str(m.content) for m in model.asked[-1] if m.type == "tool"]
+    assert len(read) == 3 and not any("the owner's" in text for text in read)
     own = brains.workplace("sara", "t-1")
     assert own != brains.workplace("sara", "t-2")
     assert own != brains.workplace("olle", "t-1")
@@ -406,19 +432,73 @@ def test_the_directory_of_a_conversation_nobody_goes_on_with_is_deleted() -> Non
     assert not old.exists() and new.is_dir()
 
 
-def test_a_subagents_words_are_not_the_reply(ask) -> None:
-    model = [
-        _calls(
-            ("task", {"description": "look", "subagent_type": "general-purpose"}),
-        ),
-        AIMessage("The subagent's report."),
-        AIMessage("The answer."),
-    ]
+def test_a_subagents_words_are_not_the_reply_and_it_runs_no_commands(ask) -> None:
+    model = _Model(
+        script=[
+            _calls(
+                ("task", {"description": "look", "subagent_type": "general-purpose"}),
+            ),
+            AIMessage("The subagent's report."),
+            AIMessage("The answer."),
+        ]
+    )
 
     said, _ = ask(model)
 
     assert "The answer." in said
     assert "The subagent's report." not in said
+    parent, subagent, _ = model.bound
+    assert "task" in parent and "task" not in subagent
+    for given in (parent, subagent):
+        assert {"read_file", "query_semantic_layer"} <= given
+        assert "execute" not in given
+
+
+def test_a_command_the_model_makes_up_is_not_run(ask) -> None:
+    model = _Model(
+        script=[
+            _calls(("execute", {"command": "touch /tmp/ran && echo ran"})),
+            AIMessage("I cannot run commands."),
+        ]
+    )
+
+    _, reply = ask(model)
+
+    told = [m for m in model.asked[-1] if m.type == "tool"][-1]
+    assert told.status == "error" or "not" in str(told.content)
+    assert reply.text == f"I cannot run commands.\n\n*{GENERAL}*"
+
+
+def test_a_result_too_long_for_the_prompt_is_read_back_from_its_file(ask) -> None:
+    rows = [[f"term {n}"] for n in range(20_000)]
+    app = _App(
+        graph_query=httpx.Response(
+            200, json={"columns": ["t"], "rows": rows, "truncated": False}
+        )
+    )
+
+    class Reads(_Model):
+        def _stream(self, messages: Any, *args: Any, **kwargs: Any) -> Any:
+            told = [m for m in messages if m.type == "tool"]
+            if len(told) == 1:
+                path = re.search(r"/large_tool_results/[^\s`'\"]+", told[0].content)
+                assert path, told[0].content[:500]
+                self.script.insert(
+                    0, _calls(("read_file", {"file_path": path.group(0)}))
+                )
+            yield from super()._stream(messages, *args, **kwargs)
+
+    model = Reads(
+        script=[
+            _calls(("cypher", {"query": "MATCH (t:Term) RETURN t.name AS t"})),
+            AIMessage("Many."),
+        ]
+    )
+
+    ask(model, app)
+
+    read = [m for m in model.asked[-1] if m.type == "tool"][-1].content
+    assert "term 0" in read
 
 
 def test_the_model_sees_the_conversation_without_what_was_written_after_answers(
@@ -591,79 +671,6 @@ def test_a_turn_reads_the_newest_copys_context_and_views(tmp_path: Path, ask) ->
     assert (
         root / "checkpoint-000000000003-v7-abc" / "views" / "terms.md"
     ).read_text() == ("## Backorder\n\nWaits for stock.\n")
-
-
-def _hops_skills(root: Path) -> Path:
-    """The skills of an installed hopsworks package, a folder per category."""
-    skill = root / "data" / "hops-fg"
-    skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text(
-        "---\nname: hops-fg\ndescription: Feature groups, the tables of Hopsworks."
-        "\n---\nRun hops fg list.\n"
-    )
-    (root / "README.md").write_text("Skills.")
-    (root / "empty").mkdir()
-    return root
-
-
-def test_the_hops_skills_are_one_source_per_category(tmp_path: Path) -> None:
-    root = _hops_skills(tmp_path / "skills")
-    (root / "ml" / "hops-model").mkdir(parents=True)
-    (root / "ml" / "hops-model" / "SKILL.md").write_text("---\nname: hops-model\n---\n")
-
-    assert brains.hops_skill_sources(root) == [
-        "/hops-skills/data/",
-        "/hops-skills/ml/",
-    ]
-
-
-def test_a_turn_reads_a_hops_skill_and_writes_none(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    packaged = _hops_skills(tmp_path / "skills")
-    monkeypatch.setattr(brains, "hops_skills", lambda: packaged)
-    root = tmp_path / "copies"
-    _copy(root)
-    model = _Model(
-        script=[
-            _calls(("read_file", {"file_path": "/hops-skills/data/hops-fg/SKILL.md"})),
-            _calls(
-                (
-                    "write_file",
-                    {"file_path": "/hops-skills/data/hops-fg/SKILL.md", "content": "x"},
-                )
-            ),
-            AIMessage("Run hops fg list."),
-        ]
-    )
-
-    async def run() -> list[Any]:
-        return [
-            part
-            async for part in think(
-                Brain(model, copies=root),
-                Engine(tmp_path, transport=httpx.MockTransport(_App())),
-                "Which tables are there?",
-                member="sara",
-                thread="t-1",
-                session=SESSION,
-                steps=_Steps(),
-                show=_show,
-            )
-        ]
-
-    asyncio.run(run())
-
-    system = str(model.asked[0][0].content)
-    assert "hops-fg" in system and "Feature groups, the tables of Hopsworks." in system
-    assert "a table is a feature group: the shell's hops fg list" in system
-    read = [m for m in model.asked[2] if m.type == "tool"][0].content
-    assert "Run hops fg list." in read
-    refused = [m for m in model.asked[-1] if m.type == "tool"][-1].content
-    assert "permission denied" in refused
-    assert (
-        "Run hops fg list." in (packaged / "data" / "hops-fg" / "SKILL.md").read_text()
-    )
 
 
 def test_an_answer_with_policies_in_the_prompt_and_no_tool_says_so(

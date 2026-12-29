@@ -7,6 +7,7 @@ the member's, and a question without a live session reads nothing."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from auto_ontology.agent import link
 from auto_ontology.hopsworks import identity
+from auto_ontology.hopsworks.semantic_project import Catalog
 from auto_ontology.hopsworks.tests.semantic_fakes import FakeSemanticProject
 from auto_ontology.retrieval.semantic_chat.tests.support import (
     FakeAsk,
@@ -93,6 +95,36 @@ def test_the_metrics_and_a_tables_fields_are_listed(client: TestClient) -> None:
     missing = _read(client, read="table", table="nothing")
     assert missing.status_code == 404
     assert "sales_orders" in missing.json()["detail"]
+
+
+def test_the_tables_the_member_may_read_are_listed_those_without_metrics_too(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    count = {"name": "order_count", "kind": "metric"}
+    catalog = Catalog.read(
+        {
+            "tables": [
+                {"name": "orders", "description": "Orders.", "fields": [count]},
+                {"name": "cities", "type": "DATASET", "fields": [{"name": "city_id"}]},
+            ]
+        }
+    )
+    asked = []
+    served = SimpleNamespace(served=lambda token: (asked.append(token), catalog))
+    monkeypatch.setattr(service, "chat", lambda: served)
+
+    found = _read(client, read="tables")
+
+    assert found.status_code == 200, found.text
+    assert found.json() == {
+        "tables": [
+            {"name": "orders", "type": "dataset", "description": "Orders."},
+            {"name": "cities", "type": "dataset"},
+        ]
+    }
+    assert asked == [f"token-of-{SCIENTIST}"]
+    missing = _read(client, read="table", table="nothing")
+    assert missing.json()["detail"].endswith("Its tables: orders, cities")
 
 
 def test_a_statement_the_layer_refuses_is_told_with_its_reason(

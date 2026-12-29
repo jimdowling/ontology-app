@@ -10,22 +10,20 @@ the files, by :func:`write_views` and :func:`write_context`:
 ``views/``    the ontology as Markdown, for an agent to read a little at a
               time: ``index.md``, then ``terms.md``, ``metrics.md``,
               ``processes.md``, ``rules.md`` and ``acronyms.md``; no page
-              of tables, which are feature groups the agent reads with
-              ``hops fg``
+              of tables, which the agent reads from the semantic layer as
+              the member who asks
 ``context/``  the ``ContextFile`` nodes at their paths, a default
-              ``AGENTS.md`` when none was written, with the project and
-              the project user the copy is written as (:func:`agents_file`),
-              and ``policies/_documents.md``, the business rules of the
-              documents read as policies
+              ``AGENTS.md`` when none was written, and
+              ``policies/_documents.md``, the business rules of the documents
+              read as policies
 
 A copy is never written again, so neither is a file of it.
 """
 
 from __future__ import annotations
 
-import os
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -50,47 +48,11 @@ DEFAULT_AGENTS = """\
 - Skills in /context/skills/ are procedures for kinds of questions.
 - Change the ontology with change_ontology, and these files with
   write_context, when a member asks.
-
-# Working in Hopsworks
-{identity}
-Use the hops cli when you are exploring - searching for data, previewing data,
-connecting to data sources, and sending SQL to Trino. Load the appropriate hops
-skill (the skill names all start with "hops-") for the user's task. Write
-Python programs and use hopsworks-api when you want to build feature,
-training, or inference pipelines or streamlit apps or create Superset
-dashboards.
-
-If the user refers to a table, assume they mean a 'feature group' (feature
-groups are tables in Hopsworks): `hops fg list` lists them, and `hops fg info`,
-`hops fg features` and `hops fg preview` with its name describe one.
-
-When the user asks about tables, leave out the feature groups Hopsworks makes
-for itself: `otel_*` (traces), `agent_*` (agent memory and feedback),
-`time_spine_*` (the semantic layer's calendar), and the ontology's documents,
-`*_documents`, `*_passages` and `*_document_pages`. Name them only when the
-user asks for them.
+- If the user refers to a table, they mean a feature group: list_tables names
+  the ontology's, get_semantic_catalog says what one holds, and
+  query_semantic_layer reads its rows, as the member who asks. The project may
+  have other feature groups, which are not part of this ontology.
 """
-
-_IDENTITY = """
-You are in the Hopsworks project {project}. Your project_username (also your
-HDFS username) is {user} and your home directory for persistent files is the
-FUSE dir: /hopsfs/Users/{owner}
-"""
-
-
-def agents_file(environ: Mapping[str, str] = os.environ) -> str:
-    """The default ``AGENTS.md``, with the project and the project user of
-    ``environ`` (``HOPSWORKS_PROJECT_NAME``, ``HADOOP_USER_NAME`` as
-    ``<project>__<user>``): the app's and its jobs', the system's owner, whom
-    the chat agent runs as too. Without them it names neither."""
-    project = environ.get("HOPSWORKS_PROJECT_NAME") or ""
-    user = environ.get("HADOOP_USER_NAME") or ""
-    owner = user.removeprefix(f"{project}__")
-    if not project or owner in ("", user):
-        return DEFAULT_AGENTS.format(identity="")
-    return DEFAULT_AGENTS.format(
-        identity=_IDENTITY.format(project=project, user=user, owner=owner)
-    )
 
 
 def _rows(db: relate.Connection, statement: str) -> list[dict[str, Any]]:
@@ -238,8 +200,8 @@ def _index(db: relate.Connection, system: str, generation: int) -> str:
         "steps and who performs them\n"
         f"- [rules.md](rules.md): {counts['BusinessRule']} business rules\n"
         f"- [acronyms.md](acronyms.md): {counts['Acronym']} acronyms\n\n"
-        "Tables are feature groups: `hops fg list`, then `hops fg info`, "
-        "`hops fg features` or `hops fg preview` with a name.\n"
+        "Tables are not here: list_tables names them, and get_semantic_catalog "
+        "says what one holds.\n"
     )
 
 
@@ -294,7 +256,7 @@ def write_context(db: relate.Connection, target: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(row["body"] or "", encoding="utf-8")
     if not (context / "AGENTS.md").exists():
-        (context / "AGENTS.md").write_text(agents_file(), encoding="utf-8")
+        (context / "AGENTS.md").write_text(DEFAULT_AGENTS, encoding="utf-8")
     if found := _document_policies(db):
         (context / DOCUMENT_POLICIES).parent.mkdir(parents=True, exist_ok=True)
         (context / DOCUMENT_POLICIES).write_text(found, encoding="utf-8")

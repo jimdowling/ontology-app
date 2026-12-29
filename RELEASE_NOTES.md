@@ -10,7 +10,7 @@ This project is derived from NVIDIA Auto-Ontology, whose own release notes and t
 
 ## HWORKS-3744: the chat agent works with tools
 
-- **A turn is an agent on the system's `llm`**, the model the app plans with, built on deepagents. It asks the app's planner for the data, reads the graph with Cypher, searches the ontology, reads the semantic layer as the member who asks, and has a shell and files of its own in the agent's pod, as the app's identity and with no sandbox. While the model cannot be reached, the app's chat answers alone, as before.
+- **A turn is an agent on the system's `llm`**, the model the app plans with, built on deepagents. It asks the app's planner for the data, reads the graph with Cypher, searches the ontology, lists and reads tables and metrics from the semantic layer as the member who asks, and keeps files in a directory of the conversation's own. It runs no commands. While the model cannot be reached, the app's chat answers alone, as before.
 - **It changes the ontology for the member who asks**, within their role: the operations of the Taxonomy, Processes and Terms views, a Term's synonyms, acronyms and the context files, each change in a generation of its own that a restore undoes. Tags and the rules that set them are not among them.
 - **Context files.** `AGENTS.md`, skills, policies and guides are written on **Settings > Context** or by the agent, kept in the graph, and written with Markdown views of the ontology into every project copy, where the agent reads them.
 - **Policy documents.** A document can be a `policy`: it is read as a guide is, and its business rules, with the policies of the context files, are in the agent's prompt on every turn. A policy grants no access.
