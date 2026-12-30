@@ -42,4 +42,5 @@ export type ContextTreeFile = { path: string; size: number };
 /** `generation` is that of the project copy the files are read from; null before one is built. */
 export type ContextTree = { generation: number | null; files: ContextTreeFile[] };
 
-export type ContextTreeBody = { path: string; body: string };
+/** `generation` is that of the copy the body was read from, newer than the one listed at times. */
+export type ContextTreeBody = { path: string; generation: number | null; body: string };

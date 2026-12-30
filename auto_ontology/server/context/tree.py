@@ -88,18 +88,20 @@ def _listed(copy: Path | None) -> dict[str, Any]:
     }
 
 
-def read(path: str, root: Path | None = None) -> str | None:
-    """The text of the file at ``path`` in the newest copy, cut at
-    :data:`MAX_BYTES`; ``None`` when there is none. Raises :class:`Refused`
-    for a path outside ``context/`` and ``views/``."""
+def read(path: str, root: Path | None = None) -> dict[str, Any] | None:
+    """The file at ``path`` in the newest copy: its text as ``body``, cut at
+    :data:`MAX_BYTES`, and the copy's ``generation``; ``None`` when there is
+    none. Raises :class:`Refused` for a path outside ``context/`` and
+    ``views/``."""
     parts = PurePosixPath(path).parts
     if len(parts) < 2 or parts[0] not in TREES or ".." in parts:
         raise Refused(f"{path} is not a file under context/ or views/")
 
-    def body(copy: Path | None) -> str | None:
+    def taken(copy: Path | None) -> dict[str, Any] | None:
         if copy is None or not (found := copy.joinpath(*parts)).is_file():
             return None
         with found.open("rb") as file:
-            return file.read(MAX_BYTES).decode("utf-8", errors="replace")
+            body = file.read(MAX_BYTES).decode("utf-8", errors="replace")
+        return {"generation": _generation(copy), "body": body}
 
-    return _of_newest(root, body)
+    return _of_newest(root, taken)

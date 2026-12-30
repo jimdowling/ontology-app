@@ -15,6 +15,7 @@ with the rows it showed.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -59,11 +60,15 @@ _NO_LINK = (
 
 
 class EngineError(Exception):
-    """The app did not take the question; the text is for whoever asked."""
+    """The app did not take the question; the text is for whoever asked.
+    ``unsettled`` is of a change the app may have made all the same."""
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(
+        self, message: str, status: int | None = None, *, unsettled: bool = False
+    ) -> None:
         super().__init__(message)
         self.status = status
+        self.unsettled = unsettled
 
 
 def conversation_of(thread: str) -> uuid.UUID:
@@ -99,15 +104,18 @@ class Engine:
         self._system = system
         self._transport = transport
 
-    def public_address(self) -> str | None:
+    # The system's directory is read on threads: it is on HopsFS, and every
+    # other conversation's turn is on this event loop.
+
+    async def public_address(self) -> str | None:
         """Where members open the app, when the app has said."""
-        address = link.read_address(self._system)
+        address = await asyncio.to_thread(link.read_address, self._system)
         return address.public if address else None
 
-    def _client(self, member: str, session: str | None) -> httpx.AsyncClient:
+    async def _client(self, member: str, session: str | None) -> httpx.AsyncClient:
         # Read at every question: the app writes both when it starts.
-        key = link.read_key(self._system)
-        address = link.read_address(self._system)
+        key = await asyncio.to_thread(link.read_key, self._system)
+        address = await asyncio.to_thread(link.read_address, self._system)
         if key is None or address is None:
             raise EngineError(_NO_LINK)
         headers = link.sign(member, key)
@@ -137,7 +145,7 @@ class Engine:
         is for a route that writes: one the app was sent and did not answer
         may have been carried out, which the error then says."""
         seconds = WRITE_SECONDS if changes else _CALL_SECONDS
-        async with self._client(member, session) as client:
+        async with await self._client(member, session) as client:
             try:
                 response = await client.request(
                     method, path, json=body, params=params, timeout=seconds
@@ -145,15 +153,21 @@ class Engine:
             except (httpx.ConnectError, httpx.ConnectTimeout) as error:
                 raise EngineError(_NOT_RUNNING) from error
             except httpx.HTTPError as error:
-                raise EngineError(_MAY_BE_DONE if changes else _NO_REPLY) from error
+                raise EngineError(
+                    _MAY_BE_DONE if changes else _NO_REPLY, unsettled=changes
+                ) from error
         if response.status_code >= 400:
             raise EngineError(
-                _detail(response.content, response.status_code), response.status_code
+                _detail(response.content, response.status_code),
+                response.status_code,
+                unsettled=changes and response.status_code >= 500,
             )
         try:
             return response.json()
         except ValueError as error:
-            raise EngineError(_MAY_BE_DONE if changes else _NO_REPLY) from error
+            raise EngineError(
+                _MAY_BE_DONE if changes else _NO_REPLY, unsettled=changes
+            ) from error
 
     async def may_chat(self, member: str, session: str) -> bool:
         """Whether the app lets ``member`` chat. Raises :class:`EngineError`
@@ -179,7 +193,7 @@ class Engine:
         question before it streams, or sends nothing for
         :data:`_IDLE_SECONDS`.
         """
-        async with self._client(member, session) as client:
+        async with await self._client(member, session) as client:
             try:
                 async with client.stream(
                     "POST",
@@ -213,7 +227,7 @@ class Engine:
         """Stop ``member``'s question in flight in ``conversation``, asked
         with ``session``; whether the app stopped one."""
         try:
-            async with self._client(member, session) as client:
+            async with await self._client(member, session) as client:
                 response = await client.post(
                     "/api/chat/cancel",
                     params={"conversation_id": str(conversation)},

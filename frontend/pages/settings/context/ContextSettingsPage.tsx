@@ -40,6 +40,9 @@ type Open = {
 	base: string | null;
 };
 
+/** The file a confirmation deletes, as it was when it was asked for. */
+type Deleting = { path: string; base: string | null };
+
 const writtenAt = (file: ContextFile) => file.modified ?? file.created;
 
 /** Only a Data owner writes a policy: the app refuses anyone else's. */
@@ -62,8 +65,10 @@ export const ContextSettingsPage = () => {
 	});
 	const [open, setOpen] = useState<Open | null>(null);
 	const [busy, setBusy] = useState(false);
+	// Whether a chosen file is being read, which then replaces the one shown.
+	const [reading, setReading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [deleting, setDeleting] = useState(false);
+	const [deleting, setDeleting] = useState<Deleting | null>(null);
 	// What to open once the member gives up the edits that are not saved.
 	const [leaving, setLeaving] = useState<(() => void) | null>(null);
 
@@ -72,8 +77,10 @@ export const ContextSettingsPage = () => {
 	const choose = async (file: ContextFile) => {
 		setError(null);
 		chosen.current = file.path;
+		setReading(true);
 		const res = await contextApi.read(file.path);
 		if (chosen.current !== file.path) return;
+		setReading(false);
 		if (res.error) {
 			setError(res.message ?? t('settings.context.loadFailed'));
 			return;
@@ -85,6 +92,7 @@ export const ContextSettingsPage = () => {
 	const startNew = () => {
 		setError(null);
 		chosen.current = null;
+		setReading(false);
 		setOpen({
 			path: 'skills/my-skill/SKILL.md',
 			body: NEW_SKILL,
@@ -123,12 +131,12 @@ export const ContextSettingsPage = () => {
 	};
 
 	const remove = async () => {
-		if (open?.saved == null) return;
-		const removed = open.saved;
+		if (deleting == null) return;
+		const removed = deleting.path;
 		setBusy(true);
-		const res = await contextApi.remove(removed);
+		const res = await contextApi.remove(removed, deleting.base);
 		setBusy(false);
-		setDeleting(false);
+		setDeleting(null);
 		if (res.error) {
 			setError(res.message ?? t('settings.context.deleteFailed'));
 			return;
@@ -209,7 +217,7 @@ export const ContextSettingsPage = () => {
 								className={`font-mono ${INPUT_CLASS}`}
 								aria-label={t('settings.context.path')}
 								value={open.path}
-								readOnly={open.saved != null}
+								readOnly={reading || open.saved != null}
 								onChange={(event) => setOpen({ ...open, path: event.target.value })}
 							/>
 							<p className="mt-1 text-xs text-muted-foreground">
@@ -219,7 +227,7 @@ export const ContextSettingsPage = () => {
 								className={`mt-3 min-h-96 resize-y font-mono ${TEXTAREA_CLASS}`}
 								aria-label={t('settings.context.body')}
 								spellCheck={false}
-								readOnly={readOnly}
+								readOnly={readOnly || reading}
 								value={open.body}
 								onChange={(event) => setOpen({ ...open, body: event.target.value })}
 							/>
@@ -234,7 +242,7 @@ export const ContextSettingsPage = () => {
 										size={Size.REGULAR}
 										type="button"
 										loading={busy}
-										disabled={open.path.trim() === ''}
+										disabled={reading || open.path.trim() === ''}
 										onClick={() => void save()}
 									>
 										{t('settings.context.save')}
@@ -244,8 +252,13 @@ export const ContextSettingsPage = () => {
 											theme={ButtonTheme.Secondary}
 											size={Size.REGULAR}
 											type="button"
-											disabled={busy}
-											onClick={() => setDeleting(true)}
+											disabled={busy || reading}
+											onClick={() =>
+												setDeleting({
+													path: open.saved ?? open.path,
+													base: open.base,
+												})
+											}
 										>
 											{t('settings.context.delete')}
 										</Button>
@@ -267,12 +280,12 @@ export const ContextSettingsPage = () => {
 				<ReviewSection />
 			</div>
 			<ConfirmModal
-				open={deleting}
+				open={deleting != null}
 				title={t('settings.context.delete')}
-				message={t('settings.common.deleteConfirm', { name: open?.saved ?? '' })}
+				message={t('settings.common.deleteConfirm', { name: deleting?.path ?? '' })}
 				confirming={busy}
 				onConfirm={() => void remove()}
-				onCancel={() => setDeleting(false)}
+				onCancel={() => setDeleting(null)}
 			/>
 			<ConfirmModal
 				open={leaving != null}

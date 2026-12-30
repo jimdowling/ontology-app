@@ -307,8 +307,8 @@ path, name "frog run", to "customer". "Which Terms have no definition?" is \
 gaps of Term, missing definition. "How many processes are missing a \
 role?" is gaps of Process, missing role. "How many certified Terms come from the \
 order guide?" is count of Term, state certified, document "order guide". \
-"What does backorder mean?" is information. "How many orders were placed?" \
-is a metric_query.
+"What does backorder mean?" is information when no passage shown says it. \
+"How many orders were placed?" is a metric_query.
 - graph is null for every other kind.
 
 explanation says in one sentence what the query computes and any \

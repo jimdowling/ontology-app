@@ -50,11 +50,15 @@ def is_general(label: str) -> bool:
 
 
 #: The kinds of a planner's answer (``retrieval/semantic_chat/plan.py``) that
-#: read rows of the data, and those that read the ontology.
+#: read rows of the data, and those that read the ontology. ``redraw`` and
+#: ``about_result`` show an earlier answer again, which may be a graph one.
 _DATA_KINDS = frozenset({"metric_query", "listing", "redraw", "about_result"})
 _ONTOLOGY_KINDS = frozenset({"graph", "information"})
-#: Those that say the semantic layer has no answer to the question.
-_UNANSWERED_KINDS = frozenset({"no_metric_fits", "no_dimension", "no_earlier_turn"})
+#: Those that say the semantic layer has no answer to the question; a
+#: ``draft`` proposes a metric, which nobody has confirmed or run.
+_UNANSWERED_KINDS = frozenset(
+    {"no_metric_fits", "no_dimension", "no_earlier_turn", "draft", "refused"}
+)
 
 #: The semantic layer's tool that reads rows of the data.
 _QUERY = "query_semantic_layer"
@@ -69,17 +73,21 @@ _DEFINITIONS = frozenset(
 )
 _FILES = frozenset({"read_file", "grep", "glob", "ls"})
 _CHANGES = frozenset({"change_ontology", "write_context", "delete_context"})
+#: The tool that reads a context file as the app has it now.
+_READ_CONTEXT = "read_context"
 
 #: Characters of a reply that, ending in a question, asks the member back.
 _ASKS_BACK_CHARS = 200
 
 _WORKED_OUT = "Worked out by the model, not read from a source: "
 _CHANGED = "Changed in the ontology"
+_UNSETTLED = "The app did not say whether it made this change, so look before you ask"
 #: What :func:`~auto_ontology.agent.app.think` writes after an answer: the
 #: lines of :meth:`Sources.signature`, any of which may be missing, then links
 #: to kept answers.
 _SIGNATURE = re.compile(
     rf"(?:(?:\n\n|^)\*From [^\n]*\.\*)?(?:(?:\n\n|^)\*{re.escape(_CHANGED)}[^\n]*\*)?"
+    rf"(?:(?:\n\n|^)\*{re.escape(_UNSETTLED)}[^\n]*\*)?"
     rf"(?:(?:\n\n|^)\*{re.escape(_WORKED_OUT)}[^\n]*\*)?"
     r"(?:(?:\n\n|^)\[[^\]\n]*\]\([^()\s]*#/chat\?focus=[^()\s]*\))*\s*$"
 )
@@ -170,6 +178,8 @@ class Sources:
     links: list[str] = field(default_factory=list)
     #: Each change the turn made, with the generation that holds it.
     changed: list[tuple[str, int | None]] = field(default_factory=list)
+    #: Each change sent to the app that it has not said it made or refused.
+    unsettled: list[str] = field(default_factory=list)
     #: Whether the organisation's policies are in the turn's prompt.
     policies: bool = False
     #: Whether the app's chat last said the data holds no answer.
@@ -187,14 +197,19 @@ class Sources:
         numbered after those the turn already has."""
         self.answer = dict(answer)
         kind = answer.get("kind")
-        self.data |= kind in _DATA_KINDS
-        self.ontology |= kind in _ONTOLOGY_KINDS
-        self.unanswered = kind in _UNANSWERED_KINDS
-        table = answer.get("table")
-        self._measure(
-            f"{table}.{metric}" if table and "." not in metric else metric
-            for metric in _names(answer.get("metrics"))
+        of_data = kind in _DATA_KINDS and not answer.get("graph")
+        self.data |= of_data
+        self.ontology |= kind in _ONTOLOGY_KINDS or bool(answer.get("graph"))
+        # A document answer that cites no passage says the documents hold none.
+        self.unanswered = kind in _UNANSWERED_KINDS or (
+            kind == "document" and not citations
         )
+        if of_data:
+            table = answer.get("table")
+            self._measure(
+                f"{table}.{metric}" if table and "." not in metric else metric
+                for metric in _names(answer.get("metrics"))
+            )
         first = len(self.citations)
         numbers = {c["number"]: first + i for i, c in enumerate(citations, start=1)}
         self.citations += [{**c, "number": numbers[c["number"]]} for c in citations]
@@ -208,7 +223,8 @@ class Sources:
         given = given if isinstance(given, Mapping) else {}
         if tool in _CHANGES:
             self.ontology = True
-            self._changed(found)
+        elif tool == _READ_CONTEXT:
+            self._read(str(given.get("path") or ""))
         elif tool == _QUERY:
             self.data = True
             self._measure(_queried(found))
@@ -228,11 +244,18 @@ class Sources:
         if name not in self.files:
             self.files.append(name)
 
-    def _changed(self, found: str) -> None:
-        try:
-            written = json.loads(found)
-        except ValueError:
+    def sending(self, change: str) -> None:
+        """Take ``change`` as sent to the app: until :meth:`settled`, the
+        answer says that it may have been made."""
+        self.unsettled.append(change)
+
+    def settled(self, change: str, written: Mapping[str, Any] | None = None) -> None:
+        """Take what became of ``change``: refused, or ``written``, what the
+        app did, which settles an earlier try of it too."""
+        if written is None:
+            self.unsettled.remove(change)
             return
+        self.unsettled = [sent for sent in self.unsettled if sent != change]
         generation = written.get("generation")
         self.changed += [(str(done), generation) for done in written.get("done") or ()]
 
@@ -271,9 +294,12 @@ class Sources:
 
     def changes(self) -> list[str]:
         """The line that says what the turn changed in the ontology, each change
-        with the generation that holds it; none when it changed nothing."""
+        with the generation that holds it, and the line of those it may have
+        changed; none when it changed nothing."""
+        asked = "; ".join(" ".join(sent.split()) for sent in self.unsettled)
+        unsettled = [f"*{_UNSETTLED} again: {asked}.*"] if asked else []
         if not self.changed:
-            return []
+            return unsettled
         generations = {generation for _, generation in self.changed}
         if len(generations) == 1:
             (only,) = generations
@@ -285,7 +311,7 @@ class Sources:
                 f"{done} (generation {generation})" if generation else done
                 for done, generation in self.changed
             )
-        return [f"*{_CHANGED}{at}: {said}.*"]
+        return [f"*{_CHANGED}{at}: {said}.*", *unsettled]
 
     def worked_out(self, text: str, said: Iterable[str] = ()) -> list[str]:
         """The figures ``text`` states that neither a tool nor the

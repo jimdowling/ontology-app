@@ -110,15 +110,16 @@ def context_tree_file(
     path: str = Query(min_length=1, max_length=300),
 ) -> dict[str, Any]:
     """The ``body`` of the file at ``path`` of :func:`context_tree`, as the
-    chat agent reads it. 422 for a path outside ``context/`` and ``views/``,
-    404 when the newest copy has no such file."""
+    chat agent reads it, and the ``generation`` of the copy it was read from,
+    which may be newer than the one listed. 422 for a path outside
+    ``context/`` and ``views/``, 404 when the newest copy has no such file."""
     try:
-        body = tree.read(path)
+        found = tree.read(path)
     except tree.Refused as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if body is None:
+    if found is None:
         raise HTTPException(status_code=404, detail=f"No file {path}")
-    return {"data": {"path": path, "body": body}}
+    return {"data": {"path": path, **found}}
 
 
 @router.get("/context/file")
@@ -159,11 +160,19 @@ def write_context(request: Request, body: ContextWrite) -> dict[str, Any]:
 
 @router.delete("/context/file")
 def delete_context(
-    request: Request, path: str = Query(min_length=1, max_length=200)
+    request: Request,
+    path: str = Query(min_length=1, max_length=200),
+    base: datetime | None = Query(default=None),
 ) -> dict[str, Any]:
     """Delete the context file at ``path`` in a new generation. 404 when
-    there is none; 403 for a policy from a member who is not a Data owner."""
+    there is none; 403 for a policy from a member who is not a Data owner;
+    409, with nothing deleted, when the file was written after ``base``, when
+    the caller read it."""
     _may_write(request, path)
-    if not context.delete(path):
+    try:
+        deleted = context.delete(path, base=base)
+    except context.Changed as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not deleted:
         raise HTTPException(status_code=404, detail=f"No context file {path}")
     return {"data": {"path": path}}

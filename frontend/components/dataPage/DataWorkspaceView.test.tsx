@@ -61,7 +61,7 @@ describe('the Data section', () => {
 			data: { generation: 3, files: [{ path: 'views/index.md', size: 9 }] },
 		});
 		vi.spyOn(contextApi, 'treeFile').mockResolvedValue({
-			data: { path: 'views/index.md', body: '# Ontology' },
+			data: { path: 'views/index.md', generation: 3, body: '# Ontology' },
 		});
 		renderWithMe(<DataWorkspaceView />, READER, '/data?view=context');
 

@@ -7,6 +7,8 @@ and traces as the Hopsworks agent SDK reads them."""
 from __future__ import annotations
 
 import json
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -92,17 +94,30 @@ def test_the_items_wrong_answers_used_are_ranked_and_general_ones_listed() -> No
     ]
 
 
-def test_a_trace_not_read_or_past_the_time_is_counted_unread() -> None:
-    agent = _Agent(
+def test_a_trace_not_read_or_past_the_time_is_counted_unread(monkeypatch) -> None:
+    """Also one whose read began in time and does not end in it."""
+    monkeypatch.setattr(review, "SECONDS", 0.3)
+    release = threading.Event()
+
+    class Slow(_Agent):
+        def trace(self, trace_id: str) -> _Trace:
+            if trace_id == "t2":
+                release.wait(10)
+            return super().trace(trace_id)
+
+    agent = Slow(
         [_Verdict("gone", ["Q1"]), _Verdict("t1", ["Q2"]), _Verdict("t2", ["Q3"])],
         {
             "t1": _Trace([_span(metrics=["order_count"])]),
             "t2": _Trace([_span(metrics=["revenue"])]),
         },
     )
-    ticks = iter([0.0, 1.0, 2.0, review.SECONDS + 1])
-
-    found = review.review(agent, clock=lambda: next(ticks))
+    began = time.monotonic()
+    try:
+        found = review.review(agent)
+        assert time.monotonic() - began < 5
+    finally:
+        release.set()
 
     assert found["unread"] == 2
     assert [i["name"] for i in found["items"]] == ["order_count"]

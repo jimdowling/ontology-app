@@ -11705,7 +11705,7 @@
     },
     "/api/context/file": {
       "delete": {
-        "description": "Delete the context file at ``path`` in a new generation. 404 when\nthere is none; 403 for a policy from a member who is not a Data owner.",
+        "description": "Delete the context file at ``path`` in a new generation. 404 when\nthere is none; 403 for a policy from a member who is not a Data owner;\n409, with nothing deleted, when the file was written after ``base``, when\nthe caller read it.",
         "operationId": "delete_context_api_context_file_delete",
         "parameters": [
           {
@@ -11717,6 +11717,23 @@
               "minLength": 1,
               "title": "Path",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Base"
             }
           }
         ],
@@ -11911,7 +11928,7 @@
     },
     "/api/context/tree/file": {
       "get": {
-        "description": "The ``body`` of the file at ``path`` of :func:`context_tree`, as the\nchat agent reads it. 422 for a path outside ``context/`` and ``views/``,\n404 when the newest copy has no such file.",
+        "description": "The ``body`` of the file at ``path`` of :func:`context_tree`, as the\nchat agent reads it, and the ``generation`` of the copy it was read from,\nwhich may be newer than the one listed. 422 for a path outside\n``context/`` and ``views/``, 404 when the newest copy has no such file.",
         "operationId": "context_tree_file_api_context_tree_file_get",
         "parameters": [
           {

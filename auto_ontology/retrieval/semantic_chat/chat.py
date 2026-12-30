@@ -296,8 +296,8 @@ def _default_counting(counted: str, models: Sequence[str]) -> dict[str, Any]:
     return fetch_counting(counted, models)
 
 
-def _default_selects(project: Project, sent: str) -> bool:
-    return bool(project.execute(sent).rows)
+def _default_held(project: Project, sent: str) -> set[Any]:
+    return {value for row in project.execute(sent).rows for value in row.values()}
 
 
 #: The aggregations of a metric that counts the rows of its dataset.
@@ -382,7 +382,8 @@ class SemanticChat:
     store_draft: Callable[..., dict[str, Any]] = _default_store
     drafted: Callable[[], set[str]] = _default_drafted
     counting: Callable[[str, Sequence[str]], dict[str, Any]] = _default_counting
-    selects: Callable[[Project, str], bool] = _default_selects
+    #: The values a statement of one column returns.
+    held: Callable[[Project, str], set[Any]] = _default_held
     draft_turn: Callable[[], AbstractContextManager[Any]] = _default_lease
     documents: DocumentRetriever | None = None
     cite: Cite | None = _default_cite
@@ -599,6 +600,9 @@ class SemanticChat:
         sets_shown = False
         # Whether a reply said the question counts something.
         counting = False
+        # Whether a repair was told that some of a filter's values have no row:
+        # those left after it may be the question's own.
+        partly_told = False
         for attempt in range(REPAIRS + 1):
             reply = self.ask(asked, schema)
             if reply is None:
@@ -800,9 +804,11 @@ class SemanticChat:
                 if isinstance(refusal, _Miscount):
                     miscounted = refusal.found
                 reason = None if refusal is None else str(refusal)
-                if reason is None and (
-                    (unheld := self._value_unheld(turn, request)) is not None
+                unheld = self._value_unheld(turn, request) if reason is None else None
+                if unheld is not None and not (
+                    unheld.partly and (partly_told or attempt == REPAIRS)
                 ):
+                    partly_told |= unheld.partly
                     reason = unheld.found
                     told = str(unheld)
                     if (reply.counts or "").strip():
@@ -817,7 +823,13 @@ class SemanticChat:
                         yield _step(PLAN, "end", reply.explanation or None)
                         try:
                             yield from self._run(
-                                question, turn, reply, request, sent, planned
+                                question,
+                                turn,
+                                reply,
+                                request,
+                                sent,
+                                planned,
+                                None if unheld is None else unheld.found,
                             )
                         except _Unanalyzed as refused:
                             reason = str(refused)
@@ -1223,10 +1235,11 @@ class SemanticChat:
         )
 
     def _value_unheld(self, turn: _Turn, request: QueryRequest) -> _Miscount | None:
-        """The first filter of ``request`` on a text no row the asker may
-        read has, which would answer 0 or nothing as if the data said so;
-        ``None`` when there is none, or when that cannot be told. A value the
-        search found in the data is not looked up again."""
+        """The first filter of ``request`` on texts of which no row the asker
+        may read has one or more, which would answer 0, or without those, as
+        if the data said so; ``None`` when there is none, or when that cannot
+        be told. A value the search found in the data is not looked up
+        again."""
         stored = {(a.field, a.value) for a in turn.offer.anchors}
         texts = {
             g.name: g.field
@@ -1240,29 +1253,47 @@ class SemanticChat:
                 or op not in ("=", "IN")
                 or not values
                 or not all(isinstance(v, str) for v in values)
-                or any((texts[name], v) in stored for v in values)
             ):
+                continue
+            unknown = [
+                v for v in dict.fromkeys(values) if (texts[name], v) not in stored
+            ]
+            if not unknown:
                 continue
             try:
                 looked_up = QueryRequest(
                     table=request.table,
                     group_by=(name,),
-                    filters=((name, op, value),),
-                    limit=1,
+                    filters=(
+                        (name, "IN", unknown)
+                        if len(unknown) > 1
+                        else (name, "=", unknown[0]),
+                    ),
+                    limit=len(unknown),
                 )
-                held = self.selects(turn.project, statement(looked_up, turn.catalog))
+                held = self.held(turn.project, statement(looked_up, turn.catalog))
             except Exception:
                 logger.warning("Cannot look up a value of %s", name, exc_info=True)
                 continue
-            if not held:
-                named = " or ".join(repr(v) for v in values)
+            missing = [v for v in unknown if v not in held]
+            if not missing:
+                continue
+            found = f"no row has {' or '.join(map(repr, missing))} as its {name}"
+            if len(missing) < len(set(values)):
                 return _Miscount(
-                    f"no row has {named} as its {name}",
-                    "never filter on a value you assume. Answer again with a value "
-                    "the question or the ontology shown gives, or, when none "
-                    "selects what the question asks for, no_metric_fits without a "
-                    "draft",
+                    found,
+                    "keep such a value only when the question itself names it so. "
+                    "Answer again, with the value the ontology shown gives in place "
+                    "of one you assumed",
+                    partly=True,
                 )
+            return _Miscount(
+                found,
+                "never filter on a value you assume. Answer again with a value "
+                "the question or the ontology shown gives, or, when none "
+                "selects what the question asks for, no_metric_fits without a "
+                "draft",
+            )
         return None
 
     def _dimension_offered(self, turn: _Turn, reply: plan.SemanticPlan) -> str | None:
@@ -1355,7 +1386,10 @@ class SemanticChat:
         request: QueryRequest,
         sent: str,
         planned: str,
+        unheld: str | None = None,
     ) -> Iterator[dict[str, Any]]:
+        """The steps and the answer of ``request``, which says ``unheld``, the
+        values it filters on that no row has."""
         record = self.record(
             turn.project, turn.catalog, reply.kind, request, sent, planned
         )
@@ -1402,6 +1436,8 @@ class SemanticChat:
             answer = self.answer_of(question.text, request, execution, record)
             if used and offered:
                 answer["passages"] = citations.compose([], offered, used).passages
+        if unheld:
+            answer["response"] += f"\n\n{unheld[0].upper()}{unheld[1:]}."
         yield _step(
             QUERY,
             "end",
@@ -1990,10 +2026,12 @@ def _item_record(item: OfferedItem) -> dict[str, Any]:
 class _Miscount:
     """A query that would count something else than the question does, or
     nothing at all: ``found`` is what the asker is told of it, and with
-    ``repair``, what to do about it, what the model is told."""
+    ``repair``, what to do about it, what the model is told. ``partly`` is of
+    a filter some of whose values have rows."""
 
     found: str
     repair: str
+    partly: bool = False
 
     def __str__(self) -> str:
         return f"{self.found}: {self.repair}"

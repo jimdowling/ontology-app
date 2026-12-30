@@ -136,17 +136,13 @@ def write(
     ``base``, the time the file the writer read was last written."""
     kind = check(path, body)
     with graph_transaction():
-        if create or base is not None:
-            found = read(path)
-            if create and found is not None:
-                raise Changed(f"There is a file {path} already: open it to change it")
-            if base is not None and (
-                found is None or (found["modified"] or found["created"]) != base
-            ):
-                raise Changed(
-                    f"{path} was changed or deleted since you opened it: copy your "
-                    "text, open the file again and make your change there"
-                )
+        if create and read(path) is not None:
+            raise Changed(f"There is a file {path} already: open it to change it")
+        if base is not None and _written(path) != base:
+            raise Changed(
+                f"{path} was changed or deleted since you opened it: copy your "
+                "text, open the file again and make your change there"
+            )
         rows = cypher.write(
             "MATCH (c:ContextFile {path: $path})\n"
             + cypher.changing("c", "SET c += $values")
@@ -166,9 +162,21 @@ def write(
         )[0]
 
 
-def delete(path: str) -> bool:
-    """Delete the file at ``path``; whether there was one."""
+def _written(path: str) -> datetime | None:
+    """When the file at ``path`` was last written; ``None`` when there is none."""
+    found = read(path)
+    return None if found is None else found["modified"] or found["created"]
+
+
+def delete(path: str, *, base: datetime | None = None) -> bool:
+    """Delete the file at ``path``; whether there was one. Raises
+    :class:`Changed` when it was written after ``base``."""
     with graph_transaction():
+        if base is not None and _written(path) not in (None, base):
+            raise Changed(
+                f"{path} was changed since you opened it: open the file again "
+                "before you delete it"
+            )
         return bool(
             cypher.write(
                 "MATCH (c:ContextFile {path: $path})\n"

@@ -29,8 +29,9 @@ export const contextApi = {
 	tree: () => requests.get<{ data: ContextTree }>('context/tree'),
 	treeFile: (path: string) =>
 		requests.get<{ data: ContextTreeBody }>('context/tree/file', { path }),
-	remove: (path: string) =>
-		requests.delete<{ data: { path: string } }>(
-			`context/file?path=${encodeURIComponent(path)}`,
-		),
+	/** Deletes the file; 409 when it was written after `base`, as for `write`. */
+	remove: (path: string, base: string | null) => {
+		const params = new URLSearchParams({ path, ...(base == null ? {} : { base }) });
+		return requests.delete<{ data: { path: string } }>(`context/file?${params}`);
+	},
 };

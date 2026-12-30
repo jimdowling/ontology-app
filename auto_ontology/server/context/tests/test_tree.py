@@ -42,8 +42,11 @@ def test_the_newest_copy_lists_both_trees_and_its_generation(tmp_path: Path) -> 
             {"path": "views/tables/sales_orders.md", "size": 14},
         ],
     }
-    assert tree.read("views/tables/sales_orders.md", tmp_path) == "# sales_orders"
-    assert tree.read("context/AGENTS.md", tmp_path) == "# How to answer"
+    assert tree.read("views/tables/sales_orders.md", tmp_path) == {
+        "generation": 7,
+        "body": "# sales_orders",
+    }
+    assert tree.read("context/AGENTS.md", tmp_path)["body"] == "# How to answer"
     assert tree.read("views/missing.md", tmp_path) is None
 
 
@@ -82,6 +85,6 @@ def test_a_copy_replaced_as_it_is_read_is_read_from_the_newer(
 
     monkeypatch.setattr(tree, "_newest", replaced_after)
 
-    assert tree.read("views/index.md", tmp_path) == "# Index"
+    assert tree.read("views/index.md", tmp_path) == {"generation": 7, "body": "# Index"}
     _copy(tmp_path, "000000000006-v3-a", files)
     assert tree.listing(tmp_path)["generation"] == 7

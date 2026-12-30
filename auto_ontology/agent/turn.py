@@ -248,6 +248,8 @@ class Turn:
                 "sql": semantic.get("sql") or answer.get("sql_code") or None,
                 "rows": semantic.get("rows"),
                 "cut": semantic.get("cut"),
+                # Of a graph answer, and of one that shows it again.
+                "graph": bool(semantic.get("graph")) or None,
                 "draft": draft.get("name") if isinstance(draft, dict) else None,
             }
         asked = isinstance(semantic, dict) and (

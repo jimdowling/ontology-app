@@ -42,6 +42,7 @@ from auto_ontology.agent.sources import (
 )
 
 MESSAGE = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+WRITTEN = "2026-12-30T09:00:00+00:00"
 SESSION = "s3ss10n-of-the-scientists-page"
 
 
@@ -296,6 +297,61 @@ def test_every_tool_asks_the_app_with_the_session_of_the_question(ask) -> None:
     assert app.sent[2][1] == {"read": "rows", "sql": sql, "limit": 200}
     assert app.sessions == [SESSION] * 4
     assert "From your data (orders.order_count) and the ontology." in reply.text
+
+
+def test_every_tool_that_asks_the_app_names_the_member_and_the_session(
+    tmp_path: Path,
+) -> None:
+    """Each tool by itself: one that left the member or the session out would
+    be refused by the app, or answer as somebody else."""
+    link.ensure_key(tmp_path)
+    link.write_address(
+        tmp_path, link.Address("http://app-svc:8080", "https://host/app/")
+    )
+    given: dict[str, dict[str, Any]] = {
+        "list_tables": {},
+        "list_metrics": {},
+        "get_semantic_catalog": {"table": "orders"},
+        "query_semantic_layer": {"sql": "SELECT 1"},
+        "cypher": {"query": "MATCH (t:Term) RETURN t"},
+        "change_ontology": {
+            "reason": "asked",
+            "acronyms": [{"name": "SKU", "description": "x"}],
+        },
+        "read_context": {"path": "guides/returns.md"},
+        "write_context": {"path": "guides/returns.md", "body": "x"},
+        "delete_context": {"path": "guides/returns.md"},
+        "search_ontology": {"words": "backorder"},
+    }
+    asked: list[tuple[str, str | None]] = []
+
+    def app(request: httpx.Request) -> httpx.Response:
+        member = link.verify(request.headers, link.read_key(tmp_path))
+        asked.append((member, request.headers.get(link.SESSION_HEADER)))
+        file = {"body": "x", "created": WRITTEN, "modified": None}
+        return httpx.Response(
+            200, json={"data": file, "columns": [], "rows": [], "truncated": False}
+        )
+
+    async def plan(question: str) -> turns.Reply:
+        raise AssertionError("ask_data asks through run_turn")
+
+    built = tools.build(
+        Engine(tmp_path, transport=httpx.MockTransport(app)),
+        "sara",
+        SESSION,
+        Sources(),
+        plan=plan,
+    )
+    named = {tool.name: tool for tool in built}
+    assert named.keys() == {*given, "ask_data"}
+
+    async def run() -> None:
+        for name, arguments in given.items():
+            await named[name].ainvoke(arguments)
+
+    asyncio.run(run())
+    assert asked == [("sara", SESSION)] * len(given)
 
 
 def test_a_figure_no_tool_gave_is_named(ask) -> None:
@@ -716,8 +772,67 @@ def test_policies_past_the_budget_are_named_to_be_read(
     assert "y" * 50 not in found
 
 
+def _file(body: str = "", modified: str | None = None) -> httpx.Response:
+    found = {"path": "x", "body": body, "created": WRITTEN, "modified": modified}
+    return httpx.Response(200, json={"data": found})
+
+
+def test_a_context_file_is_replaced_only_as_it_was_read(ask) -> None:
+    """The agent's own page saves with what the file was made from, and so does
+    the agent: a member's change since then is not lost."""
+    later = "2026-12-30T09:05:00+00:00"
+    path = "guides/returns.md"
+    app = _App(context_file=[_file("How."), _file(modified=later), _file()])
+    model = [
+        _calls(("read_context", {"path": path})),
+        _calls(("write_context", {"path": path, "body": "How. Today."})),
+        _calls(("delete_context", {"path": path})),
+        AIMessage("Done."),
+    ]
+    sent: list[httpx.Request] = []
+
+    def keeping(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return app(request)
+
+    ask(model, keeping)
+
+    read, written, deleted = sent
+    assert read.url.params["path"] == path
+    assert json.loads(written.content) == {
+        "path": path,
+        "body": "How. Today.",
+        "base": WRITTEN,
+    }
+    assert dict(deleted.url.params) == {"path": path, "base": later}
+
+
+def test_a_context_file_somebody_changed_is_to_be_read_again(ask) -> None:
+    path = "guides/returns.md"
+    changed = httpx.Response(409, json={"detail": "It was changed."})
+    app = _App(context_file=[changed])
+    model = _Model(
+        script=[
+            _calls(("delete_context", {"path": path})),
+            _calls(("write_context", {"path": path, "body": "x"})),
+            AIMessage("Somebody changed it."),
+        ],
+        asked=[],
+    )
+
+    _, reply = ask(model, app)
+
+    # Never read, so never deleted: only the write reached the app.
+    assert app.sent == [("context_file", {"path": path, "body": "x", "create": True})]
+    unread, refused = [str(asked[-1].content) for asked in model.asked[1:]]
+    assert "read_context" in unread
+    assert "It was changed." in refused and "read_context" in refused
+    assert "Changed in the ontology" not in reply.text
+    assert "did not say" not in reply.text
+
+
 def test_a_context_file_the_agent_writes_is_posted_to_the_app(ask) -> None:
-    app = _App(context_file=httpx.Response(200, json={"data": {"path": "x"}}))
+    app = _App(context_file=_file())
     model = [
         _calls(("write_context", {"path": "guides/returns.md", "body": "How."})),
         AIMessage("Written."),
@@ -729,7 +844,10 @@ def test_a_context_file_the_agent_writes_is_posted_to_the_app(ask) -> None:
         app.sent
         == [
             ("me", None),
-            ("context_file", {"path": "guides/returns.md", "body": "How."}),
+            (
+                "context_file",
+                {"path": "guides/returns.md", "body": "How.", "create": True},
+            ),
         ][1:]
     )
     assert "Wrote the context file guides/returns.md" in reply.text
@@ -771,6 +889,102 @@ def test_a_failed_turn_says_what_it_changed(ask, monkeypatch) -> None:
     assert reply.metadata["ontology"]["changed"] == ["Added the acronym SKU"]
 
 
+ACRONYM = {"reason": "asked", "acronyms": [{"name": "SKU", "description": "x"}]}
+
+
+@pytest.mark.parametrize("says", ["Done.", RuntimeError("down")])
+def test_a_change_the_app_did_not_answer_for_is_said(ask, monkeypatch, says) -> None:
+    monkeypatch.setattr(brains, "MODEL_RETRIES", 0)
+
+    def lost(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("no answer", request=request)
+
+    script = [_calls(("change_ontology", ACRONYM))]
+    script.append(AIMessage(says) if isinstance(says, str) else says)
+
+    _, reply = ask(script, lost)
+
+    assert "did not say whether it made this change" in reply.text
+    assert "Change the ontology (asked)" in reply.text
+    assert reply.metadata["ontology"]["unsettled"] == ["Change the ontology (asked)"]
+    if isinstance(says, str):
+        assert unsigned(reply.text) == "Done."
+
+
+def test_a_change_still_being_made_as_the_turn_ends_is_said(ask, monkeypatch) -> None:
+    monkeypatch.setattr(app_module, "TURN_SECONDS", 0.6)
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(30)
+        raise AssertionError("the turn is over")
+
+    _, reply = ask([_calls(("change_ontology", ACRONYM))], slow)
+
+    assert reply.failed and "without finishing" in reply.text
+    assert "Change the ontology (asked)" in reply.text
+
+
+def test_a_change_made_on_a_second_try_is_made() -> None:
+    sources = Sources()
+    sources.sending("Write the context file guides/a.md")
+    sources.sending("Write the context file guides/a.md")
+    sources.settled("Write the context file guides/a.md", {"done": ["Wrote it"]})
+
+    assert sources.unsettled == []
+    assert sources.changes() == ["*Changed in the ontology: Wrote it.*"]
+
+
+@pytest.mark.parametrize("model", ["down", "none"])
+def test_the_apps_chat_alone_is_stopped_at_the_turns_time_too(
+    monkeypatch, tmp_path: Path, model: str
+) -> None:
+    """The app keeps a question's stream open while its worker lives, with
+    comment lines that no read timeout sees as silence."""
+    monkeypatch.setattr(brains, "MODEL_RETRIES", 0)
+    monkeypatch.setattr(app_module, "TURN_SECONDS", 0.5)
+    stopped: list[str] = []
+
+    class Pings(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            while True:
+                yield b": ping\n\n"
+                await asyncio.sleep(0.02)
+
+    def app(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/chat/cancel":
+            stopped.append(request.url.path)
+            return httpx.Response(200, json={"cancelled": True})
+        return httpx.Response(200, stream=Pings())
+
+    asked: dict[str, Any] = {
+        "member": "sara",
+        "thread": "t-1",
+        "session": SESSION,
+        "steps": _Steps(),
+    }
+    chat = Engine(tmp_path, transport=httpx.MockTransport(app))
+    link.ensure_key(tmp_path)
+    link.write_address(
+        tmp_path, link.Address("http://app-svc:8080", "https://host/app/")
+    )
+
+    async def run() -> list[Any]:
+        if model == "down":
+            gone = openai.APIConnectionError(
+                request=httpx.Request("POST", "http://gateway/v1/chat/completions")
+            )
+            parts = think(Brain(_Model(script=[gone])), chat, "Q?", **asked, show=_show)
+        else:
+            ends = asyncio.get_running_loop().time() + 0.2
+            parts = app_module.run_turn(chat, "Q?", **asked, ends=ends)
+        return [part async for part in parts]
+
+    [reply] = asyncio.run(run())
+
+    assert reply.failed and "without finishing" in reply.text
+    assert stopped == ["/api/chat/cancel"]
+
+
 def test_a_turn_past_its_time_is_stopped(ask, monkeypatch) -> None:
     monkeypatch.setattr(app_module, "TURN_SECONDS", 0.05)
 
@@ -782,8 +996,8 @@ def test_a_turn_past_its_time_is_stopped(ask, monkeypatch) -> None:
 
 def test_changes_in_two_generations_say_each_ones() -> None:
     sources = Sources()
-    sources.called("change_ontology", {}, json.dumps({"done": ["A"], "generation": 7}))
-    sources.called("write_context", {}, json.dumps({"done": ["B"]}))
+    sources.settled("a", {"done": ["A"], "generation": 7})
+    sources.settled("b", {"done": ["B"]})
 
     assert sources.changes() == ["*Changed in the ontology: A (generation 7); B.*"]
 
@@ -804,7 +1018,32 @@ def test_a_planned_answers_metrics_are_named_with_their_table() -> None:
     assert sources.metrics == ["orders.order_count"]
 
 
-@pytest.mark.parametrize("kind", ["no_metric_fits", "no_dimension", "no_earlier_turn"])
+def test_a_result_shown_again_is_of_what_it_was_first() -> None:
+    of_graph, of_data = Sources(), Sources()
+    for kind in ("redraw", "about_result"):
+        of_graph.planned({"kind": kind, "graph": True}, [], "The tables.")
+        of_data.planned({"kind": kind, "metrics": ["orders.n"]}, [], "14.")
+
+    assert of_graph.label() == "From the ontology."
+    assert of_data.label() == "From your data (orders.n)."
+
+
+def test_a_proposed_metric_gave_no_answer() -> None:
+    sources = Sources()
+    draft = {"kind": "draft", "table": "orders", "metrics": ["returned_share"]}
+    sources.planned(draft, [], "I drafted one.")
+    assert sources.label() == ""
+
+    sources.called("query_semantic_layer", {}, json.dumps({"metrics": []}))
+
+    assert sources.label() == "From your data."
+    assert sources.metrics == []
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["no_metric_fits", "no_dimension", "no_earlier_turn", "refused", "document"],
+)
 def test_a_reply_that_the_data_holds_no_answer_says_no_source(kind: str) -> None:
     sources = Sources()
     sources.planned({"kind": kind}, [], "No metric has a week grain.")

@@ -191,6 +191,22 @@ def test_a_file_changed_since_it_was_read_is_not_replaced(client: TestClient) ->
     assert _posted(client, body="Three.", base=read["modified"]).status_code == 200
 
 
+def test_a_file_changed_since_it_was_read_is_not_deleted(client: TestClient) -> None:
+    def delete(base: str) -> int:
+        return client.delete(
+            "/api/context/file",
+            params={"path": "guides/returns.md", "base": base},
+            headers=_signed(EDITOR),
+        ).status_code
+
+    first = _posted(client, body="One.", create=True).json()["data"]["created"]
+    changed = _posted(client, body="Two.", base=first).json()["data"]["modified"]
+
+    assert delete(first) == 409
+    assert delete(changed) == 200
+    assert delete(changed) == 404
+
+
 def test_feedback_hopsworks_does_not_give_is_said(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

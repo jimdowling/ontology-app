@@ -51,6 +51,7 @@ from auto_ontology.agent.brain import (
     Brain,
     GaveUp,
     NoInstructions,
+    clear_workplaces_hourly,
     unreachable,
 )
 from auto_ontology.agent.engine import Engine, EngineError, conversation_of
@@ -136,6 +137,13 @@ def announce(directory: Path) -> None:
         )
 
 
+def _took_too_long() -> str:
+    return (
+        f"I stopped after {TURN_SECONDS // 60} minutes without finishing. Ask "
+        "for a smaller part of the question."
+    )
+
+
 class Steps(Protocol):
     """Where a turn's steps are shown as they open and close."""
 
@@ -152,26 +160,27 @@ async def run_turn(
     thread: str,
     session: str | None,
     steps: Steps,
+    ends: float | None = None,
 ) -> AsyncIterator[str | turns.Reply]:
     """One question of ``member`` in the agent's conversation ``thread``,
     asked with ``session``: the reply's text as the app sends it, then the
     whole :class:`~.turn.Reply`.
 
-    A turn that ends before the app is done, because the asker stopped it,
-    stops the app's work on the question too, which then keeps nothing of it.
-    A question without ``session`` is refused without asking the app
-    (:func:`only_on_the_chat_page`).
+    A turn that ends before the app is done, because the asker stopped it or
+    the event loop's time is ``ends``, stops the app's work on the question
+    too, which then keeps nothing of it. A question without ``session`` is
+    refused without asking the app (:func:`only_on_the_chat_page`).
     """
     if session is None:
         yield turns.Reply(
-            text=only_on_the_chat_page(chat.public_address()),
+            text=only_on_the_chat_page(await chat.public_address()),
             citations=[],
             metadata={"ontology": {"failed": True}},
             failed=True,
         )
         return
     conversation = conversation_of(thread)
-    turn = turns.Turn(conversation, chat.public_address())
+    turn = turns.Turn(conversation, await chat.public_address())
     done = False
 
     async def act(actions: list[turns.Action]) -> list[str]:
@@ -187,13 +196,29 @@ async def run_turn(
 
     try:
         try:
-            async for event in chat.ask(
-                question, member=member, conversation=conversation, session=session
-            ):
-                for text in await act(turn.take(event)):
-                    yield text
+            async with aclosing(
+                chat.ask(
+                    question, member=member, conversation=conversation, session=session
+                )
+            ) as events:
+                while True:
+                    try:
+                        async with asyncio.timeout_at(ends):
+                            event = await anext(events)
+                    except StopAsyncIteration:
+                        break
+                    for text in await act(turn.take(event)):
+                        yield text
             for text in await act(turn.closing()):
                 yield text
+        except TimeoutError:
+            yield turns.Reply(
+                text=_took_too_long(),
+                citations=[],
+                metadata={"ontology": {"failed": True}},
+                failed=True,
+            )
+            return
         except EngineError as error:
             logger.warning("The app did not take a question: %s", error)
             done = True
@@ -226,10 +251,12 @@ async def think(
     show: Show,
     history: Sequence[dict[str, str]] = (),
     about: str = "",
+    ends: float | None = None,
 ) -> AsyncIterator[str | turns.Reply]:
     """One question of ``member``, asked with ``session`` and worked on by
     ``brain``: the reply's text as it is written, then the whole
-    :class:`~.turn.Reply`.
+    :class:`~.turn.Reply`. The turn is stopped when the event loop's time is
+    ``ends``, :data:`TURN_SECONDS` from now unless given.
 
     After the model's words come where they came from, the figures no tool
     gave, and last the links to the answers the app kept: the chat page shows
@@ -267,7 +294,8 @@ async def think(
 
     failure = ""
     cited = Cited(sources)
-    ends = asyncio.get_running_loop().time() + TURN_SECONDS
+    if ends is None:
+        ends = asyncio.get_running_loop().time() + TURN_SECONDS
     try:
         async with aclosing(show(watched())) as shown:
             while True:
@@ -293,10 +321,7 @@ async def think(
         logger.exception("A turn was not answered without its policies")
         failure = _NO_INSTRUCTIONS
     except TimeoutError:
-        failure = (
-            f"I stopped after {TURN_SECONDS // 60} minutes without finishing. Ask "
-            "for a smaller part of the question."
-        )
+        failure = _took_too_long()
     except Exception as error:
         if unreachable(error) and not said and not sources.held:
             logger.warning("The system's model did not answer: the app's chat does")
@@ -307,6 +332,7 @@ async def think(
                 thread=thread,
                 session=session,
                 steps=steps,
+                ends=ends,
             ):
                 yield part
             return
@@ -337,6 +363,7 @@ async def think(
         "metrics": sources.metrics or None,
         "context_files": sources.files or None,
         "changed": [done for done, _ in sources.changed] or None,
+        "unsettled": sources.unsettled or None,
         "worked_out": figures or None,
         "failed": bool(failure) or None,
     }
@@ -456,6 +483,7 @@ def build_app(
     chat = engine or Engine(directory)
     minds = _Minds(directory, brain)
     announce(directory)
+    clear_workplaces_hourly()
     agent_app = AgentApp(
         name=f"{directory.name} ontology",
         description=(
@@ -473,10 +501,11 @@ def build_app(
 
     @agent_app.stream
     async def stream(request: Any, ctx: Any) -> AsyncIterator[Any]:
+        ends = asyncio.get_running_loop().time() + TURN_SECONDS
         session = session_of(request)
         if not ctx.has_subject or session is None:
             yield AgentResponse.text(
-                only_on_the_chat_page(chat.public_address()),
+                only_on_the_chat_page(await chat.public_address()),
                 metadata={"ontology": {"failed": True}},
             )
             return
@@ -500,6 +529,7 @@ def build_app(
             "thread": ctx.conversation_id,
             "session": session,
             "steps": shown,
+            "ends": ends,
         }
         if brain is None:
             parts = run_turn(chat, question, **asked)

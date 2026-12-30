@@ -155,7 +155,9 @@ describe('the Context tab', () => {
 		fireEvent.click(await screen.findByRole('button', { name: 'Delete file' }));
 		fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
 
-		await waitFor(() => expect(remove).toHaveBeenCalledWith('guides/returns.md'));
+		await waitFor(() =>
+			expect(remove).toHaveBeenCalledWith('guides/returns.md', '2026-12-22T08:00:00Z'),
+		);
 	});
 
 	it('shows what wrong answers used and those from general knowledge', async () => {
@@ -220,6 +222,35 @@ describe('the Context tab', () => {
 
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(body.value).toBe('Refunds within 30 days.');
+	});
+
+	it('takes no edit and no deletion while another file is being read', async () => {
+		vi.spyOn(contextApi, 'list').mockResolvedValue({ data: FILES });
+		let answer: (value: { data: ReturnType<typeof withBody> }) => void = () => {};
+		vi.spyOn(contextApi, 'read').mockImplementation((path: string) =>
+			path === 'guides/returns.md'
+				? Promise.resolve({ data: withBody(FILES[0], 'How returns work.') })
+				: new Promise((resolve) => {
+						answer = resolve;
+					}),
+		);
+		renderWithMe(<ContextSettingsPage />, ADMIN);
+
+		fireEvent.click(await screen.findByText('guides/returns.md'));
+		const body = (await screen.findByRole('textbox', {
+			name: 'Markdown',
+		})) as HTMLTextAreaElement;
+		expect(body.readOnly).toBe(false);
+		fireEvent.click(screen.getByText('policies/refunds.md'));
+
+		await waitFor(() => expect(body.readOnly).toBe(true));
+		for (const name of ['Save', 'Delete file']) {
+			expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+		}
+		answer({ data: withBody(FILES[1], 'Refunds within 30 days.') });
+
+		await waitFor(() => expect(body.value).toBe('Refunds within 30 days.'));
+		expect(body.readOnly).toBe(false);
 	});
 
 	it('shows a policy to a member who is not a Data owner without Save', async () => {

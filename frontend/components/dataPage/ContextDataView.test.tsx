@@ -23,7 +23,7 @@ beforeEach(() => {
 		},
 	});
 	vi.spyOn(contextApi, 'treeFile').mockImplementation(async (path: string) => ({
-		data: { path, body: FILES[path] },
+		data: { path, generation: 12, body: FILES[path] },
 	}));
 });
 
@@ -67,6 +67,24 @@ describe('the Context view', () => {
 		expect(await screen.findByRole('table')).toBeTruthy();
 		expect(screen.getByRole('cell', { name: 'sales_orders' })).toBeTruthy();
 		expect(contextApi.treeFile).toHaveBeenCalledWith('views/tables.md');
+	});
+
+	it('lists the files again when a newer copy took the place of the one listed', async () => {
+		vi.mocked(contextApi.treeFile).mockResolvedValue({
+			data: { path: 'views/index.md', generation: 13, body: '# Newer' },
+		});
+		vi.mocked(contextApi.tree)
+			.mockResolvedValueOnce({
+				data: { generation: 12, files: [{ path: 'views/index.md', size: 1 }] },
+			})
+			.mockResolvedValue({
+				data: { generation: 13, files: [{ path: 'views/index.md', size: 1 }] },
+			});
+		renderWithMe(<ContextDataView />, READER, '/data?view=context');
+
+		expect(await screen.findByText(/generation 13/)).toBeTruthy();
+		expect(await screen.findByRole('heading', { name: 'Newer' })).toBeTruthy();
+		expect(contextApi.tree).toHaveBeenCalledTimes(2);
 	});
 
 	it('folds a folder away', async () => {

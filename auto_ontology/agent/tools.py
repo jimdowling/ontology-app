@@ -27,6 +27,21 @@ Plan = Callable[[str], Awaitable[turns.Reply]]
 #: Characters of a planned answer's rows the model is shown.
 _ROWS_CHARS = 20_000
 _LIMIT = 200
+#: The app's route of one context file.
+_FILE = "/api/context/file"
+_READ_FIRST = (
+    "Nothing was changed. Read the file with read_context, and make the change in "
+    "what it returns."
+)
+
+
+class _Refused(ToolException):
+    """The app's refusal, told to the model."""
+
+    def __init__(self, error: EngineError) -> None:
+        super().__init__(str(error))
+        self.status = error.status
+        self.unsettled = error.unsettled
 
 
 def _json(value: Any) -> str:
@@ -62,7 +77,21 @@ def build(
                 changes=changes,
             )
         except EngineError as error:
-            raise ToolException(str(error)) from error
+            raise _Refused(error) from error
+
+    async def change(what: str, method: str, path: str, **sent: Any) -> Any:
+        """Send the app a change. The turn's answer says ``what`` may have
+        been made, unless the app says it did or refused it: a turn that ends
+        while it waits here has no answer of the app."""
+        sources.sending(what)
+        try:
+            return await call(method, path, **sent, changes=True)
+        except _Refused as refused:
+            if not refused.unsettled:
+                sources.settled(what)
+            if refused.status == 409 and path == _FILE:
+                raise ToolException(f"{refused} {_READ_FIRST}") from refused
+            raise
 
     async def ask_data(question: str) -> str:
         async with asking:
@@ -94,7 +123,7 @@ def build(
         }
         if reply.rows:
             found["rows"] = reply.rows[:_ROWS_CHARS]
-            found["rows_cut"] = len(reply.rows) > _ROWS_CHARS
+            found["rows_cut"] = bool(kept.get("cut")) or len(reply.rows) > _ROWS_CHARS
         return _json(found)
 
     async def cypher(
@@ -112,24 +141,56 @@ def build(
         )
         return _json({key: found[key] for key in ("columns", "rows", "truncated")})
 
-    async def change_ontology(**change: Any) -> str:
-        found = await call(
+    async def change_ontology(**asked: Any) -> str:
+        operations = Change.model_validate(asked)
+        what = f"Change the ontology ({operations.reason})"
+        found = await change(
+            what,
             "POST",
             "/api/agent/operations",
-            Change.model_validate(change).model_dump(mode="json", exclude_none=True),
-            changes=True,
+            body=operations.model_dump(mode="json", exclude_none=True),
         )
+        sources.settled(what, found["data"])
         return _json(found["data"])
 
+    #: When each context file the turn read or wrote was last written, by
+    #: path: the app refuses to replace or delete one written since.
+    written_at: dict[str, str] = {}
+
+    async def read_context(path: str) -> str:
+        written_at.pop(path, None)
+        found = (await call("GET", _FILE, params={"path": path}))["data"]
+        written_at[path] = found["modified"] or found["created"]
+        return _json({"path": path, "body": found["body"]})
+
     async def write_context(path: str, body: str) -> str:
-        await call(
-            "POST", "/api/context/file", {"path": path, "body": body}, changes=True
+        what = f"Write the context file {path}"
+        over = {"base": written_at[path]} if path in written_at else {"create": True}
+        found = await change(
+            what,
+            "POST",
+            _FILE,
+            body={"path": path, "body": body, **over},
         )
-        return _json({"done": [f"Wrote the context file {path}"]})
+        written_at[path] = found["data"]["modified"] or found["data"]["created"]
+        done = {"done": [f"Wrote the context file {path}"]}
+        sources.settled(what, done)
+        return _json(done)
 
     async def delete_context(path: str) -> str:
-        await call("DELETE", "/api/context/file", params={"path": path}, changes=True)
-        return _json({"done": [f"Deleted the context file {path}"]})
+        if path not in written_at:
+            raise ToolException(_READ_FIRST)
+        what = f"Delete the context file {path}"
+        await change(
+            what,
+            "DELETE",
+            _FILE,
+            params={"path": path, "base": written_at[path]},
+        )
+        del written_at[path]
+        done = {"done": [f"Deleted the context file {path}"]}
+        sources.settled(what, done)
+        return _json(done)
 
     async def search_ontology(words: str) -> str:
         found = await call(
@@ -237,8 +298,15 @@ def build(
             Change,
         ),
         tool(
+            read_context,
+            "Read a context file as it is now, by its path, such as "
+            "guides/returns.md: what to change it from. /context/ is a copy "
+            "that may be a minute older.",
+        ),
+        tool(
             write_context,
-            "Write a context file, replacing the one at the path: AGENTS.md "
+            "Write a context file, a new one or one you have read with "
+            "read_context in this turn, which it replaces: AGENTS.md "
             "(read on every turn), skills/<name>/SKILL.md and its "
             "skills/<name>/references/<file>.md (procedures for kinds of "
             "questions), policies/<file>.md (rules every answer follows; a "
@@ -248,7 +316,11 @@ def build(
             "when to use it. /context/ shows the change once the next copy of "
             "the ontology is built, in about a minute. Write the whole file.",
         ),
-        tool(delete_context, "Delete the context file at the path."),
+        tool(
+            delete_context,
+            "Delete the context file at the path, once you have read it with "
+            "read_context in this turn.",
+        ),
         tool(
             search_ontology,
             "Find terms, tables, columns and suggested questions by words in "

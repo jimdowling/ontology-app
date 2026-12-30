@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026, Hopsworks AB
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import { Link, useSearchParams } from 'react-router';
 import remarkGfm from 'remark-gfm';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { contextApi } from '@/api/context';
 import { EmptyState } from '@/common/EmptyState';
@@ -23,7 +23,7 @@ import {
 	type ContextFolder,
 } from '@/lib/data/context-tree';
 import { t } from '@/lib/i18n';
-import type { ContextTree } from '@/types/context';
+import type { ContextTree, ContextTreeBody } from '@/types/context';
 
 export const CONTEXT_TREE_KEY = ['context', 'tree'] as const;
 
@@ -33,10 +33,10 @@ const readTree = async (): Promise<ContextTree> => {
 	return res.data;
 };
 
-const readFile = async (path: string): Promise<string> => {
+const readFile = async (path: string): Promise<ContextTreeBody> => {
 	const res = await contextApi.treeFile(path);
 	if (res.error) throw new Error(res.message ?? t('data.context.fileFailed'));
-	return res.data.body;
+	return res.data;
 };
 
 const ROW = 'flex w-full gap-1.5 rounded px-2 py-1 text-left text-sm hover:bg-muted';
@@ -165,6 +165,7 @@ const MarkdownFile = ({ path, body }: { path: string; body: string }) => {
 export const ContextDataView = () => {
 	const [searchParams] = useSearchParams();
 	const { can } = useMe();
+	const queryClient = useQueryClient();
 	const listed = useQuery({ queryKey: CONTEXT_TREE_KEY, queryFn: readTree, staleTime: 0 });
 	const files = useMemo(() => listed.data?.files ?? [], [listed.data]);
 	const asked = searchParams.get('file');
@@ -178,6 +179,13 @@ export const ContextDataView = () => {
 		queryFn: () => readFile(open as string),
 		enabled: open != null,
 	});
+	// A newer copy took the place of the one listed: its files are listed, and this one read, again.
+	const replaced =
+		body.isError || (body.data != null && body.data.generation !== listed.data?.generation);
+	useEffect(() => {
+		if (replaced)
+			void queryClient.invalidateQueries({ queryKey: CONTEXT_TREE_KEY, exact: true });
+	}, [replaced, queryClient]);
 	const folders = useMemo(() => contextTree(files), [files]);
 
 	if (listed.isPending) {
@@ -236,7 +244,9 @@ export const ContextDataView = () => {
 				)}
 				{body.isPending && <SkeletonRows rows={6} />}
 				{body.error && <p className="text-destructive-foreground">{body.error.message}</p>}
-				{body.data != null && open != null && <MarkdownFile path={open} body={body.data} />}
+				{body.data != null && open != null && (
+					<MarkdownFile path={open} body={body.data.body} />
+				)}
 			</main>
 		</div>
 	);
