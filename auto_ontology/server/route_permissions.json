@@ -2,6 +2,9 @@
   "DELETE /api/acronyms/{}": [
     "acronym:delete"
   ],
+  "DELETE /api/agent/changes/{}": [
+    "catalog:edit"
+  ],
   "DELETE /api/commands/history": [
     "catalog:edit"
   ],
@@ -37,6 +40,9 @@
   ],
   "GET /api/agent-chat": [
     "chat:use"
+  ],
+  "GET /api/agent/changes/{}": [
+    "catalog:edit"
   ],
   "GET /api/analytics": [
     "analytics:read"
@@ -255,6 +261,12 @@
   ],
   "POST /api/agent-chat/turn": [
     "chat:use"
+  ],
+  "POST /api/agent/changes/{}/confirm": [
+    "catalog:edit"
+  ],
+  "POST /api/agent/context": [
+    "catalog:edit"
   ],
   "POST /api/agent/operations": [
     "catalog:edit"

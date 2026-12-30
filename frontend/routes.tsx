@@ -19,6 +19,9 @@ const ChatPage = lazy(() =>
 const AnswerView = lazy(() =>
 	import('@/components/chatPage/AnswerView').then((m) => ({ default: m.AnswerView })),
 );
+const ChangeView = lazy(() =>
+	import('@/components/chatPage/ChangeView').then((m) => ({ default: m.ChangeView })),
+);
 const DashboardView = lazy(() =>
 	import('@/components/dashboardPage/DashboardView').then((m) => ({ default: m.DashboardView })),
 );
@@ -255,6 +258,17 @@ export const router = createHashRouter([
 			<Suspense fallback={null}>
 				<AnswerView />
 			</Suspense>
+		),
+	},
+	{
+		// Outside the shell too: that page frames it as the dialog under a proposal.
+		path: 'change/:changeId',
+		element: (
+			<RequirePermission permission={Permission.CatalogEdit}>
+				<Suspense fallback={null}>
+					<ChangeView />
+				</Suspense>
+			</RequirePermission>
 		),
 	},
 ]);

@@ -808,12 +808,17 @@ def _file(body: str = "", modified: str | None = None) -> httpx.Response:
     return httpx.Response(200, json={"data": found})
 
 
+def _done(modified: str | None = None) -> httpx.Response:
+    found = {"done": ["Wrote the context file x"], "modified": modified}
+    return httpx.Response(200, json={"data": found})
+
+
 def test_a_context_file_is_replaced_only_as_it_was_read(ask) -> None:
     """The agent's own page saves with what the file was made from, and so does
     the agent: a member's change since then is not lost."""
     later = "2026-12-30T09:05:00+00:00"
     path = "guides/returns.md"
-    app = _App(context_file=[_file("How."), _file(modified=later), _file()])
+    app = _App(context_file=_file("How."), agent_context=[_done(later), _done()])
     model = [
         _calls(("read_context", {"path": path})),
         _calls(("write_context", {"path": path, "body": "How. Today."})),
@@ -835,13 +840,13 @@ def test_a_context_file_is_replaced_only_as_it_was_read(ask) -> None:
         "body": "How. Today.",
         "base": WRITTEN,
     }
-    assert dict(deleted.url.params) == {"path": path, "base": later}
+    assert json.loads(deleted.content) == {"path": path, "body": None, "base": later}
 
 
 def test_a_context_file_somebody_changed_is_to_be_read_again(ask) -> None:
     path = "guides/returns.md"
     changed = httpx.Response(409, json={"detail": "It was changed."})
-    app = _App(context_file=[changed])
+    app = _App(agent_context=[changed])
     model = _Model(
         script=[
             _calls(("delete_context", {"path": path})),
@@ -854,7 +859,7 @@ def test_a_context_file_somebody_changed_is_to_be_read_again(ask) -> None:
     _, reply = ask(model, app)
 
     # Never read, so never deleted: only the write reached the app.
-    assert app.sent == [("context_file", {"path": path, "body": "x", "create": True})]
+    assert app.sent == [("agent_context", {"path": path, "body": "x", "base": None})]
     unread, refused = [str(asked[-1].content) for asked in model.asked[1:]]
     assert "read_context" in unread
     assert "It was changed." in refused and "read_context" in refused
@@ -863,7 +868,7 @@ def test_a_context_file_somebody_changed_is_to_be_read_again(ask) -> None:
 
 
 def test_a_context_file_the_agent_writes_is_posted_to_the_app(ask) -> None:
-    app = _App(context_file=_file())
+    app = _App(agent_context=_done(WRITTEN))
     model = [
         _calls(("write_context", {"path": "guides/returns.md", "body": "How."})),
         AIMessage("Written."),
@@ -871,17 +876,97 @@ def test_a_context_file_the_agent_writes_is_posted_to_the_app(ask) -> None:
 
     _, reply = ask(model, app)
 
-    assert (
-        app.sent
-        == [
-            ("me", None),
-            (
-                "context_file",
-                {"path": "guides/returns.md", "body": "How.", "create": True},
-            ),
-        ][1:]
+    assert app.sent == [
+        ("agent_context", {"path": "guides/returns.md", "body": "How.", "base": None})
+    ]
+    assert "Changed in the ontology: Wrote the context file" in reply.text
+
+
+def _held(change: str, *would: str) -> httpx.Response:
+    return httpx.Response(200, json={"data": {"waiting": change, "changes": would}})
+
+
+def test_a_change_that_waits_is_said_to_and_linked_before_the_kept_answer(ask) -> None:
+    """One change holds all the turn proposed: each names the one before, also
+    of two the model asks for at once."""
+    app = _App(
+        agent_context=[_held("c-1", "Write A"), _held("c-2", "Write A", "Write B")],
+        agent_operations=_held("c-3", "Write A", "Write B", "Add the rule 'x'"),
+        chat_completions=_planned(
+            response="12 orders.",
+            semantic_query={
+                "kind": "metric_query",
+                "request": {"metrics": ["order_count"]},
+                "rows": 1,
+            },
+        ),
     )
-    assert "Wrote the context file guides/returns.md" in reply.text
+    model = _Model(
+        script=[
+            _calls(
+                ("write_context", {"path": "AGENTS.md", "body": "A"}),
+                ("write_context", {"path": "policies/b.md", "body": "B"}),
+            ),
+            _calls(("change_ontology", ACRONYM)),
+            _calls(("ask_data", {"question": "How many orders?"})),
+            AIMessage("I proposed it. 12 orders."),
+        ],
+        asked=[],
+    )
+    after: list[str | None] = []
+
+    def keeping(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/api/agent/"):
+            after.append(request.url.params.get("after"))
+        return app(request)
+
+    _, reply = ask(model, keeping)
+
+    assert after == [None, "c-1", "c-2"]
+    told = [str(message.content) for message in model.asked[1][-2:]]
+    assert all("never that it is made" in text for text in told)
+    waits, link_to, kept = reply.text.split("\n\n")[-3:]
+    assert waits == (
+        "*Waiting for your confirmation, not changed yet: Write A; Write B; "
+        "Add the rule 'x'.*"
+    )
+    assert link_to == ("[Review and confirm the change](https://host/app/#/change/c-3)")
+    assert turns.REFERENCE.search(kept)
+    assert "Changed in the ontology" not in reply.text
+    assert reply.metadata["ontology"]["waiting"] == "c-3"
+    assert "changed" not in reply.metadata["ontology"]
+    assert unsigned(reply.text) == "I proposed it. 12 orders."
+
+
+def test_a_file_the_member_has_yet_to_confirm_is_read_with_what_waits(ask) -> None:
+    unmade = {"path": "x", "body": "", "created": None, "modified": None}
+    app = _App(
+        context_file=httpx.Response(
+            200, json={"data": {**unmade, "waiting": {"body": "Be brief."}}}
+        ),
+        agent_context=_held("c-1", "Write the context file AGENTS.md"),
+    )
+    model = _Model(
+        script=[
+            _calls(("read_context", {"path": "AGENTS.md"})),
+            _calls(("write_context", {"path": "AGENTS.md", "body": "Be kind."})),
+            AIMessage("Proposed."),
+        ],
+        asked=[],
+    )
+
+    ask(model, app)
+
+    read = json.loads(str(model.asked[1][-1].content))
+    assert read == {
+        "path": "AGENTS.md",
+        "body": None,
+        "waiting_for_the_member": "Be brief.",
+    }
+    assert app.sent[1] == (
+        "agent_context",
+        {"path": "AGENTS.md", "body": "Be kind.", "base": None},
+    )
 
 
 def test_a_model_that_cannot_be_reached_leaves_the_turn_to_the_apps_chat(

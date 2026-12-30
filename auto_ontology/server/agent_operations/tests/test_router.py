@@ -285,7 +285,9 @@ def test_only_a_data_owner_adds_a_rule_to_a_policys_process(
     assert refused.status_code == 403, refused.text
     assert "policy" in refused.json()["detail"]
     assert _generation(app_graph) == before
-    assert _changed(client, OWNER, processes=[other]).status_code == 200
+    waits = _changed(client, OWNER, processes=[other])
+    assert waits.status_code == 200 and waits.json()["data"]["waiting"]
+    assert _generation(app_graph) == before
 
 
 def test_a_document_an_owner_asked_to_read_as_a_policy_is_one_already(

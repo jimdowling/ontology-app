@@ -95,6 +95,45 @@
         "title": "AgentChatStatus",
         "type": "object"
       },
+      "AgentFile": {
+        "properties": {
+          "base": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 100000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "path": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "AgentFile",
+        "type": "object"
+      },
       "AgentOperations": {
         "properties": {
           "acronyms": {
@@ -10675,10 +10714,225 @@
         ]
       }
     },
+    "/api/agent/changes/{change_id}": {
+      "delete": {
+        "description": "Discard the change ``change_id``, which writes nothing. Answers as\n``GET /api/agent/changes/{id}``. 404 as there; 409 when it was confirmed\nor discarded before.",
+        "operationId": "discard_change_api_agent_changes__change_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Discard Change Api Agent Changes  Change Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discard Change",
+        "tags": [
+          "chat"
+        ]
+      },
+      "get": {
+        "description": "A change the chat agent proposed for the caller, against the ontology\nas it is now. ``state`` is ``waiting``, ``applying``, ``applied`` or\n``discarded``; ``files`` each with its ``path``, ``action`` (``create``,\n``replace`` or ``delete``), the ``lines`` that differ and whether it\n``changed`` since the agent read it, which refuses the change;\n``operations`` each with its ``summary`` and the ``lines`` it is about.\nOf an applied one, ``done``, ``skipped`` and ``generation`` as\n``POST /api/agent/operations`` gives them. 404 when there is none, it was\nanother member's, or it is not held any more.",
+        "operationId": "read_change_api_agent_changes__change_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Change Api Agent Changes  Change Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Change",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/agent/changes/{change_id}/confirm": {
+      "post": {
+        "description": "Make the change ``change_id``, all of it in one write of the ontology,\nas the member it was proposed for, with the role they have now. Answers\nas ``GET /api/agent/changes/{id}``. 404 as there; 409, with nothing\nwritten, when it was confirmed or discarded before, or a file changed\nsince the agent read it; 422 when an object of the graph did; 403 when\nthe member may not make it. A change that could not be made waits\nstill.",
+        "operationId": "confirm_change_api_agent_changes__change_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "title": "Change Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Confirm Change Api Agent Changes  Change Id  Confirm Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Change",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/agent/context": {
+      "post": {
+        "description": "Make ``body`` the context file at ``path`` for the member the chat\nagent asks for, or delete the file when ``body`` is ``null``. ``base`` is\nwhen the file it was made from was last written, ``null`` for a new one.\n\nA guide is written at once: ``done``, and ``modified``, when it was\nwritten. ``AGENTS.md``, a file of a skill or a policy is not: ``waiting``\nis the id of the change that ``POST /api/agent/changes/{id}/confirm``\nmakes, together with what the change ``after`` held, and ``changes`` what\nit would do.\n\n422 for a path or a body no context file has, or a body the file has\nalready; 403 for a policy from a member who is not a Data owner; 409 when\nthere is such a file and no ``base``, or it was written after it.",
+        "operationId": "write_agent_file_api_agent_context_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Write Agent File Api Agent Context Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write Agent File",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/agent/operations": {
       "post": {
-        "description": "Make the changes the body names, as the caller, in one write of the\nontology, published once: ``terms`` (Terms and their IS_A and PART_OF)\nand ``processes`` (processes, steps, roles, systems and business rules)\nas the operations of ``POST /api/commands/interpret``, ``synonyms`` (other\nnames added to a Term or taken from it) and new ``acronyms``.\n\nNames are resolved before anything is written, so a change cannot name\nwhat another of the same call adds. 422 with every name that matches\nnothing or several objects, for an acronym that exists, and above 200\nobjects changed in all, or an acronym named twice; 403 for acronyms\nfrom a member who may not create them; nothing is written then.\n``done`` lists what was written and ``skipped`` what the graph does not\nallow, with the reason, as ``POST /api/commands/apply`` does;\n``generation`` is the one that holds the changes, ``null`` when none\nwas made.",
+        "description": "Make the changes the body names, as the caller, in one write of the\nontology, published once: ``terms`` (Terms and their IS_A and PART_OF)\nand ``processes`` (processes, steps, roles, systems and business rules)\nas the operations of ``POST /api/commands/interpret``, ``synonyms`` (other\nnames added to a Term or taken from it) and new ``acronyms``.\n\nNames are resolved before anything is written, so a change cannot name\nwhat another of the same call adds. 422 with every name that matches\nnothing or several objects, for an acronym that exists, and above 200\nobjects changed in all, or an acronym named twice; 403 for acronyms\nfrom a member who may not create them, and for a rule of a policy\ndocument from a member who is not a Data owner; nothing is written then.\n``done`` lists what was written and ``skipped`` what the graph does not\nallow, with the reason, as ``POST /api/commands/apply`` does;\n``generation`` is the one that holds the changes, ``null`` when none\nwas made.\n\nA call that changes a rule of a policy document writes nothing: ``waiting``\nis the id of the change that ``POST /api/agent/changes/{id}/confirm``\nmakes, together with what the change ``after`` held, and ``changes`` what\nit would do.",
         "operationId": "write_operations_api_agent_operations_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -11767,7 +12021,7 @@
         ]
       },
       "get": {
-        "description": "The context file at ``path`` with its ``body``. 404 when there is none.",
+        "description": "The context file at ``path`` with its ``body``. 404 when there is none.\nFor the chat agent, an ``AGENTS.md`` nobody wrote is the default it\nfollows, with no ``created``, and ``waiting`` is what the newest change\nthat waits for the member's confirmation makes of the file: its ``body``,\n``null`` to delete it. A file only such a change makes has no ``created``\neither.",
         "operationId": "read_context_api_context_file_get",
         "parameters": [
           {

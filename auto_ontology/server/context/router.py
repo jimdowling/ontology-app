@@ -15,9 +15,11 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from auto_ontology.dal import context
-from auto_ontology.server.authz import current_caller
+from auto_ontology.server.agent_changes import held
+from auto_ontology.server.authz import by_agent, current_caller
 from auto_ontology.server.context import review, tree
 from auto_ontology.server.identity import resolve_internal_user
+from auto_ontology.store import outline
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +36,10 @@ class ContextWrite(BaseModel):
     base: datetime | None = None
 
 
-def _may_write(request: Request, path: str) -> str:
+def may_write(request: Request, path: str) -> str:
+    """The kind of the file at ``path``, which the caller may write. Raises
+    422 for a path no context file has, and 403 for a policy from a member
+    who is not a Data owner."""
     try:
         kind = context.kind_of(path)
     except context.Refused as exc:
@@ -44,6 +49,20 @@ def _may_write(request: Request, path: str) -> str:
             status_code=403, detail="Only a Data owner of the project writes a policy"
         )
     return kind
+
+
+def unwritten(path: str) -> str:
+    """What the chat agent follows for the file at ``path`` while there is
+    none: the default ``AGENTS.md``, and nothing for any other."""
+    return outline.DEFAULT_AGENTS if path == context.AGENTS else ""
+
+
+def _by_a_member(request: Request) -> None:
+    if by_agent(request):
+        raise HTTPException(
+            status_code=403,
+            detail="The chat agent changes a context file through /api/agent/context",
+        )
 
 
 @router.get("/context")
@@ -123,11 +142,27 @@ def context_tree_file(
 
 
 @router.get("/context/file")
-def read_context(path: str = Query(min_length=1, max_length=200)) -> dict[str, Any]:
-    """The context file at ``path`` with its ``body``. 404 when there is none."""
+def read_context(
+    request: Request, path: str = Query(min_length=1, max_length=200)
+) -> dict[str, Any]:
+    """The context file at ``path`` with its ``body``. 404 when there is none.
+    For the chat agent, an ``AGENTS.md`` nobody wrote is the default it
+    follows, with no ``created``, and ``waiting`` is what the newest change
+    that waits for the member's confirmation makes of the file: its ``body``,
+    ``null`` to delete it. A file only such a change makes has no ``created``
+    either."""
     found = context.read(path)
-    if found is None:
+    change = (
+        held.changes.waiting_file(path, current_caller(request).username)
+        if by_agent(request)
+        else None
+    )
+    default = unwritten(path) if by_agent(request) else ""
+    if found is None and change is None and not default:
         raise HTTPException(status_code=404, detail=f"No context file {path}")
+    found = found or {"path": path, "body": default, "created": None, "modified": None}
+    if change is not None:
+        found = {**found, "waiting": {"body": change.body}}
     return {"data": found}
 
 
@@ -142,7 +177,8 @@ def write_context(request: Request, body: ContextWrite) -> dict[str, Any]:
     or such a ``SKILL.md`` without it; 403 for a policy from a member who is
     not a Data owner; 409, with nothing written, when ``create`` is set and
     there is such a file, or when the file was written after ``base``."""
-    _may_write(request, body.path)
+    _by_a_member(request)
+    may_write(request, body.path)
     try:
         written = context.write(
             body.path,
@@ -168,7 +204,8 @@ def delete_context(
     there is none; 403 for a policy from a member who is not a Data owner;
     409, with nothing deleted, when the file was written after ``base``, when
     the caller read it."""
-    _may_write(request, path)
+    _by_a_member(request)
+    may_write(request, path)
     try:
         deleted = context.delete(path, base=base)
     except context.Changed as exc:

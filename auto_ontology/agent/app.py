@@ -351,7 +351,12 @@ async def think(
     )
     # What a failed turn changed stands: the member is told so.
     closing = [failure, *sources.changes()] if failure else sources.signature(figures)
-    tail = "\n\n".join([*closing, *sources.links])
+    # Before the kept answers: the chat page reads the last of those at the
+    # very end.
+    waiting = (
+        sources.confirmation(await chat.public_address()) if sources.waiting else []
+    )
+    tail = "\n\n".join([*closing, *waiting, *sources.links])
     if said and tail:
         tail = f"\n\n{tail}"
     if tail:
@@ -363,6 +368,8 @@ async def think(
         "metrics": sources.metrics or None,
         "context_files": sources.files or None,
         "changed": [done for done, _ in sources.changed] or None,
+        "waiting": sources.waiting,
+        "proposed": sources.proposed or None,
         "unsettled": sources.unsettled or None,
         "worked_out": figures or None,
         "failed": bool(failure) or None,

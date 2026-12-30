@@ -6,21 +6,27 @@
 The operations are those of the Taxonomy and Processes views' commands
 (:mod:`auto_ontology.server.commands.operations`), named by the agent as a
 command's model names them, and resolved and written by the same code. A
-command is previewed for a person to apply; the agent's are written at once.
+command is previewed for a person to apply; the agent's are written at once,
+unless they change a rule of a policy document, which every member's later
+answers follow: those wait for the member's confirmation
+(:mod:`auto_ontology.server.agent_changes`).
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 
 from auto_ontology.dal import commands as commands_dal
 from auto_ontology.dal import settings as settings_dal
 from auto_ontology.dal import terms as terms_dal
 from auto_ontology.server import graph_binding
+from auto_ontology.server.agent_changes import held
 from auto_ontology.server.commands import apply as applying
 from auto_ontology.server.commands import interpret as interpreting
 from auto_ontology.server.commands.operations import (
@@ -28,6 +34,7 @@ from auto_ontology.server.commands.operations import (
     MAX_OPERATIONS,
     PROCESSES,
     TAXONOMY,
+    Planned,
     ProcessOperation,
     TaxonomyOperation,
 )
@@ -130,8 +137,207 @@ def _refresh_vectors(terms: list[str], acronyms: list[str]) -> None:
         logger.warning("Could not refresh the vectors the agent changed", exc_info=True)
 
 
+@dataclass(frozen=True)
+class Asked:
+    """The changes of a call, with the operations of each view resolved to
+    the ids the graph had, and ``count``, how many objects those change."""
+
+    body: AgentOperations
+    plans: tuple[tuple[str, tuple[Planned, ...]], ...]
+    count: int
+
+    @property
+    def why(self) -> str:
+        return f"chat agent: {self.body.reason}"
+
+    def with_more(self, more: Asked) -> Asked:
+        """These changes, then those of ``more``."""
+        acronyms = {a.name.strip(): a for a in self.body.acronyms + more.body.acronyms}
+        reasons = dict.fromkeys((self.body.reason, more.body.reason))
+        body = self.body.model_copy(
+            update={
+                "reason": "; ".join(reasons),
+                "terms": self.body.terms + more.body.terms,
+                "processes": self.body.processes + more.body.processes,
+                "synonyms": self.body.synonyms + more.body.synonyms,
+                "acronyms": list(acronyms.values()),
+            }
+        )
+        return Asked(
+            body,
+            tuple(
+                (tab, self._of(tab) + more._of(tab)) for tab in (TAXONOMY, PROCESSES)
+            ),
+            self.count + more.count,
+        )
+
+    def _of(self, tab: str) -> tuple[Planned, ...]:
+        return next((planned for name, planned in self.plans if name == tab), ())
+
+    def binds(self) -> bool:
+        """Whether an operation changes a rule of a policy document."""
+        return any(applying.binding(planned) for _, planned in self.plans)
+
+    def summaries(self) -> list[str]:
+        """What it changes, a line for each."""
+        return [
+            *(operation.summary for _, planned in self.plans for operation in planned),
+            *(f"Change the other names of {s.term}" for s in self.body.synonyms),
+            *(f"Add the acronym {a.name.strip()}" for a in self.body.acronyms),
+        ]
+
+
+def resolve(body: AgentOperations) -> Asked:
+    """``body`` against the graph bound now. Raises 422 with every name that
+    matches nothing or several objects."""
+    why = f"chat agent: {body.reason}"
+    plans = []
+    for tab, operations in ((TAXONOMY, body.terms), (PROCESSES, body.processes)):
+        if operations:
+            plan = interpreting.interpret(
+                tab,
+                why,
+                ask=lambda _, schema, named=operations: schema(operations=named),
+            )
+            plans.append((tab, plan))
+    problems = [plan.answer for _, plan in plans if not plan.operations]
+    if problems:
+        raise HTTPException(status_code=422, detail=" ".join(problems))
+    return Asked(
+        body,
+        tuple((tab, tuple(plan.operations)) for tab, plan in plans),
+        sum(plan.count for _, plan in plans),
+    )
+
+
+@dataclass(frozen=True)
+class _Names:
+    """The other names each Term is left with, by its id, and the names of
+    the new acronyms."""
+
+    synonyms: dict[str, tuple[str, list[str]]]
+    acronyms: list[str]
+
+
+def check(asked: Asked) -> _Names:
+    """What ``asked`` gives by name rather than by id, on the graph bound
+    now. Raises 422 for a name that matches no Term or several, for an
+    acronym that exists or is named twice, and above :data:`MAX_OBJECTS`."""
+    body = asked.body
+    shown = commands_dal.terms() if body.synonyms else []
+    # Edits of one Term apply in order to what the one before left.
+    renamed: dict[str, tuple[str, list[str]]] = {}
+    for edit in body.synonyms:
+        term = _term(edit.term, shown)
+        _, current = renamed.get(term["id"], (edit.term, term["synonyms"]))
+        renamed[term["id"]] = (edit.term, edit.applied(current))
+    names = [a.name.strip() for a in body.acronyms]
+    twice = sorted({name for name in names if names.count(name) > 1})
+    taken = [name for name in names if settings_dal.find_acronym(name)]
+    if twice or taken:
+        said = [f"Acronyms named twice: {', '.join(twice)}." if twice else ""]
+        said += [f"Acronyms exist already: {', '.join(taken)}." if taken else ""]
+        raise HTTPException(
+            status_code=422,
+            detail=f"{' '.join(filter(None, said))} Nothing was changed.",
+        )
+    total = asked.count + len(renamed) + len(names)
+    if total > MAX_OBJECTS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"That changes {total} objects, more than {MAX_OBJECTS} at a "
+            "time: ask for less. Nothing was changed.",
+        )
+    return _Names(renamed, names)
+
+
+def write(
+    asked: Asked, *, by: str | None, owner: bool
+) -> tuple[list[str], list[dict[str, str]]]:
+    """Make the changes of ``asked`` as person ``by``, a Data owner when
+    ``owner``, in the write of the graph bound now. Returns what was written
+    and what the graph does not allow, with the reason. Raises as
+    :func:`check` does, 422 for an object that changed since it was resolved,
+    and 403 for a rule of a policy document from anyone but a Data owner."""
+    names = check(asked)
+    done: list[str] = []
+    skipped: list[dict[str, str]] = []
+    for tab, planned in asked.plans:
+        if not planned:
+            continue
+        try:
+            outcome = applying.apply(tab, asked.why, planned, by=by, owner=owner)
+        except applying.NotOwner as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (applying.Refused, applying.Stale) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        done += outcome.done
+        skipped += outcome.skipped
+    terms = []
+    for term_id, (name, synonyms) in names.synonyms.items():
+        summary = f"Changed the other names of {name}"
+        if terms_dal.update_term(
+            term_id, synonyms=synonyms, modified_by=by, touch=True
+        ):
+            terms.append(term_id)
+            done.append(summary)
+        else:
+            skipped.append({"summary": summary, "reason": "the Term is gone"})
+    added = [
+        settings_dal.create_acronym(name, a.description)["id"]
+        for name, a in zip(names.acronyms, asked.body.acronyms, strict=True)
+    ]
+    done += [f"Added the acronym {name}" for name in names.acronyms]
+    if terms or added:
+        graph_binding.after_commit(lambda: _refresh_vectors(terms, added))
+    return done, skipped
+
+
+def shown(asked: Asked) -> list[dict[str, Any]]:
+    """Each change of ``asked`` for the member who confirms it: its line of
+    :meth:`Asked.summaries`, which cuts long texts short, as ``summary``, and
+    ``lines``, the whole text of the rules it is about and of what it writes,
+    each with ``op``: ``removed``, ``added`` or ``same``."""
+    planned = [operation for _, operations in asked.plans for operation in operations]
+    of_rules = any(t.label == commands_dal.RULE for o in planned for t in o.targets)
+    rules = {r["id"]: r["text"] for r in commands_dal.rules()} if of_rules else {}
+
+    def lines(operation: Planned) -> Iterable[dict[str, str]]:
+        gone = operation.op in ("edit_rule", "remove_rule", "reject", "reject_all")
+        for target in operation.targets:
+            if target.label == commands_dal.RULE:
+                text = rules.get(target.id, target.name)
+                yield {"op": "removed" if gone else "same", "text": text}
+        if operation.text:
+            yield {"op": "added", "text": operation.text}
+
+    found = [
+        *(list(lines(operation)) for operation in planned),
+        *(
+            [
+                *({"op": "removed", "text": name} for name in edit.remove),
+                *({"op": "added", "text": name} for name in edit.add),
+            ]
+            for edit in asked.body.synonyms
+        ),
+        *([{"op": "added", "text": a.description}] for a in asked.body.acronyms),
+    ]
+    return [
+        {"summary": summary, "lines": changed}
+        for summary, changed in zip(asked.summaries(), found, strict=True)
+    ]
+
+
+class _Waits(Exception):
+    """The changes are ones the member confirms."""
+
+
 @router.post("/agent/operations")
-def write_operations(request: Request, body: AgentOperations) -> dict[str, Any]:
+def write_operations(
+    request: Request,
+    body: AgentOperations,
+    after: str | None = Query(default=None, max_length=64),
+) -> dict[str, Any]:
     """Make the changes the body names, as the caller, in one write of the
     ontology, published once: ``terms`` (Terms and their IS_A and PART_OF)
     and ``processes`` (processes, steps, roles, systems and business rules)
@@ -142,90 +348,37 @@ def write_operations(request: Request, body: AgentOperations) -> dict[str, Any]:
     what another of the same call adds. 422 with every name that matches
     nothing or several objects, for an acronym that exists, and above 200
     objects changed in all, or an acronym named twice; 403 for acronyms
-    from a member who may not create them; nothing is written then.
+    from a member who may not create them, and for a rule of a policy
+    document from a member who is not a Data owner; nothing is written then.
     ``done`` lists what was written and ``skipped`` what the graph does not
     allow, with the reason, as ``POST /api/commands/apply`` does;
     ``generation`` is the one that holds the changes, ``null`` when none
     was made.
+
+    A call that changes a rule of a policy document writes nothing: ``waiting``
+    is the id of the change that ``POST /api/agent/changes/{id}/confirm``
+    makes, together with what the change ``after`` held, and ``changes`` what
+    it would do.
     """
-    if body.acronyms and not has_permission(current_caller(request), "acronym:create"):
+    caller = current_caller(request)
+    if body.acronyms and not has_permission(caller, "acronym:create"):
         raise HTTPException(
             status_code=403,
             detail="Your role does not let you add acronyms. Nothing was changed.",
         )
-    member = resolve_internal_user(request, required=False)
-    why = f"chat agent: {body.reason}"
-    done: list[str] = []
-    skipped: list[dict[str, str]] = []
-    with graph_binding.writing(request) as write:
-        plans = []
-        for tab, operations in ((TAXONOMY, body.terms), (PROCESSES, body.processes)):
-            if not operations:
-                continue
-            plan = interpreting.interpret(
-                tab,
-                why,
-                ask=lambda _, schema, named=operations: schema(operations=named),
+    owner = caller.role == "admin"
+    try:
+        with graph_binding.writing(request) as writing:
+            asked = resolve(body)
+            if owner and asked.binds():
+                check(asked)
+                raise _Waits
+            # Of anyone else, the write below refuses the rules.
+            done, skipped = write(
+                asked, by=resolve_internal_user(request, required=False), owner=owner
             )
-            plans.append((tab, plan))
-        problems = [plan.answer for _, plan in plans if not plan.operations]
-        if problems:
-            raise HTTPException(status_code=422, detail=" ".join(problems))
-        shown = commands_dal.terms() if body.synonyms else []
-        # Edits of one Term apply in order to what the one before left.
-        renamed: dict[str, tuple[str, list[str]]] = {}
-        for edit in body.synonyms:
-            term = _term(edit.term, shown)
-            _, current = renamed.get(term["id"], (edit.term, term["synonyms"]))
-            renamed[term["id"]] = (edit.term, edit.applied(current))
-        names = [a.name.strip() for a in body.acronyms]
-        twice = sorted({name for name in names if names.count(name) > 1})
-        taken = [name for name in names if settings_dal.find_acronym(name)]
-        if twice or taken:
-            said = [f"Acronyms named twice: {', '.join(twice)}." if twice else ""]
-            said += [f"Acronyms exist already: {', '.join(taken)}." if taken else ""]
-            raise HTTPException(
-                status_code=422,
-                detail=f"{' '.join(filter(None, said))} Nothing was changed.",
-            )
-        total = sum(plan.count for _, plan in plans) + len(renamed) + len(names)
-        if total > MAX_OBJECTS:
-            raise HTTPException(
-                status_code=422,
-                detail=f"That changes {total} objects, more than {MAX_OBJECTS} at a "
-                "time: ask for less. Nothing was changed.",
-            )
-        for tab, plan in plans:
-            try:
-                outcome = applying.apply(
-                    tab,
-                    why,
-                    plan.operations,
-                    by=member,
-                    owner=current_caller(request).role == "admin",
-                )
-            except applying.NotOwner as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from exc
-            except (applying.Refused, applying.Stale) as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            done += outcome.done
-            skipped += outcome.skipped
-        terms = []
-        for term_id, (name, synonyms) in renamed.items():
-            summary = f"Changed the other names of {name}"
-            if terms_dal.update_term(
-                term_id, synonyms=synonyms, modified_by=member, touch=True
-            ):
-                terms.append(term_id)
-                done.append(summary)
-            else:
-                skipped.append({"summary": summary, "reason": "the Term is gone"})
-        added = [
-            settings_dal.create_acronym(name, a.description)["id"]
-            for name, a in zip(names, body.acronyms, strict=True)
-        ]
-        done += [f"Added the acronym {name}" for name in names]
-        if terms or added:
-            graph_binding.after_commit(lambda: _refresh_vectors(terms, added))
-    generation = write.head.generation if write is not None and done else None
+    except _Waits:
+        change = held.changes.propose(caller.username, operations=asked, after=after)
+        return {"data": {"waiting": change.id, "changes": change.would()}}
+    generation = writing.head.generation if writing is not None and done else None
     return {"data": {"done": done, "skipped": skipped, "generation": generation}}

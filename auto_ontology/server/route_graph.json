@@ -1,5 +1,6 @@
 {
   "DELETE /api/acronyms/{}": "write",
+  "DELETE /api/agent/changes/{}": "none",
   "DELETE /api/commands/history": "none",
   "DELETE /api/context/file": "write",
   "DELETE /api/conversations/{}": "none",
@@ -11,6 +12,7 @@
   "DELETE /api/tags/{}": "write",
   "DELETE /api/tags/{}/targets/{}/{}": "write",
   "GET /api/acronyms": "read",
+  "GET /api/agent/changes/{}": "read",
   "GET /api/agent-chat": "none",
   "GET /api/analytics": "none",
   "GET /api/chat/watch": "none",
@@ -86,6 +88,8 @@
   "PATCH /api/terms/{}": "write",
   "PATCH /api/terms/{}/column-attributes/{}": "write",
   "POST /api/acronyms": "write",
+  "POST /api/agent/changes/{}/confirm": "manual",
+  "POST /api/agent/context": "manual",
   "POST /api/agent/operations": "manual",
   "POST /api/agent/semantic": "none",
   "POST /api/agent-chat/turn": "none",

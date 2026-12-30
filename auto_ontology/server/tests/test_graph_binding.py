@@ -52,6 +52,11 @@ EXCEPTIONS: dict[str, str] = {
     "GET /api/context/review": "reads the agent's feedback and traces in Hopsworks",
     "GET /api/context/tree": "reads the files of the newest project copy",
     "GET /api/context/tree/file": "reads the files of the newest project copy",
+    "DELETE /api/agent/changes/{}": "the changes this process holds",
+    "POST /api/agent/changes/{}/confirm": (
+        "claims the change before its write, and holds it again when that fails"
+    ),
+    "POST /api/agent/context": "writes a guide only, and else reads",
     "POST /api/agent/operations": (
         "resolves the names in its own write and publishes it once, as "
         "POST /api/commands/apply does"

@@ -29,6 +29,8 @@ AGENTS = "AGENTS.md"
 SKILL = "skill"
 POLICY = "policy"
 GUIDE = "guide"
+#: The kinds every member's later answers follow; a guide is only read.
+FOLLOWED = frozenset({"agents", SKILL, POLICY})
 #: Characters a file holds at most: the store loads every body on each open.
 MAX_CHARS = 100_000
 
@@ -136,13 +138,7 @@ def write(
     ``base``, the time the file the writer read was last written."""
     kind = check(path, body)
     with graph_transaction():
-        if create and read(path) is not None:
-            raise Changed(f"There is a file {path} already: open it to change it")
-        if base is not None and _written(path) != base:
-            raise Changed(
-                f"{path} was changed or deleted since you opened it: copy your "
-                "text, open the file again and make your change there"
-            )
+        refuse_changed(path, create=create, base=base)
         rows = cypher.write(
             "MATCH (c:ContextFile {path: $path})\n"
             + cypher.changing("c", "SET c += $values")
@@ -160,6 +156,20 @@ def write(
                 {"path": path, "kind": kind, "body": body, "created_by": by}
             ),
         )[0]
+
+
+def refuse_changed(
+    path: str, *, create: bool = False, base: datetime | None = None
+) -> None:
+    """Raise :class:`Changed` when a file is at ``path`` and ``create`` says
+    there is none, or when it is gone or was written after ``base``."""
+    if create and read(path) is not None:
+        raise Changed(f"There is a file {path} already: open it to change it")
+    if base is not None and _written(path) != base:
+        raise Changed(
+            f"{path} was changed or deleted since you opened it: copy your "
+            "text, open the file again and make your change there"
+        )
 
 
 def _written(path: str) -> datetime | None:

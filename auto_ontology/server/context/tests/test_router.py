@@ -63,12 +63,9 @@ def client(app_graph: AppGraph, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return TestClient(app)
 
 
-def _write(
-    client: TestClient, who: str, path: str, body: str, agent: bool = False
-) -> Any:
-    headers = _by_agent(who) if agent else _signed(who)
+def _write(client: TestClient, who: str, path: str, body: str) -> Any:
     return client.post(
-        "/api/context/file", json={"path": path, "body": body}, headers=headers
+        "/api/context/file", json={"path": path, "body": body}, headers=_signed(who)
     )
 
 
@@ -95,7 +92,7 @@ def test_a_file_written_is_listed_read_and_deleted(client: TestClient) -> None:
     deleted = client.delete(
         "/api/context/file",
         params={"path": "guides/returns.md"},
-        headers=_by_agent(EDITOR),
+        headers=_signed(EDITOR),
     )
     assert deleted.status_code == 200, deleted.text
     gone = client.get(
@@ -128,31 +125,22 @@ def test_a_path_or_body_no_context_file_has_is_refused(
     assert _write(client, EDITOR, path, body).status_code == 422
 
 
-def test_a_file_the_agent_writes_for_a_member_says_so(
+def test_a_file_a_member_writes_is_not_said_to_be_the_agents(
     client: TestClient, app_graph: AppGraph
 ) -> None:
-    assert _write(client, EDITOR, "guides/desk.md", "x", agent=True).is_success
     assert _write(client, EDITOR, "guides/pick.md", "y").is_success
 
     with context.reading(app_graph.service):
-        found = {
-            row["path"]: (row["by"], row["ref"])
-            for row in cypher.read(
-                "MATCH (c:ContextFile) RETURN c.path AS path, c.by AS by, "
-                "c.src_ref AS ref"
-            )
-        }
-    assert found == {
-        "guides/desk.md": (EDITOR, graph_binding.AGENT_REF),
-        "guides/pick.md": (EDITOR, None),
-    }
+        (row,) = cypher.read(
+            "MATCH (c:ContextFile) RETURN c.by AS by, c.src_ref AS ref"
+        )
+    assert (row["by"], row["ref"]) == (EDITOR, None)
 
 
 def test_a_policy_is_a_data_owners_alone(client: TestClient) -> None:
-    for agent in (False, True):
-        refused = _write(client, EDITOR, "policies/refunds.md", "Never.", agent)
-        assert refused.status_code == 403, refused.text
-    assert _write(client, OWNER, "policies/refunds.md", "Receipts.", True).is_success
+    refused = _write(client, EDITOR, "policies/refunds.md", "Never.")
+    assert refused.status_code == 403, refused.text
+    assert _write(client, OWNER, "policies/refunds.md", "Receipts.").is_success
     refused = client.delete(
         "/api/context/file",
         params={"path": "policies/refunds.md"},

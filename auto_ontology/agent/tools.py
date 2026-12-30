@@ -32,8 +32,15 @@ _LIMIT = 200
 CHANGING = frozenset(
     {"change_ontology", "read_context", "write_context", "delete_context"}
 )
-#: The app's route of one context file.
+#: The app's routes of one context file: to read it, and to change it.
 _FILE = "/api/context/file"
+_CHANGED_FILE = "/api/agent/context"
+#: What the model is told of a change the app holds.
+_WAITS = (
+    "Nothing has changed yet. The member confirms or discards the change in a "
+    "dialog that opens with your answer: say that it waits for them, and never "
+    "that it is made."
+)
 _READ_FIRST = (
     "Nothing was changed. Read the file with read_context, and make the change in "
     "what it returns."
@@ -63,6 +70,8 @@ def build(
     the user the deployment runs as: the app asks with the member's token."""
     # The app takes one question of a conversation at a time.
     asking = asyncio.Lock()
+    # Each proposal names the one before, which it takes the place of.
+    proposing = asyncio.Lock()
 
     async def call(
         method: str,
@@ -94,9 +103,22 @@ def build(
         except _Refused as refused:
             if not refused.unsettled:
                 sources.settled(what)
-            if refused.status == 409 and path == _FILE:
+            if refused.status == 409 and path == _CHANGED_FILE:
                 raise ToolException(f"{refused} {_READ_FIRST}") from refused
             raise
+
+    async def proposed(what: str, path: str, body: Any) -> tuple[Any, str]:
+        """Send the app a change it may hold for the member to confirm, with
+        the one it holds already for this turn. Returns what the app said,
+        and that for the model."""
+        async with proposing:
+            after = {"after": sources.waiting} if sources.waiting else None
+            found = (await change(what, "POST", path, body=body, params=after))["data"]
+            if waiting := found.get("waiting"):
+                sources.waits(what, waiting, found["changes"])
+                return found, _json({"waiting": sources.proposed, "note": _WAITS})
+        sources.settled(what, found)
+        return found, _json(found)
 
     async def ask_data(question: str) -> str:
         async with asking:
@@ -149,14 +171,12 @@ def build(
     async def change_ontology(**asked: Any) -> str:
         operations = Change.model_validate(asked)
         what = f"Change the ontology ({operations.reason})"
-        found = await change(
+        _, said = await proposed(
             what,
-            "POST",
             "/api/agent/operations",
-            body=operations.model_dump(mode="json", exclude_none=True),
+            operations.model_dump(mode="json", exclude_none=True),
         )
-        sources.settled(what, found["data"])
-        return _json(found["data"])
+        return said
 
     #: When each context file the turn read or wrote was last written, by
     #: path: the app refuses to replace or delete one written since.
@@ -165,37 +185,34 @@ def build(
     async def read_context(path: str) -> str:
         written_at.pop(path, None)
         found = (await call("GET", _FILE, params={"path": path}))["data"]
-        written_at[path] = found["modified"] or found["created"]
-        return _json({"path": path, "body": found["body"]})
+        if at := found["modified"] or found["created"]:
+            written_at[path] = at
+        read = {"path": path, "body": found["body"] or None}
+        if "waiting" in found:
+            read["waiting_for_the_member"] = found["waiting"]["body"]
+        return _json(read)
 
     async def write_context(path: str, body: str) -> str:
-        what = f"Write the context file {path}"
-        over = {"base": written_at[path]} if path in written_at else {"create": True}
-        found = await change(
-            what,
-            "POST",
-            _FILE,
-            body={"path": path, "body": body, **over},
+        found, said = await proposed(
+            f"Write the context file {path}",
+            _CHANGED_FILE,
+            {"path": path, "body": body, "base": written_at.get(path)},
         )
-        written_at[path] = found["data"]["modified"] or found["data"]["created"]
-        done = {"done": [f"Wrote the context file {path}"]}
-        sources.settled(what, done)
-        return _json(done)
+        if found.get("modified"):
+            written_at[path] = found["modified"]
+        return said
 
     async def delete_context(path: str) -> str:
         if path not in written_at:
             raise ToolException(_READ_FIRST)
-        what = f"Delete the context file {path}"
-        await change(
-            what,
-            "DELETE",
-            _FILE,
-            params={"path": path, "base": written_at[path]},
+        found, said = await proposed(
+            f"Delete the context file {path}",
+            _CHANGED_FILE,
+            {"path": path, "body": None, "base": written_at[path]},
         )
-        del written_at[path]
-        done = {"done": [f"Deleted the context file {path}"]}
-        sources.settled(what, done)
-        return _json(done)
+        if "waiting" not in found:
+            del written_at[path]
+        return said
 
     async def search_ontology(words: str) -> str:
         found = await call(
@@ -297,7 +314,9 @@ def build(
             "from it (synonyms), which keeps the rest; new "
             "acronyms. Name things as the ontology names them; a change cannot "
             "name what another change of the same call adds. Say what you "
-            "changed in your answer.\n\nThe operations of terms, and their "
+            "changed in your answer. A call that changes a business rule of a "
+            "policy document waits for the member to confirm it, all of it.\n\n"
+            "The operations of terms, and their "
             f"fields:\n{fields(TAXONOMY)}\n\nThe operations of processes, and "
             f"their fields:\n{fields(PROCESSES)}",
             Change,
@@ -306,12 +325,17 @@ def build(
             read_context,
             "Read a context file as it is now, by its path, such as "
             "guides/returns.md: what to change it from. /context/ is a copy "
-            "that may be a minute older.",
+            "that may be a minute older. waiting_for_the_member is the file as "
+            "you last proposed it, which nobody has confirmed: go on from it "
+            "when the member asks for more of that change.",
         ),
         tool(
             write_context,
             "Write a context file, a new one or one you have read with "
-            "read_context in this turn, which it replaces: AGENTS.md "
+            "read_context in this turn, which it replaces. A guide is written "
+            "at once; any other file waits for the member to confirm it, so "
+            "keep every part of it that the member did not ask to change: "
+            "AGENTS.md "
             "(read on every turn), skills/<name>/SKILL.md and its "
             "skills/<name>/references/<file>.md (procedures for kinds of "
             "questions), policies/<file>.md (rules every answer follows; a "
@@ -324,7 +348,8 @@ def build(
         tool(
             delete_context,
             "Delete the context file at the path, once you have read it with "
-            "read_context in this turn.",
+            "read_context in this turn. A guide is deleted at once; any other "
+            "file once the member confirms it.",
         ),
         tool(
             search_ontology,

@@ -81,15 +81,19 @@ _ASKS_BACK_CHARS = 200
 
 _WORKED_OUT = "Worked out by the model, not read from a source: "
 _CHANGED = "Changed in the ontology"
+_WAITING = "Waiting for your confirmation, not changed yet"
+#: The link to what waits, which the chat page shows as a dialog in its place.
+_CONFIRM_TEXT = "Review and confirm the change"
 _UNSETTLED = "The app did not say whether it made this change, so look before you ask"
 #: What :func:`~auto_ontology.agent.app.think` writes after an answer: the
 #: lines of :meth:`Sources.signature`, any of which may be missing, then links
 #: to kept answers.
 _SIGNATURE = re.compile(
     rf"(?:(?:\n\n|^)\*From [^\n]*\.\*)?(?:(?:\n\n|^)\*{re.escape(_CHANGED)}[^\n]*\*)?"
+    rf"(?:(?:\n\n|^)\*{re.escape(_WAITING)}[^\n]*\*)?"
     rf"(?:(?:\n\n|^)\*{re.escape(_UNSETTLED)}[^\n]*\*)?"
     rf"(?:(?:\n\n|^)\*{re.escape(_WORKED_OUT)}[^\n]*\*)?"
-    r"(?:(?:\n\n|^)\[[^\]\n]*\]\([^()\s]*#/chat\?focus=[^()\s]*\))*\s*$"
+    r"(?:(?:\n\n|^)\[[^\]\n]*\]\([^()\s]*#/(?:chat\?focus=|change/)[^()\s]*\))*\s*$"
 )
 
 _MARK = re.compile(r"\[(\d+)\]")
@@ -180,6 +184,10 @@ class Sources:
     changed: list[tuple[str, int | None]] = field(default_factory=list)
     #: Each change sent to the app that it has not said it made or refused.
     unsettled: list[str] = field(default_factory=list)
+    #: The change the app holds for the member to confirm, by its id, and
+    #: what it would do.
+    waiting: str | None = None
+    proposed: list[str] = field(default_factory=list)
     #: Whether the organisation's policies are in the turn's prompt.
     policies: bool = False
     #: Whether the app's chat last said the data holds no answer.
@@ -259,6 +267,20 @@ class Sources:
         generation = written.get("generation")
         self.changed += [(str(done), generation) for done in written.get("done") or ()]
 
+    def waits(self, change: str, held: str, would: Iterable[str]) -> None:
+        """Take ``change`` as held by the app under ``held``, with what the
+        turn proposed before: all that ``would`` be done once confirmed."""
+        self.settled(change, {})
+        self.waiting = held
+        self.proposed = list(would)
+
+    def confirmation(self, app: str | None) -> list[str]:
+        """The link to the change that waits, on the page of the app at
+        ``app`` where the member confirms it; none when nothing waits."""
+        if self.waiting is None:
+            return []
+        return [f"[{_CONFIRM_TEXT}]({app or '../'}#/change/{self.waiting})"]
+
     def _measure(self, metrics: Any) -> None:
         self.metrics += [m for m in _names(metrics) if m not in self.metrics]
 
@@ -294,12 +316,20 @@ class Sources:
 
     def changes(self) -> list[str]:
         """The line that says what the turn changed in the ontology, each change
-        with the generation that holds it, and the line of those it may have
-        changed; none when it changed nothing."""
-        asked = "; ".join(" ".join(sent.split()) for sent in self.unsettled)
-        unsettled = [f"*{_UNSETTLED} again: {asked}.*"] if asked else []
+        with the generation that holds it, the line of what waits for the
+        member, and the line of those it may have changed; none when it
+        changed nothing."""
+
+        def listed(what: list[str]) -> str:
+            return "; ".join(" ".join(one.split()) for one in what)
+
+        rest = []
+        if self.proposed:
+            rest.append(f"*{_WAITING}: {listed(self.proposed)}.*")
+        if self.unsettled:
+            rest.append(f"*{_UNSETTLED} again: {listed(self.unsettled)}.*")
         if not self.changed:
-            return unsettled
+            return rest
         generations = {generation for _, generation in self.changed}
         if len(generations) == 1:
             (only,) = generations
@@ -311,7 +341,7 @@ class Sources:
                 f"{done} (generation {generation})" if generation else done
                 for done, generation in self.changed
             )
-        return [f"*{_CHANGED}{at}: {said}.*", *unsettled]
+        return [f"*{_CHANGED}{at}: {said}.*", *rest]
 
     def worked_out(self, text: str, said: Iterable[str] = ()) -> list[str]:
         """The figures ``text`` states that neither a tool nor the

@@ -77,7 +77,8 @@ OPEN_PATHS = frozenset({"/health", "/api/health", "/api/health/live"})
 
 #: What the system's chat agent may ask for a member: who they are, a
 #: question, its stop, the questions the chat page starts from, and what its
-#: tools read and write.
+#: tools read and write. The routes a member confirms its changes on
+#: (``/api/agent/changes``) are the member's own and never go here.
 AGENT_PATHS = frozenset(
     {
         "/api/me",
@@ -86,6 +87,7 @@ AGENT_PATHS = frozenset(
         "/api/custom-analyses/suggestions",
         "/api/graph/query",
         "/api/search/global-search",
+        "/api/agent/context",
         "/api/agent/operations",
         "/api/agent/semantic",
         "/api/context",

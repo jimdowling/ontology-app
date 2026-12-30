@@ -70,6 +70,7 @@
     "files": "() -> 'list[dict[str, Any]]'",
     "kind_of": "(path: 'str') -> 'str'",
     "read": "(path: 'str') -> 'dict[str, Any] | None'",
+    "refuse_changed": "(path: 'str', *, create: 'bool' = False, base: 'datetime | None' = None) -> 'None'",
     "write": "(path: 'str', body: 'str', *, by: 'str | None', create: 'bool' = False, base: 'datetime | None' = None) -> 'dict[str, Any]'"
   },
   "custom_analyses": {

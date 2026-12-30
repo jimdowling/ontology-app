@@ -59,6 +59,11 @@ EXTRA: dict[str, list[str]] = {
     "GET /api/context/review": ["catalog:edit"],
     # What a command's Apply writes, which the chat agent writes for a member.
     "POST /api/agent/operations": ["catalog:edit"],
+    "POST /api/agent/context": ["catalog:edit"],
+    # The member's word on a change the agent proposed, never the agent's.
+    "GET /api/agent/changes/{}": ["catalog:edit"],
+    "POST /api/agent/changes/{}/confirm": ["catalog:edit"],
+    "DELETE /api/agent/changes/{}": ["catalog:edit"],
     # What the chat agent reads of the semantic layer, with the member's token.
     "POST /api/agent/semantic": ["chat:use"],
     "POST /api/commands/cancel": ["catalog:edit"],
