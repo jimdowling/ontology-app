@@ -115,6 +115,20 @@ The ontology graph, for cypher:
 A node or relationship whose state is 'rejected' was turned down by a person: \
 leave it out."""
 
+_HELPER = {
+    "name": "general-purpose",
+    "description": (
+        "Looks things up for you in steps of its own, with your tools but those "
+        "that change the ontology or its context files, and reports what it "
+        "found. It sees only what you write to it, not the conversation."
+    ),
+}
+_HELPING = (
+    "You are helping the assistant described above with the one task it gives "
+    "you. You cannot change the ontology or its context files. Reply to the "
+    "assistant with what you found and which tool gave it."
+)
+
 
 def graph_outline() -> str:
     """The labels of the graph with their properties, and how they relate."""
@@ -352,6 +366,7 @@ class Brain:
             ModelRetryMiddleware,
         )
 
+        from auto_ontology.agent.tools import CHANGING
         from auto_ontology.store import outline
 
         prompt = _PROMPT.format(
@@ -366,15 +381,33 @@ class Brain:
             }
         )
         skills = [f"{CONTEXT}skills/"] if copy else []
+
+        def told(*more: str) -> str:
+            return "\n\n".join(
+                filter(None, [prompt, instructions, rules, about, *more])
+            )
+
+        def limits() -> list[Any]:
+            return [
+                ModelCallLimitMiddleware(run_limit=MODEL_CALLS, exit_behavior="error"),
+                ModelRetryMiddleware(max_retries=MODEL_RETRIES, on_failure="error"),
+            ]
+
         return create_deep_agent(
             self._model,
             list(tools),
-            system_prompt="\n\n".join(
-                filter(None, [prompt, instructions, rules, about])
-            ),
-            middleware=[
-                ModelCallLimitMiddleware(run_limit=MODEL_CALLS, exit_behavior="error"),
-                ModelRetryMiddleware(max_retries=MODEL_RETRIES, on_failure="error"),
+            system_prompt=told(),
+            middleware=limits(),
+            # In place of deepagents' own, which has every tool and neither the
+            # prompt nor the limits.
+            subagents=[
+                {
+                    **_HELPER,
+                    "system_prompt": told(_HELPING),
+                    "tools": [tool for tool in tools if tool.name not in CHANGING],
+                    "middleware": limits(),
+                    "skills": skills,
+                }
             ],
             # A backend that runs no commands: deepagents then offers no execute.
             backend=CompositeBackend(

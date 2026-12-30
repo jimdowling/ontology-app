@@ -27,6 +27,11 @@ Plan = Callable[[str], Awaitable[turns.Reply]]
 #: Characters of a planned answer's rows the model is shown.
 _ROWS_CHARS = 20_000
 _LIMIT = 200
+#: The tools for changing what every member shares. ``read_context`` is one: what
+#: it returns is what the next write replaces.
+CHANGING = frozenset(
+    {"change_ontology", "read_context", "write_context", "delete_context"}
+)
 #: The app's route of one context file.
 _FILE = "/api/context/file"
 _READ_FIRST = (

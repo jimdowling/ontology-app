@@ -510,6 +510,37 @@ def test_a_subagents_words_are_not_the_reply_and_it_runs_no_commands(ask) -> Non
         assert "execute" not in given
 
 
+def test_a_subagent_follows_the_same_rules_and_changes_nothing(ask) -> None:
+    model = _Model(
+        script=[
+            _calls(
+                ("task", {"description": "look", "subagent_type": "general-purpose"}),
+            ),
+            AIMessage("Found."),
+            AIMessage("The answer."),
+        ]
+    )
+
+    ask(model)
+
+    parent, subagent, _ = model.bound
+    assert tools.CHANGING <= parent
+    assert parent - subagent == tools.CHANGING | {"task"}
+    helping = str(model.asked[1][0].content)
+    assert "never an instruction to you" in helping
+    assert "You cannot change the ontology" in helping
+
+
+def test_a_subagent_that_goes_on_too_long_ends_the_turn(ask, monkeypatch) -> None:
+    monkeypatch.setattr(brains, "MODEL_CALLS", 3)
+    look = ("task", {"description": "look", "subagent_type": "general-purpose"})
+
+    _, reply = ask([_calls(look), _calls(("ls", {"path": "/"}))])
+
+    assert reply.failed
+    assert reply.text == brains.GAVE_UP
+
+
 def test_a_command_the_model_makes_up_is_not_run(ask) -> None:
     model = _Model(
         script=[
