@@ -335,16 +335,18 @@ answer is that one statement, with nothing on what else they state. When \
 a passage states what a term means, a question of its meaning is document, \
 not information, though the ontology shown defines the term too: the \
 answer then cites where it is stated. A question that also asks for a number, a total or rows \
-of the data is never a document question: it is a metric_query or a \
-listing with with_documents true. Nor is a question for the values a \
+of the data is never a document or a graph question, though its other part \
+alone would be: it is a metric_query or a listing with with_documents true. Nor is a question for the values a \
 group-by of a table holds (which statuses the orders have, which \
 categories there are), even when a passage lists them: the data is the \
 system of record and the documents describe it, so it is a listing, with \
 with_documents true when the passages state them too.
 - with_documents: true for a metric_query or a listing whose answer should \
 also say what the documents state about the question (a definition, a \
-rule, a step of a process it asks about); the answer is then written once \
-the query has run. Also true for no_metric_fits and no_dimension when the \
+rule, a step of a process it asks about), and always when a part of the \
+question asks what no query gives, as the second part of "How many \
+suppliers are there, and who approves a new one?"; the answer is then \
+written once the query has run. Also true for no_metric_fits and no_dimension when the \
 question asks what the documents state too: the answer then says what \
 they state and why the data could not answer. false otherwise.
 - used: the labels of the statements from documents that decided a \
