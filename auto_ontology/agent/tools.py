@@ -45,6 +45,15 @@ _READ_FIRST = (
     "Nothing was changed. Read the file with read_context, and make the change in "
     "what it returns."
 )
+#: Said once of lines a change leaves out: the model may have made it from its
+#: prompt or ``/context/``, which are of a project copy and lag the file.
+_LEFT_OUT = (
+    "Nothing was changed. The file holds these lines now, and your text does "
+    "not:\n{lines}\nYour instructions and /context/ may hold an older file. "
+    "Call write_context again now, with the member's change made in what "
+    "read_context returned; or with the same text, if the member asked for "
+    "these lines to go."
+)
 
 
 class _Refused(ToolException):
@@ -181,18 +190,28 @@ def build(
     #: When each context file the turn read or wrote was last written, by
     #: path: the app refuses to replace or delete one written since.
     written_at: dict[str, str] = {}
+    #: The lines of each context file the turn read which a change of it keeps,
+    #: or else the model is told of them first.
+    to_keep: dict[str, list[str]] = {}
 
     async def read_context(path: str) -> str:
         written_at.pop(path, None)
+        to_keep.pop(path, None)
         found = (await call("GET", _FILE, params={"path": path}))["data"]
         if at := found["modified"] or found["created"]:
             written_at[path] = at
         read = {"path": path, "body": found["body"] or None}
         if "waiting" in found:
             read["waiting_for_the_member"] = found["waiting"]["body"]
+        newest = read.get("waiting_for_the_member") or found["body"] or ""
+        to_keep[path] = [line for line in newest.splitlines() if line.strip()]
         return _json(read)
 
     async def write_context(path: str, body: str) -> str:
+        gone = [line for line in to_keep.get(path, []) if line.strip() not in body]
+        if gone:
+            to_keep[path] = [line for line in to_keep[path] if line not in gone]
+            raise ToolException(_LEFT_OUT.format(lines="\n".join(gone)))
         found, said = await proposed(
             f"Write the context file {path}",
             _CHANGED_FILE,

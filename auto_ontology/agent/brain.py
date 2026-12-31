@@ -484,6 +484,7 @@ class Brain:
         data = event.get("data") or {}
         output = data.get("output")
         if getattr(output, "status", None) == "error":
+            sources.failed(str(event.get("name")))
             return
         sources.called(
             str(event.get("name")),

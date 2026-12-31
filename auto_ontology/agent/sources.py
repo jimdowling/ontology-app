@@ -85,6 +85,7 @@ _WAITING = "Waiting for your confirmation, not changed yet"
 #: The link to what waits, which the chat page shows as a dialog in its place.
 _CONFIRM_TEXT = "Review and confirm the change"
 _UNSETTLED = "The app did not say whether it made this change, so look before you ask"
+_UNCHANGED = "Nothing was changed in the ontology"
 #: What :func:`~auto_ontology.agent.app.think` writes after an answer: the
 #: lines of :meth:`Sources.signature`, any of which may be missing, then links
 #: to kept answers.
@@ -92,6 +93,7 @@ _SIGNATURE = re.compile(
     rf"(?:(?:\n\n|^)\*From [^\n]*\.\*)?(?:(?:\n\n|^)\*{re.escape(_CHANGED)}[^\n]*\*)?"
     rf"(?:(?:\n\n|^)\*{re.escape(_WAITING)}[^\n]*\*)?"
     rf"(?:(?:\n\n|^)\*{re.escape(_UNSETTLED)}[^\n]*\*)?"
+    rf"(?:(?:\n\n|^)\*{re.escape(_UNCHANGED)}\.\*)?"
     rf"(?:(?:\n\n|^)\*{re.escape(_WORKED_OUT)}[^\n]*\*)?"
     r"(?:(?:\n\n|^)\[[^\]\n]*\]\([^()\s]*#/(?:chat\?focus=|change/)[^()\s]*\))*\s*$"
 )
@@ -184,6 +186,8 @@ class Sources:
     changed: list[tuple[str, int | None]] = field(default_factory=list)
     #: Each change sent to the app that it has not said it made or refused.
     unsettled: list[str] = field(default_factory=list)
+    #: Whether a tool that changes the ontology failed.
+    refused: bool = False
     #: The change the app holds for the member to confirm, by its id, and
     #: what it would do.
     waiting: str | None = None
@@ -247,6 +251,9 @@ class Sources:
             elif tool == "grep" and path.startswith(CONTEXT):
                 for name in _CONTEXT_FILE.findall(found):
                     self._read(name)
+
+    def failed(self, tool: str) -> None:
+        self.refused = self.refused or tool in _CHANGES
 
     def _read(self, name: str) -> None:
         if name not in self.files:
@@ -317,8 +324,8 @@ class Sources:
     def changes(self) -> list[str]:
         """The line that says what the turn changed in the ontology, each change
         with the generation that holds it, the line of what waits for the
-        member, and the line of those it may have changed; none when it
-        changed nothing."""
+        member, and the line of those it may have changed; that it changed
+        nothing when it only failed to, whatever the model said of it."""
 
         def listed(what: list[str]) -> str:
             return "; ".join(" ".join(one.split()) for one in what)
@@ -329,6 +336,8 @@ class Sources:
         if self.unsettled:
             rest.append(f"*{_UNSETTLED} again: {listed(self.unsettled)}.*")
         if not self.changed:
+            if self.refused and not rest:
+                return [f"*{_UNCHANGED}.*"]
             return rest
         generations = {generation for _, generation in self.changed}
         if len(generations) == 1:

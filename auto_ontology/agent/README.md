@@ -50,6 +50,8 @@ A guide, and the ontology's items, the agent changes at once. What every member'
 
 The agent cannot do step 4: the routes of a change are not in `AGENT_PATHS`, and the app refuses its signature there. A change is kept for a day, for the member it was proposed for alone, and not across a restart of the app. `read_context` gives the agent the member's newest waiting version of a file beside the file, so "make it shorter" goes on from that.
 
+The agent's prompt and `/context/` are of a project copy, which lags a file by about a minute. When a text it writes leaves out lines of the file `read_context` gave it, `write_context` refuses it once and names those lines. A turn whose changes were all refused ends with "Nothing was changed in the ontology."
+
 ## The chat app
 
 A Hopsworks app that runs the SDK's chat page, which the ontology factory's skill ships. The app's Chat page frames it while it serves (`GET /api/agent-chat`, `frontend/components/chatPage/ChatPage.tsx`). The page keeps the member's session as above and shows a kept answer by framing the app's answer route, `#/answer/<conversation>/<message>` (`frontend/components/chatPage/AnswerView.tsx`), which posts its height to the page. A change that waits is a dialog (above).

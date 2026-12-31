@@ -865,6 +865,33 @@ def test_a_context_file_somebody_changed_is_to_be_read_again(ask) -> None:
     assert "It was changed." in refused and "read_context" in refused
     assert "Changed in the ontology" not in reply.text
     assert "did not say" not in reply.text
+    assert reply.text.endswith("*Nothing was changed in the ontology.*")
+    assert unsigned(reply.text) == "Somebody changed it."
+
+
+def test_the_lines_a_change_leaves_out_are_said_to_the_model_once(ask) -> None:
+    """The prompt and ``/context/`` lag the file, and the model may write from
+    those what a member has changed since."""
+    path = "guides/returns.md"
+    lines = "Keep the receipt.\n\nRefunds take ten days.\n"
+    older = "Keep the receipt.\nRefunds take five days.\nShoes in their box."
+    write = _calls(("write_context", {"path": path, "body": older}))
+    read = _calls(("read_context", {"path": path}))
+
+    app = _App(context_file=_file(lines), agent_context=_done())
+    model = _Model(script=[read, write, AIMessage("I proposed it.")], asked=[])
+    _, reply = ask(model, app)
+
+    told = str(model.asked[2][-1].content)
+    assert "Refunds take ten days." in told and "receipt" not in told
+    assert [name for name, _ in app.sent] == ["context_file"]
+    assert reply.text.endswith("*Nothing was changed in the ontology.*")
+
+    app = _App(context_file=_file(lines), agent_context=_done())
+    _, reply = ask([read, write, write, AIMessage("Done.")], app)
+
+    assert [name for name, _ in app.sent] == ["context_file", "agent_context"]
+    assert "Nothing was changed" not in reply.text
 
 
 def test_a_context_file_the_agent_writes_is_posted_to_the_app(ask) -> None:
@@ -949,7 +976,9 @@ def test_a_file_the_member_has_yet_to_confirm_is_read_with_what_waits(ask) -> No
     model = _Model(
         script=[
             _calls(("read_context", {"path": "AGENTS.md"})),
-            _calls(("write_context", {"path": "AGENTS.md", "body": "Be kind."})),
+            _calls(
+                ("write_context", {"path": "AGENTS.md", "body": "Be brief. And kind."})
+            ),
             AIMessage("Proposed."),
         ],
         asked=[],
@@ -965,7 +994,7 @@ def test_a_file_the_member_has_yet_to_confirm_is_read_with_what_waits(ask) -> No
     }
     assert app.sent[1] == (
         "agent_context",
-        {"path": "AGENTS.md", "body": "Be kind.", "base": None},
+        {"path": "AGENTS.md", "body": "Be brief. And kind.", "base": None},
     )
 
 

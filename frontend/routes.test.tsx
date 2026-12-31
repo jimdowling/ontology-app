@@ -2,16 +2,20 @@
 // All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, screen } from '@testing-library/react';
-import { Route, Routes, useLocation } from 'react-router';
-import { afterEach, describe, expect, it } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen } from '@testing-library/react';
+import { Route, RouterProvider, Routes, useLocation } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { agentChangesApi } from '@/api/agentChanges';
+import { meApi } from '@/api/me';
 import { Permission } from '@/enums/auth';
 import { ADMIN, EDITOR, READER, renderWithMe } from '@/test/renderWithMe';
 import type { Me } from '@/types/auth';
 import {
 	RequireAdmin,
 	RequirePermission,
+	router,
 	SettingsDocumentsRedirect,
 	SettingsIndex,
 } from './routes';
@@ -118,5 +122,27 @@ describe('Settings > Documents, moved to Data > Documents', () => {
 		).toBe('at /settings/cypher');
 		cleanup();
 		expect(landing('/settings', READER)).toBe('at /data?view=documents');
+	});
+});
+
+describe('the page of a proposed change', () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	it('opens in its frame before the role is known, and stays there', async () => {
+		vi.spyOn(meApi, 'get').mockReturnValue(new Promise(() => {}));
+		const read = vi
+			.spyOn(agentChangesApi, 'read')
+			.mockResolvedValue({ error: true, message: 'Not held.', status: 404 } as never);
+		await router.navigate('/change/c-1');
+
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<RouterProvider router={router} />
+			</QueryClientProvider>,
+		);
+
+		expect((await screen.findByRole('alert')).textContent).toBe('Not held.');
+		expect(read).toHaveBeenCalledWith('c-1');
+		expect(router.state.location.pathname).toBe('/change/c-1');
 	});
 });

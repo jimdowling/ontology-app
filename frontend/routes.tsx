@@ -262,13 +262,12 @@ export const router = createHashRouter([
 	},
 	{
 		// Outside the shell too: that page frames it as the dialog under a proposal.
+		// No guard here: outside the shell the role is not known yet, and the server decides.
 		path: 'change/:changeId',
 		element: (
-			<RequirePermission permission={Permission.CatalogEdit}>
-				<Suspense fallback={null}>
-					<ChangeView />
-				</Suspense>
-			</RequirePermission>
+			<Suspense fallback={null}>
+				<ChangeView />
+			</Suspense>
 		),
 	},
 ]);
