@@ -18,7 +18,8 @@ export type ChangedFile = {
 
 export type ChangedItem = { summary: string; lines: ChangeLine[] };
 
-export type AgentChangeState = 'waiting' | 'applying' | 'applied' | 'discarded';
+/** `unchanged` was confirmed, and the ontology allowed none of it. */
+export type AgentChangeState = 'waiting' | 'applying' | 'applied' | 'unchanged' | 'discarded';
 
 /** What the chat agent proposed for the member, as `GET api/agent/changes/{id}` gives it. */
 export type AgentChange = {

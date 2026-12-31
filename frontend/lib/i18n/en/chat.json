@@ -27,6 +27,7 @@
 	"chat.change.skipped": "Not made, since the ontology does not allow it:",
 	"chat.change.soon": "The agent follows it in about a minute.",
 	"chat.change.title": "Confirm this change?",
+	"chat.change.unchanged": "Nothing was changed",
 	"chat.citations.label": "Citations",
 	"chat.citations.passages": {
 		"one": "{count} passage",

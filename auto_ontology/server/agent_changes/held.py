@@ -12,8 +12,8 @@ it, on a route the agent may not call (``authz.AGENT_PATHS``).
 One answer proposes one change. What the agent adds to it makes a new change
 in place of the earlier one, so an id always names what its member was shown.
 
-They are held in the process's memory, the oldest dropped first: the app runs
-as one replica, and a restart forgets them, which changes nothing.
+They are held in the memory of the app, which runs as one replica: a restart
+forgets them, which changes nothing.
 """
 
 from __future__ import annotations
@@ -42,7 +42,9 @@ GONE = (
 )
 BEING_APPLIED = "This change is being made."
 
-State = Literal["waiting", "applying", "applied", "discarded"]
+#: ``unchanged`` is one that was confirmed and of which the graph allowed
+#: nothing.
+State = Literal["waiting", "applying", "applied", "unchanged", "discarded"]
 
 
 class Gone(LookupError):
@@ -70,12 +72,14 @@ class FileChange:
 
 @dataclass(frozen=True)
 class Change:
-    """``done`` and ``skipped`` are what a confirmed one wrote, in
-    ``generation``, and what the graph did not allow."""
+    """``earlier`` are the ids of the changes it took the place of. ``done``
+    and ``skipped`` are what a confirmed one wrote, in ``generation``, and
+    what the graph did not allow."""
 
     id: str
     member: str
     made: float
+    earlier: frozenset[str] = frozenset()
     files: tuple[FileChange, ...] = ()
     operations: Asked | None = None
     state: State = "waiting"
@@ -117,14 +121,24 @@ class Changes:
         after: str | None = None,
     ) -> Change:
         """Hold ``file`` or ``operations`` for ``member``, together with what
-        the change ``after`` holds while that one waits for them: a file takes
-        the place of one at its path. Raises :class:`TooMany`."""
+        the change ``after`` holds while that one, or the one in its place,
+        waits for them: a file takes the place of one at its path, and what
+        the change holds already is not added twice. An agent that lost the
+        answer to an addition so goes on from what that made. Raises
+        :class:`TooMany`."""
         with self._lock:
             now = self._clock()
             self._expire(now)
-            earlier = self._held.get(after or "")
-            if earlier and (earlier.member != member or earlier.state != "waiting"):
-                earlier = None
+            earlier = next(
+                (
+                    change
+                    for change in self._held.values()
+                    if change.member == member
+                    and change.state == "waiting"
+                    and after in {change.id, *change.earlier}
+                ),
+                None,
+            )
             files = earlier.files if earlier else ()
             asked = earlier.operations if earlier else None
             if file is not None:
@@ -138,12 +152,12 @@ class Changes:
                 asked = operations if asked is None else asked.with_more(operations)
             if earlier:
                 del self._held[earlier.id]
-            while len(self._held) >= self._most:
-                self._held.popitem(last=False)
+            self._make_room()
             change = Change(
                 id=secrets.token_urlsafe(16),
                 member=member,
                 made=now,
+                earlier=earlier.earlier | {earlier.id} if earlier else frozenset(),
                 files=files,
                 operations=asked,
             )
@@ -194,7 +208,7 @@ class Changes:
             return self._decide(
                 replace(
                     change,
-                    state="applied",
+                    state="applied" if done else "unchanged",
                     done=tuple(done),
                     skipped=tuple(skipped),
                     generation=generation,
@@ -206,6 +220,19 @@ class Changes:
         with self._lock:
             change = self._waiting(change_id, member)
             return self._decide(replace(change, state="discarded"))
+
+    def clear(self) -> None:
+        """Forget every change: they are of the graph the app served."""
+        with self._lock:
+            self._held.clear()
+
+    def _make_room(self) -> None:
+        """Drop the oldest changes for one more, those decided first and
+        never one that is being made."""
+        others = [c for c in self._held.values() if c.state != "applying"]
+        others.sort(key=lambda change: change.state == "waiting")
+        for change in others[: max(0, len(self._held) + 1 - self._most)]:
+            del self._held[change.id]
 
     def _decide(self, change: Change) -> Change:
         self._held[change.id] = replace(change, files=(), operations=None)
@@ -222,6 +249,8 @@ class Changes:
         change = self._one(change_id, member)
         if change.state == "applying":
             raise Decided(BEING_APPLIED)
+        if change.state == "unchanged":
+            raise Decided("This change was confirmed already, and changed nothing.")
         if change.state != "waiting":
             raise Decided(f"This change was {change.state} already.")
         return change

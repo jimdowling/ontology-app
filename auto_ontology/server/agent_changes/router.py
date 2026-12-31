@@ -175,12 +175,13 @@ def _refusal(exc: held.Gone | held.Decided) -> HTTPException:
 @router.get("/agent/changes/{change_id}")
 def read_change(request: Request, change_id: str) -> dict[str, Any]:
     """A change the chat agent proposed for the caller, against the ontology
-    as it is now. ``state`` is ``waiting``, ``applying``, ``applied`` or
-    ``discarded``; ``files`` each with its ``path``, ``action`` (``create``,
+    as it is now. ``state`` is ``waiting``, ``applying``, ``applied``,
+    ``unchanged``, when it was confirmed and the ontology allowed none of it,
+    or ``discarded``; ``files`` each with its ``path``, ``action`` (``create``,
     ``replace`` or ``delete``), the ``lines`` that differ and whether it
     ``changed`` since the agent read it, which refuses the change;
     ``operations`` each with its ``summary`` and the ``lines`` it is about.
-    Of an applied one, ``done``, ``skipped`` and ``generation`` as
+    Of a confirmed one, ``done``, ``skipped`` and ``generation`` as
     ``POST /api/agent/operations`` gives them. 404 when there is none, it was
     another member's, or it is not held any more."""
     try:

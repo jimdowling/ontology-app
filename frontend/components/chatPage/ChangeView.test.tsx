@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { Route, Routes } from 'react-router';
+import { Link, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { agentChangesApi } from '@/api/agentChanges';
@@ -117,11 +117,53 @@ describe('a change the agent proposed', () => {
 		expect(button('Discard')!.disabled).toBe(false);
 	});
 
+	it('decides only the change it shows', async () => {
+		renderWithMe(
+			<>
+				<Link to="/change/c-2">Another</Link>
+				<Routes>
+					<Route path="/change/:changeId" element={<ChangeView />} />
+				</Routes>
+			</>,
+			EDITOR,
+			'/change/c-1',
+		);
+		await screen.findByText('Answer in Swedish.');
+		vi.mocked(agentChangesApi.read).mockReturnValue(new Promise(() => {}));
+
+		fireEvent.click(screen.getByText('Another'));
+
+		expect(agentChangesApi.read).toHaveBeenLastCalledWith('c-2');
+		expect(screen.queryByText('Answer in Swedish.')).toBeNull();
+		expect(button('Confirm')).toBeNull();
+	});
+
+	it('says that nothing was changed when the ontology allowed none of it', async () => {
+		const skipped = [{ summary: 'Add the rule', reason: 'it is there' }];
+		vi.mocked(agentChangesApi.confirm).mockResolvedValue(
+			answers({ ...APPLIED, state: 'unchanged', done: [], skipped, generation: null }),
+		);
+		show();
+		await screen.findByText('Answer in Swedish.');
+
+		fireEvent.click(button('Confirm')!);
+
+		await screen.findByText('Nothing was changed');
+		expect(screen.getByText('Add the rule: it is there')).toBeTruthy();
+		expect(screen.queryByText(/in about a minute/)).toBeNull();
+	});
+
 	it('says why it is not held any more', async () => {
+		const postMessage = vi.fn();
+		vi.stubGlobal('parent', { postMessage });
 		vi.mocked(agentChangesApi.read).mockResolvedValue(refuses('Not held any more.', 404));
 		show();
 
 		await screen.findByText('Not held any more.');
+		expect(postMessage.mock.calls.map(([message]) => message)).toContainEqual({
+			type: AGENT_CHANGE,
+			state: 'gone',
+		});
 		expect(button('Confirm')).toBeNull();
 	});
 

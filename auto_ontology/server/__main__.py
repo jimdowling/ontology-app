@@ -61,6 +61,7 @@ from auto_ontology.server.semantic_compilation.router import (  # noqa: E402
 from auto_ontology.server.users.router import router as users_router  # noqa: E402
 from auto_ontology.server.tags.router import router as tags_router  # noqa: E402
 from auto_ontology.server.terms.router import router as terms_router  # noqa: E402
+from auto_ontology.server.agent_changes import held as agent_changes  # noqa: E402
 from auto_ontology.server.agent_changes.router import (  # noqa: E402
     router as agent_changes_router,
 )
@@ -135,6 +136,7 @@ async def lifespan(_app: FastAPI):
         shutdown_pool()
         graph_lifecycle.stop(_app)
         agent_chat.stop()
+        agent_changes.changes.clear()
         dashboard_files.install(None)
         chat_files.install(None)
         close_store()

@@ -62,6 +62,31 @@ def test_a_change_is_decided_once() -> None:
             take(change.id, "sara")
 
 
+def test_an_addition_whose_answer_was_lost_is_made_again_in_the_same_change() -> None:
+    changes = Changes()
+    first = changes.propose("sara", file=_file())
+    lost = changes.propose("sara", file=_file("policies/a.md"), after=first.id)
+
+    again = changes.propose("sara", file=_file("policies/a.md"), after=first.id)
+
+    assert [f.path for f in again.files] == ["AGENTS.md", "policies/a.md"]
+    with pytest.raises(held.Gone):
+        changes.get(lost.id, "sara")
+
+
+def test_a_change_the_graph_allowed_none_of_is_not_said_to_be_made() -> None:
+    changes = Changes()
+    change = changes.propose("sara", file=_file())
+    skipped = [{"summary": "Add the rule", "reason": "it is there"}]
+    found = changes.applied(
+        changes.claim(change.id, "sara"), done=[], skipped=skipped, generation=None
+    )
+
+    assert (found.state, found.skipped) == ("unchanged", tuple(skipped))
+    with pytest.raises(held.Decided, match="changed nothing"):
+        changes.claim(change.id, "sara")
+
+
 def test_nothing_is_added_to_a_change_the_member_decided() -> None:
     changes = Changes()
     change = changes.propose("sara", file=_file())
@@ -90,6 +115,25 @@ def test_a_change_goes_after_a_day_and_the_oldest_goes_first() -> None:
     with pytest.raises(held.Gone):
         changes.get(third.id, "sara")
     assert changes.get(second.id, "sara").state == "applying"
+
+
+def test_room_is_made_of_what_is_decided_and_never_of_what_is_being_made() -> None:
+    changes = Changes(held=3)
+    applying, waiting, decided = (
+        changes.propose("sara", file=_file()) for _ in range(3)
+    )
+    changes.claim(applying.id, "sara")
+    changes.discard(decided.id, "sara")
+
+    changes.propose("sara", file=_file())
+    assert changes.get(waiting.id, "sara").state == "waiting"
+    with pytest.raises(held.Gone):
+        changes.get(decided.id, "sara")
+
+    changes.propose("sara", file=_file())
+    assert changes.get(applying.id, "sara").state == "applying"
+    with pytest.raises(held.Gone):
+        changes.get(waiting.id, "sara")
 
 
 def test_a_change_holds_so_many_files() -> None:

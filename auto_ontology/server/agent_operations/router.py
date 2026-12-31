@@ -140,18 +140,24 @@ def _refresh_vectors(terms: list[str], acronyms: list[str]) -> None:
 @dataclass(frozen=True)
 class Asked:
     """The changes of a call, with the operations of each view resolved to
-    the ids the graph had, and ``count``, how many objects those change."""
+    the ids the graph had, ``count``, how many objects those change, and
+    ``terms``, the id of the Term of each of the body's ``synonyms``."""
 
     body: AgentOperations
     plans: tuple[tuple[str, tuple[Planned, ...]], ...]
     count: int
+    terms: tuple[str, ...] = ()
 
     @property
     def why(self) -> str:
         return f"chat agent: {self.body.reason}"
 
     def with_more(self, more: Asked) -> Asked:
-        """These changes, then those of ``more``."""
+        """These changes, then those of ``more`` that are not among them."""
+        edits = list(zip(self.terms, self.body.synonyms, strict=True))
+        for edit in zip(more.terms, more.body.synonyms, strict=True):
+            if edit not in edits:
+                edits.append(edit)
         acronyms = {a.name.strip(): a for a in self.body.acronyms + more.body.acronyms}
         reasons = dict.fromkeys((self.body.reason, more.body.reason))
         body = self.body.model_copy(
@@ -159,16 +165,24 @@ class Asked:
                 "reason": "; ".join(reasons),
                 "terms": self.body.terms + more.body.terms,
                 "processes": self.body.processes + more.body.processes,
-                "synonyms": self.body.synonyms + more.body.synonyms,
+                "synonyms": [edit for _, edit in edits],
                 "acronyms": list(acronyms.values()),
             }
         )
         return Asked(
             body,
             tuple(
-                (tab, self._of(tab) + more._of(tab)) for tab in (TAXONOMY, PROCESSES)
+                (
+                    tab,
+                    (
+                        *self._of(tab),
+                        *(p for p in more._of(tab) if p not in self._of(tab)),
+                    ),
+                )
+                for tab in (TAXONOMY, PROCESSES)
             ),
             self.count + more.count,
+            tuple(term for term, _ in edits),
         )
 
     def _of(self, tab: str) -> tuple[Planned, ...]:
@@ -203,10 +217,12 @@ def resolve(body: AgentOperations) -> Asked:
     problems = [plan.answer for _, plan in plans if not plan.operations]
     if problems:
         raise HTTPException(status_code=422, detail=" ".join(problems))
+    terms = commands_dal.terms() if body.synonyms else []
     return Asked(
         body,
         tuple((tab, tuple(plan.operations)) for tab, plan in plans),
         sum(plan.count for _, plan in plans),
+        tuple(_term(edit.term, terms)["id"] for edit in body.synonyms),
     )
 
 
@@ -220,15 +236,20 @@ class _Names:
 
 
 def check(asked: Asked) -> _Names:
-    """What ``asked`` gives by name rather than by id, on the graph bound
-    now. Raises 422 for a name that matches no Term or several, for an
-    acronym that exists or is named twice, and above :data:`MAX_OBJECTS`."""
+    """The names ``asked`` leaves on the graph bound now. Raises 422 for a
+    Term that is gone, for an acronym that exists or is named twice, and above
+    :data:`MAX_OBJECTS`."""
     body = asked.body
-    shown = commands_dal.terms() if body.synonyms else []
+    shown = {t["id"]: t for t in commands_dal.terms()} if asked.terms else {}
     # Edits of one Term apply in order to what the one before left.
     renamed: dict[str, tuple[str, list[str]]] = {}
-    for edit in body.synonyms:
-        term = _term(edit.term, shown)
+    for term_id, edit in zip(asked.terms, body.synonyms, strict=True):
+        term = shown.get(term_id)
+        if term is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"The Term {edit.term!r} is gone. Nothing was changed.",
+            )
         _, current = renamed.get(term["id"], (edit.term, term["synonyms"]))
         renamed[term["id"]] = (edit.term, edit.applied(current))
     names = [a.name.strip() for a in body.acronyms]

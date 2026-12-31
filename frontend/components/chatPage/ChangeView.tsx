@@ -19,7 +19,11 @@ export const AGENT_CHANGE = 'ontology-agent-change';
 
 const framed = () => window.parent !== window;
 
-const tell = (what: { height?: number; state?: AgentChange['state']; close?: boolean }) => {
+const tell = (what: {
+	height?: number;
+	state?: AgentChange['state'] | 'gone';
+	close?: boolean;
+}) => {
 	if (framed()) window.parent.postMessage({ type: AGENT_CHANGE, ...what }, location.origin);
 };
 const close = () => tell({ close: true });
@@ -34,6 +38,7 @@ const TITLE: Record<AgentChange['state'], TextKey> = {
 	waiting: 'chat.change.title',
 	applying: 'chat.change.applying',
 	applied: 'chat.change.applied',
+	unchanged: 'chat.change.unchanged',
 	discarded: 'chat.change.discarded',
 };
 
@@ -54,6 +59,10 @@ const Alert = ({ children }: { children: ReactNode }) => (
  */
 export const ChangeView = () => {
 	const { changeId = '' } = useParams();
+	return <Proposal key={changeId} changeId={changeId} />;
+};
+
+const Proposal = ({ changeId }: { changeId: string }) => {
 	const [change, setChange] = useState<AgentChange | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [deciding, setDeciding] = useState<'confirm' | 'discard' | null>(null);
@@ -67,8 +76,9 @@ export const ChangeView = () => {
 		let active = true;
 		void agentChangesApi.read(changeId).then((res) => {
 			if (!active) return;
-			if (res.error) setError(res.message ?? t('chat.answer.genericError'));
-			else show(res.data);
+			if (!res.error) return show(res.data);
+			setError(res.message ?? t('chat.answer.genericError'));
+			if (res.status === 404) tell({ state: 'gone' });
 		});
 		return () => {
 			active = false;
@@ -102,6 +112,7 @@ export const ChangeView = () => {
 			// Somebody may have written the file, or another page decided it.
 			const now = await agentChangesApi.read(changeId);
 			if (!now.error) show(now.data);
+			else if (now.status === 404) tell({ state: 'gone' });
 			setError(res.message ?? t('chat.answer.genericError'));
 		} else {
 			setChange(res.data);

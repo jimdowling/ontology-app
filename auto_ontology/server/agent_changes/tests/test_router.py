@@ -462,6 +462,66 @@ def test_rules_and_files_of_one_answer_are_one_change(
 
 
 @pytest.mark.usefixtures("policy")
+def test_what_a_change_holds_already_is_not_added_twice(client: TestClient) -> None:
+    """As when the answer to an addition was lost and the agent asks again."""
+    asked = {
+        "processes": [{"op": "add_rule", "process": "Picking", "text": "Weigh it."}],
+        "synonyms": [{"term": "Backorder", "add": ["back order"]}],
+        "acronyms": [{"name": "SKU", "description": "Stock keeping unit."}],
+    }
+    first = _waiting(_proposed(client, "policies/a.md", "P.", who=OWNER))
+    lost = _asked(client, after=first, **asked)
+
+    again = _asked(client, after=first, **asked)
+
+    assert again.json()["data"]["changes"] == lost.json()["data"]["changes"]
+    assert len(again.json()["data"]["changes"]) == 4
+    assert _confirm(client, _waiting(again), OWNER).status_code == 200
+
+
+@pytest.mark.usefixtures("policy")
+def test_other_names_go_to_the_term_they_were_proposed_for(
+    client: TestClient, app_graph: AppGraph
+) -> None:
+    """Another Term has the name by the time the member confirms."""
+    asked = _asked(
+        client,
+        processes=[{"op": "add_rule", "process": "Picking", "text": "Weigh it."}],
+        synonyms=[{"term": "Backorder", "add": ["owed line"]}],
+    )
+    with app_graph.seed():
+        cypher.write("MATCH (t:Term {name: 'Backorder'}) SET t.name = 'Owed'")
+        cypher.write("MATCH (t:Term {name: 'Pick wave'}) SET t.name = 'Backorder'")
+
+    assert _confirm(client, _waiting(asked), OWNER).status_code == 200
+
+    with context.reading(app_graph.service):
+        names = {t["name"]: t["synonyms"] for t in commands_dal.terms()}
+    assert "owed line" in names["Owed"]
+    assert "owed line" not in names["Backorder"]
+
+
+@pytest.mark.usefixtures("policy")
+def test_a_confirmed_change_the_ontology_has_already_is_unchanged(
+    client: TestClient, app_graph: AppGraph
+) -> None:
+    rule = {"op": "add_rule", "process": "Picking", "text": "Weigh it."}
+    first, second = (_waiting(_asked(client, processes=[rule])) for _ in range(2))
+    assert _confirm(client, first, OWNER).json()["data"]["state"] == "applied"
+    before = _generation(app_graph)
+
+    found = _confirm(client, second, OWNER).json()["data"]
+
+    assert (found["state"], found["done"], found["generation"]) == (
+        "unchanged",
+        [],
+        None,
+    )
+    assert found["skipped"]
+    assert _generation(app_graph) == before
+
+
+@pytest.mark.usefixtures("policy")
 def test_a_rule_somebody_changed_meanwhile_is_not_overwritten(
     client: TestClient, app_graph: AppGraph
 ) -> None:

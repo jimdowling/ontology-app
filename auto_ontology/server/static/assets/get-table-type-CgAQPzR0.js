@@ -1,1 +1,0 @@
-import{Ot as e}from"./index-5uHQzhfy.js";var t=new Set(Object.values(e));function n(n){let r=n?.trim().toLowerCase();return r!=null&&t.has(r)?r:e.BASE_TABLE}export{n as t};
