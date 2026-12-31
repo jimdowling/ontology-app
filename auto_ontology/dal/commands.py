@@ -216,6 +216,15 @@ def rules() -> list[dict[str, Any]]:
     ]
 
 
+def document_paths(ids: Iterable[str]) -> dict[str, str]:
+    """The path of each of the documents ``ids`` the graph holds, by id."""
+    rows = cypher.read(
+        "MATCH (d:Document) WHERE d.id IN $ids RETURN d.id AS id, d.path AS path",
+        ids=sorted(set(ids)),
+    )
+    return {row["id"]: row["path"] for row in rows}
+
+
 def stands(label: str, node_id: str) -> bool:
     """Whether the graph holds the node of ``label`` ``node_id`` and it is
     not rejected."""

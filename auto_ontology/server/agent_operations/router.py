@@ -15,7 +15,6 @@ answers follow: those wait for the member's confirmation
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -141,12 +140,13 @@ def _refresh_vectors(terms: list[str], acronyms: list[str]) -> None:
 class Asked:
     """The changes of a call, with the operations of each view resolved to
     the ids the graph had, ``count``, how many objects those change, and
-    ``terms``, the id of the Term of each of the body's ``synonyms``."""
+    ``terms``, the id and the name of the Term of each of the body's
+    ``synonyms``."""
 
     body: AgentOperations
     plans: tuple[tuple[str, tuple[Planned, ...]], ...]
     count: int
-    terms: tuple[str, ...] = ()
+    terms: tuple[tuple[str, str], ...] = ()
 
     @property
     def why(self) -> str:
@@ -158,6 +158,13 @@ class Asked:
         for edit in zip(more.terms, more.body.synonyms, strict=True):
             if edit not in edits:
                 edits.append(edit)
+        plans = []
+        count = 0
+        for tab in (TAXONOMY, PROCESSES):
+            held = self._of(tab)
+            added = tuple(p for p in more._of(tab) if p not in held)
+            count += sum(planned.count for planned in added)
+            plans.append((tab, held + added))
         acronyms = {a.name.strip(): a for a in self.body.acronyms + more.body.acronyms}
         reasons = dict.fromkeys((self.body.reason, more.body.reason))
         body = self.body.model_copy(
@@ -171,17 +178,8 @@ class Asked:
         )
         return Asked(
             body,
-            tuple(
-                (
-                    tab,
-                    (
-                        *self._of(tab),
-                        *(p for p in more._of(tab) if p not in self._of(tab)),
-                    ),
-                )
-                for tab in (TAXONOMY, PROCESSES)
-            ),
-            self.count + more.count,
+            tuple(plans),
+            self.count + min(count, more.count),
             tuple(term for term, _ in edits),
         )
 
@@ -196,7 +194,7 @@ class Asked:
         """What it changes, a line for each."""
         return [
             *(operation.summary for _, planned in self.plans for operation in planned),
-            *(f"Change the other names of {s.term}" for s in self.body.synonyms),
+            *(f"Change the other names of {name}" for _, name in self.terms),
             *(f"Add the acronym {a.name.strip()}" for a in self.body.acronyms),
         ]
 
@@ -217,12 +215,13 @@ def resolve(body: AgentOperations) -> Asked:
     problems = [plan.answer for _, plan in plans if not plan.operations]
     if problems:
         raise HTTPException(status_code=422, detail=" ".join(problems))
-    terms = commands_dal.terms() if body.synonyms else []
+    listed = commands_dal.terms() if body.synonyms else []
+    terms = [_term(edit.term, listed) for edit in body.synonyms]
     return Asked(
         body,
         tuple((tab, tuple(plan.operations)) for tab, plan in plans),
         sum(plan.count for _, plan in plans),
-        tuple(_term(edit.term, terms)["id"] for edit in body.synonyms),
+        tuple((term["id"], term["name"]) for term in terms),
     )
 
 
@@ -237,21 +236,22 @@ class _Names:
 
 def check(asked: Asked) -> _Names:
     """The names ``asked`` leaves on the graph bound now. Raises 422 for a
-    Term that is gone, for an acronym that exists or is named twice, and above
+    Term that is gone or has another name since, for an acronym that exists or is named twice, and above
     :data:`MAX_OBJECTS`."""
     body = asked.body
     shown = {t["id"]: t for t in commands_dal.terms()} if asked.terms else {}
     # Edits of one Term apply in order to what the one before left.
     renamed: dict[str, tuple[str, list[str]]] = {}
-    for term_id, edit in zip(asked.terms, body.synonyms, strict=True):
+    for (term_id, name), edit in zip(asked.terms, body.synonyms, strict=True):
         term = shown.get(term_id)
-        if term is None:
+        if term is None or term["name"] != name:
             raise HTTPException(
                 status_code=422,
-                detail=f"The Term {edit.term!r} is gone. Nothing was changed.",
+                detail=f"The Term {name!r} was renamed or removed since. Nothing "
+                "was changed: ask the agent again.",
             )
-        _, current = renamed.get(term["id"], (edit.term, term["synonyms"]))
-        renamed[term["id"]] = (edit.term, edit.applied(current))
+        _, current = renamed.get(term_id, (name, term["synonyms"]))
+        renamed[term_id] = (name, edit.applied(current))
     names = [a.name.strip() for a in body.acronyms]
     twice = sorted({name for name in names if names.count(name) > 1})
     taken = [name for name in names if settings_dal.find_acronym(name)]
@@ -314,38 +314,73 @@ def write(
     return done, skipped
 
 
+#: The operations that leave a rule out of force.
+_AGAINST = frozenset({"remove_rule", "reject", "reject_all"})
+
+
 def shown(asked: Asked) -> list[dict[str, Any]]:
     """Each change of ``asked`` for the member who confirms it: its line of
-    :meth:`Asked.summaries`, which cuts long texts short, as ``summary``, and
+    :meth:`Asked.summaries`, which cuts long texts short, as ``summary``;
     ``lines``, the whole text of the rules it is about and of what it writes,
-    each with ``op``: ``removed``, ``added`` or ``same``."""
+    each with ``op``: ``removed``, ``added`` or ``same``; ``documents``, the
+    paths of the documents those rules are of; and ``restores``, whether it
+    puts a rejected rule back in force."""
     planned = [operation for _, operations in asked.plans for operation in operations]
-    of_rules = any(t.label == commands_dal.RULE for o in planned for t in o.targets)
-    rules = {r["id"]: r["text"] for r in commands_dal.rules()} if of_rules else {}
+    rules: dict[str, dict[str, Any]] = {}
+    processes: dict[str, str | None] = {}
+    if any(t.label == commands_dal.RULE for o in planned for t in o.targets):
+        rules = {rule["id"]: rule for rule in commands_dal.rules()}
+    if any(o.op == "add_rule" for o in planned):
+        processes = {p["id"]: p["document_id"] for p in commands_dal.processes()}
 
-    def lines(operation: Planned) -> Iterable[dict[str, str]]:
-        gone = operation.op in ("edit_rule", "remove_rule", "reject", "reject_all")
+    def of_rules(operation: Planned) -> dict[str, Any]:
+        gone = operation.op in _AGAINST or operation.op == "edit_rule"
+        lines = []
+        documents: set[str | None] = set()
+        restores = False
         for target in operation.targets:
-            if target.label == commands_dal.RULE:
-                text = rules.get(target.id, target.name)
-                yield {"op": "removed" if gone else "same", "text": text}
+            if target.label != commands_dal.RULE:
+                continue
+            rule = rules.get(target.id, {})
+            text = rule.get("text") or target.name
+            lines.append({"op": "removed" if gone else "same", "text": text})
+            documents.update(rule.get("documents", ()))
+            restores |= (
+                rule.get("state") == commands_dal.REJECTED
+                and operation.op not in _AGAINST
+            )
+        if operation.op == "add_rule":
+            documents.add(processes.get(operation.process or ""))
         if operation.text:
-            yield {"op": "added", "text": operation.text}
+            lines.append({"op": "added", "text": operation.text})
+        return {"lines": lines, "documents": documents, "restores": restores}
+
+    def of_names(*lines: dict[str, str]) -> dict[str, Any]:
+        return {"lines": list(lines), "documents": set(), "restores": False}
 
     found = [
-        *(list(lines(operation)) for operation in planned),
+        *(of_rules(operation) for operation in planned),
         *(
-            [
+            of_names(
                 *({"op": "removed", "text": name} for name in edit.remove),
                 *({"op": "added", "text": name} for name in edit.add),
-            ]
+            )
             for edit in asked.body.synonyms
         ),
-        *([{"op": "added", "text": a.description}] for a in asked.body.acronyms),
+        *(
+            of_names({"op": "added", "text": a.description})
+            for a in asked.body.acronyms
+        ),
     ]
+    named = set().union(*(change["documents"] for change in found)) - {None}
+    paths = commands_dal.document_paths(named) if named else {}
     return [
-        {"summary": summary, "lines": changed}
-        for summary, changed in zip(asked.summaries(), found, strict=True)
+        {
+            **change,
+            "summary": summary,
+            "documents": sorted(paths[d] for d in change["documents"] if d in paths),
+        }
+        for summary, change in zip(asked.summaries(), found, strict=True)
     ]
 
 

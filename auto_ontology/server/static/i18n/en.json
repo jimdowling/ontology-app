@@ -121,6 +121,8 @@
 	"chat.change.later": "Later",
 	"chat.change.newFile": "New",
 	"chat.change.reach": "The agent proposes this. Once you confirm it, the answers every member gets follow it.",
+	"chat.change.restores": "Rejected now, back in force once confirmed",
+	"chat.change.rulesOf": "A rule of {documents}",
 	"chat.change.sameLines": {
 		"one": "{count} line that stays",
 		"other": "{count} lines that stay"

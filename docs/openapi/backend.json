@@ -10759,7 +10759,7 @@
         ]
       },
       "get": {
-        "description": "A change the chat agent proposed for the caller, against the ontology\nas it is now. ``state`` is ``waiting``, ``applying``, ``applied``,\n``unchanged``, when it was confirmed and the ontology allowed none of it,\nor ``discarded``; ``files`` each with its ``path``, ``action`` (``create``,\n``replace`` or ``delete``), the ``lines`` that differ and whether it\n``changed`` since the agent read it, which refuses the change;\n``operations`` each with its ``summary`` and the ``lines`` it is about.\nOf a confirmed one, ``done``, ``skipped`` and ``generation`` as\n``POST /api/agent/operations`` gives them. 404 when there is none, it was\nanother member's, or it is not held any more.",
+        "description": "A change the chat agent proposed for the caller, against the ontology\nas it is now. ``state`` is ``waiting``, ``applying``, ``applied``,\n``unchanged``, when it was confirmed and the ontology allowed none of it,\nor ``discarded``; ``files`` each with its ``path``, ``action`` (``create``,\n``replace`` or ``delete``), the ``lines`` that differ and whether it\n``changed`` since the agent read it, which refuses the change;\n``operations`` each with its ``summary``, the ``lines`` it is about, the\npaths of the ``documents`` whose rules those are, and whether it\n``restores`` a rejected rule.\nOf a confirmed one, ``done``, ``skipped`` and ``generation`` as\n``POST /api/agent/operations`` gives them. 404 when there is none, it was\nanother member's, or it is not held any more.",
         "operationId": "read_change_api_agent_changes__change_id__get",
         "parameters": [
           {

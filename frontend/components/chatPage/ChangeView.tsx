@@ -167,6 +167,18 @@ const Proposal = ({ changeId }: { changeId: string }) => {
 				{change?.operations.map((item, index) => (
 					<section key={index} className="flex flex-col gap-2">
 						<h2 className="font-medium wrap-anywhere">{item.summary}</h2>
+						{item.documents.length > 0 && (
+							<p className="wrap-anywhere text-muted-foreground">
+								{t('chat.change.rulesOf', { documents: item.documents.join(', ') })}
+							</p>
+						)}
+						{item.restores && (
+							<p>
+								<Badge variant={BadgeVariant.Notice}>
+									{t('chat.change.restores')}
+								</Badge>
+							</p>
+						)}
 						{item.lines.length > 0 && <ChangeLines lines={item.lines} />}
 					</section>
 				))}

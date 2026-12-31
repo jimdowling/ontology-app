@@ -43,6 +43,7 @@
     "decide_links": "(kind: 'str', ids: 'Iterable[str]', state: 'str', *, by: 'str | None') -> 'list[str]'",
     "decide_nodes": "(label: 'str', ids: 'Iterable[str]', state: 'str', *, by: 'str | None') -> 'list[str]'",
     "delete_term": "(term: 'str') -> 'None'",
+    "document_paths": "(ids: 'Iterable[str]') -> 'dict[str, str]'",
     "fingerprints": "(objects: 'Iterable[tuple[str, str]]') -> 'dict[tuple[str, str], str]'",
     "hierarchy": "() -> 'list[dict[str, Any]]'",
     "links_between": "(kind: 'str', source: 'tuple[str, str]', target: 'tuple[str, str]') -> 'list[dict[str, Any]]'",

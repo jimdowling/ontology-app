@@ -180,7 +180,9 @@ def read_change(request: Request, change_id: str) -> dict[str, Any]:
     or ``discarded``; ``files`` each with its ``path``, ``action`` (``create``,
     ``replace`` or ``delete``), the ``lines`` that differ and whether it
     ``changed`` since the agent read it, which refuses the change;
-    ``operations`` each with its ``summary`` and the ``lines`` it is about.
+    ``operations`` each with its ``summary``, the ``lines`` it is about, the
+    paths of the ``documents`` whose rules those are, and whether it
+    ``restores`` a rejected rule.
     Of a confirmed one, ``done``, ``skipped`` and ``generation`` as
     ``POST /api/agent/operations`` gives them. 404 when there is none, it was
     another member's, or it is not held any more."""

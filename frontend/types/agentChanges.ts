@@ -16,7 +16,13 @@ export type ChangedFile = {
 	lines: ChangeLine[];
 };
 
-export type ChangedItem = { summary: string; lines: ChangeLine[] };
+/** `documents` are the paths of the documents whose rules it changes; `restores` when it puts a rejected rule back in force. */
+export type ChangedItem = {
+	summary: string;
+	lines: ChangeLine[];
+	documents: string[];
+	restores: boolean;
+};
 
 /** `unchanged` was confirmed, and the ontology allowed none of it. */
 export type AgentChangeState = 'waiting' | 'applying' | 'applied' | 'unchanged' | 'discarded';

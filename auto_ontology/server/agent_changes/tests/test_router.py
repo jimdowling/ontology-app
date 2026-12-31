@@ -431,6 +431,11 @@ def test_a_rule_of_a_policy_document_waits_and_is_shown_whole(
         ],
         [{"op": "added", "text": "Stock keeping unit."}],
     ]
+    assert [(o["documents"], o["restores"]) for o in shown["operations"]] == [
+        ([desk.PATH], False),
+        ([desk.PATH], False),
+        ([], False),
+    ]
 
     made = _confirm(client, change, OWNER)
 
@@ -462,6 +467,23 @@ def test_rules_and_files_of_one_answer_are_one_change(
 
 
 @pytest.mark.usefixtures("policy")
+def test_the_member_is_told_that_a_rejected_rule_comes_back(
+    client: TestClient, app_graph: AppGraph
+) -> None:
+    with app_graph.seed():
+        cypher.write("MATCH (b:BusinessRule) SET b.state = 'rejected'")
+    assert _rules(app_graph) == set()
+    edit = {"op": "edit_rule", "rule": "credit hold", "text": "Pick it last."}
+    change = _waiting(_asked(client, processes=[edit]))
+
+    (shown,) = _change(client, change, OWNER)["operations"]
+
+    assert shown["restores"] is True
+    assert _confirm(client, change, OWNER).status_code == 200
+    assert _rules(app_graph) == {"Pick it last."}
+
+
+@pytest.mark.usefixtures("policy")
 def test_what_a_change_holds_already_is_not_added_twice(client: TestClient) -> None:
     """As when the answer to an addition was lost and the agent asks again."""
     asked = {
@@ -476,6 +498,8 @@ def test_what_a_change_holds_already_is_not_added_twice(client: TestClient) -> N
 
     assert again.json()["data"]["changes"] == lost.json()["data"]["changes"]
     assert len(again.json()["data"]["changes"]) == 4
+    held_now = held.changes.get(_waiting(again), OWNER).operations
+    assert held_now is not None and held_now.count == 1
     assert _confirm(client, _waiting(again), OWNER).status_code == 200
 
 
@@ -483,22 +507,28 @@ def test_what_a_change_holds_already_is_not_added_twice(client: TestClient) -> N
 def test_other_names_go_to_the_term_they_were_proposed_for(
     client: TestClient, app_graph: AppGraph
 ) -> None:
-    """Another Term has the name by the time the member confirms."""
+    """And to none once that is renamed: the page names it as it was, a name
+    another Term may have by the time the member confirms."""
     asked = _asked(
         client,
         processes=[{"op": "add_rule", "process": "Picking", "text": "Weigh it."}],
-        synonyms=[{"term": "Backorder", "add": ["owed line"]}],
+        synonyms=[{"term": "restorder", "add": ["owed line"]}],
     )
+    change = _waiting(asked)
+    named = "Change the other names of Backorder"
+    assert _change(client, change, OWNER)["operations"][1]["summary"] == named
     with app_graph.seed():
         cypher.write("MATCH (t:Term {name: 'Backorder'}) SET t.name = 'Owed'")
         cypher.write("MATCH (t:Term {name: 'Pick wave'}) SET t.name = 'Backorder'")
 
-    assert _confirm(client, _waiting(asked), OWNER).status_code == 200
+    refused = _confirm(client, change, OWNER)
 
+    assert refused.status_code == 422, refused.text
+    assert "renamed or removed" in refused.json()["detail"]
     with context.reading(app_graph.service):
-        names = {t["name"]: t["synonyms"] for t in commands_dal.terms()}
-    assert "owed line" in names["Owed"]
-    assert "owed line" not in names["Backorder"]
+        names = [name for t in commands_dal.terms() for name in t["synonyms"]]
+    assert "owed line" not in names
+    assert _rules(app_graph) == {HELD_RULE}
 
 
 @pytest.mark.usefixtures("policy")

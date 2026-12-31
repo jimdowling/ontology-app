@@ -30,6 +30,8 @@ const CHANGE: AgentChange = {
 		{
 			summary: "Add the rule 'Weigh it.' to Picking",
 			lines: [{ op: 'added', text: 'Weigh it.' }],
+			documents: ['Resources/docs/policy.md'],
+			restores: false,
 		},
 	],
 	done: [],
@@ -89,6 +91,19 @@ describe('a change the agent proposed', () => {
 		expect(agentChangesApi.confirm).toHaveBeenCalledWith('c-1');
 		expect(button('Confirm')).toBeNull();
 		expect(button('Discard')).toBeNull();
+	});
+
+	it('names the document of a rule, and says when a rejected one comes back', async () => {
+		const { unmount } = show();
+		await screen.findByText('A rule of Resources/docs/policy.md');
+		expect(screen.queryByText(/back in force/)).toBeNull();
+		unmount();
+		const operations = [{ ...CHANGE.operations[0], restores: true }];
+		vi.mocked(agentChangesApi.read).mockResolvedValue(answers({ ...CHANGE, operations }));
+
+		show();
+
+		await screen.findByText('Rejected now, back in force once confirmed');
 	});
 
 	it('is dropped when it is discarded', async () => {
