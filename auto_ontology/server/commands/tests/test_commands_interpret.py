@@ -512,6 +512,8 @@ def test_each_process_operation_resolves_by_name_number_and_words(
             [ids["rule"]],
         ),
         ({"op": "remove_rule", "rule": "credit hold"}, [ids["rule"]]),
+        ({"op": "reject", "rule": "credit hold"}, [ids["rule"]]),
+        ({"op": "reject", "process": "Picking"}, [ids["Picking"]]),
     ]
     for operation, targets in cases:
         plan = interpret.interpret(PROCESSES, "a command", ask=processes(operation))

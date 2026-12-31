@@ -32,6 +32,7 @@ const CHANGE: AgentChange = {
 			lines: [{ op: 'added', text: 'Weigh it.' }],
 			documents: ['Resources/docs/policy.md'],
 			restores: false,
+			changed: false,
 		},
 	],
 	done: [],
@@ -127,7 +128,7 @@ describe('a change the agent proposed', () => {
 		fireEvent.click(button('Confirm')!);
 
 		await screen.findByText('Ask the agent again.');
-		expect(screen.getByText(/AGENTS.md was changed since the agent read it/)).toBeTruthy();
+		expect(screen.getByText(/after the agent read it: AGENTS.md\./)).toBeTruthy();
 		expect(button('Confirm')!.disabled).toBe(true);
 		expect(button('Discard')!.disabled).toBe(false);
 	});
@@ -151,6 +152,15 @@ describe('a change the agent proposed', () => {
 		expect(agentChangesApi.read).toHaveBeenLastCalledWith('c-2');
 		expect(screen.queryByText('Answer in Swedish.')).toBeNull();
 		expect(button('Confirm')).toBeNull();
+	});
+
+	it('cannot be confirmed once somebody changed a rule it is about', async () => {
+		const operations = [{ ...CHANGE.operations[0], changed: true }];
+		vi.mocked(agentChangesApi.read).mockResolvedValue(answers({ ...CHANGE, operations }));
+		show();
+
+		await screen.findByText(/after the agent read it: Add the rule 'Weigh it.' to Picking/);
+		expect(button('Confirm')!.disabled).toBe(true);
 	});
 
 	it('says that nothing was changed when the ontology allowed none of it', async () => {

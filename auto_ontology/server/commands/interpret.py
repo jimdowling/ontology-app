@@ -923,23 +923,28 @@ class _Processes:
 
     def _decide(self, op: str, operation: ProcessOperation) -> Planned:
         verb = "Certify" if op == "certify" else "Reject"
-        if operation.target in ("role", "system"):
-            kind = _SYSTEM if operation.target == "system" else _ROLE
+        # What is named is meant, and not the process that holds it.
+        target = operation.target or next(
+            (kind for kind in ("rule", "system") if getattr(operation, kind)),
+            "process",
+        )
+        if target in ("role", "system"):
+            kind = _SYSTEM if target == "system" else _ROLE
             row = self.tied(kind, _name_of(kind, operation))
             found = (kind.label, row, f"the {kind.word} {row['name']}")
-        elif operation.target == "rule":
+        elif target == "rule":
             process = self.process(operation.process) if operation.process else None
             rule = self.rule(operation.rule or operation.text, process)
             found = (dal.RULE, rule, f"the rule {_short(rule['text'])!r}")
-        elif operation.target == "step":
+        elif target == "step":
             process = self.process(operation.process)
             step = self.step(process, operation.position, operation.name)
             found = (dal.STEP, step, f"step {step['position']} of {process['name']}")
-        elif operation.target in (None, "process"):
+        elif target == "process":
             process = self.process(operation.process or operation.name)
             found = (dal.PROCESS, process, f"the process {process['name']}")
         else:
-            raise Unresolved(f"The Processes view does not {op} a {operation.target}.")
+            raise Unresolved(f"The Processes view does not {op} a {target}.")
         label, row, name = found
         return Planned(
             op=op,

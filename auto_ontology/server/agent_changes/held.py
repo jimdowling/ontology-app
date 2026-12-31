@@ -119,13 +119,15 @@ class Changes:
         file: FileChange | None = None,
         operations: Asked | None = None,
         after: str | None = None,
+        valid: Callable[[Asked], object] | None = None,
     ) -> Change:
         """Hold ``file`` or ``operations`` for ``member``, together with what
         the change ``after`` holds while that one, or the one in its place,
         waits for them: a file takes the place of one at its path, and what
         the change holds already is not added twice. An agent that lost the
         answer to an addition so goes on from what that made. Raises
-        :class:`TooMany`."""
+        :class:`TooMany`, and what ``valid`` raises of the operations the
+        change would hold; nothing is held then."""
         with self._lock:
             now = self._clock()
             self._expire(now)
@@ -150,6 +152,8 @@ class Changes:
                     )
             if operations is not None:
                 asked = operations if asked is None else asked.with_more(operations)
+                if valid is not None:
+                    valid(asked)
             if earlier:
                 del self._held[earlier.id]
             self._make_room()

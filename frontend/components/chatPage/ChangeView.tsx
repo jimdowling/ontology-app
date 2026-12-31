@@ -122,7 +122,10 @@ const Proposal = ({ changeId }: { changeId: string }) => {
 	};
 
 	const waiting = change?.state === 'waiting';
-	const changed = change?.files.filter((file) => file.changed) ?? [];
+	const changed = [
+		...(change?.files.filter((file) => file.changed).map((file) => file.path) ?? []),
+		...(change?.operations.filter((item) => item.changed).map((item) => item.summary) ?? []),
+	];
 	return (
 		<main
 			ref={root}
@@ -146,11 +149,7 @@ const Proposal = ({ changeId }: { changeId: string }) => {
 					/>
 				)}
 				{changed.length > 0 && (
-					<Alert>
-						{t('chat.change.changedSince', {
-							files: changed.map((file) => file.path).join(', '),
-						})}
-					</Alert>
+					<Alert>{t('chat.change.changedSince', { what: changed.join('; ') })}</Alert>
 				)}
 				{error != null && <Alert>{error}</Alert>}
 				{change?.files.map((file) => (

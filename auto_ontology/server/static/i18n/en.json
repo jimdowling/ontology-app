@@ -113,7 +113,7 @@
 	"chat.change.applied": "The change is made",
 	"chat.change.applying": "The change is being made",
 	"chat.change.changedFile": "Changed",
-	"chat.change.changedSince": "{files} was changed since the agent read it, so this change cannot be made. Ask the agent again.",
+	"chat.change.changedSince": "This change cannot be made, since what it is about was changed after the agent read it: {what}. Ask the agent again.",
 	"chat.change.confirm": "Confirm",
 	"chat.change.deletedFile": "Deleted",
 	"chat.change.discard": "Discard",

@@ -22,6 +22,7 @@ export type ChangedItem = {
 	lines: ChangeLine[];
 	documents: string[];
 	restores: boolean;
+	changed: boolean;
 };
 
 /** `unchanged` was confirmed, and the ontology allowed none of it. */

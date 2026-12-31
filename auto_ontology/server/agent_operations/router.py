@@ -15,6 +15,7 @@ answers follow: those wait for the member's confirmation
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -67,12 +68,16 @@ class Synonyms(BaseModel):
 
     def applied(self, synonyms: list[str]) -> list[str]:
         """``synonyms`` with those of :attr:`add` it lacks after them, and
-        without those of :attr:`remove`, names compared as a command's are."""
+        without those of :attr:`remove`, names compared as a command's are; a
+        name removed and added in another spelling is written that way."""
         gone = {name_key(name) for name in self.remove}
         kept = [name for name in synonyms if name_key(name) not in gone]
         known = {name_key(name) for name in kept}
+        removed = {name.strip() for name in self.remove}
         for name in self.add:
-            if name.strip() and name_key(name) not in known | gone:
+            if not name.strip() or name.strip() in removed:
+                continue
+            if name_key(name) not in known:
                 kept.append(name.strip())
                 known.add(name_key(name))
         return kept
@@ -139,13 +144,11 @@ def _refresh_vectors(terms: list[str], acronyms: list[str]) -> None:
 @dataclass(frozen=True)
 class Asked:
     """The changes of a call, with the operations of each view resolved to
-    the ids the graph had, ``count``, how many objects those change, and
-    ``terms``, the id and the name of the Term of each of the body's
-    ``synonyms``."""
+    the ids the graph had, and ``terms``, the id and the name of the Term of
+    each of the body's ``synonyms``."""
 
     body: AgentOperations
     plans: tuple[tuple[str, tuple[Planned, ...]], ...]
-    count: int
     terms: tuple[tuple[str, str], ...] = ()
 
     @property
@@ -158,13 +161,6 @@ class Asked:
         for edit in zip(more.terms, more.body.synonyms, strict=True):
             if edit not in edits:
                 edits.append(edit)
-        plans = []
-        count = 0
-        for tab in (TAXONOMY, PROCESSES):
-            held = self._of(tab)
-            added = tuple(p for p in more._of(tab) if p not in held)
-            count += sum(planned.count for planned in added)
-            plans.append((tab, held + added))
         acronyms = {a.name.strip(): a for a in self.body.acronyms + more.body.acronyms}
         reasons = dict.fromkeys((self.body.reason, more.body.reason))
         body = self.body.model_copy(
@@ -176,12 +172,12 @@ class Asked:
                 "acronyms": list(acronyms.values()),
             }
         )
-        return Asked(
-            body,
-            tuple(plans),
-            self.count + min(count, more.count),
-            tuple(term for term, _ in edits),
-        )
+        plans = []
+        for tab in (TAXONOMY, PROCESSES):
+            held = self._of(tab)
+            added = tuple(p for p in more._of(tab) if p not in held)
+            plans.append((tab, held + added))
+        return Asked(body, tuple(plans), tuple(term for term, _ in edits))
 
     def _of(self, tab: str) -> tuple[Planned, ...]:
         return next((planned for name, planned in self.plans if name == tab), ())
@@ -220,7 +216,6 @@ def resolve(body: AgentOperations) -> Asked:
     return Asked(
         body,
         tuple((tab, tuple(plan.operations)) for tab, plan in plans),
-        sum(plan.count for _, plan in plans),
         tuple((term["id"], term["name"]) for term in terms),
     )
 
@@ -262,7 +257,10 @@ def check(asked: Asked) -> _Names:
             status_code=422,
             detail=f"{' '.join(filter(None, said))} Nothing was changed.",
         )
-    total = asked.count + len(renamed) + len(names)
+    total = len(renamed) + len(names)
+    processes = commands_dal.processes() if any(p for _, p in asked.plans) else []
+    for _, planned in asked.plans:
+        total += len(set().union(*applying.changed_objects(planned, processes)))
     if total > MAX_OBJECTS:
         raise HTTPException(
             status_code=422,
@@ -270,6 +268,26 @@ def check(asked: Asked) -> _Names:
             "time: ask for less. Nothing was changed.",
         )
     return _Names(renamed, names)
+
+
+def holdable(asked: Asked) -> None:
+    """Raises 422 for changes the member could not confirm as they are shown:
+    those :func:`check` refuses, and two of one rule, which would be made one
+    on the other."""
+    changed: set[str] = set()
+    for _, planned in asked.plans:
+        for operation in planned:
+            rules = [t for t in operation.targets if t.label == commands_dal.RULE]
+            for rule in rules:
+                if rule.id in changed:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"The rule {rule.name!r} would be changed twice. "
+                        "Change each rule once, or have the member confirm or "
+                        "discard what waits first. Nothing was changed.",
+                    )
+            changed.update(rule.id for rule in rules)
+    check(asked)
 
 
 def write(
@@ -323,8 +341,9 @@ def shown(asked: Asked) -> list[dict[str, Any]]:
     :meth:`Asked.summaries`, which cuts long texts short, as ``summary``;
     ``lines``, the whole text of the rules it is about and of what it writes,
     each with ``op``: ``removed``, ``added`` or ``same``; ``documents``, the
-    paths of the documents those rules are of; and ``restores``, whether it
-    puts a rejected rule back in force."""
+    paths of the documents those rules are of; ``restores``, whether it puts
+    a rejected rule back in force; and ``changed``, whether what it is about
+    was changed since it was resolved, which refuses it."""
     planned = [operation for _, operations in asked.plans for operation in operations]
     rules: dict[str, dict[str, Any]] = {}
     processes: dict[str, str | None] = {}
@@ -332,6 +351,8 @@ def shown(asked: Asked) -> list[dict[str, Any]]:
         rules = {rule["id"]: rule for rule in commands_dal.rules()}
     if any(o.op == "add_rule" for o in planned):
         processes = {p["id"]: p["document_id"] for p in commands_dal.processes()}
+
+    outdated = applying.outdated(planned)
 
     def of_rules(operation: Planned) -> dict[str, Any]:
         gone = operation.op in _AGAINST or operation.op == "edit_rule"
@@ -353,24 +374,46 @@ def shown(asked: Asked) -> list[dict[str, Any]]:
             documents.add(processes.get(operation.process or ""))
         if operation.text:
             lines.append({"op": "added", "text": operation.text})
-        return {"lines": lines, "documents": documents, "restores": restores}
+        return {
+            "lines": lines,
+            "documents": documents,
+            "restores": restores,
+            "changed": any(operation is other for other in outdated),
+        }
 
-    def of_names(*lines: dict[str, str]) -> dict[str, Any]:
-        return {"lines": list(lines), "documents": set(), "restores": False}
+    def of_names(
+        removed: Iterable[str], added: Iterable[str], *, changed: bool = False
+    ) -> dict[str, Any]:
+        return {
+            "lines": [
+                *({"op": "removed", "text": name} for name in removed),
+                *({"op": "added", "text": name} for name in added),
+            ],
+            "documents": set(),
+            "restores": False,
+            "changed": changed,
+        }
+
+    terms = {t["id"]: t for t in commands_dal.terms()} if asked.terms else {}
+    names = {term_id: term["synonyms"] for term_id, term in terms.items()}
+
+    def of_synonyms(term_id: str, name: str, edit: Synonyms) -> dict[str, Any]:
+        if term_id not in terms or terms[term_id]["name"] != name:
+            return of_names(edit.remove, edit.add, changed=True)
+        before = names[term_id]
+        after = names[term_id] = edit.applied(before)
+        return of_names(
+            [name for name in before if name not in after],
+            [name for name in after if name not in before],
+        )
 
     found = [
         *(of_rules(operation) for operation in planned),
         *(
-            of_names(
-                *({"op": "removed", "text": name} for name in edit.remove),
-                *({"op": "added", "text": name} for name in edit.add),
-            )
-            for edit in asked.body.synonyms
+            of_synonyms(*term, edit)
+            for term, edit in zip(asked.terms, asked.body.synonyms, strict=True)
         ),
-        *(
-            of_names({"op": "added", "text": a.description})
-            for a in asked.body.acronyms
-        ),
+        *(of_names([], [a.description]) for a in asked.body.acronyms),
     ]
     named = set().union(*(change["documents"] for change in found)) - {None}
     paths = commands_dal.document_paths(named) if named else {}
@@ -385,7 +428,11 @@ def shown(asked: Asked) -> list[dict[str, Any]]:
 
 
 class _Waits(Exception):
-    """The changes are ones the member confirms."""
+    """The changes are ones the member confirms, held as ``change``."""
+
+    def __init__(self, change: held.Change) -> None:
+        super().__init__(change.id)
+        self.change = change
 
 
 @router.post("/agent/operations")
@@ -414,7 +461,7 @@ def write_operations(
     A call that changes a rule of a policy document writes nothing: ``waiting``
     is the id of the change that ``POST /api/agent/changes/{id}/confirm``
     makes, together with what the change ``after`` held, and ``changes`` what
-    it would do.
+    it would do. 422 when the two would change one rule twice.
     """
     caller = current_caller(request)
     if body.acronyms and not has_permission(caller, "acronym:create"):
@@ -427,14 +474,17 @@ def write_operations(
         with graph_binding.writing(request) as writing:
             asked = resolve(body)
             if owner and asked.binds():
-                check(asked)
-                raise _Waits
+                raise _Waits(
+                    held.changes.propose(
+                        caller.username, operations=asked, after=after, valid=holdable
+                    )
+                )
             # Of anyone else, the write below refuses the rules.
             done, skipped = write(
                 asked, by=resolve_internal_user(request, required=False), owner=owner
             )
-    except _Waits:
-        change = held.changes.propose(caller.username, operations=asked, after=after)
+    except _Waits as waits:
+        change = waits.change
         return {"data": {"waiting": change.id, "changes": change.would()}}
     generation = writing.head.generation if writing is not None and done else None
     return {"data": {"done": done, "skipped": skipped, "generation": generation}}

@@ -37,6 +37,7 @@ from auto_ontology.server.commands.operations import (
     PROCESSES,
     TAXONOMY,
     TERMS,
+    Check,
     Planned,
 )
 from auto_ontology.store import context, provenance
@@ -202,15 +203,31 @@ def check(tab: str, operations: Sequence[Planned]) -> None:
             raise Refused(f"{operation.summary!r} did not read the process's steps")
 
 
+def _changed(operations: Sequence[Planned]) -> list[tuple[Planned, Check]]:
+    """Each check of ``operations`` the graph no longer passes."""
+    checks = [
+        (operation, check) for operation in operations for check in operation.checks
+    ]
+    now = dal.fingerprints((check.label, check.id) for _, check in checks)
+    return [
+        (operation, check)
+        for operation, check in checks
+        if now.get((check.label, check.id)) != check.fingerprint
+    ]
+
+
+def outdated(operations: Sequence[Planned]) -> list[Planned]:
+    """Those of ``operations`` that :func:`apply` refuses as :class:`Stale`:
+    what they read changed since, or is gone."""
+    return [operation for operation, _ in _changed(operations)]
+
+
 def _stale(operations: Sequence[Planned]) -> None:
-    checks = [check for operation in operations for check in operation.checks]
-    now = dal.fingerprints((check.label, check.id) for check in checks)
-    for check in checks:
-        if now.get((check.label, check.id)) != check.fingerprint:
-            raise Stale(
-                f"{check.name} changed since the preview, or is gone: ask again to "
-                "see what the command would do now"
-            )
+    for _, check in _changed(operations):
+        raise Stale(
+            f"{check.name} changed since the preview, or is gone: ask again to "
+            "see what the command would do now"
+        )
 
 
 def _members(operations: Sequence[Planned], processes: list[dict[str, Any]]) -> None:

@@ -484,6 +484,57 @@ def test_the_member_is_told_that_a_rejected_rule_comes_back(
 
 
 @pytest.mark.usefixtures("policy")
+def test_a_change_changes_a_rule_once(client: TestClient, app_graph: AppGraph) -> None:
+    """Two changes of one rule are made one on the other, which their lines
+    side by side do not show."""
+    edit = {"op": "edit_rule", "rule": "credit hold", "text": "Pick it last."}
+    reject = {"op": "reject", "rule": "credit hold"}
+
+    together = _asked(client, processes=[edit, reject])
+    first = _waiting(_asked(client, processes=[edit]))
+    added = _asked(client, processes=[reject], after=first)
+
+    for refused in (together, added):
+        assert refused.status_code == 422, refused.text
+        assert "changed twice" in refused.json()["detail"]
+    assert _confirm(client, first, OWNER).status_code == 200
+    assert _rules(app_graph) == {"Pick it last."}
+
+
+@pytest.mark.usefixtures("policy")
+def test_objects_two_additions_share_count_once(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def asked(text: str, moved: int, after: str | None = None) -> str:
+        rule = {"op": "add_rule", "process": "Picking", "text": text}
+        move = {"op": "move_step", "process": "Picking", "to_position": 1}
+        both = [rule, {**move, "position": moved}]
+        return _waiting(_asked(client, processes=both, after=after))
+
+    # The two rules, and the three steps, whose numbers either move changes.
+    monkeypatch.setattr(operations, "MAX_OBJECTS", 5)
+
+    change = asked("Seal it.", 2, after=asked("Weigh it.", 3))
+
+    assert _confirm(client, change, OWNER).status_code == 200
+
+
+@pytest.mark.usefixtures("policy")
+def test_the_member_is_shown_the_names_a_term_is_left_with(client: TestClient) -> None:
+    rule = {"op": "add_rule", "process": "Picking", "text": "Weigh it."}
+    edit = {"term": "Backorder", "remove": ["RESTORDER"], "add": ["Restorder", "bo"]}
+    change = _waiting(_asked(client, processes=[rule], synonyms=[edit]))
+
+    lines = _change(client, change, OWNER)["operations"][1]["lines"]
+
+    assert [(line["op"], line["text"]) for line in lines] == [
+        ("removed", "restorder"),
+        ("added", "Restorder"),
+        ("added", "bo"),
+    ]
+
+
+@pytest.mark.usefixtures("policy")
 def test_what_a_change_holds_already_is_not_added_twice(client: TestClient) -> None:
     """As when the answer to an addition was lost and the agent asks again."""
     asked = {
@@ -498,8 +549,6 @@ def test_what_a_change_holds_already_is_not_added_twice(client: TestClient) -> N
 
     assert again.json()["data"]["changes"] == lost.json()["data"]["changes"]
     assert len(again.json()["data"]["changes"]) == 4
-    held_now = held.changes.get(_waiting(again), OWNER).operations
-    assert held_now is not None and held_now.count == 1
     assert _confirm(client, _waiting(again), OWNER).status_code == 200
 
 
@@ -515,8 +564,9 @@ def test_other_names_go_to_the_term_they_were_proposed_for(
         synonyms=[{"term": "restorder", "add": ["owed line"]}],
     )
     change = _waiting(asked)
-    named = "Change the other names of Backorder"
-    assert _change(client, change, OWNER)["operations"][1]["summary"] == named
+    renaming = _change(client, change, OWNER)["operations"][1]
+    assert renaming["summary"] == "Change the other names of Backorder"
+    assert renaming["changed"] is False
     with app_graph.seed():
         cypher.write("MATCH (t:Term {name: 'Backorder'}) SET t.name = 'Owed'")
         cypher.write("MATCH (t:Term {name: 'Pick wave'}) SET t.name = 'Backorder'")
@@ -525,6 +575,7 @@ def test_other_names_go_to_the_term_they_were_proposed_for(
 
     assert refused.status_code == 422, refused.text
     assert "renamed or removed" in refused.json()["detail"]
+    assert _change(client, change, OWNER)["operations"][1]["changed"] is True
     with context.reading(app_graph.service):
         names = [name for t in commands_dal.terms() for name in t["synonyms"]]
     assert "owed line" not in names
@@ -559,6 +610,9 @@ def test_a_rule_somebody_changed_meanwhile_is_not_overwritten(
     change = _waiting(_asked(client, processes=[edit]))
     with app_graph.seed():
         cypher.write("MATCH (b:BusinessRule) SET b.text = 'Ask first.'")
+
+    (shown,) = _change(client, change, OWNER)["operations"]
+    assert shown["changed"] is True
 
     refused = _confirm(client, change, OWNER)
 
