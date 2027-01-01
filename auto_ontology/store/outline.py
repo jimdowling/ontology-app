@@ -11,7 +11,8 @@ the files, by :func:`write_views` and :func:`write_context`:
               time: ``index.md``, then ``terms.md``, ``metrics.md``,
               ``processes.md``, ``rules.md`` and ``acronyms.md``; no page
               of tables, which the agent reads from the semantic layer as
-              the member who asks
+              the member who asks. What nobody has certified is marked
+              :data:`UNREVIEWED`
 ``context/``  the ``ContextFile`` nodes at their paths, a default
               ``AGENTS.md`` when none was written, and
               ``policies/_documents.md``, the business rules of the documents
@@ -67,44 +68,93 @@ def _list(names: Iterable[Any]) -> str:
     return ", ".join(sorted({str(name) for name in names if name}))
 
 
+#: After a line, or a name within one, that no person has certified.
+UNREVIEWED = "[not reviewed]"
+_LEGEND = (
+    f"{UNREVIEWED} follows what was taken from the data or a document and nobody "
+    "has certified yet. Where two statements disagree, prefer the one without it.\n"
+)
+#: Whether a person certified the statement ``{}``, as the Exploration page
+#: shows it.
+_REVIEWED = "coalesce({}.state, 'extracted') = 'certified'"
+#: The same of a Term, which the Terms page certifies by name and definition
+#: when it came from the data.
+_TERM_REVIEWED = (
+    f"({_REVIEWED.format('t')} OR (coalesce(t.name_certified, false) "
+    "AND coalesce(t.description_certified, false)))"
+)
+
+
+def _marked(text: str, reviewed: bool) -> str:
+    return text if reviewed else f"{text} {UNREVIEWED}"
+
+
+def _merged(found: Iterable[tuple[Any, bool]]) -> dict[str, bool]:
+    """Each text of ``found`` once, reviewed when any of its statements is:
+    every document that states a link has one of its own."""
+    merged: dict[str, bool] = {}
+    for text, reviewed in found:
+        if text:
+            merged[str(text)] = merged.get(str(text), False) or bool(reviewed)
+    return merged
+
+
+def _linked(found: Iterable[tuple[Any, bool]], line_reviewed: bool) -> str:
+    """The names a line links to. One is marked by itself only where the
+    line is not marked as a whole."""
+    return ", ".join(
+        _marked(name, reviewed or not line_reviewed)
+        for name, reviewed in sorted(_merged(found).items())
+    )
+
+
+def _page(title: str, parts: list[str]) -> str:
+    marked = any(UNREVIEWED in part for part in parts)
+    return "\n".join([f"# {title}\n", *([_LEGEND] if marked else []), *parts])
+
+
 def _terms(db: relate.Connection) -> str:
     terms = _rows(
         db,
         "MATCH (t:Term) RETURN t.id AS id, t.name AS name, "
-        "t.description AS description, t.synonyms AS synonyms ORDER BY name, id",
+        "t.description AS description, t.synonyms AS synonyms, "
+        f"{_TERM_REVIEWED} AS reviewed ORDER BY name, id",
     )
-    links: dict[str, list[str]] = defaultdict(list)
+    links: dict[str, list[tuple[str, bool]]] = defaultdict(list)
     for row in _rows(
         db,
         "MATCH (a:Term)-[r:IS_A|PART_OF|RELATED_TO]->(b:Term) "
         "RETURN a.id AS id, type(r) AS kind, r.name AS name, "
-        "r.cardinality AS cardinality, b.name AS other ORDER BY other",
+        "r.cardinality AS cardinality, b.name AS other, "
+        f"{_REVIEWED.format('r')} AS reviewed ORDER BY other",
     ):
         if row["kind"] == "RELATED_TO":
             named = " ".join(filter(None, [row["name"], row["cardinality"]]))
-            links[row["id"]].append(
-                f"Related to {row['other']}" + (f" ({named})" if named else "")
-            )
+            link = f"Related to {row['other']}" + (f" ({named})" if named else "")
         else:
             word = "A kind of" if row["kind"] == "IS_A" else "A part of"
-            links[row["id"]].append(f"{word} {row['other']}")
+            link = f"{word} {row['other']}"
+        links[row["id"]].append((link, row["reviewed"]))
     tables: dict[str, list[str]] = defaultdict(list)
     for row in _rows(
         db, "MATCH (x:Table)-[:REPRESENTS]->(t:Term) RETURN t.id AS id, x.name AS name"
     ):
         tables[row["id"]].append(row["name"])
-    parts = ["# Terms\n"]
+    parts = []
     for term in terms:
-        parts.append(f"## {_line(term['name'])}\n")
+        parts.append(f"## {_marked(_line(term['name']), term['reviewed'])}\n")
         if term["description"]:
             parts.append(f"{_line(term['description'])}\n")
         if term["synonyms"]:
             parts.append(f"- Other names: {_list(term['synonyms'])}")
-        parts += [f"- {link}" for link in links[term["id"]]]
+        parts += [
+            f"- {_marked(link, reviewed)}"
+            for link, reviewed in _merged(links[term["id"]]).items()
+        ]
         if tables[term["id"]]:
             parts.append(f"- Tables: {_list(tables[term['id']])}")
         parts.append("")
-    return "\n".join(parts)
+    return _page("Terms", parts)
 
 
 def _metrics(db: relate.Connection) -> str:
@@ -136,52 +186,62 @@ def _processes(db: relate.Connection) -> str:
     for row in _rows(
         db,
         "MATCH (p:Process)-[:HAS_STEP]->(s:Step) "
-        "OPTIONAL MATCH (r:Role)-[:PERFORMS]->(s) "
-        "OPTIONAL MATCH (s)-[:USES]->(y:System) "
         "RETURN p.id AS process, s.position AS position, s.text AS text, "
-        "collect(DISTINCT r.name) AS roles, collect(DISTINCT y.name) AS systems "
+        f"{_REVIEWED.format('s')} AS reviewed, "
+        f"[(r:Role)-[f:PERFORMS]->(s) | [r.name, {_REVIEWED.format('f')}]] AS roles, "
+        f"[(s)-[u:USES]->(y:System) | [y.name, {_REVIEWED.format('u')}]] AS systems "
         "ORDER BY process, position",
     ):
         steps[row["process"]].append(row)
-    parts = ["# Processes\n"]
+    parts = []
     for process in _rows(
-        db, "MATCH (p:Process) RETURN p.id AS id, p.name AS name ORDER BY name"
+        db,
+        "MATCH (p:Process) RETURN p.id AS id, p.name AS name, "
+        f"{_REVIEWED.format('p')} AS reviewed ORDER BY name",
     ):
-        parts.append(f"## {_line(process['name'])}\n")
+        parts.append(f"## {_marked(_line(process['name']), process['reviewed'])}\n")
         for step in steps[process["id"]]:
-            who = f" ({_list(step['roles'])})" if step["roles"] else ""
-            uses = f" Uses {_list(step['systems'])}." if step["systems"] else ""
-            parts.append(f"{step['position']}. {_line(step['text'])}{who}{uses}")
+            roles = _linked(step["roles"], step["reviewed"])
+            systems = _linked(step["systems"], step["reviewed"])
+            who = f" ({roles})" if roles else ""
+            uses = f" Uses {systems}." if systems else ""
+            line = f"{step['position']}. {_line(step['text'])}{who}{uses}"
+            parts.append(_marked(line, step["reviewed"]))
         parts.append("")
-    return "\n".join(parts)
+    return _page("Processes", parts)
 
 
 def _rules(db: relate.Connection) -> str:
-    about: dict[str, list[str]] = defaultdict(list)
+    about: dict[str, list[tuple[str, bool]]] = defaultdict(list)
     for row in _rows(
-        db, "MATCH (b:BusinessRule)-[:ABOUT]->(n) RETURN b.id AS id, n.name AS name"
+        db,
+        "MATCH (b:BusinessRule)-[r:ABOUT]->(n) RETURN b.id AS id, n.name AS name, "
+        f"{_REVIEWED.format('r')} AS reviewed",
     ):
-        about[row["id"]].append(row["name"])
-    parts = ["# Business rules\n"]
+        about[row["id"]].append((row["name"], row["reviewed"]))
+    parts = []
     for rule in _rows(
-        db, "MATCH (b:BusinessRule) RETURN b.id AS id, b.text AS text ORDER BY text"
+        db,
+        "MATCH (b:BusinessRule) RETURN b.id AS id, b.text AS text, "
+        f"{_REVIEWED.format('b')} AS reviewed ORDER BY text",
     ):
-        named = f" (about {_list(about[rule['id']])})" if about[rule["id"]] else ""
-        parts.append(f"- {_line(rule['text'])}{named}")
-    return "\n".join(parts) + "\n"
+        names = _linked(about[rule["id"]], rule["reviewed"])
+        named = f" (about {names})" if names else ""
+        parts.append(_marked(f"- {_line(rule['text'])}{named}", rule["reviewed"]))
+    return _page("Business rules", parts) + "\n"
 
 
 def _acronyms(db: relate.Connection) -> str:
-    parts = ["# Acronyms\n"]
-    parts += [
-        f"- {row['name']}: {_line(row['description'])}"
+    # One without a state was written by a person.
+    parts = [
+        _marked(f"- {row['name']}: {_line(row['description'])}", row["reviewed"])
         for row in _rows(
             db,
-            "MATCH (a:Acronym) RETURN a.name AS name, a.description AS description "
-            "ORDER BY name",
+            "MATCH (a:Acronym) RETURN a.name AS name, a.description AS description, "
+            "coalesce(a.state, 'certified') = 'certified' AS reviewed ORDER BY name",
         )
     ]
-    return "\n".join(parts) + "\n"
+    return _page("Acronyms", parts) + "\n"
 
 
 def _index(db: relate.Connection, system: str, generation: int) -> str:

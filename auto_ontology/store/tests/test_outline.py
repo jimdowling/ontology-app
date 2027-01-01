@@ -60,7 +60,7 @@ def test_the_views_say_what_the_store_holds(tmp_path: Path) -> None:
     assert index.startswith("# The shop ontology, generation 7")
     assert "2 terms" in index and "1 metrics" in index
     terms = (views / "terms.md").read_text()
-    assert "## Order\n\nA customer order.\n" in terms
+    assert "## Order [not reviewed]\n\nA customer order.\n" in terms
     assert "- Other names: purchase" in terms
     assert "- Tables: orders" in terms
     assert "## Backorder" in terms and "- A kind of Order" in terms
@@ -121,3 +121,104 @@ def test_without_a_policy_document_there_is_no_such_file(tmp_path: Path) -> None
     context = _written(tmp_path, graph) / outline.CONTEXT
 
     assert not (context / outline.DOCUMENT_POLICIES).exists()
+
+
+_REVIEWS = (
+    # From the data: certified by name and definition, by name alone, not at all.
+    "CREATE (o:Term {id: 't1', name: 'Order', name_certified: true,"
+    " description_certified: true}),"
+    "(c:Term {id: 't2', name: 'Customer', name_certified: true}),"
+    "(i:Term {id: 't3', name: 'Invoice'}),"
+    # From a document.
+    "(b:Term {id: 't4', name: 'Backorder', state: 'certified'}),"
+    "(r:Term {id: 't5', name: 'Rush order', state: 'extracted'}),"
+    "(b)-[:IS_A {state: 'certified'}]->(o),"
+    "(b)-[:IS_A {state: 'extracted'}]->(o),"
+    "(b)-[:RELATED_TO {state: 'extracted', name: 'waits for'}]->(i),"
+    "(p:Process {id: 'p1', name: 'Returns', state: 'certified'}),"
+    "(q:Process {id: 'p2', name: 'Shipping', state: 'extracted'}),"
+    "(p)-[:HAS_STEP]->(s1:Step {id: 's1', position: 1, text: 'Receive it.',"
+    " state: 'certified'}),"
+    "(p)-[:HAS_STEP]->(s2:Step {id: 's2', position: 2, text: 'Refund it.',"
+    " state: 'extracted'}),"
+    "(clerk:Role {id: 'r1', name: 'Clerk'}), (lead:Role {id: 'r2', name: 'Lead'}),"
+    "(clerk)-[:PERFORMS {state: 'certified'}]->(s1),"
+    "(lead)-[:PERFORMS {state: 'extracted'}]->(s1),"
+    "(clerk)-[:PERFORMS {state: 'extracted'}]->(s2),"
+    "(s1)-[:USES {state: 'extracted'}]->(:System {id: 'y', name: 'WMS'}),"
+    "(:BusinessRule {id: 'b1', text: 'Refund in 14 days.', state: 'certified'})"
+    "-[:ABOUT {state: 'extracted'}]->(o),"
+    "(:BusinessRule {id: 'b2', text: 'Ship in 2 days.', state: 'extracted'})"
+    "-[:ABOUT {state: 'extracted'}]->(o),"
+    "(:Acronym {id: 'a1', name: 'RMA', description: 'Return number.'}),"
+    "(:Acronym {id: 'a2', name: 'SKU', description: 'Stock unit.',"
+    " state: 'extracted'}),"
+    "(:Acronym {id: 'a3', name: 'WMS', description: 'Warehouse system.',"
+    " state: 'certified'})"
+)
+
+
+def _lines(path: Path) -> list[str]:
+    return [line for line in path.read_text().splitlines() if line]
+
+
+def test_what_nobody_certified_is_marked(tmp_path: Path) -> None:
+    views = _written(tmp_path, _REVIEWS) / outline.VIEWS
+    legend = outline._LEGEND.strip()
+
+    assert _lines(views / "terms.md") == [
+        "# Terms",
+        legend,
+        "## Backorder",
+        "- Related to Invoice (waits for) [not reviewed]",
+        "- A kind of Order",
+        "## Customer [not reviewed]",
+        "## Invoice [not reviewed]",
+        "## Order",
+        "## Rush order [not reviewed]",
+    ]
+    assert _lines(views / "processes.md") == [
+        "# Processes",
+        legend,
+        "## Returns",
+        "1. Receive it. (Clerk, Lead [not reviewed]) Uses WMS [not reviewed].",
+        "2. Refund it. (Clerk) [not reviewed]",
+        "## Shipping [not reviewed]",
+    ]
+    assert _lines(views / "rules.md") == [
+        "# Business rules",
+        legend,
+        "- Refund in 14 days. (about Order [not reviewed])",
+        "- Ship in 2 days. (about Order) [not reviewed]",
+    ]
+    assert _lines(views / "acronyms.md") == [
+        "# Acronyms",
+        legend,
+        "- RMA: Return number.",
+        "- SKU: Stock unit. [not reviewed]",
+        "- WMS: Warehouse system.",
+    ]
+
+
+def test_a_page_with_everything_certified_says_nothing_of_marks(
+    tmp_path: Path,
+) -> None:
+    graph = "CREATE (:BusinessRule {id: 'b', text: 'Be kind.', state: 'certified'})"
+
+    views = _written(tmp_path, graph) / outline.VIEWS
+
+    assert (views / "rules.md").read_text() == "# Business rules\n\n- Be kind.\n"
+
+
+def test_the_rules_of_policy_documents_bind_unmarked(tmp_path: Path) -> None:
+    graph = (
+        "CREATE (:Document {id: 'd', name: 'Credit.pdf', kinds: ['policy']}),"
+        "(:BusinessRule {id: 'b', text: 'No credit.', document_id: 'd',"
+        " state: 'extracted'})"
+    )
+
+    written = _written(tmp_path, graph)
+
+    policies = written / outline.CONTEXT / outline.DOCUMENT_POLICIES
+    assert outline.UNREVIEWED not in policies.read_text()
+    assert outline.UNREVIEWED in (written / outline.VIEWS / "rules.md").read_text()

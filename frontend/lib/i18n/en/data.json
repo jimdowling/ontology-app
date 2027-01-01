@@ -36,6 +36,7 @@
 	"data.context.emptyDescription": "The files appear once the ontology's project copy is built, after the first job or edit.",
 	"data.context.emptyTitle": "No context files yet",
 	"data.context.fileFailed": "Failed to load the file.",
+	"data.context.generated": "Generated from the ontology, read-only",
 	"data.context.loadFailed": "Failed to load the context files.",
 	"data.context.loading": "Loading the context files",
 	"data.context.treeLabel": "Context files",

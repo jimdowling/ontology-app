@@ -13,6 +13,9 @@ export const contextHref = (path?: string | null): string =>
 /** The file opened first: the views' index, else the first file listed. */
 export const FIRST_FILE = 'views/index.md';
 
+/** The folder whose files are all written from the ontology. */
+export const GENERATED_FOLDER = 'views';
+
 export type ContextFolder = {
 	name: string;
 	/** From the copy's root, such as `views/tables`. */

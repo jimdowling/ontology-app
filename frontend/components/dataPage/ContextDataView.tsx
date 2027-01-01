@@ -19,6 +19,7 @@ import {
 	contextTree,
 	fileName,
 	FIRST_FILE,
+	GENERATED_FOLDER,
 	linkedFile,
 	type ContextFolder,
 } from '@/lib/data/context-tree';
@@ -64,6 +65,11 @@ const Folder = ({ folder, open, depth }: FolderProps) => {
 				<Icon name={IconName.Folder} className="h-4 w-4 shrink-0 text-muted-foreground" />
 				{depth === 0 ? `/${folder.name}/` : folder.name}
 			</button>
+			{expanded && folder.path === GENERATED_FOLDER && (
+				<p className="pb-1 pl-7 pr-2 text-xs text-muted-foreground">
+					{t('data.context.generated')}
+				</p>
+			)}
 			{expanded && (
 				<ul className="pl-3">
 					{folder.folders.map((sub) => (

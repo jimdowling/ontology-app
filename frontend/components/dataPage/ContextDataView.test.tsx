@@ -49,6 +49,16 @@ describe('the Context view', () => {
 		expect(screen.queryByRole('link', { name: /Edit the context files/ })).toBeNull();
 	});
 
+	it('says that the views, and only they, are generated', async () => {
+		renderWithMe(<ContextDataView />, EDITOR, '/data?view=context');
+
+		const label = await screen.findByText('Generated from the ontology, read-only');
+		const views = screen.getByRole('button', { name: '/views/' });
+		expect(views.closest('li')?.contains(label)).toBe(true);
+		fireEvent.click(views);
+		expect(screen.queryByText('Generated from the ontology, read-only')).toBeNull();
+	});
+
 	it('follows a link between the views and keeps another site outside', async () => {
 		renderWithMe(<ContextDataView />, EDITOR, '/data?view=context');
 
